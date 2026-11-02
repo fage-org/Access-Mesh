@@ -658,6 +658,23 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 - **回退目标**（见 §3.9）：索引问题回退同一新核心扫描；投影问题只回退投影；代码级故障退
   `r2-baseline-correctness` tag（T-PERM-083+095）。
 
+<a id="implementation-query-observation-plan"></a>
+**查询观测实施清单（T-PERM-114 定稿 2026-11-02，[T-PERM-115](../../tasks/T-PERM-115.md) 按此执行；目标与拍板见[服务架构·查询观测边界](../access-service-architecture.md#query-observation-boundary)）**：
+
+- **退役字段→观测线**（移除 check、保留计数；`accessmesh.query.limits` 键名/默认值不变，0=不告警）：
+  - `maxItems`：`Budget.input` 的 items / selections+父要求展开计数三处 check 移除（计数逻辑与上下文遍历保留）；外部 DTO 1000 项上限独立不动。
+  - `maxGrantRows`：`add(GRANT_ROWS)` 拒绝移除——消费点 `listGrants` 快照命中、`targetGrants`（scopeAll/instance）、`admissionGrants`、`loadRoleRows`。
+  - `maxClosureEntries`：`add(CLOSURE_ENTRIES)`——`ancestorClosures`/`descendantClosures`（missing 计数+逐项累计）、`associationAncestors`/`associationDescendants`（合计）。
+  - `maxCandidatePairs`：`add(CANDIDATE_PAIRS)`×3——TYPE_GRANT/INSTANCE/ADMISSION 阶段选择后。
+  - `maxOutputEntries`：`add(OUTPUT_ENTRIES)`×5——`QueryProjector` 描述装载/有效操作合计/逐项×3、`prepareExclusiveScopes` 行数；**`Budget.outputReadLimit()` 与 `ResourceAssociationDomainService.exclusiveScope(int limit)` 参数整体移除（SQL LIMIT 同批去除，真实范围全量读）**；`add` 内 `Long.MAX_VALUE` 溢出防御保留现抛出形态（理论不可达）。
+  - `maxAuditEvidence`：`add(AUDIT_EVIDENCE)`（互斥 triggeredRules）拒绝移除；证据提交饱和策略归 T-ACCESS-151/152 专属通道。
+  - `deadline`：`checkpoint()`×10（execute 主链 4、阶段循环 3、Projector 2、`readMemory()` 首行）抛异常移除；`Budget.started` 计时保留供摘要耗时。
+- **保留字段**（零改动）：`maxContextDepth/Nodes/Characters`（`Budget.input` 上下文遍历）、`maxSnapshotRoutes/Bytes`（`EngineLimits.snapshotRoutes/Bytes` + `InterfaceAdmissionSnapshotAssembler.checkPayloadSize`）——继续抛 `QueryBudgetExceededException`（对外 500+99999）。
+- **异常/指标**：`QueryEngineMetrics.ExecutionOutcome.BUDGET_EXCEEDED` 语义收窄为仅保留边界超限（接口与 Micrometer Javadoc 同步订正）；`QueryBudgetExceededException` 仅保留边界抛出，退役字段超阈不再是失败终态。
+- **观测摘要**：`QueryExecutionEngine.execute` 的 finally（证据提交后、`metrics.executionCompleted` 同点）输出结构化单行：`executionId`、`tenantId`、`items`、`selections`、`grantRows`、`closureEntries`、`candidatePairs`、`outputEntries`、`evidence`、`elapsedMillis`、`outcome`；任一观测线触发→同次仅一条 WARN（含触发字段清单）替代 DEBUG；成功与失败执行各一条；日志/计数失败不得改变查询结果（Guarded 防御形态）。
+- **测试去向**：`EngineLimitsTest` 拒绝类用例改观测断言（context 深度/负数配置保留）；`QueryStagesTest` `budgetLimits` 超限失败用例改观测或移除（B 组上下文用例保留）；`QueryAuditAndTraceTest` BUDGET_EXCEEDED 分类用例收窄为保留边界形态；`InterfaceAdmissionSnapshotLimitsTest`/`InterfaceAdmissionHeavyPgIT` 保留不动；新增摘要日志字段/单条 WARN/失败摘要单测。
+- **契约随实施订正**：§18.1 执行容量（预算超限→上下文边界+观测说明，锚点由 superseded 册改指本清单）、§12.6 专属范围预算句（计数/超阈不再拒绝）、§25.6 快照容量段锚点同批改指现行册。
+
 ---
 
 ## 4. 权限授权管理模块

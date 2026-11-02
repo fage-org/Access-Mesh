@@ -1928,7 +1928,7 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 
 **运行时输出**：关系适用性在共享引擎读流程中批量装载，具体实例及树闭包不得跨关系边界；运行时原始授权事实保留实际来源，不伪造新的授权记录。有主上下文时，EXCLUSIVE 的有效范围由当前主资源有效专属实例限定；query-scopes 将其实际范围输出 INSTANCE 或 EMPTY，不能向消费者输出无限范围 ALL。SHARED 在有效整类引用下保留原 INSTANCE/ALL 语义。无合法关系或对象停用导致没有适用授权来源时输出 DENIED；有合法覆盖但条件/互斥过滤清空时为 EMPTY；专属 ALL 合法但当前有效实例集合为空时为 EMPTY。check/batchCheck 中目标不在关系内返回 `RESOURCE_NOT_IN_PARENT_CONTEXT`，主资源或目标停用同样不能被类型 ALL 短路放行。NONE 类型、无父上下文直接检查及授权根的原行为不扩围；权限不足与配置损坏、技术故障继续区分。
 
-专属范围展开计入引擎现有 `maxOutputEntries` 与 deadline 预算，超限走现役预算异常，不截断为貌似完整的授权范围。新读取首期批量直查数据库，不建立关系缓存；角色授权回收、状态变化及准入快照影响沿现有 afterCommit 失效和 TTL 预算，不承诺跨服务即时撤权。
+专属范围展开计入引擎现有 `maxOutputEntries` 与 deadline 预算，超限走现役预算异常，不截断为貌似完整的授权范围。**（T-PERM-114 定稿 2026-11-02，待 T-PERM-115 实施）**：两项退役为观测计数（超阈仅 WARN 不再拒绝），`outputReadLimit` 探测上限移除后专属范围按真实范围全量读，「不截断为貌似完整的授权范围」语义保持。新读取首期批量直查数据库，不建立关系缓存；角色授权回收、状态变化及准入快照影响沿现有 afterCommit 失效和 TTL 预算，不承诺跨服务即时撤权。
 
 **消费者适用边界**：手工 `depend_on` 子授权保存验证实际主资源关系；父 ALL 下子项按允许主类型验证，实际关系延后有主资源上下文的运行时检查。DIRECT（含自动依赖物化出的直接事实）和 AUTHORITY_ROOT 没有可虚构的主资源，创建时沿原授权/来源规则，不强行绑定某张报表；它们在带主上下文消费时仍受关系限制。自动依赖不能创建归属/引用，资源删除引起的依赖收缩和角色重算沿既有领域入口执行。操作准入只核结构并要求最终检查，普通视图保留真实授权及其来源，不把当前不可贡献的配置伪装成已删除。树判定与展示展开在 EXCLUSIVE 类型上限于同一归属，SHARED 只在整个类型已引用时进入该主上下文；无关联语义的查询不增加关系表扫描。
 
@@ -2411,7 +2411,7 @@ POST + JSON，门禁为 OPERATION_LOG:VIEW 类型级，租户仅取可信上下�
 
 > **SDK 入口清单（T-API-002 收口 2026-09-06；T-API-003 check 族改写 2026-09-10）**：`check` / `batch-check` / `query-resources` / `query-scopes` 四件套已全部进入 perm-sdk `PermissionFeignClient`（Query* DTO 迁入 perm-common，接入方不再手写 HTTP + 自造 DTO 副本）；Gateway 消费 §25 新准入协议，旧检查与快照端点已退役。**内部数据库 id 字段族口径分族**：check/batch-check结果记录全量回传（`matchedRoleIds`/`matchedPermissionIds`，T-API-003 推翻 T-API-002 的 check 族裁剪——统一引擎消费方模型「调用方根据结果记录判定」需要记录在场，详见 §18.2/§18.3 注记）；Query\* 响应族（query-resources/query-scopes）六字段裁剪维持 T-API-002 终态（详见 §18.5/§18.6 各节注记）。
 
-> **执行容量（T-PERM-093）**：已通过结构校验的请求仍受服务端 [EngineLimits](r2-unified-query-and-admission.md#55-sql候选算法与预算) 约束；预算或执行期限超限按技术失败返回 HTTP 500 + `99999 SYSTEM_ERROR`，不冒充 `NO_PERMISSION`，不返回半批/部分 FACTS。外部 batch 的 1000 项输入上限、结构错误 400 及既有 reason 词表保持各自语义；服务端限额不作为客户端可覆盖字段。
+> **执行容量（T-PERM-093）**：已通过结构校验的请求仍受服务端 [EngineLimits](engine/implementation.md#implementation-query-observation-plan) 约束；预算或执行期限超限按技术失败返回 HTTP 500 + `99999 SYSTEM_ERROR`，不冒充 `NO_PERMISSION`，不返回半批/部分 FACTS。外部 batch 的 1000 项输入上限、结构错误 400 及既有 reason 词表保持各自语义；服务端限额不作为客户端可覆盖字段。**（T-PERM-114 定稿 2026-11-02，待 T-PERM-115 实施）**：内部计算规模与引擎时限预算退役为 WARN 观测（超阈不再 500），上下文输入边界与准入快照边界（§25.6）继续硬拒绝、对外仍 500+99999——实施后本句「预算或执行期限超限」限定为该两类保留边界；观测摘要与分类见[查询观测边界](access-service-architecture.md#query-observation-boundary)。
 
 <a id="contract-section-18-2"></a>
 ### 18.2 单次鉴权 check
@@ -3790,7 +3790,7 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 
 两层响应语义（T-ACCESS-056，2026-09-27 确认）：「技术错误 503」定义为**网关→终端层**；access-service 在线端点的错误（20070/20071）维持现行统一信封（HTTP 200 + body 数值码），网关按「响应非成功即 fail-closed」消费，不依赖 HTTP 状态码分流。两码已落 `AccessErrorCode`（20070/20071，Javadoc 指向本章）；20071 由 T-ACCESS-057 的准入操作核查抛出并经接口层映射，路由歧义与协议检查随 T-ACCESS-058/059 接线。
 
-执行预算和快照容量越限属于技术故障：access-service 返回 HTTP 500 + `99999 SYSTEM_ERROR`，网关按既有失败关闭链路处理；不映射为普通准入 DENY，也不裁剪 routes/candidates 后返回成功。限额及计量口径见 [EngineLimits](r2-unified-query-and-admission.md#55-sql候选算法与预算)。
+执行预算和快照容量越限属于技术故障：access-service 返回 HTTP 500 + `99999 SYSTEM_ERROR`，网关按既有失败关闭链路处理；不映射为普通准入 DENY，也不裁剪 routes/candidates 后返回成功。限额及计量口径见 [EngineLimits 实施清单](engine/implementation.md#implementation-query-observation-plan)（快照容量边界 `maxSnapshotRoutes`/`maxSnapshotBytes` 为保留边界持续硬拒绝；快照装配内部的旧执行预算项随 T-PERM-114 定稿退役为观测，见[查询观测边界](access-service-architecture.md#query-observation-boundary)）。
 
 <a id="contract-section-25-7"></a>
 ### 25.7 服务迁移门槛

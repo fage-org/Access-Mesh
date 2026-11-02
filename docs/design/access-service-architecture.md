@@ -308,25 +308,29 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 原 `OPERATION_PERMISSIONS_BY_TYPE` 的 L1_L2 长 TTL 目录（查库旧值越过提交后失效再回填的窗口来源）已整体退役：目录条目、`QueryReadSupport.maskOperations`、写路径五处 evict 失效（create/update/deleteOperations、resource_type 创建预置、type-definition/remove 级联）与线格式约束同批删除；其他缓存目录、授权快照剩余 TTL 与公共广播协议不变，未新增跨实例版本协调框架。缓存技能双副本已同步。
 
 <a id="query-observation-boundary"></a>
-### 查询规模与时间观测目标（已采纳，待实施）
+### 查询规模与时间观测（已定稿，待实施）
 
-2026-11-01 确认，定稿与实施分别由 [T-PERM-114](../tasks/T-PERM-114.md)、[T-PERM-115](../tasks/T-PERM-115.md) 承接。以日志观察实际批量和复杂查询负载，不再以内部计算数量或引擎执行时间阈值拒绝查询。本目标仅取代下表所列计算预算，其他独立校验保持。
+2026-11-01 确认目标，[T-PERM-114](../tasks/T-PERM-114.md) 于 2026-11-02 定稿（三项实现取舍同日用户拍板：观测阈值复用 `accessmesh.query.limits` 原键原默认、摘要补 tenantId 字段、失败执行同样输出摘要），实施由 [T-PERM-115](../tasks/T-PERM-115.md) 承接。以日志观察实际批量和复杂查询负载，不再以内部计算数量或引擎执行时间阈值拒绝查询。本目标仅取代下表所列计算预算，其他独立校验保持。
 
-| 当前 EngineLimits 字段 | 已采纳目标 |
+| 当前 EngineLimits 字段 | 定稿去向 |
 |---|---|
 | maxItems（10000，含输入项与展开要求） | 只观测，不按此拒绝内部执行；外部 DTO 批量约束保留 |
 | maxGrantRows（50000） | 只观测累计授权读取量，不新增 SQL 返回硬限 |
 | maxClosureEntries（200000） | 只观测闭包规模，防环保留 |
 | maxCandidatePairs（250000） | 只观测候选配对规模 |
-| maxOutputEntries（250000） | 只观测输出规模；移除仅为该预算服务的输出探测读取上限，保留真实范围语义 |
-| maxAuditEvidence（10000） | 只观测证据数量，提交饱和按下方专属通道处理 |
+| maxOutputEntries（250000） | 只观测输出规模；`outputReadLimit` 输出探测读取上限整体移除，`exclusiveScope` 去掉 limit 参数按真实范围全量读（不截断语义不变，契约 §12.6 专属范围叙述随实施订正） |
+| maxAuditEvidence（10000） | 只观测证据数量，提交饱和按下方专属通道处理（T-ACCESS-151/152） |
 | deadline（5s） | 只观测引擎耗时，不再抛执行时间预算异常；Gateway 自身回源截止不变 |
-| maxContextDepth / maxContextNodes / maxContextCharacters | 保留输入边界（32 / 10000 / 262144） |
-| maxSnapshotRoutes / maxSnapshotBytes | 保留准入快照边界（10000 / 245760 字节） |
+| maxContextDepth / maxContextNodes / maxContextCharacters | 保留输入边界（32 / 10000 / 262144），继续硬拒绝 |
+| maxSnapshotRoutes / maxSnapshotBytes | 保留准入快照边界（10000 / 245760 字节），继续硬拒绝 |
 
-正常执行输出一条 DEBUG 摘要；任一原计算规模/时间阈值触发时，同次执行仅汇总一条 WARN。摘要含 executionId、输入及展开规模、累计授权读取/闭包/候选/输出/证据数量、耗时与终态，不记录上下文内容、授权明细或凭证，不逐行打日志；原阈值只作观测触发。保留既有指标，不建设新监控平台。计数和日志失败不得改变查询结果。
+**配置形态（2026-11-02 拍板）**：退役字段复用 `accessmesh.query.limits` 原键名与原默认值，语义由硬拒绝阈值改为 WARN 观测线（0=该项不告警）；保留字段语义不变。本仓 yml 无显式配置实例，Nacos 既有覆盖键零迁移、语义随版本说明更新。
 
-租户隔离、权限/条件/互斥/继承与资源关系语义、非法组合校验、DTO 分页/批量约束、防环、Gateway 加载截止及其 30 秒授权陈旧预算保持；数据库或其他技术故障仍整体失败，不返回截断事实。保留不设置全局 SQL 超时的现有决定。当前 EngineLimits 硬拒绝和旧 BUDGET_EXCEEDED 分类尚未调整，实施时须同步配置、异常/指标说明、测试与相关设计；保留边界的超限仍按独立保护处理，不误写成已撤除全部限制。
+**观测摘要（日志定稿）**：落点为 `QueryExecutionEngine.execute` 的 finally（与执行终态指标同点、RunState 释放前）；成功与失败执行各输出一条（失败摘要终态字段区分），任一原阈值触发时该次仅输出一条 WARN（含触发项清单）替代 DEBUG。字段：executionId、tenantId（2026-11-02 拍板增补）、输入项数与展开要求数、累计授权读取/闭包/候选/输出/证据数量、耗时毫秒、终态（SUCCESS / TECHNICAL_FAILURE / BUDGET_EXCEEDED）。结构化单行，不记录上下文内容、授权明细或凭证，不逐行打日志；计数和日志失败不得改变查询结果（沿用 GuardedQueryEngineMetrics 防御形态）。
+
+**异常与指标分类**：`QueryBudgetExceededException` 与指标终态 `BUDGET_EXCEEDED` 收窄为仅保留边界（上下文三字段、准入快照两字段）超限时出现，对外仍技术失败 500+99999、不冒充 NO_PERMISSION；退役字段超阈不再是失败终态（只升 WARN）。契约总册 §25.4 执行容量叙述随实施订正，准入快照容量边界（§25.4 末段）不动。
+
+租户隔离、权限/条件/互斥/继承与资源关系语义、非法组合校验、DTO 分页/批量约束、防环、Gateway 加载截止及其 30 秒授权陈旧预算保持；数据库或其他技术故障仍整体失败，不返回截断事实。保留不设置全局 SQL 超时的现有决定。当前 EngineLimits 硬拒绝和旧 BUDGET_EXCEEDED 分类尚未调整，实施时按 [engine/implementation §3.11 实施清单](engine/implementation.md#implementation-query-observation-plan) 同步配置、异常/指标说明、测试与相关设计；保留边界的超限仍按独立保护处理，不误写成已撤除全部限制。
 
 ## 8. 任务、异步与审计
 
