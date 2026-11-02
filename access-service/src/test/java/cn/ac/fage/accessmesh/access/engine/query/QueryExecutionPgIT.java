@@ -219,7 +219,6 @@ class QueryExecutionPgIT {
     void prepare() {
         fixture = new R2BaselineFixture(jdbc);
         fixture.seedBaselineGraph();
-        cache.evictAll(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, TENANT);
         cache.evictAll(AccessCacheCatalog.CONDITION_RULES, TENANT);
         cache.evictAll(AccessCacheCatalog.EFFECTIVE_ROLES, TENANT);
         cache.evictAll(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT);
@@ -315,16 +314,14 @@ class QueryExecutionPgIT {
             .isEqualTo(DecisionResult.Decision.DENY);
     }
 
+    /** T-PERM-113：操作定义不进缓存（掩码目录退役）——库值变更（inherit_mask 0→2）后新建请求按当前库装载。 */
     @Test
-    void should_recomputeFreshAdmissionMasks_whenLongTtlCacheStillHasOldCoverage() {
+    void should_recomputeAdmissionMasksFromCurrentDatabase_inNewExecute() {
         long role = fixture.insertRoleRow(TENANT, "admission-fresh");
         fixture.newType(956, "ADMISSION_FRESH");
         fixture.insertOperation(956, "VIEW", 2, 0);
         long update = fixture.insertOperation(956, "UPDATE", 4, 0);
         fixture.insertPermRow(role, 956, null, 4, true, null);
-        var stale = QueryStagesTest.op(update, 956, "UPDATE", 4, 2);
-        cache.put(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, TENANT,
-            AccessCacheCatalog.operationPermissionsByTypeKey(956), java.util.Map.of(update, stale));
         var subject = new Roles(Set.of(role));
         var view = new TypeOperation("ADMISSION_FRESH", "VIEW");
         var admission = QueryItem.admission("online", view, OutputSpec.minimal());

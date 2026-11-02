@@ -237,7 +237,9 @@ public final class QueryExecutionEngine {
         Set<Integer> types = new LinkedHashSet<>();
         targets.values().forEach(op -> types.add(op.resourceType()));
         Map<Integer, List<OperationPermission>> catalogs = new LinkedHashMap<>();
-        reads.maskOperations(run, types).forEach((type, values) ->
+        // T-PERM-113：普通判定与准入口径一致——复用请求内新鲜操作目录（与 resolveOperations 同桶，
+        // 冷/热形态不产生第二次目录读取）；长 TTL 掩码缓存 OPERATION_PERMISSIONS_BY_TYPE 已退役
+        reads.freshOperations(run, types).forEach((type, values) ->
             catalogs.put(type, values.stream().map(OperationDefinition::toCacheRow).toList()));
         Map<TypeOperation, ResolvedOperation> resolved = new LinkedHashMap<>();
         targets.forEach((key, target) -> {

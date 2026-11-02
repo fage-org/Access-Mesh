@@ -1013,10 +1013,6 @@ class TypeDefinitionAppServiceImplTest {
         // 受影响角色与授权行均按被删类型值批量定位（循环单查违反 §8.4.8）
         verify(rolePermMapper).selectRoleIdsByResourceTypes(1L, java.util.Set.of(5));
         verify(rolePermMapper).selectValidPermIdsByResourceTypes(1L, java.util.Set.of(5));
-        // 操作集合变更提交后按被删类型 per-type 失效（T-PERM-047 终态复用）
-        verify(cacheService).evictBatchAfterCommit(
-            cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE,
-            1L, java.util.Set.of("op_perm:5"));
     }
 
     @Test
@@ -1045,9 +1041,6 @@ class TypeDefinitionAppServiceImplTest {
         verify(operationPermissionMapper, never()).softDeleteBatch(anyLong(), any(), any());
         verify(rolePermMapper, never()).selectRoleIdsByResourceTypes(anyLong(), any());
         verify(rolePermMapper, never()).selectValidPermIdsByResourceTypes(anyLong(), any());
-        verify(cacheService, never()).evictBatchAfterCommit(
-            eq(cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE),
-            anyLong(), any());
         verify(subjectDomainService, never()).findRoleTypesWithValidRows(anyLong(), any());
     }
 

@@ -295,17 +295,17 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 
 **落地实现（T-ACCESS-008，2026-08-21）**：
 
-- **快照链路 6 目录**（`perm:effective-roles`、`perm:role-perm-snapshot`、`perm:type-value`、`perm:type-code`、`perm:condition-rules`、`perm:role-mutex-rule`）L2_ONLY + 10s（设计定案①）；`OPERATION_PERMISSIONS_BY_TYPE` 不进快照内容，保持 L1_L2 60m/120m 普通缓存；`ORG_VISIBILITY` 保持 L2_ONLY 60s。`PermCacheBoundaryValidator` 启动强制有效 L2 TTL≤10s（含 YAML 覆盖）。
+- **快照链路 6 目录**（`perm:effective-roles`、`perm:role-perm-snapshot`、`perm:type-value`、`perm:type-code`、`perm:condition-rules`、`perm:role-mutex-rule`）L2_ONLY + 10s（设计定案①）；操作定义不进缓存（`OPERATION_PERMISSIONS_BY_TYPE` 已随 T-PERM-113 退役，判定面每请求新鲜库读）；`ORG_VISIBILITY` 保持 L2_ONLY 60s。`PermCacheBoundaryValidator` 启动强制有效 L2 TTL≤10s（含 YAML 覆盖）。
 - **剩余 TTL 回填**：`CacheService.beginRead` 令牌记录单调时钟起点（DB 读取前），`put(token,...)` 只写「读取起点 + catalog 有效 TTL」剩余 TTL、≤0 不写、批量/重试不重置；`put(..., Duration)` 单次有效 TTL 强制 cap catalog TTL。L1 层（Caffeine 固定过期）仅当 catalog L1 TTL 在预算内才写，否则跳过。
 - **普通 L1 跨实例失效**：L1_L2 目录 evict/evictAll 时经 RTopic `accessmesh:cache:l1-invalidate` 广播，各实例订阅清本地 L1；失败计 `cache.invalidate.failures` 指标，L1 TTL 兜底；回滚不失效。
 - **Gateway**：快照缓存迁统一 CacheService（L1_ONLY `gw:interface-admission-snapshot` 15s/50000——T-ACCESS-059 操作准入快照，schema 与旧目录隔离；`accessmesh.cache.catalogs` 运维覆盖）；失效粒度用户级精确（跟踪索引 + 在途回源注册表候选；索引缺失由快照 TTL 兜底）+ 租户级兜底（设计定案③）；失效先递增代际再清缓存（防旧回源复活窗口）；固定 fail-closed（fail-mode/open/stale-allow 删除）；`snapshot-load-deadline` 5s 全链路墙钟硬截止（重试共享截止、超时不写缓存 503）；`GatewayCacheBoundaryValidator` 启动强制 L1≤15s、截止≤5s。
 
 <a id="operation-catalog-consistency"></a>
-### 普通操作目录统一目标（已采纳，待实施）
+### 普通操作目录统一（已实施）
 
-2026-11-01 确认，实施任务为 [T-PERM-113](../tasks/T-PERM-113.md)。普通最终判定复用本次执行已从数据库批量装载的新鲜操作目录，与准入的目录来源保持一致；请求内保留首次读取记忆，不承诺在途请求与后续数据库提交线性化。
+2026-11-01 确认，[T-PERM-113](../tasks/T-PERM-113.md) 于 2026-11-02 实施。普通最终判定复用本次执行已从数据库批量装载的新鲜操作目录（`freshOperations`，与 `resolveOperations`/准入同桶共享），与准入的目录来源保持一致；请求内保留首次读取记忆，不承诺在途请求与后续数据库提交线性化。
 
-当前代码仍通过 `OPERATION_PERMISSIONS_BY_TYPE` 的 L1_L2 长 TTL 目录计算普通掩码，存在查库旧值越过提交后失效再回填的窗口。此前保留该普通目录的口径由本目标取代；上方缓存条目描述仅表示尚未实施期间的代码现状。实现须确认无其他消费者后退役该目录及专属读写/失效/配置/旧测试约束，同步缓存技能双副本；不改其他缓存目录、授权快照剩余 TTL 与公共广播协议，不新增跨实例版本协调框架。
+原 `OPERATION_PERMISSIONS_BY_TYPE` 的 L1_L2 长 TTL 目录（查库旧值越过提交后失效再回填的窗口来源）已整体退役：目录条目、`QueryReadSupport.maskOperations`、写路径五处 evict 失效（create/update/deleteOperations、resource_type 创建预置、type-definition/remove 级联）与线格式约束同批删除；其他缓存目录、授权快照剩余 TTL 与公共广播协议不变，未新增跨实例版本协调框架。缓存技能双副本已同步。
 
 <a id="query-observation-boundary"></a>
 ### 查询规模与时间观测目标（已采纳，待实施）

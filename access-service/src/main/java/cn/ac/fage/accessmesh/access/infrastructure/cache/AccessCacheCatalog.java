@@ -23,7 +23,8 @@ import java.util.Set;
  * TTL 为 {@link Duration} 秒级精度。
  * </p>
  *
- * <h3>目录清单（T-ACCESS-008 定案形态，039 合一维持）：</h3>
+ * <h3>目录清单（T-ACCESS-008 定案形态，039 合一维持；OPERATION_PERMISSIONS_BY_TYPE 已随
+ * T-PERM-113 退役——普通判定复用请求内新鲜操作目录，操作定义不再进缓存）：</h3>
  * <table border="1">
  *   <tr><th>常量名</th><th>code</th><th>模式</th><th>TTL</th><th>说明</th></tr>
  *   <tr><td>EFFECTIVE_ROLES</td><td>perm:effective-roles</td><td>L2_ONLY</td><td>10s</td><td>快照链路</td></tr>
@@ -32,7 +33,6 @@ import java.util.Set;
  *   <tr><td>TYPE_CODE</td><td>perm:type-code</td><td>L2_ONLY</td><td>10s</td><td>快照链路</td></tr>
  *   <tr><td>CONDITION_RULES</td><td>perm:condition-rules</td><td>L2_ONLY</td><td>10s</td><td>快照链路（内联进快照）</td></tr>
  *   <tr><td>ROLE_MUTEX_RULE</td><td>perm:role-mutex-rule</td><td>L2_ONLY</td><td>10s</td><td>快照链路</td></tr>
- *   <tr><td>OPERATION_PERMISSIONS_BY_TYPE</td><td>perm:operation-permissions-by-type</td><td>L1_L2</td><td>60m/120m</td><td>不进快照内容（位掩码计算），普通缓存 + 跨实例 L1 失效广播</td></tr>
  *   <tr><td>ORG_VISIBILITY</td><td>access:org-visibility</td><td>L2_ONLY</td><td>60s</td><td>不影响接口快照；039 越域归位（原 admin:org-visibility）</td></tr>
  *   <tr><td>DICT_TYPES</td><td>admin:dict-types</td><td>L1_L2</td><td>10m/60m</td><td>自 AdminCacheCatalog 迁入（039），code 不变</td></tr>
  * </table>
@@ -147,41 +147,6 @@ public final class AccessCacheCatalog {
             .l2Ttl(Duration.ofSeconds(10))
             .valueType(new TypeRef<String>() {})
             .build();
-
-    /**
-     * 操作权限按资源类型缓存（按ID索引）
-     * <p>
-     * Key: resourceType（缓存 Key 格式："op_perm:" + resourceType）
-     * Value: Map&lt;Long, OperationPermission&gt; (id → op)
-     * </p>
-     * <p>
-     * 不进接口快照内容（validate/hasPermission 位掩码计算），T-ACCESS-008 用户决策：
-     * 保持 L1_L2 普通缓存（60m/120m），跨实例一致性由普通 L1 失效广播保证
-     * （广播丢失时最长陈旧 = L1 TTL）。
-     * </p>
-     */
-    public static final CacheCatalogEntry<Map<Long, cn.ac.fage.accessmesh.access.type.entity.OperationPermission>> OPERATION_PERMISSIONS_BY_TYPE =
-        CacheCatalogEntry.<Map<Long, cn.ac.fage.accessmesh.access.type.entity.OperationPermission>>builder()
-            .code("perm:operation-permissions-by-type")
-            .mode(CacheMode.L1_L2)
-            .l1Ttl(Duration.ofMinutes(60))
-            .l1MaxSize(100)
-            .l2Ttl(Duration.ofMinutes(120))
-            .valueType(new TypeRef<Map<Long, cn.ac.fage.accessmesh.access.type.entity.OperationPermission>>() {})
-            .build();
-
-    /**
-     * OPERATION_PERMISSIONS_BY_TYPE 的缓存键构造（T-PERM-047）。
-     * 读路径（引擎操作定义装载 QueryReadSupport/转授授予目录）与写路径失效
-     * （create/update/deleteOperation、resource_type 预置）共用同一键格式，
-     * 禁止散落手拼 "op_perm:" 前缀。
-     *
-     * @param resourceType 资源类型内部值（type_definition.type_value）
-     * @return 缓存 identifier
-     */
-    public static String operationPermissionsByTypeKey(Integer resourceType) {
-        return "op_perm:" + resourceType;
-    }
 
     /**
      * 操作者可见组织范围缓存

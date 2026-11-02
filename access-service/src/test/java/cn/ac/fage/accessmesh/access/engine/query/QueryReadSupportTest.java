@@ -105,23 +105,20 @@ class QueryReadSupportTest {
         verify(operations, times(1)).selectByTenantAndResourceTypes(1L, Set.of(1));
     }
 
+    /** T-PERM-113：操作定义只走请求内新鲜目录——快照与源行隔离、新请求重新装载、对缓存零调用。 */
     @Test
-    void should_keepCachedMasksSeparateAndCopyRows_whenFreshDefinitionsAlsoLoaded() {
-        OperationPermission stale = operation(11, 1, "VIEW", 2);
-        OperationPermission fresh = operation(11, 1, "VIEW", 4);
-        String key = AccessCacheCatalog.operationPermissionsByTypeKey(1);
-        when(cache.getBatch(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, 1L, Set.of(key)))
-            .thenReturn(Map.of(key, Map.of(11L, stale)));
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(fresh));
+    void should_snapshotDefinitionsPerRun_withoutCacheInteraction() {
+        OperationPermission row = operation(11, 1, "VIEW", 4);
+        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(row));
         RunState run = run(ListGrantRead.DATABASE);
         assertThat(reads.freshOperations(run, Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(4);
-        assertThat(reads.maskOperations(run, Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(2);
-        stale.setBinaryBit(8L); fresh.setBinaryBit(16L);
+        row.setBinaryBit(16L);
+        // 请求内快照与源行隔离：装载后的行突变不污染本请求既有记忆
         assertThat(reads.freshOperations(run, Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(4);
-        assertThat(reads.maskOperations(run, Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(2);
-        RunState reverseOrder = run(ListGrantRead.DATABASE);
-        assertThat(reads.maskOperations(reverseOrder, Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(8);
-        assertThat(reads.freshOperations(reverseOrder, Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(16);
+        // 新请求重新装载，按当前库值
+        assertThat(reads.freshOperations(run(ListGrantRead.DATABASE), Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(16);
+        verify(operations, times(2)).selectByTenantAndResourceTypes(1L, Set.of(1));
+        verifyNoInteractions(cache);
     }
 
     @Test
@@ -227,20 +224,6 @@ class QueryReadSupportTest {
     }
 
     @Test
-    void should_preserveFullOperationCachePayload_whenRefillingColdMaskDirectory() {
-        OperationPermission row = operation(11, 1, "VIEW", 2);
-        row.setCreatedBy(42L);
-        row.setDeleteFlag(0L);
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(row));
-        reads.maskOperations(run(ListGrantRead.DATABASE), Set.of(1));
-        verify(cache).putBatch(eq(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE), eq(1L), argThat(data -> {
-            OperationPermission stored = data.get(AccessCacheCatalog.operationPermissionsByTypeKey(1)).get(11L);
-            return Long.valueOf(1).equals(stored.getTenantId()) && Long.valueOf(42).equals(stored.getCreatedBy())
-                && Long.valueOf(0).equals(stored.getDeleteFlag());
-        }));
-    }
-
-    @Test
     void should_deductReadTimeAndNotRestartBudget_whenLaterMissesOrExpiredBudgetOccur() {
         AtomicLong clock = new AtomicLong();
         DistributedCacheStore store = mock(DistributedCacheStore.class);
@@ -343,43 +326,32 @@ class QueryReadSupportTest {
         verifyNoInteractions(types);
     }
 
+    /** T-PERM-113 确定性闸门：首请求装载旧目录（inheritMask=2）后写提交改为 0，再新建的请求按新目录装载；
+     *  旧请求的记忆保留其装载时点值（不承诺在途请求与后续提交线性化），且全程无共享缓存可被迟到回填污染。 */
     @Test
-    void should_refillMasksFromNewDatabaseRead_whenFreshWasLoadedBeforeInvalidation() {
+    void should_loadNewDefinitionsInNewRun_whenWriteCommitsBetweenRuns() {
         OperationPermission before = operation(12, 1, "UPDATE", 4);
         before.setInheritMask(2L);
         OperationPermission after = operation(12, 1, "UPDATE", 4);
         after.setInheritMask(0L);
         when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(before), List.of(after));
-        RunState run = run(ListGrantRead.DATABASE);
-        assertThat(reads.freshOperations(run, Set.of(1)).get(1).getFirst().inheritMask()).isEqualTo(2);
-        // 此后管理员提交 inheritMask=0 并失效缓存；getBatch 缺省空 map 模拟该 miss。
-        assertThat(reads.maskOperations(run, Set.of(1)).get(1).getFirst().inheritMask()).isZero();
-        assertThat(reads.freshOperations(run, Set.of(1)).get(1).getFirst().inheritMask()).isEqualTo(2);
+        RunState first = run(ListGrantRead.DATABASE);
+        assertThat(reads.freshOperations(first, Set.of(1)).get(1).getFirst().inheritMask()).isEqualTo(2);
+        // 此后管理员提交 inheritMask=0（VIEW.bit=2、UPDATE.bit=4 的旧覆盖关系不再恢复）
+        RunState second = run(ListGrantRead.DATABASE);
+        assertThat(reads.freshOperations(second, Set.of(1)).get(1).getFirst().inheritMask()).isZero();
+        assertThat(reads.freshOperations(first, Set.of(1)).get(1).getFirst().inheritMask()).isEqualTo(2);
         verify(operations, times(2)).selectByTenantAndResourceTypes(1L, Set.of(1));
-        verify(cache).putBatch(eq(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE), eq(1L), argThat(data ->
-            data.get(AccessCacheCatalog.operationPermissionsByTypeKey(1)).get(12L).getInheritMask() == 0L));
+        verifyNoInteractions(cache);
     }
 
     @Test
-    void should_notRefillPartialIdMemory_whenColdMaskDirectoryIsLoaded() {
-        when(operations.selectValidByIds(1L, Set.of(11L))).thenReturn(List.of(operation(11, 1, "VIEW", 2)));
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(operation(11, 1, "VIEW", 8)));
-        RunState run = run(ListGrantRead.DATABASE);
-        reads.freshOperationsByIds(run, Set.of(11L));
-        assertThat(reads.maskOperations(run, Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(8);
-        assertThat(reads.freshOperationsByIds(run, Set.of(11L)).get(11L).binaryBit()).isEqualTo(2);
-        verify(cache).putBatch(eq(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE), eq(1L), argThat(data ->
-            data.get(AccessCacheCatalog.operationPermissionsByTypeKey(1)).get(11L).getBinaryBit() == 8L));
-    }
-
-    @Test
-    void should_preserveFirstMissingIdOnlyInThisRun_andNeverWriteItToSharedMasks() {
+    void should_notTurnIdMissIntoDirectoryRow_andReloadInNewRun() {
         when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(operation(11, 1, "VIEW", 2)));
         RunState run = run(ListGrantRead.DATABASE);
         assertThat(reads.freshOperationsByIds(run, Set.of(11L))).isEmpty();
         assertThat(reads.freshOperations(run, Set.of(1)).get(1)).isEmpty();
         assertThat(reads.freshOperationsByIds(run, Set.of(11L))).isEmpty();
-        assertThat(reads.maskOperations(run, Set.of(1)).get(1)).extracting(OperationDefinition::id).containsExactly(11L);
         assertThat(reads.freshOperations(run, Set.of(1)).get(1)).isEmpty();
         assertThat(reads.freshOperations(run(ListGrantRead.DATABASE), Set.of(1)).get(1))
             .extracting(OperationDefinition::id).containsExactly(11L);

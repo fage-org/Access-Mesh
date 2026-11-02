@@ -133,8 +133,9 @@ public final class R2BaselineFixture {
     /**
      * 种基线图（幂等：全部显式 id + ON CONFLICT (id) DO NOTHING，重复调用零副作用）。
      * <p>
-     * 必须在任何引擎判定之前完成种入——OPERATION_PERMISSIONS_BY_TYPE 缓存按类型首载合并快照，
-     * 后补操作会读到陈旧缓存（GoldenFixturePgIT 先例注记）。
+     * 在任何引擎判定之前完成种入（GoldenFixturePgIT 先例注记）：历史动因是
+     * OPERATION_PERMISSIONS_BY_TYPE 缓存首载合并快照（目录已随 T-PERM-113 退役）；
+     * 现行动因是判定请求内记忆保留首读值——中途补种不进入在途请求，先预种全部再判定。
      * </p>
      */
     public void seedBaselineGraph() {

@@ -167,28 +167,32 @@ class QueryReadSupportPgIT {
             .containsExactlyInAnyOrderEntriesOf(Map.of(firstKey.toKey(), first, secondKey.toKey(), second));
     }
 
+    /** T-PERM-113：操作定义不进共享缓存——写提交（inherit_mask→0）后新建的请求按当前库装载；
+     *  在途请求记忆保留装载时点值（不与后续提交线性化）；冷/热形态不重复目录 SQL。 */
     @Test
-    void should_refillRedisFromCurrentDatabase_whenOldFreshMemorySurvivesInvalidation() {
+    void should_loadCurrentDatabaseInNewRun_whenWriteCommitsBetweenRuns() {
         long tenant = R2BaselineFixture.TENANT;
         int type = R2BaselineFixture.TYPE_T1;
         long operationId = R2BaselineFixture.OP_T1_UPDATE;
-        String cacheKey = AccessCacheCatalog.operationPermissionsByTypeKey(type);
         Long originalMask = jdbc.queryForObject("SELECT inherit_mask FROM operation_permission WHERE tenant_id=? AND id=?",
             Long.class, tenant, operationId);
-        RunState run = run(tenant, ListGrantRead.DATABASE);
-        reads.freshOperations(run, Set.of(type));
+        RunState first = run(tenant, ListGrantRead.DATABASE);
+        reads.freshOperations(first, Set.of(type));
         try {
             jdbc.update("UPDATE operation_permission SET inherit_mask=0 WHERE tenant_id=? AND id=?", tenant, operationId);
-            cache.evict(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, tenant, cacheKey);
-            assertThat(reads.maskOperations(run, Set.of(type)).get(type))
+            RunState second = run(tenant, ListGrantRead.DATABASE);
+            assertThat(reads.freshOperations(second, Set.of(type)).get(type))
                 .filteredOn(definition -> definition.id() == operationId)
                 .extracting(OperationDefinition::inheritMask).containsExactly(0L);
-            var shared = cache.get(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, tenant, cacheKey);
-            assertThat(shared.get(operationId).getInheritMask()).isZero();
-            assertThat(reads.freshOperationsByIds(run, Set.of(operationId)).get(operationId).inheritMask()).isEqualTo(originalMask);
+            assertThat(reads.freshOperations(first, Set.of(type)).get(type))
+                .filteredOn(definition -> definition.id() == operationId)
+                .extracting(OperationDefinition::inheritMask).containsExactly(originalMask);
+            int prepared = counter.operations.get();
+            reads.freshOperations(second, Set.of(type));
+            reads.freshOperations(first, Set.of(type));
+            assertThat(counter.operations.get()).as("两请求热读均命中请求内记忆，不再 prepare 目录 SQL").isEqualTo(prepared);
         } finally {
             jdbc.update("UPDATE operation_permission SET inherit_mask=? WHERE tenant_id=? AND id=?", originalMask, tenant, operationId);
-            cache.evict(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, tenant, cacheKey);
         }
     }
 

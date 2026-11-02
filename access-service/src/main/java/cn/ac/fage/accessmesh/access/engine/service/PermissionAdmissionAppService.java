@@ -13,8 +13,8 @@ import java.time.Duration;
  * interface-admission 族两个 M2M 端点的服务面：在线判定（网关回源／灰度强制在线）与
  * 准入快照构建（网关本地判定）。候选一律经唯一 execute 的 ADMISSION_CANDIDATES 阶段
  * （在线=QueryItem.admission；快照=QueryItem.admissionFacts，PRESERVE+SKIP 完整保留
- * 条件分支与候选类别），操作定义固定新鲜数据库目录（§25.4），绝不从旧 GRANT_LIST
- * 评估结果或长 TTL 掩码缓存推导。
+ * 条件分支与候选类别），操作定义固定新鲜数据库目录（§25.4；T-PERM-113 起普通判定
+ * 同口径），绝不从旧 GRANT_LIST 评估结果推导（原对照的长 TTL 掩码缓存已随 T-PERM-113 退役）。
  * </p>
  */
 public interface PermissionAdmissionAppService {

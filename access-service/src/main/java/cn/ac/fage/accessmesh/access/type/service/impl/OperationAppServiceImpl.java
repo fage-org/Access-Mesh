@@ -27,7 +27,6 @@ import cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainServic
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorUtil;
-import cn.ac.fage.accessmesh.common.cache.CacheService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
@@ -58,7 +57,6 @@ public class OperationAppServiceImpl implements OperationAppService {
     private final OperationPermissionMapper operationPermissionMapper;
     private final TypeResolutionService typeResolutionService;
     private final QueryGate queryGate;
-    private final CacheService cacheService;
     private final TypeDefinitionMapper typeDefinitionMapper;
     private final GrantOriginDomainService grantOriginDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
@@ -71,7 +69,6 @@ public class OperationAppServiceImpl implements OperationAppService {
      * @param operationPermissionMapper 操作权限数据访问层
      * @param typeResolutionService     类型解析服务
      * @param engine                    权限查询引擎
-     * @param cacheService              统一缓存服务（OPERATION_PERMISSIONS_BY_TYPE 写路径失效，T-PERM-047）
      * @param typeDefinitionMapper      类型定义数据访问层（追加操作的授权根钩子目标类型装载，T-PERM-062）
      * @param grantOriginDomainService  类型授权根域服务（自定义类型追加操作同事务补种，T-PERM-062）
      * @param treeWriteLockSupport      树写锁（resource_type 类型生命周期写路径共持 RESOURCE_ENTITY 锁，T-PERM-062 评审批次）
@@ -79,7 +76,6 @@ public class OperationAppServiceImpl implements OperationAppService {
     public OperationAppServiceImpl(OperationPermissionMapper operationPermissionMapper,
                                       TypeResolutionService typeResolutionService,
                                       QueryGate queryGate,
-                                      CacheService cacheService,
                                       TypeDefinitionMapper typeDefinitionMapper,
                                       GrantOriginDomainService grantOriginDomainService,
                                       TreeWriteLockSupport treeWriteLockSupport,
@@ -91,7 +87,6 @@ public class OperationAppServiceImpl implements OperationAppService {
         this.operationPermissionMapper = operationPermissionMapper;
         this.typeResolutionService = typeResolutionService;
         this.queryGate = queryGate;
-        this.cacheService = cacheService;
         this.typeDefinitionMapper = typeDefinitionMapper;
         this.grantOriginDomainService = grantOriginDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
@@ -166,10 +161,7 @@ public class OperationAppServiceImpl implements OperationAppService {
                 tenantId, ownerRoleId, resourceType, List.of(op.getBinaryBit()), operatorId);
             PermissionChangeContext.markRoles(tenantId, ownerRoleId);
         }
-        // T-PERM-047：新增操作改变该类型的操作集合，提交后失效 per-type 缓存
-        // （引擎位掩码按 op_perm:{type} 缓存全量操作 Map，L1 60m/L2 120m TTL 不兜底变更）
-        cacheService.evictAfterCommit(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, tenantId,
-            AccessCacheCatalog.operationPermissionsByTypeKey(resourceType));
+        // T-PERM-113：操作定义缓存目录已退役——判定面每请求新鲜库读，写路径无需缓存失效
         return toResp(op);
     }
 
@@ -345,10 +337,7 @@ public class OperationAppServiceImpl implements OperationAppService {
             Set<Long> changedRoles = autoGrantMaterializationDomainService.recomputeByResourceEntities(tenantId, affectedEntities);
             PermissionChangeContext.markRoles(tenantId, changedRoles);
         }
-        // T-PERM-047：位值/继承掩码变更改变覆盖判定输入，提交后失效 per-type 缓存
-        // （否则 TTL 窗口内引擎按旧位值判定，已授权角色语义静默翻转）
-        cacheService.evictAfterCommit(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, tenantId,
-            AccessCacheCatalog.operationPermissionsByTypeKey(op.getResourceType()));
+        // T-PERM-113：操作定义缓存目录已退役——判定面每请求新鲜库读，写路径无需缓存失效
         return toResp(op);
     }
 
@@ -445,16 +434,7 @@ public class OperationAppServiceImpl implements OperationAppService {
         Set<Long> affectedEntities = compilation.typesChanged(tenantId, changedTypeCodes, false, now);
         Set<Long> changedRoles = autoGrantMaterializationDomainService.recomputeByResourceEntities(tenantId, affectedEntities);
         PermissionChangeContext.markRoles(tenantId, changedRoles);
-        // T-PERM-047：已删操作在 TTL 窗口内仍参与覆盖判定（陈旧 Map 含已删行），
-        // 按受影响类型集合批量失效 per-type 缓存（同类型去重一次提交）
-        Set<String> affectedTypeKeys = entities.stream()
-            .map(OperationPermission::getResourceType)
-            .filter(Objects::nonNull)
-            .map(AccessCacheCatalog::operationPermissionsByTypeKey)
-            .collect(Collectors.toSet());
-        if (!affectedTypeKeys.isEmpty()) {
-            cacheService.evictBatchAfterCommit(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, tenantId, affectedTypeKeys);
-        }
+        // T-PERM-113：操作定义缓存目录已退役——判定面每请求新鲜库读，写路径无需缓存失效
         OperationLogRuntimeContext.setSummary("soft-deleted " + validIds.size() + " operation_permission row(s)");
     }
 

@@ -262,11 +262,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             grantOriginDomainService.seedAuthorityRootGrants(
                 tenantId, grantOriginRoleId, typeValue, presetBits, operatorId);
             PermissionChangeContext.markRoles(tenantId, grantOriginRoleId);
-            // T-PERM-047：预置操作位同样改变该类型操作集合，提交后失效 per-type 缓存。
-            // 当前 typeValue 为全量行（含软删）max+1、软删不复用，新值键必为冷键——
-            // 此处失效是语义完备性接线（写路径变更集合即失效），不依赖分配策略不变
-            cacheService.evictAfterCommit(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, tenantId,
-                AccessCacheCatalog.operationPermissionsByTypeKey(typeValue));
+            // T-PERM-113：操作定义缓存目录已退役——判定面每请求新鲜库读，预置路径无需缓存失效
         }
         // codex 三轮复评 P1-2：新建类型提交后失效双向解析缓存键（删建同码不同值时旧 code→value
         // 与新值反向键都不得残留）
@@ -607,7 +603,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
      * 2026-09-07 用户定案级联方案），markRoles/markServiceCodes 提交后失效与广播。
      * T-PERM-050（2026-09-09 定案级联）：被删 resource_type 的操作定义行（含预置 CRUD 四操作位，
      * 对称于创建联动预置）与该类型下有效授权行（正常流仅剩 scope_all 类型级行）同事务级联软删，
-     * markRoles 失效角色快照、OPERATION_PERMISSIONS_BY_TYPE 按类型集合提交后失效。
+     * markRoles 失效角色快照（操作目录缓存已随 T-PERM-113 退役，无需失效）。
      * T-PERM-056（2026-09-09 用户定案删除保护）：user_type/role_type 类型下存在有效用户/角色行时
      * 整批拒绝删除（对齐 resource_type 行数守卫 20056 先例——用户/角色是业务主体数据，
      * 非类型从属配置，不级联）；role_type 面与角色写入口共持 ABSTRACT_ROLE 树写锁闭合并发交错。
@@ -796,10 +792,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             if (!typeGrantPermIds.isEmpty()) {
                 roleResourcePermissionDomainService.softDeleteBatch(tenantId, typeGrantPermIds, now);
             }
-            // T-PERM-047 终态复用：操作集合变更提交后按被删类型集合 per-type 失效
-            cacheService.evictBatchAfterCommit(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, tenantId,
-                deletableTypeValues.stream().map(AccessCacheCatalog::operationPermissionsByTypeKey)
-                    .collect(Collectors.toCollection(LinkedHashSet::new)));
+            // T-PERM-113：操作定义缓存目录已退役——判定面每请求新鲜库读，级联删除无需缓存失效
         }
         // 类型删除触发面（§7/T-PERM-072）：声明/边回收后同事务重算受影响角色 AUTO_DEP（含下游类型资源）
         Set<Long> typeDeleteAffectedEntities = compilation.typesChanged(tenantId, entities.stream()

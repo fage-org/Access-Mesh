@@ -244,8 +244,8 @@ class QueryStagesTest {
         verify(conditionMapper).selectValidByIds(1L, Set.of(500L));
         verify(grants).selectScopeAllPermsByBitsBatch(eq(1L), anySet(), anyList());
         verify(grants, times(1)).selectInstancePermsByBitsBatch(eq(1L), anySet(), eq(Set.of(200L)), anyList());
-        // 判定所需完整目录 + 普通掩码冷填各一次；摘要不能增加第三次操作读取。
-        verify(operations, times(2)).selectByTenantAndResourceTypes(1L, Set.of(1));
+        // T-PERM-113：判定/掩码/摘要共用一次 fresh 目录装载；摘要不增加第二次操作读取。
+        verify(operations, times(1)).selectByTenantAndResourceTypes(1L, Set.of(1));
     }
 
     @Test
@@ -408,25 +408,23 @@ class QueryStagesTest {
         verifyNoInteractions(types, conditionMapper, rules, resources, resourceMapper);
     }
 
+    /** T-PERM-113：判定与展示共用同一请求内新鲜目录——覆盖关系撤销后判定按当前库拒绝
+     *  （掩码缓存退役前判定走缓存旧覆盖关系会误放行），展示投影与判定同源不再分歧。 */
     @Test
-    void should_keepCachedJudgementSeparateFromFreshProjection_whenOperationCoverageChanged() {
+    void should_useSharedFreshDefinitionsForJudgementAndProjection_whenOperationCoverageChanged() {
         definitions.removeIf(op -> op.getId().equals(12L));
         definitions.add(op(12, 1, "UPDATE", 4, 0));
-        when(cache.getBatch(eq(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE), eq(1L), anySet()))
-            .thenReturn(Map.of(AccessCacheCatalog.operationPermissionsByTypeKey(1),
-                Map.of(11L, op(11, 1, "VIEW", 2, 0), 12L, op(12, 1, "UPDATE", 4, 2))));
         scopeRows.add(grant(101, 1, null, 4));
         var output = new OutputSpec(FactDetail.NONE, true, true, true, PresentationExpansion.NONE, Set.of(), false);
         var a = QueryItem.decision("described", target(Inheritance.SELF, TypeFallback.ALLOW, clause(100)), output);
         var b = QueryItem.decision("minimal", target(Inheritance.SELF, TypeFallback.ALLOW, clause(100)), OutputSpec.minimal());
         var result = execute(a, b);
-        assertThat(decision(result, 0).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
-        assertThat(decision(result, 1).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
-        assertThat(decision(result, 0).details().effectiveOperations())
-            .extracting(ResultDetails.EffectiveOperationEntry::operationCode).containsExactly("UPDATE");
+        // UPDATE(4) 不再覆盖 VIEW(2)，授 UPDATE 位过不了 VIEW 判定；拒绝时无保留事实投影
+        assertThat(decision(result, 0).outcome()).isEqualTo(DecisionResult.Decision.DENY);
+        assertThat(decision(result, 1).outcome()).isEqualTo(DecisionResult.Decision.DENY);
+        assertThat(decision(result, 0).details().effectiveOperations()).isEmpty();
         verify(operations).selectByTenantAndResourceTypes(1L, Set.of(1));
         verifyNoMoreInteractions(operations);
-        verify(grants, never()).selectInstancePermsByBitsBatch(anyLong(), anySet(), anySet(), anyList());
     }
 
     @Test
@@ -680,14 +678,10 @@ class QueryStagesTest {
         verifyNoInteractions(conditionMapper, rules);
     }
 
+    /** T-PERM-113：互斥与判定掩码共用同一 fresh 装载（掩码缓存退役，不存在两套来源可分歧）。 */
     @Test
-    void should_useFreshDefinitionsForMutexAndCachedDefinitionsOnlyForMasks_whenSourcesDisagree() {
+    void should_useFreshDefinitionsForBothMutexAndMasks_whenCoverageRelatesTwoOperations() {
         mutex();
-        // 缓存操作 UPDATE 的 ID 与当前定义不同，仍覆盖 VIEW；互斥必须认数据库 ID 12。
-        when(cache.getBatch(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, 1L,
-            Set.of(AccessCacheCatalog.operationPermissionsByTypeKey(1))))
-            .thenReturn(Map.of(AccessCacheCatalog.operationPermissionsByTypeKey(1),
-                Map.of(11L, op(11, 1, "VIEW", 2, 0), 99L, op(99, 1, "UPDATE", 4, 2))));
         instanceRows.add(grant(101, 1, 100L, 2)); instanceRows.add(grant(102, 1, 100L, 4));
         assertThat(decision(execute(item("x", clause(100))), 0).reason()).isEqualTo(DecisionResult.Reason.PERMISSION_CONFLICT);
         verify(operations, times(1)).selectByTenantAndResourceTypes(1L, Set.of(1));
@@ -695,13 +689,13 @@ class QueryStagesTest {
         verify(cache, never()).getBatch(eq(AccessCacheCatalog.ROLE_PERM_SNAPSHOT), anyLong(), anySet());
     }
 
+    /** T-PERM-113 红跑锚点：普通判定继承覆盖只按请求内新鲜目录（definitions 的 UPDATE inherit=2 覆盖 VIEW），
+     *  授 UPDATE 位即可通过 VIEW 判定；全程对缓存零交互（旧实现读长 TTL 掩码缓存，本用例红）。 */
     @Test
-    void should_honorCachedCoverageRatherThanFreshInheritance_whenOrdinaryMaskCacheIsHot() {
-        when(cache.getBatch(eq(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE), eq(1L), anySet()))
-            .thenReturn(Map.of(AccessCacheCatalog.operationPermissionsByTypeKey(1),
-                Map.of(11L, op(11, 1, "VIEW", 2, 0), 12L, op(12, 1, "UPDATE", 4, 0))));
+    void should_honorFreshCoverageInheritanceInOrdinaryJudgement_withoutCacheInteraction() {
         instanceRows.add(grant(101, 1, 100L, 4));
-        assertThat(decision(execute(item("x", clause(100))), 0).reason()).isEqualTo(DecisionResult.Reason.NO_PERMISSION);
+        assertThat(decision(execute(item("x", clause(100))), 0).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
+        verifyNoInteractions(cache);
     }
 
     @Test
@@ -711,8 +705,8 @@ class QueryStagesTest {
         execute(item("a", missing), item("b", missing), item("c", missingCode), item("d", missingCode));
         verify(types, times(1)).batchResolveTypeValues(1L, "resource_type", Set.of("REPORT"));
         verify(resources, times(1)).selectByTypesAndCodesAndCodeTypes(1L, Set.of(1), Set.of("missing"), Set.of("default"));
-        // fresh 与冷 mask 各有独立数据库读取；重复项与互斥不增加第三次读取。
-        verify(operations, times(2)).selectByTenantAndResourceTypes(1L, Set.of(1));
+        // T-PERM-113：判定/互斥/展示共用一次 fresh 目录装载；重复项不增加第二次读取。
+        verify(operations, times(1)).selectByTenantAndResourceTypes(1L, Set.of(1));
         verifyNoInteractions(conditionMapper, resourceMapper);
     }
 

@@ -54,7 +54,7 @@ public class PermCacheBoundaryValidator implements InitializingBean {
 
     /**
      * 可能影响接口权限快照的 catalog（T-ACCESS-008 用户决策 2026-08-21：快照链路 6 个；
-     * OPERATION_PERMISSIONS_BY_TYPE 不进快照内容，保持 L1_L2 普通缓存）。
+     * 操作定义不进缓存——原 OPERATION_PERMISSIONS_BY_TYPE 普通目录已随 T-PERM-113 退役）。
      */
     private static final Set<CacheCatalogEntry<?>> SNAPSHOT_CATALOGS = Set.of(
         AccessCacheCatalog.EFFECTIVE_ROLES,

@@ -47,7 +47,6 @@ class OperationAppServiceImplTest {
     @Mock private OperationPermissionMapper operationPermissionMapper;
     @Mock private TypeResolutionService typeResolutionService;
     @Mock private QueryGate engine;
-    @Mock private cn.ac.fage.accessmesh.common.cache.CacheService cacheService;
     @Mock private cn.ac.fage.accessmesh.access.type.mapper.TypeDefinitionMapper typeDefinitionMapper;
     @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService;
     @Mock private cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport treeWriteLockSupport;
@@ -63,7 +62,7 @@ class OperationAppServiceImplTest {
         BizException error = assertThrows(BizException.class,
             () -> service.createOperation(1L, "USER", "EXPORT", "导出", bit, 0L, 100L));
         assertEquals(20044, error.getErrorCode());
-        verifyNoInteractions(operationPermissionMapper, grantOriginDomainService, cacheService);
+        verifyNoInteractions(operationPermissionMapper, grantOriginDomainService);
     }
 
     @ParameterizedTest
@@ -74,7 +73,7 @@ class OperationAppServiceImplTest {
         BizException error = assertThrows(BizException.class,
             () -> service.updateOperation(1L, new OperationUpdateReq("USER", "EXPORT", null, bit, null), 100L));
         assertEquals(20044, error.getErrorCode());
-        verifyNoInteractions(operationPermissionMapper, grantOriginDomainService, cacheService);
+        verifyNoInteractions(operationPermissionMapper, grantOriginDomainService);
     }
 
     @ParameterizedTest
@@ -107,7 +106,7 @@ class OperationAppServiceImplTest {
     void setUp() {
         // 测试简化：投影主体 = 传入 operatorId
         service = new OperationAppServiceImpl(operationPermissionMapper, typeResolutionService, engine,
-            cacheService, typeDefinitionMapper, grantOriginDomainService, treeWriteLockSupport, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
+            typeDefinitionMapper, grantOriginDomainService, treeWriteLockSupport, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService.class));
     }
 
@@ -283,11 +282,6 @@ class OperationAppServiceImplTest {
         assertEquals(2L, resp.inheritMask());
         verify(typeResolutionService, never()).resolveTypeValue(1L, "resource_type", "ROLE");
         verify(operationPermissionMapper).update(entity);
-        // T-PERM-047 回归锁：旧实现（写路径无失效，靠 L1 60m/L2 120m TTL 兜底）下 verify 失败——
-        // 位值变更后引擎最长 1-2 小时按旧位值判定
-        verify(cacheService).evictAfterCommit(
-            eq(cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE),
-            eq(1L), eq("op_perm:5"));
     }
 
     @Test
@@ -345,30 +339,6 @@ class OperationAppServiceImplTest {
             ids -> ids != null && ids.size() == 2
                 && ids.containsAll(List.of(11L, 22L))
                 && !ids.contains(12L) && !ids.contains(21L)), any());
-        // T-PERM-047 回归锁：批量软删后按受影响类型集合批量失效（同类型去重）
-        verify(cacheService).evictBatchAfterCommit(
-            eq(cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE),
-            eq(1L), eq(java.util.Set.of("op_perm:5", "op_perm:6")));
-    }
-
-    // ========== T-PERM-047：OPERATION_PERMISSIONS_BY_TYPE 写路径失效接线 ==========
-
-    @Test
-    @DisplayName("create 落库后提交失效该类型操作缓存（T-PERM-047）")
-    void shouldEvictOperationCacheAfterCreate() {
-        when(engine.hasPermissionByCode(eq(1L), eq(100L), eq(ResourceTypeCode.OPERATION),
-            isNull(), eq(OperationCode.CREATE))).thenReturn(true);
-        // T-PERM-062 后 createOperation 锁内重读类型行（is_system 系统类型不补种，只验证缓存失效接线）
-        when(typeDefinitionMapper.selectByTypeKeyAndCode(1L, "resource_type", "USER"))
-            .thenReturn(customType(7, true));
-
-        service.createOperation(1L, "USER", "EXPORT", "导出", 64L, 0L, 100L);
-
-        // 旧实现（无失效接线）下 verify 失败：新增操作在 TTL 窗口内不参与覆盖判定
-        verify(operationPermissionMapper).insert(any(OperationPermission.class));
-        verify(cacheService).evictAfterCommit(
-            eq(cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE),
-            eq(1L), eq("op_perm:7"));
     }
 
     // ========== T-PERM-062：自定义类型追加操作同事务补种授权根 ==========
@@ -454,9 +424,6 @@ class OperationAppServiceImplTest {
         assertEquals(15, opCaptor.getValue().getResourceType());
         verify(grantOriginDomainService).seedAuthorityRootGrants(eq(1L), eq(55L), eq(15),
             eq(List.of(16L)), eq(100L));
-        verify(cacheService).evictAfterCommit(
-            eq(cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE),
-            eq(1L), eq("op_perm:15"));
         verify(typeResolutionService, never()).resolveTypeValue(1L, "resource_type", "ORDER");
         var order = org.mockito.Mockito.inOrder(treeWriteLockSupport, typeDefinitionMapper);
         order.verify(treeWriteLockSupport).lockTreeWrites(1L,
@@ -595,20 +562,8 @@ class OperationAppServiceImplTest {
     }
 
     @Test
-    @DisplayName("remove 空键早退不失效（无数据变更，T-PERM-047）")
-    void shouldSkipEvictionWhenDeleteHitsNothing() {
-        when(engine.hasPermissionByCode(eq(1L), eq(100L), eq(ResourceTypeCode.OPERATION),
-            isNull(), eq(OperationCode.MANAGE))).thenReturn(true);
-
-        service.deleteOperations(1L, List.of(), 100L);
-
-        verify(cacheService, never()).evictBatchAfterCommit(any(), any(), anySet());
-        verify(cacheService, never()).evictAfterCommit(any(), any(), any());
-    }
-
-    @Test
-    @DisplayName("remove 键非空但零命中（类型解析空）早退不失效（T-PERM-047）")
-    void shouldSkipEvictionWhenDeleteResolvesNoEntities() {
+    @DisplayName("remove 键非空但零命中（类型解析空）早退不删除")
+    void shouldSkipDeletionWhenDeleteResolvesNoEntities() {
         when(engine.hasPermissionByCode(eq(1L), eq(100L), eq(ResourceTypeCode.OPERATION),
             isNull(), eq(OperationCode.MANAGE))).thenReturn(true);
         when(typeResolutionService.batchResolveTypeValues(eq(1L), eq("resource_type"), eq(java.util.Set.of("ROLE"))))
@@ -618,7 +573,5 @@ class OperationAppServiceImplTest {
             new cn.ac.fage.accessmesh.access.type.dto.req.OperationKeyReq("ROLE", "VIEW")), 100L);
 
         verify(operationPermissionMapper, never()).softDeleteBatch(any(), any(), any());
-        verify(cacheService, never()).evictBatchAfterCommit(any(), any(), anySet());
-        verify(cacheService, never()).evictAfterCommit(any(), any(), any());
     }
 }

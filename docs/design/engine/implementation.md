@@ -586,11 +586,12 @@ query-scopes 四态分组（T-PERM-009 契约维持）：AppService 只留线格
   （仅依赖执行器，禁止注入权限 Mapper/解析角色/条件互斥服务）。回退口径（设计 §9.4）：索引问题
   回退到**同一新核心**的扫描；投影问题只回退投影；代码级故障退到最小正确性修复基线
   （本地 tag `r2-baseline-correctness`，T-PERM-083+095）；禁用安全检查不是回退方案。
-- **缓存边界**：ROLE_PERM_SNAPSHOT（=List\<RolePermEntry\>，L2_ONLY）/ OPERATION_PERMISSIONS_BY_TYPE /
+- **缓存边界**：ROLE_PERM_SNAPSHOT（=List\<RolePermEntry\>，L2_ONLY）/
   EFFECTIVE_ROLES / 网关快照键与失效不因引擎切换改变（目录代码随 T-ACCESS-059 切换为
   gw:interface-admission-snapshot，schema 隔离 N22）；四旧 DTO 不进任何缓存载荷
   （全仓核实零序列化点，随删除无需兼容动作）；ORG_VISIBILITY 由 PermissionChangeAspect 租户级
-  evictAll 覆盖。
+  evictAll 覆盖；操作定义不进缓存（OPERATION_PERMISSIONS_BY_TYPE 掩码目录已随 T-PERM-113
+  退役，普通判定与准入同走请求内新鲜目录——判定/互斥/展示共用一次装载，写路径无缓存失效）。
 - **OAuth2 委托链路显式排除**（2026-08-22 用户决策维持）：OAuth2 资源服务器链路
   （access.oauth2.resource-paths 显式开放路径 + delegatedClientId 独立映射，T-ACCESS-013）不接入
   权限判定面——重构不得误接入。
@@ -630,7 +631,7 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 
 ### 3.11 观测落地与上线门槛（T-PERM-094，2026-10-01）
 
-**已采纳目标与当前实现差异**：普通操作目录、查询计算预算转日志、判定证据提交的目标分别见[目录一致性](../access-service-architecture.md#operation-catalog-consistency)、[查询观测边界](../access-service-architecture.md#query-observation-boundary)、[证据提交](../access-service-architecture.md#query-evidence-submission)。对应实施尚未完成；本节及缓存/证据段的旧 BUDGET_EXCEEDED、长 TTL 掩码与共享池描述仅为当前代码现状，不能据此否定已采纳目标。具体退役与保留边界按所链主题及其任务验收执行。
+**已采纳目标与当前实现差异**：普通操作目录、查询计算预算转日志、判定证据提交的目标分别见[目录一致性](../access-service-architecture.md#operation-catalog-consistency)、[查询观测边界](../access-service-architecture.md#query-observation-boundary)、[证据提交](../access-service-architecture.md#query-evidence-submission)。其中普通操作目录统一已随 T-PERM-113（2026-11-02）实施完毕；查询计算预算与判定证据提交尚未实施——本节及预算/证据段的旧 BUDGET_EXCEEDED 与共享池描述仅为当前代码现状，不能据此否定已采纳目标。具体退役与保留边界按所链主题及其任务验收执行。
 
 - **指标面（Micrometer 绑定已落地）**：`MicrometerQueryEngineMetrics`（engine.query 包）把
   `QueryEngineMetrics` 端口接入 MeterRegistry——`access.query.stage`（Counter，selection/stage/outcome；
@@ -810,7 +811,6 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
 | 角色权限快照（资源+操作位） | `AccessCacheCatalog.ROLE_PERM_SNAPSHOT` / `{tenantId}:perm:role-perm-snapshot:{roleId}` | `L2_ONLY` | — | 10 秒（仅 GRANT_LIST 清单面消费；DECISION 判定面不经快照） |
 | 条件规则                    | `AccessCacheCatalog.CONDITION_RULES` / `{tenantId}:perm:condition-rules:{conditionId}` | `L2_ONLY` | —       | 10 秒（快照链路安全边界） |
 | 角色互斥规则                | `AccessCacheCatalog.ROLE_MUTEX_RULE` / `{tenantId}:perm:role-mutex-rule:all`         | `L2_ONLY`   | —       | 10 秒（快照链路安全边界） |
-| 操作权限按资源类型索引      | `AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE` / `{tenantId}:perm:operation-permissions-by-type:op_perm:{resourceType}` | `L1_L2` | 60 分钟   | 120 分钟 |
 | Gateway 接口快照            | `PermissionFilter.buildCacheKey` / `perm:snapshot:{tenantId}:{subjectTypeCode}:{userId}:{serviceCode}` | `L1_ONLY` | 默认 15 秒 | 无       |
 
 > **缓存 key 修订（2026-06-20 审计 S-001 + T-PERM-018）**：已删除"角色权限版本号"缓存条目（`perm:permission-version:role:*`，原"永不过期（主动更新）"）。T-PERM-018 缓存下沉后，permission-center 侧不再缓存 INTERFACE_SNAPSHOT(L2)，Gateway 接口快照由 Gateway 本地 Caffeine 按 `(tenantId,subjectTypeCode,userId,serviceCode)` 缓存（key 不再含 `permissionVersion`/`permissionDigest`，令牌机制已整体移除），靠 Redis 广播 `PermInvalidateEvent`（含 serviceCodes）+ TTL 兜底失效。缓存 key 以 `AccessCacheCatalog` + `CacheKeyUtil` 为准；Gateway 本地快照实际 key 由 `PermissionFilter.buildCacheKey` 构造，`GatewayCacheCatalog.INTERFACE_SNAPSHOT` 仅声明 `L1_ONLY` 目录语义。
@@ -860,14 +860,11 @@ GROUP_ROLE 树结构变更（moveRole 调整 parent_id；extra.basicRoleIds 无�
   → afterCommit 批量失效 CONDITION_RULES；RolePermEntry 缓存只保存 conditionId，条件仍实时评估
 
 操作权限定义变更（operation_permission：createOperation/updateOperation/deleteOperations；
-  resource_type 创建联动预置 CRUD 四操作位同口径，T-PERM-047；
-  type-definition/remove 级联软删被删类型操作行同口径按类型集合 evictBatchAfterCommit，T-PERM-050）
-  → 写路径事务提交后 evictAfterCommit(OPERATION_PERMISSIONS_BY_TYPE, tenantId,
-    "op_perm:" + resourceType)——键构造统一走 AccessCacheCatalog.operationPermissionsByTypeKey，
-    deleteOperations 按受影响类型集合一次 evictBatchAfterCommit（同类型去重）
-  → 失效粒度 = 缓存 identifier 粒度（per-type；L1_L2 目录，evict 时框架同步清 L2 + 广播各实例清 L1）
-  → 兜底：广播丢失时最长陈旧 = L1 TTL 60m（本实例即时）；预置路径当前 typeValue 软删不复用、
-    新值必为冷键，接线是「写路径变更集合即失效」的语义完备性保证
+  resource_type 创建联动预置、type-definition/remove 级联软删同口径）
+  → T-PERM-113 起无缓存失效：OPERATION_PERMISSIONS_BY_TYPE 掩码目录已退役，普通判定与准入
+    均每请求从数据库批量装载新鲜操作目录（freshOperations 请求内记忆，冷/热形态不重复读取）；
+    写提交后新建请求即时按新目录判定，在途请求保留装载时点值（不承诺与后续提交线性化）。
+    原 per-type evict 接线（T-PERM-047/050）随目录退役删除
 ```
 
 ### 5.3 Gateway 操作准入流程

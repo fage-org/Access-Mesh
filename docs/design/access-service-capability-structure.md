@@ -277,7 +277,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 | permission.dto.req.**OperationDetailReq** | —（**删除**） | 零消费方（裁决 10） |
 | permission.service：TypeDefinitionAppService/Impl、OperationAppService/Impl | type.service | |
 | permission.service.domain.ResourceTypeOwnershipGuard | type.service.domain | §2.1 type 行「所有权声明门禁」 |
-| permission.entity：TypeDefinition、**OperationPermission** + 2 Mapper | type | 裁决 2；OPERATION_PERMISSIONS_BY_TYPE 缓存条目语义同归（039 合一目录时落位） |
+| permission.entity：TypeDefinition、**OperationPermission** + 2 Mapper | type | 裁决 2；缓存条目归属注记随 T-PERM-113 目录退役失效（操作定义不再进缓存） |
 | permission.enums：ResourceType、ResourceTypeCode、RoleType | type.enums | 类型注册表镜像；engine/各能力跨包 import 允许 |
 
 表：`type_definition`、`operation_permission`。

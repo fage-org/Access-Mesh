@@ -168,7 +168,6 @@ class ResourceOperationKeyPgIT {
 
     private OperationAppServiceImpl newOperationAppService(QueryGate engine) {
         return new OperationAppServiceImpl(operationPermissionMapper, typeResolutionService, engine,
-            mock(cn.ac.fage.accessmesh.common.cache.CacheService.class),
             typeDefinitionMapper,
             mock(cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService.class),
             mock(TreeWriteLockSupport.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
@@ -383,10 +382,6 @@ class ResourceOperationKeyPgIT {
                 default -> throw new AssertionError("意外操作码: " + op.getCode());
             }
         }
-        // T-PERM-047 回归锁：预置路径同样接线失效（当前 typeValue 软删不复用、新值必为冷键，
-        // 此锁保证「写路径变更集合即失效」语义不随分配策略漂移）
-        org.mockito.Mockito.verify(cacheService).evictAfterCommit(
-            cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE,
-            TENANT, "op_perm:" + resp.typeValue());
+        // T-PERM-113：操作定义缓存目录已退役（判定面每请求新鲜库读），预置路径无缓存失效可锁
     }
 }

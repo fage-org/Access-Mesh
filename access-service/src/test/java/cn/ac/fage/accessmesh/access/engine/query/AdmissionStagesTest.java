@@ -230,13 +230,10 @@ class AdmissionStagesTest {
         assertThatThrownBy(this::admission).isInstanceOf(QueryExecutionException.class).hasCause(failure);
     }
 
+    /** T-PERM-113：准入与普通判定同口径走请求内新鲜目录（掩码缓存已退役）；重复/多键要求共享装载。 */
     @Test
     void should_useFreshCoveringDefinitionAndShareLoads_whenRepeatedRequirementsHaveDistinctKeys() {
         candidates.add(row(101, 100L, 4));
-        // 旧掩码目录声称 UPDATE 不覆盖 VIEW；准入不得消费它。
-        when(cache.getBatch(eq(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE), eq(1L), anySet()))
-            .thenReturn(Map.of(AccessCacheCatalog.operationPermissionsByTypeKey(1),
-                Map.of(12L, QueryStagesTest.op(12, 1, "UPDATE", 4, 0))));
         var result = execute(QueryItem.admission("first", VIEW, OutputSpec.kept()),
             QueryItem.admission("duplicate", VIEW, OutputSpec.kept()),
             QueryItem.admission("update", new TypeOperation("REPORT", "UPDATE"), OutputSpec.kept()));
@@ -246,7 +243,6 @@ class AdmissionStagesTest {
         verify(grants).selectAdmissionCandidatesByTypeMasks(eq(1L), eq(Set.of(10L)),
             eq(List.of(new RoleResourcePermissionMapper.BitMaskEntry(1, 6L))));
         verify(operations).selectByTenantAndResourceTypes(1L, Set.of(1));
-        verify(cache, never()).getBatch(eq(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE), anyLong(), anySet());
         verify(grants, never()).selectValidByRoleIds(anyLong(), anySet());
     }
 

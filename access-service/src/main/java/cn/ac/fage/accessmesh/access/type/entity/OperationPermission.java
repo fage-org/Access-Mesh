@@ -105,9 +105,10 @@ public class OperationPermission {
      *
      * @return 有效权限位值
      */
-    // 计算型 getter 不参与序列化：无 @JsonIgnore 时 Jackson 会把它写进
-    // OPERATION_PERMISSIONS_BY_TYPE 缓存，反序列化无对应属性即 UnrecognizedPropertyException
-    // （T-FE-015 联调发现的缓存读链路潜伏缺陷；与 T-PERM-047 失效接线登记同链路）
+    // 计算型 getter 不参与序列化：无 @JsonIgnore 时 Jackson 会把它写进任何以本实体为载荷的
+    // 序列化面，读回无对应属性即 UnrecognizedPropertyException（T-FE-015 联调发现的
+    // 缓存读链路潜伏缺陷；原触发目录 OPERATION_PERMISSIONS_BY_TYPE 已随 T-PERM-113 退役，
+    // 防御保留）
     @JsonIgnore
     public long getEffectiveBits() {
         return (binaryBit != null ? binaryBit : 0L)

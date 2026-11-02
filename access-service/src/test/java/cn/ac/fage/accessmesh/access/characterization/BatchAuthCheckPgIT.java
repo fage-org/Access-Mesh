@@ -52,8 +52,9 @@ import static org.mockito.Mockito.verify;
  * 互斥真锁（逐 item 评估）、reason 边界（DEPENDENT_NOT_IN_PARENT_CONTEXT）、时间窗
  * （批内单一评估时刻）、通知次数/内容（T-PERM-088 起按 ConflictEvidence 形态：
  * execution＋item＋stage＋ruleRef 聚合，单行单规则结构化摘要）、禁用条件 fail-close 两轨、
- * 条件-互斥顺序、条件增量快照次数。种子全部经 jdbc 直插（独立类型段避开
- * OPERATION_PERMISSIONS_BY_TYPE 陈旧缓存），GoldenFixturePgIT/TargetModeClosurePgIT 先例形态。
+ * 条件-互斥顺序、条件增量快照次数。种子全部经 jdbc 直插（独立类型段；历史动因为避开
+ * OPERATION_PERMISSIONS_BY_TYPE 陈旧缓存，该目录已随 T-PERM-113 退役），
+ * GoldenFixturePgIT/TargetModeClosurePgIT 先例形态。
  * </p>
  */
 @Tag("testcontainers")

@@ -10,7 +10,7 @@ import java.util.Set;
  * <p>
  * 承接他能力包（grant/resource/rule/domain）对 {@code operation_permission} 的读取。
  * 硬契约：仅依赖本包 mapper（不注入任何他能力包 bean，Spring 无环）；全部方法
- * <b>无缓存直读</b>——刻意不接 {@code OPERATION_PERMISSIONS_BY_TYPE} 缓存：
+ * <b>无缓存直读</b>（操作定义长 TTL 缓存目录已随 T-PERM-113 退役，判定面同口径每请求库读）：
  * 写校验面（PermissionGrantDomainServiceImpl 的 canGrant 刻意绕快照求新鲜防权限提升）
  * 与授权链路 knownOperationCodes 全租户口径（20008/20005 契约区分）都依赖活库读；
  * 不声明独立事务（REQUIRED 跟随调用方）。

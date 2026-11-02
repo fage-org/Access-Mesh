@@ -519,7 +519,7 @@ engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), 
 
 ### AccessCacheCatalog（缓存目录）
 
-**MUST** 使用单册 `infrastructure.cache.AccessCacheCatalog`（T-ACCESS-039 目录合一，9 条目），禁止使用已删除的 `AdminCacheCatalog` / `PermCacheCatalog`、禁止业务侧新建目录册。
+**MUST** 使用单册 `infrastructure.cache.AccessCacheCatalog`（T-ACCESS-039 目录合一；T-PERM-113 退役操作掩码目录后 8 条目），禁止使用已删除的 `AdminCacheCatalog` / `PermCacheCatalog`、禁止业务侧新建目录册；操作定义不进缓存（判定面每请求新鲜库读，T-PERM-113）。
 
 ## 17. 已删除的类（禁止引用）
 

@@ -154,15 +154,16 @@ public final class AccessCacheCatalog {
             .valueType(new TypeRef<Set<Long>>() {})
             .build();
 
-    // 普通目录：L1_L2 + Duration TTL
-    public static final CacheCatalogEntry<Map<Long, OperationPermission>> OPERATION_PERMISSIONS_BY_TYPE =
-        CacheCatalogEntry.<Map<Long, OperationPermission>>builder()
-            .code("perm:operation-permissions-by-type")
+    // 普通目录：L1_L2 + Duration TTL（操作定义不进缓存——原 OPERATION_PERMISSIONS_BY_TYPE
+    // 已随 T-PERM-113 退役，判定面每请求新鲜库读）
+    public static final CacheCatalogEntry<List<DictTypeResp>> DICT_TYPES =
+        CacheCatalogEntry.<List<DictTypeResp>>builder()
+            .code("admin:dict-types")
             .mode(CacheMode.L1_L2)
-            .l1Ttl(Duration.ofMinutes(60))
-            .l1MaxSize(100)
-            .l2Ttl(Duration.ofMinutes(120))
-            .valueType(new TypeRef<Map<Long, OperationPermission>>() {})
+            .l1Ttl(Duration.ofMinutes(10))
+            .l1MaxSize(500)
+            .l2Ttl(Duration.ofMinutes(60))
+            .valueType(new TypeRef<List<DictTypeResp>>() {})
             .build();
 }
 ```

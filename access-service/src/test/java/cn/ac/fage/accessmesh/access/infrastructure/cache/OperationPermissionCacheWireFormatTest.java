@@ -9,11 +9,12 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * OperationPermission 缓存 wire format 锁定（OPERATION_PERMISSIONS_BY_TYPE 目录，实体 Map 值）。
+ * OperationPermission 实体 wire format 锁定（计算型 getter 的序列化排除）。
  * <p>
- * getEffectiveBits() 是计算型 getter，无 @JsonIgnore 时 Jackson 会把 effectiveBits 写进缓存值，
- * 读回时按未知属性抛 UnrecognizedPropertyException（缓存读链路事故的回归锁——旧实现下本用例
- * 在序列化断言与反序列化两处均失败）。缓存序列化用独立 ObjectMapper（非 Spring 容器实例），
+ * getEffectiveBits() 是计算型 getter，无 @JsonIgnore 时 Jackson 会把 effectiveBits 写进任何
+ * 以本实体为载荷的序列化面，读回时按未知属性抛 UnrecognizedPropertyException（原触发目录
+ * OPERATION_PERMISSIONS_BY_TYPE 已随 T-PERM-113 退役，防御与回归锁保留——防将来以本实体
+ * 为载荷的序列化面复发同型缺陷）。缓存序列化用独立 ObjectMapper（非 Spring 容器实例），
  * FAIL_ON_UNKNOWN_PROPERTIES 保持默认开启，与本用例一致。
  */
 class OperationPermissionCacheWireFormatTest {

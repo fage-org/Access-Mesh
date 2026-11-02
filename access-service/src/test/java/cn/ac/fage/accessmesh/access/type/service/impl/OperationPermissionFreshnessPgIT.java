@@ -27,16 +27,15 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * T-PERM-047 行为回归锁（真实 PostgreSQL + Redis + 真实 bean 链路）：
- * OPERATION_PERMISSIONS_BY_TYPE（L1 60m/L2 120m）在 create/update/deleteOperations
- * 写路径提交后失效——引擎（位掩码覆盖判定）的判定随写操作即时翻转。
+ * 操作目录新鲜度行为回归锁（真实 PostgreSQL + Redis + 真实 bean 链路）。
  * <p>
- * 旧实现（写路径无 evict，靠 TTL 兜底）下三个场景的「写后判定」断言均失败：
- * 覆盖掩码由缓存的 per-type 全量操作 Map 计算（effectiveBits = binaryBit|inheritMask），
- * 陈旧 Map 让引擎按旧位值/已删操作/缺新增操作判定。写走真实 OperationAppService bean
- * （@Transactional + afterCommit 失效真实生效）；判定走真实 QueryGate（新 execute）（scopeAll
- * 类型级授权 + computeCoveringBitMask）。三场景各用独立资源类型 + 独立位段 + 独立主体，
- * 互不共享缓存键与 EFFECTIVE_ROLES 键。
+ * T-PERM-113 起普通判定与准入口径一致：引擎每请求从数据库批量装载新鲜操作目录
+ * （OPERATION_PERMISSIONS_BY_TYPE 长 TTL 掩码缓存已退役），写路径 create/update/deleteOperations
+ * 提交后，新建请求按当前库定义判定——继承掩码撤销、覆盖操作删除、新增覆盖操作三场景即时翻转。
+ * 该三场景行为锁首建于 T-PERM-047（当时锁 evict 失效接线，旧无失效实现下红），退役后由
+ * 每请求新鲜装载天然承载同一可观测行为。写走真实 OperationAppService bean；判定走真实
+ * QueryGate（scopeAll 类型级授权 + computeCoveringBitMask）。三场景各用独立资源类型 +
+ * 独立位段 + 独立主体，互不共享 EFFECTIVE_ROLES 键。
  * </p>
  * <p>
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道，testing-standards §10）。
@@ -55,7 +54,7 @@ import static org.assertj.core.api.Assertions.assertThat;
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
 })
-class OperationPermissionCacheEvictionPgIT {
+class OperationPermissionFreshnessPgIT {
 
     private static final Long TENANT = 1L;
 
@@ -72,7 +71,7 @@ class OperationPermissionCacheEvictionPgIT {
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, OperationPermissionCacheEvictionPgIT.class);
+        ItInfra.register(registry, OperationPermissionFreshnessPgIT.class);
     }
 
     @Autowired
@@ -145,14 +144,14 @@ class OperationPermissionCacheEvictionPgIT {
     }
 
     @Test
-    @DisplayName("update 位值变更即时生效：继承掩码撤销后引擎判定翻转（旧实现 TTL 窗口内仍按旧掩码放行）")
+    @DisplayName("update 位值变更即时生效：继承掩码撤销后新建请求判定翻转（T-PERM-113 每请求新鲜装载）")
     void updateInheritMaskShouldFlipEngineJudgmentImmediately() {
         // DATA(4)：MAIN_A(128) 可被 HELPER_A(64, inherit 128) 覆盖——主体只授 HELPER_A 位
         insertOperation(4, "PGIT47_A_MAIN", 128L, 0L);
         insertOperation(4, "PGIT47_A_HELPER", 64L, 128L);
         Long[] ids = seedOperatorAndSubject(940001L, 940002L, 4, 64L);
 
-        // 预热：缓存 op_perm:4（含 HELPER_A 的继承掩码 128），覆盖掩码 128|64=192 命中授位 64 → 放行
+        // 首请求装载目录（含 HELPER_A 继承掩码 128），覆盖掩码 128|64=192 命中授位 64 → 放行
         assertThat(permQueryEngine.hasPermissionByCode(TENANT, ids[1], TYPE_DATA, null, "PGIT47_A_MAIN")).isTrue();
 
         // 真实写路径：HELPER_A 继承掩码 128 → 0（不再覆盖 MAIN_A）
@@ -164,20 +163,20 @@ class OperationPermissionCacheEvictionPgIT {
             AccessRequestContext.clear();
         }
 
-        // 提交后失效即时生效：覆盖掩码回到 128，授位 64 不再命中 → 拒绝。
-        // 旧实现（无 evict）下陈旧 Map 仍算出 192 → 放行 → 断言失败
+        // 提交后新建请求按当前库装载：覆盖掩码回到 128，授位 64 不再命中 → 拒绝。
+        // 掩码缓存退役前（无 evict 的 TTL 兜底形态）下陈旧 Map 仍算出 192 → 放行 → 断言失败
         assertThat(permQueryEngine.hasPermissionByCode(TENANT, ids[1], TYPE_DATA, null, "PGIT47_A_MAIN")).isFalse();
     }
 
     @Test
-    @DisplayName("delete 已删操作即时退出判定：删除覆盖操作后引擎判定翻转（旧实现 TTL 窗口内仍按已删操作放行）")
+    @DisplayName("delete 已删操作即时退出判定：删除覆盖操作后新建请求判定翻转（T-PERM-113 每请求新鲜装载）")
     void deleteCoveringOperationShouldFlipEngineJudgmentImmediately() {
         // RESOURCE(7)：MAIN_B(1024) 被 HELPER_B(2048, inherit 1024) 覆盖——主体只授 HELPER_B 位
         insertOperation(7, "PGIT47_B_MAIN", 1024L, 0L);
         insertOperation(7, "PGIT47_B_HELPER", 2048L, 1024L);
         Long[] ids = seedOperatorAndSubject(940011L, 940012L, 7, 2048L);
 
-        // 预热：缓存 op_perm:7，覆盖掩码 1024|2048 命中授位 2048 → 放行
+        // 首请求装载目录：覆盖掩码 1024|2048 命中授位 2048 → 放行
         assertThat(permQueryEngine.hasPermissionByCode(TENANT, ids[1], TYPE_RESOURCE, null, "PGIT47_B_MAIN")).isTrue();
 
         // T-PERM-072 操作引用守卫（20069）：主体行 granted_bits=2048 直接引用 HELPER_B → 整批拒绝
@@ -192,7 +191,7 @@ class OperationPermissionCacheEvictionPgIT {
         }
 
         // 裸 SQL 软删 2048 引用行（绕过 AOP/失效通道——保留 ROLE_PERM_SNAPSHOT 陈旧行，
-        // 与 op_perm:7 陈旧窗口共同构成「仅操作定义缓存失效才翻转」的判定前提）
+        // 与操作目录共同构成「判定翻转只能来自新鲜操作定义装载」的前提）
         jdbc.update("UPDATE role_resource_permission SET delete_flag=id, deleted_at=now() "
             + "WHERE tenant_id=? AND resource_type=7 AND granted_bits=2048 AND delete_flag=0", TENANT);
 
@@ -205,19 +204,19 @@ class OperationPermissionCacheEvictionPgIT {
             AccessRequestContext.clear();
         }
 
-        // 提交后失效即时生效：陈旧授权快照行仍在，但 op_perm:7 已不含 HELPER_B——覆盖掩码回到
-        // 1024，授位 2048 不再命中 → 拒绝。旧实现（无 evict）下陈旧 Map 含已删行仍放行 → 断言失败
+        // 提交后新建请求按当前库装载：陈旧授权快照行仍在，但目录已不含 HELPER_B——覆盖掩码回到
+        // 1024，授位 2048 不再命中 → 拒绝。掩码缓存退役前的 TTL 兜底形态下陈旧 Map 含已删行仍放行 → 断言失败
         assertThat(permQueryEngine.hasPermissionByCode(TENANT, ids[1], TYPE_RESOURCE, null, "PGIT47_B_MAIN")).isFalse();
     }
 
     @Test
-    @DisplayName("create 新增覆盖操作即时生效：新操作位参与覆盖判定（旧实现 TTL 窗口内缓存缺行仍拒绝）")
+    @DisplayName("create 新增覆盖操作即时生效：新操作位参与覆盖判定（T-PERM-113 每请求新鲜装载）")
     void createCoveringOperationShouldFlipEngineJudgmentImmediately() {
         // SERVICE(8)：仅 MAIN_C(4096)，主体授 HELPER_C 位(8192)——无覆盖操作时不放行
         insertOperation(8, "PGIT47_C_MAIN", 4096L, 0L);
         Long[] ids = seedOperatorAndSubject(940021L, 940022L, 8, 8192L);
 
-        // 预热：缓存 op_perm:8（缺 HELPER_C），覆盖掩码 4096 不含授位 → 拒绝
+        // 首请求装载目录（缺 HELPER_C），覆盖掩码 4096 不含授位 → 拒绝
         assertThat(permQueryEngine.hasPermissionByCode(TENANT, ids[1], TYPE_SERVICE, null, "PGIT47_C_MAIN")).isFalse();
 
         // 真实写路径：新增 HELPER_C(8192, inherit 4096)——覆盖 MAIN_C
@@ -228,8 +227,8 @@ class OperationPermissionCacheEvictionPgIT {
             AccessRequestContext.clear();
         }
 
-        // 提交后失效即时生效：覆盖掩码 4096|8192 命中授位 8192 → 放行。
-        // 旧实现（无 evict）下陈旧 Map 缺 HELPER_C → 仍拒绝 → 断言失败
+        // 提交后新建请求按当前库装载：覆盖掩码 4096|8192 命中授位 8192 → 放行。
+        // 掩码缓存退役前的 TTL 兜底形态下陈旧 Map 缺 HELPER_C → 仍拒绝 → 断言失败
         assertThat(permQueryEngine.hasPermissionByCode(TENANT, ids[1], TYPE_SERVICE, null, "PGIT47_C_MAIN")).isTrue();
     }
 }

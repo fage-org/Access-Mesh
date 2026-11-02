@@ -60,7 +60,6 @@ class ResourceAssociationAuthorizationPgIT {
     @BeforeEach void prepare() {
         cache.evictAll(AccessCacheCatalog.EFFECTIVE_ROLES, 1L);
         cache.evictAll(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, 1L);
-        cache.evictAll(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, 1L);
         jdbc.execute("""
             DELETE FROM resource_association;
             DELETE FROM permission_change_log WHERE change_reason='resource-association-cleanup';

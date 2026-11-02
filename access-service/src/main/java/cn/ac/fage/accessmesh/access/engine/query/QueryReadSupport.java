@@ -205,45 +205,6 @@ final class QueryReadSupport {
         return rows;
     }
 
-    /** 普通判定的长 TTL 掩码目录，与 freshDefinitionIndex 单向隔离：缓存命中不填新鲜桶。 */
-    Map<Integer, List<OperationDefinition>> maskOperations(RunState run, Set<Integer> requestedTypes) {
-        Memory memory = run.readMemory();
-        Set<Integer> requested = nonNull(requestedTypes);
-        Set<Integer> unloaded = missing(requested, memory.maskByType);
-        if (!unloaded.isEmpty()) {
-            Set<String> keys = unloaded.stream().map(AccessCacheCatalog::operationPermissionsByTypeKey)
-                .collect(Collectors.toCollection(LinkedHashSet::new));
-            Map<String, Map<Long, OperationPermission>> cached = cache.getBatch(
-                AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, run.request().tenantId(), keys);
-            Set<Integer> misses = new LinkedHashSet<>();
-            for (Integer type : unloaded) {
-                Map<Long, OperationPermission> hit = cached.get(AccessCacheCatalog.operationPermissionsByTypeKey(type));
-                if (hit == null) {
-                    misses.add(type);
-                } else {
-                    memory.maskByType.put(type, hit.values().stream().map(OperationDefinition::from).toList());
-                }
-            }
-            if (!misses.isEmpty()) {
-                // 共享缓存回填必须使用本次数据库读取，不能发布 RunState 的旧值/负记忆。
-                List<OperationPermission> rows = loadOperationRows(run, misses);
-                Map<Integer, List<OperationDefinition>> loaded = new LinkedHashMap<>();
-                misses.forEach(type -> loaded.put(type, new ArrayList<>()));
-                rows.forEach(row -> loaded.get(row.getResourceType()).add(OperationDefinition.from(row)));
-                Map<String, Map<Long, OperationPermission>> refill = new LinkedHashMap<>();
-                loaded.forEach((type, definitions) -> {
-                    memory.maskByType.put(type, List.copyOf(definitions));
-                    Map<Long, OperationPermission> byId = new LinkedHashMap<>();
-                    definitions.forEach(definition -> byId.put(definition.id(), definition.toCacheRow()));
-                    refill.put(AccessCacheCatalog.operationPermissionsByTypeKey(type), byId);
-                });
-                // 普通操作目录保持原 mode/TTL；授权快照令牌只用于对应 L2 授权目录。
-                cache.putBatch(AccessCacheCatalog.OPERATION_PERMISSIONS_BY_TYPE, run.request().tenantId(), refill);
-            }
-        }
-        return subset(memory.maskByType, requested);
-    }
-
     Map<String, Integer> resolveTypes(RunState run, Set<String> codes) {
         Memory memory = run.readMemory();
         Set<String> requested = nonNull(codes);
@@ -400,7 +361,7 @@ final class QueryReadSupport {
         return targetGrants(run, roleIds, Set.of(), masks, true);
     }
 
-    /** 独立准入读取；完整分块装载后才评估，不读写角色快照或普通操作掩码缓存。 */
+    /** 独立准入读取；完整分块装载后才评估，不读写角色快照（操作定义走请求内新鲜目录，掩码缓存已随 T-PERM-113 退役）。 */
     List<GrantFact> admissionGrants(RunState run, Map<Integer, Long> masks) {
         if (run.roles().isEmpty() || masks.isEmpty()) return List.of();
         Map<Long, GrantFact> loaded = new LinkedHashMap<>();
@@ -552,7 +513,6 @@ final class QueryReadSupport {
         final Map<String, Optional<Integer>> typeValues = new LinkedHashMap<>();
         final Map<Long, Optional<OperationDefinition>> freshDefinitionIndex = new LinkedHashMap<>();
         final Map<Integer, List<OperationDefinition>> freshByType = new LinkedHashMap<>();
-        final Map<Integer, List<OperationDefinition>> maskByType = new LinkedHashMap<>();
         final Map<TypeOperation, Optional<OperationDefinition>> operationKeys = new LinkedHashMap<>();
         final Map<ResourceResolveKey, Optional<Long>> resourceIds = new LinkedHashMap<>();
         final Map<Long, Optional<ResourceEntity>> resourceDescriptions = new LinkedHashMap<>();
