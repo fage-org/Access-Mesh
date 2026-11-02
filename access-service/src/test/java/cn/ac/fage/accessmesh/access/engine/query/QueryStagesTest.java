@@ -108,8 +108,9 @@ class QueryStagesTest {
             new QueryAuditCollector(audit, QueryEngineMetrics.noop()), QueryEngineMetrics.noop(), true, limits);
     }
 
+    /** T-PERM-115：候选配对跨观测线继续完整求值，逐 item 结果完整返回（旧实现此处整批抛 CANDIDATE_PAIRS）。 */
     @Test
-    void should_failWholeFactsRatherThanReturnFirstItem_whenCandidateBudgetIsExceeded() {
+    void should_completeWholeFactsAcrossCandidateObservationLine_whenThresholdExceeded() {
         setup(budgetLimits(0, 1, 0));
         instanceRows.add(grant(101, 1, 1L, 2));
         instanceRows.add(grant(102, 1, 2L, 2));
@@ -117,23 +118,29 @@ class QueryStagesTest {
             Evaluation.full(), OutputSpec.rawAndKept());
         var second = QueryItem.facts("second", target(Inheritance.SELF, TypeFallback.DISALLOW, clause(2)),
             Evaluation.full(), OutputSpec.rawAndKept());
-        assertThatThrownBy(() -> execute(first, second)).isInstanceOf(QueryBudgetExceededException.class)
-            .hasMessageContaining("CANDIDATE_PAIRS");
+        var result = execute(first, second);
+        assertThat(((GrantSetResult) result.orderedResults().get(0)).details().matchedPermissionIds()).containsExactly(101L);
+        assertThat(((GrantSetResult) result.orderedResults().get(1)).details().matchedPermissionIds()).containsExactly(102L);
     }
 
+    /** T-PERM-115：预算跨线不再失败——中途技术故障仍整批失败且已确认阶段证据照常提交
+     *  （原用例独有证据保留，触发器由预算超限改为装载故障）。 */
     @Test
-    void should_keepConfirmedAuditAndFailWholeExecution_whenLaterGrantLoadExceedsBudget() {
+    void should_keepConfirmedAuditAndFailWholeExecution_whenLaterGrantLoadFails() {
         setup(budgetLimits(2, 0, 0));
         scopeRows.add(grant(101, 1, null, 2));
         scopeRows.add(grant(102, 1, null, 4));
         instanceRows.add(grant(103, 1, 1L, 2));
         mutex();
+        when(grants.selectInstancePermsByBitsBatch(eq(1L), anySet(), anySet(), anyList()))
+            .thenThrow(new IllegalStateException("grant db down"));
         assertThatThrownBy(() -> execute(QueryItem.facts("facts", target(Inheritance.SELF, TypeFallback.ALLOW, clause(1)),
-            Evaluation.full(), OutputSpec.rawAndKept()))).isInstanceOf(QueryBudgetExceededException.class)
-            .hasMessageContaining("GRANT_ROWS");
+            Evaluation.full(), OutputSpec.rawAndKept()))).isInstanceOf(QueryExecutionException.class)
+            .hasRootCauseMessage("grant db down");
         verify(audit).asyncRecordLog(argThat(entry -> entry.summary().contains("EXECUTION_ERROR_AFTER_CONFIRMED_STAGE")));
     }
 
+    /** T-PERM-115：每次执行独立观测累计；输出规模跨观测线继续完成展示投影（旧实现此处抛 OUTPUT_ENTRIES）。 */
     @Test
     void should_startNewBudgetEachTimeAndAvoidDisplayWork_whenMinimalOutputRequested() {
         setup(budgetLimits(1, 1, 1));
@@ -141,9 +148,11 @@ class QueryStagesTest {
         assertThat(decision(execute(item("first", clause(1))), 0).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
         assertThat(decision(execute(item("second", clause(1))), 0).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
         verifyNoInteractions(resources, roleMapper);
-        assertThatThrownBy(() -> execute(QueryItem.facts("full", target(Inheritance.SELF, TypeFallback.DISALLOW, clause(1)),
-            Evaluation.full(), OutputSpec.full()))).isInstanceOf(QueryBudgetExceededException.class)
-            .hasMessageContaining("OUTPUT_ENTRIES");
+        var result = execute(QueryItem.facts("full", target(Inheritance.SELF, TypeFallback.DISALLOW, clause(1)),
+            Evaluation.full(), OutputSpec.full()));
+        assertThat(result.orderedResults()).hasSize(1);
+        // full 输出跨观测线仍完成展示装载（minimal 阶段的零展示断言不受影响）
+        verify(roleMapper).selectValidByIds(1L, Set.of(10L));
     }
 
     private static EngineLimits budgetLimits(long grants, long candidates, long output) {

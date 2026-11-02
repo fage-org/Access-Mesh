@@ -631,7 +631,7 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 
 ### 3.11 观测落地与上线门槛（T-PERM-094，2026-10-01）
 
-**已采纳目标与当前实现差异**：普通操作目录、查询计算预算转日志、判定证据提交的目标分别见[目录一致性](../access-service-architecture.md#operation-catalog-consistency)、[查询观测边界](../access-service-architecture.md#query-observation-boundary)、[证据提交](../access-service-architecture.md#query-evidence-submission)。其中普通操作目录统一已随 T-PERM-113（2026-11-02）实施完毕；查询计算预算与判定证据提交尚未实施——本节及预算/证据段的旧 BUDGET_EXCEEDED 与共享池描述仅为当前代码现状，不能据此否定已采纳目标。具体退役与保留边界按所链主题及其任务验收执行。
+**已采纳目标与当前实现差异**：普通操作目录、查询计算预算转日志、判定证据提交的目标分别见[目录一致性](../access-service-architecture.md#operation-catalog-consistency)、[查询观测边界](../access-service-architecture.md#query-observation-boundary)、[证据提交](../access-service-architecture.md#query-evidence-submission)。其中普通操作目录统一已随 T-PERM-113、查询计算预算转日志已随 T-PERM-115（均 2026-11-02）实施完毕；判定证据提交尚未实施——本节及证据段的旧共享池描述仅为当前代码现状，不能据此否定已采纳目标。具体退役与保留边界按所链主题及其任务验收执行。
 
 - **指标面（Micrometer 绑定已落地）**：`MicrometerQueryEngineMetrics`（engine.query 包）把
   `QueryEngineMetrics` 端口接入 MeterRegistry——`access.query.stage`（Counter，selection/stage/outcome；
@@ -659,7 +659,7 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
   `r2-baseline-correctness` tag（T-PERM-083+095）。
 
 <a id="implementation-query-observation-plan"></a>
-**查询观测实施清单（T-PERM-114 定稿 2026-11-02，[T-PERM-115](../../tasks/T-PERM-115.md) 按此执行；目标与拍板见[服务架构·查询观测边界](../access-service-architecture.md#query-observation-boundary)）**：
+**查询观测实施清单（T-PERM-114 定稿 2026-11-02，[T-PERM-115](../../tasks/T-PERM-115.md) 同日实施完毕；目标与拍板见[服务架构·查询观测边界](../access-service-architecture.md#query-observation-boundary)）**：
 
 - **退役字段→观测线**（移除 check、保留计数；`accessmesh.query.limits` 键名/默认值不变，0=不告警）：
   - `maxItems`：`Budget.input` 的 items / selections+父要求展开计数三处 check 移除（计数逻辑与上下文遍历保留）；外部 DTO 1000 项上限独立不动。

@@ -308,9 +308,9 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 原 `OPERATION_PERMISSIONS_BY_TYPE` 的 L1_L2 长 TTL 目录（查库旧值越过提交后失效再回填的窗口来源）已整体退役：目录条目、`QueryReadSupport.maskOperations`、写路径五处 evict 失效（create/update/deleteOperations、resource_type 创建预置、type-definition/remove 级联）与线格式约束同批删除；其他缓存目录、授权快照剩余 TTL 与公共广播协议不变，未新增跨实例版本协调框架。缓存技能双副本已同步。
 
 <a id="query-observation-boundary"></a>
-### 查询规模与时间观测（已定稿，待实施）
+### 查询规模与时间观测（已实施）
 
-2026-11-01 确认目标，[T-PERM-114](../tasks/T-PERM-114.md) 于 2026-11-02 定稿（三项实现取舍同日用户拍板：观测阈值复用 `accessmesh.query.limits` 原键原默认、摘要补 tenantId 字段、失败执行同样输出摘要），实施由 [T-PERM-115](../tasks/T-PERM-115.md) 承接。以日志观察实际批量和复杂查询负载，不再以内部计算数量或引擎执行时间阈值拒绝查询。本目标仅取代下表所列计算预算，其他独立校验保持。
+2026-11-01 确认目标，[T-PERM-114](../tasks/T-PERM-114.md) 于 2026-11-02 定稿（三项实现取舍同日用户拍板：观测阈值复用 `accessmesh.query.limits` 原键原默认、摘要补 tenantId 字段、失败执行同样输出摘要），[T-PERM-115](../tasks/T-PERM-115.md) 同日实施完毕。以日志观察实际批量和复杂查询负载，不再以内部计算数量或引擎执行时间阈值拒绝查询。本目标仅取代下表所列计算预算，其他独立校验保持。
 
 | 当前 EngineLimits 字段 | 定稿去向 |
 |---|---|
@@ -330,7 +330,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 
 **异常与指标分类**：`QueryBudgetExceededException` 与指标终态 `BUDGET_EXCEEDED` 收窄为仅保留边界（上下文三字段、准入快照两字段）超限时出现，对外仍技术失败 500+99999、不冒充 NO_PERMISSION；退役字段超阈不再是失败终态（只升 WARN）。契约总册 §25.4 执行容量叙述随实施订正，准入快照容量边界（§25.4 末段）不动。
 
-租户隔离、权限/条件/互斥/继承与资源关系语义、非法组合校验、DTO 分页/批量约束、防环、Gateway 加载截止及其 30 秒授权陈旧预算保持；数据库或其他技术故障仍整体失败，不返回截断事实。保留不设置全局 SQL 超时的现有决定。当前 EngineLimits 硬拒绝和旧 BUDGET_EXCEEDED 分类尚未调整，实施时按 [engine/implementation §3.11 实施清单](engine/implementation.md#implementation-query-observation-plan) 同步配置、异常/指标说明、测试与相关设计；保留边界的超限仍按独立保护处理，不误写成已撤除全部限制。
+租户隔离、权限/条件/互斥/继承与资源关系语义、非法组合校验、DTO 分页/批量约束、防环、Gateway 加载截止及其 30 秒授权陈旧预算保持；数据库或其他技术故障仍整体失败，不返回截断事实。保留不设置全局 SQL 超时的现有决定。T-PERM-115（2026-11-02）已按 [engine/implementation §3.11 实施清单](engine/implementation.md#implementation-query-observation-plan) 落地：退役字段 check 移除（计数与触发记录保留）、`outputReadLimit` 与 `exclusiveScope` limit 参数删除（SQL LIMIT 同批去除）、观测摘要接入 execute 终态路径、`BUDGET_EXCEEDED` 收窄为保留边界语义、配置键语义注释更新；保留边界（上下文/快照）超限仍按独立保护处理，不误写成已撤除全部限制。
 
 ## 8. 任务、异步与审计
 

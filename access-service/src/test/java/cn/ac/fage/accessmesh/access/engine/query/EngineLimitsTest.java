@@ -7,29 +7,39 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
+/** T-PERM-115：内部计算预算退役为观测线（跨越只记录触发不拒绝）；上下文/快照保留边界继续硬拒绝。 */
 class EngineLimitsTest {
     @Test
-    void should_includeSharedParentSelectionsInInputBudget() {
+    void should_includeSharedParentSelectionsInInputObservation() {
         var parent = new ParentRequirement("REPORT", new ByEntityId(1), Set.of("VIEW", "UPDATE"));
         var selection = new TargetSet(List.of(new TargetClause(new TypeOperation("REPORT", "VIEW"), new ByEntityId(2))),
             Inheritance.SELF, TypeFallback.ALLOW, parent);
         var request = new QueryRequest(1, new Roles(Set.of(1L)), CallerContext.of(null), ReadOptions.defaults(),
             List.of(QueryItem.decision("child", selection, OutputSpec.minimal())));
         var limits = new EngineLimits(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, Duration.ZERO);
-        assertThatThrownBy(() -> limits.openBudget(System::nanoTime).input(request)).hasMessageContaining("ITEMS");
+        var budget = limits.openBudget(System::nanoTime);
+        assertThatCode(() -> budget.input(request)).doesNotThrowAnyException();
+        var summary = budget.summary();
+        assertThat(summary.items()).isEqualTo(1);
+        // clause 1 + 父要求 2（共享父输入只计一次）= 3，跨过观测线 2 只触发不拒绝
+        assertThat(summary.selections()).isEqualTo(3);
+        assertThat(summary.triggered()).containsExactly(EngineLimits.Kind.ITEMS);
     }
 
     @Test
-    void should_useOneMonotonicDeadlineWithoutResettingAtCheckpoints() {
+    void should_recordDeadlineOnceAsObservationWithoutResetting() {
         AtomicLong ticks = new AtomicLong(100);
         var budget = limits(0, 0, 0, 0, 0, 0, Duration.ofNanos(10)).openBudget(ticks::get);
         ticks.set(109);
-        assertThatCode(budget::checkpoint).doesNotThrowAnyException();
+        budget.checkpoint();
+        assertThat(budget.summary().triggered()).isEmpty();
         ticks.set(110);
-        assertThatThrownBy(budget::checkpoint).isInstanceOf(QueryBudgetExceededException.class).hasMessageContaining("DEADLINE");
+        assertThatCode(budget::checkpoint).doesNotThrowAnyException();
+        assertThat(budget.summary().triggered()).containsExactly(EngineLimits.Kind.DEADLINE);
     }
 
     @Test
@@ -41,24 +51,31 @@ class EngineLimitsTest {
         assertThatThrownBy(() -> limits(0, 0, 0, 32, 0, 0, Duration.ZERO).openBudget(System::nanoTime).input(request))
             .isInstanceOf(QueryBudgetExceededException.class).hasMessageContaining("CONTEXT_DEPTH");
     }
+
     @Test
     void should_countCandidatePairsAcrossItemsAndResetBetweenExecutions() {
         var limits = limits(0, 0, 3, 0, 0, 0, Duration.ZERO);
         var budget = limits.openBudget(System::nanoTime);
         budget.candidates(2);
         budget.candidates(1);
-        assertThatThrownBy(() -> budget.candidates(1)).isInstanceOf(QueryBudgetExceededException.class)
-            .hasMessageContaining("CANDIDATE_PAIRS");
-        assertThatCode(() -> limits.openBudget(System::nanoTime).candidates(3)).doesNotThrowAnyException();
+        assertThatCode(() -> budget.candidates(1)).doesNotThrowAnyException();
+        var summary = budget.summary();
+        assertThat(summary.candidates()).isEqualTo(4);
+        assertThat(summary.triggered()).containsExactly(EngineLimits.Kind.CANDIDATE_PAIRS);
+        assertThat(limits.openBudget(System::nanoTime).summary().triggered()).isEmpty();
     }
 
     @Test
-    void should_rejectRowsAndClosureAtTheirOwnLimitsWithoutTruncation() {
+    void should_observeRowsAndClosureAtTheirOwnThresholdsWithoutTruncation() {
         var budget = limits(2, 3, 0, 0, 0, 0, Duration.ZERO).openBudget(System::nanoTime);
         budget.grants(2);
         budget.closures(3);
-        assertThatThrownBy(() -> budget.grants(1)).hasMessageContaining("GRANT_ROWS");
-        assertThatThrownBy(() -> budget.closures(1)).hasMessageContaining("CLOSURE_ENTRIES");
+        assertThatCode(() -> budget.grants(1)).doesNotThrowAnyException();
+        assertThatCode(() -> budget.closures(1)).doesNotThrowAnyException();
+        var summary = budget.summary();
+        assertThat(summary.grants()).isEqualTo(3);
+        assertThat(summary.closures()).isEqualTo(4);
+        assertThat(summary.triggered()).containsExactlyInAnyOrder(EngineLimits.Kind.GRANT_ROWS, EngineLimits.Kind.CLOSURE_ENTRIES);
     }
 
     @Test

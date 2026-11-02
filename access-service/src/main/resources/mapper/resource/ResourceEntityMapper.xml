@@ -13,7 +13,7 @@
         SELECT e.* FROM resource_entity e JOIN resource_association a ON a.tenant_id=e.tenant_id AND a.exclusive_resource_id=e.id AND a.delete_flag=0
         WHERE e.tenant_id=#{tenantId} AND a.primary_resource_id=#{primaryId} AND e.delete_flag=0 AND e.status=1 AND e.source_entity_id IS NOT NULL
         AND e.resource_type IN <foreach collection="types" item="type" open="(" separator="," close=")">#{type}</foreach>
-        ORDER BY e.id LIMIT #{limit}
+        ORDER BY e.id
     </select>
     <select id="selectRelatedAncestorClosures" flushCache="true" resultType="cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper$AncestorClosureResult">
         WITH RECURSIVE closure AS (

@@ -5,10 +5,22 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.LongSupplier;
 
-/** 服务端结构预算。零表示该项未设限；每次执行持有独立累计器，配置不进入客户端协议。 */
+/**
+ * 服务端结构观测与保留边界（T-PERM-115，口径定稿见服务架构·查询观测边界）。
+ * <p>
+ * 观测线（跨越只记 WARN 触发，不拒绝请求；0=该项不告警）：maxItems、maxGrantRows、
+ * maxClosureEntries、maxCandidatePairs、maxOutputEntries、maxAuditEvidence、deadline——
+ * 键名与默认值沿用原硬拒绝时代配置（2026-11-02 拍板零迁移），语义自本任务起变更为观测。
+ * 保留边界（继续硬拒绝，对外 500+99999）：maxContextDepth/maxContextNodes/maxContextCharacters
+ * （调用方上下文输入边界）与 maxSnapshotRoutes/maxSnapshotBytes（准入快照边界）。
+ * 每次执行持有独立累计器，配置不进入客户端协议。
+ * </p>
+ */
 @ConfigurationProperties("accessmesh.query.limits")
 public record EngineLimits(@DefaultValue("10000") int maxItems,
                            @DefaultValue("50000") long maxGrantRows,
@@ -53,6 +65,9 @@ public record EngineLimits(@DefaultValue("10000") int maxItems,
         private final EngineLimits limits;
         private final LongSupplier nanoTime;
         private final long started;
+        private final Set<Kind> triggered = EnumSet.noneOf(Kind.class);
+        private int items;
+        private long selections;
         private long grants;
         private long closures;
         private long candidates;
@@ -66,26 +81,28 @@ public record EngineLimits(@DefaultValue("10000") int maxItems,
         }
 
         void input(QueryRequest request) {
-            check(Kind.ITEMS, request.items().size(), limits.maxItems());
-            long selections = 0;
+            items = request.items().size();
+            observe(Kind.ITEMS, items, limits.maxItems());
+            long counted = 0;
             boolean parentCounted = false;
             for (QueryItem item : request.items()) {
-                selections += switch (item.selection()) {
+                counted += switch (item.selection()) {
                     case TypeLevel type -> type.requirements().size();
                     case TargetSet target -> target.clauses().size();
                     case OperationAdmission ignored -> 1;
                     case GrantList ignored -> 1;
                 };
-                selections += item.output().extraOperationKeys().size();
+                counted += item.output().extraOperationKeys().size();
                 ParentRequirement parent = item.selection() instanceof TargetSet target ? target.parent()
                     : item.selection() instanceof GrantList list ? list.requiredParent() : null;
                 // 结构校验已限定至多一个不同父要求；共享父输入只计一次。
                 if (parent != null && !parentCounted) {
-                    selections += parent.operationCodes().size();
+                    counted += parent.operationCodes().size();
                     parentCounted = true;
                 }
-                check(Kind.ITEMS, selections, limits.maxItems());
+                observe(Kind.ITEMS, counted, limits.maxItems());
             }
+            selections = counted;
             if (limits.maxContextDepth() == 0 && limits.maxContextNodes() == 0 && limits.maxContextCharacters() == 0) return;
             ArrayDeque<ContextNode> pending = new ArrayDeque<>();
             pending.add(new ContextNode(request.context().attributes(), 1));
@@ -122,24 +139,37 @@ public record EngineLimits(@DefaultValue("10000") int maxItems,
         void closures(long count) { closures = add(Kind.CLOSURE_ENTRIES, closures, count, limits.maxClosureEntries()); }
         void candidates(long count) { candidates = add(Kind.CANDIDATE_PAIRS, candidates, count, limits.maxCandidatePairs()); }
         void outputs(long count) { outputs = add(Kind.OUTPUT_ENTRIES, outputs, count, limits.maxOutputEntries()); }
-        int outputReadLimit() {
-            return limits.maxOutputEntries() == 0 ? Integer.MAX_VALUE
-                : (int) Math.min(Integer.MAX_VALUE, Math.max(1, limits.maxOutputEntries() - outputs + 1));
-        }
         void evidence(long count) { evidence = add(Kind.AUDIT_EVIDENCE, evidence, count, limits.maxAuditEvidence()); }
 
-        private static long add(Kind kind, long current, long count, long maximum) {
+        /** 理论不可达的溢出防御保留拒绝形态（count 超 Long 界属容量异常，归保留分类）；其余仅观测。 */
+        private long add(Kind kind, long current, long count, long maximum) {
             if (count < 0 || count > Long.MAX_VALUE - current) throw new QueryBudgetExceededException(kind);
             long next = current + count;
-            check(kind, next, maximum);
+            observe(kind, next, maximum);
             return next;
         }
 
+        /** 观测线跨越只记录触发项，不改变执行控制流。 */
+        private void observe(Kind kind, long value, long maximum) {
+            if (maximum > 0 && value > maximum) triggered.add(kind);
+        }
+
         void checkpoint() {
-            if (!limits.deadline().isZero() && nanoTime.getAsLong() - started >= limits.deadline().toNanos()) {
-                throw new QueryBudgetExceededException(Kind.DEADLINE);
+            if (!limits.deadline().isZero() && !triggered.contains(Kind.DEADLINE)
+                && nanoTime.getAsLong() - started >= limits.deadline().toNanos()) {
+                triggered.add(Kind.DEADLINE);
             }
         }
+
+        /** 执行摘要（观测日志与终态指标同源）：无敏感载荷，只有计数与触发项。 */
+        Summary summary() {
+            return new Summary(items, selections, grants, closures, candidates, outputs, evidence,
+                (nanoTime.getAsLong() - started) / 1_000_000L, Set.copyOf(triggered));
+        }
+
+        /** 执行摘要载体；elapsedMillis 为执行起点至采样点的墙钟毫秒。 */
+        record Summary(int items, long selections, long grants, long closures, long candidates,
+                       long outputs, long evidence, long elapsedMillis, Set<Kind> triggered) {}
 
         private record ContextNode(Object value, int depth) {}
     }

@@ -15,7 +15,8 @@ import java.util.Objects;
  *   <li>{@code access.query.stage}（Counter，selection/stage/outcome）——各阶段完成/短路计数，
  *       scopeAll 短路率与无角色短路率可观测；</li>
  *   <li>{@code access.query.execution}（Timer，outcome，直方图开启）——执行终态计数与
- *       P50/P95/P99 耗时；{@code BUDGET_EXCEEDED} 单列容量信号，与技术故障分开告警；</li>
+ *       P50/P95/P99 耗时；{@code BUDGET_EXCEEDED} 单列容量信号（仅保留边界〔上下文/准入快照〕超限，
+ *       T-PERM-115 起内部计算预算退役为观测日志），与技术故障分开告警；</li>
  *   <li>{@code access.query.evidence.failed}（Counter，kind）——审计证据受控提交失败。</li>
  * </ul>
  * §10.5 监控口径中阶段级延迟拆分与定义缺失分布按拍板不新增指标，

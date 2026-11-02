@@ -37,7 +37,7 @@ class MicrometerQueryEngineMetricsTest {
     }
 
     @Test
-    @DisplayName("执行终态记 Timer：时长可观测，预算超限单列容量信号")
+    @DisplayName("执行终态记 Timer：时长可观测，保留边界超限单列容量信号")
     void shouldRecordExecutionOutcomeAsTimerWithDurationAndBudgetSplit() {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         MicrometerQueryEngineMetrics metrics = new MicrometerQueryEngineMetrics(registry);
@@ -50,7 +50,7 @@ class MicrometerQueryEngineMetricsTest {
         assertThat(success.totalTime(TimeUnit.NANOSECONDS))
             .isGreaterThanOrEqualTo(Duration.ofMillis(120).toNanos());
         assertThat(registry.get("access.query.execution").tag("outcome", "BUDGET_EXCEEDED").timer().count())
-            .as("预算超限与技术故障分开告警（拍板 A 档超限细分）").isEqualTo(1);
+            .as("保留边界超限（上下文/快照，T-PERM-115 收窄语义）与技术故障分开告警（拍板 A 档超限细分）").isEqualTo(1);
         assertThat(registry.find("access.query.execution").tag("outcome", "TECHNICAL_FAILURE").timer())
             .as("未打点的终态不注册 meter（零计数）").isNull();
     }

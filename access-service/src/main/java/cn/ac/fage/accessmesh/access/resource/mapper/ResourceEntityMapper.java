@@ -24,7 +24,7 @@ public interface ResourceEntityMapper extends BaseMapper<ResourceEntity> {
     List<ResourceEntity> selectIdentityHistoryByIds(@Param("tenantId") Long tenantId,
         @Param("resourceIds") List<Long> resourceIds);
     List<ResourceEntity> selectExclusiveScope(@Param("tenantId") Long tenantId, @Param("primaryId") Long primaryId,
-        @Param("types") Set<Integer> types, @Param("limit") int limit);
+        @Param("types") Set<Integer> types);
     List<AncestorClosureResult> selectRelatedAncestorClosures(@Param("tenantId") Long tenantId, @Param("primaryId") Long primaryId,
         @Param("ids") Set<Long> ids, @Param("exclusiveTypes") Set<Integer> exclusiveTypes, @Param("descendants") boolean descendants);
     List<ResourceEntity> selectAssociationCandidates(@Param("tenantId") Long tenantId, @Param("primaryId") Long primaryId,

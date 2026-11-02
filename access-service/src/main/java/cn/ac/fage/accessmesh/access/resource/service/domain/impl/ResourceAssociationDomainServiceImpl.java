@@ -529,10 +529,10 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
     }
 
     @Override
-    public List<ResourceEntity> exclusiveScope(Long tenantId, ResourceAssociationRuntime.Context context, Set<Integer> values, int limit) {
+    public List<ResourceEntity> exclusiveScope(Long tenantId, ResourceAssociationRuntime.Context context, Set<Integer> values) {
         Set<Integer> allowed = values.stream().filter(context::applicable)
             .filter(type -> context.types().get(type).mode() == Mode.EXCLUSIVE).collect(Collectors.toSet());
-        return allowed.isEmpty() ? List.of() : resources.selectExclusiveScope(tenantId, context.primaryId(), allowed, limit);
+        return allowed.isEmpty() ? List.of() : resources.selectExclusiveScope(tenantId, context.primaryId(), allowed);
     }
 
     @Override

@@ -28,7 +28,8 @@ public interface QueryEngineMetrics {
     /** 阶段终态（完成或映射自 SkipReason 的短路理由）。 */
     enum StageOutcome { COMPLETED, SKIPPED_NO_ROLE, SKIPPED_SUFFICIENT_DECISION, SKIPPED_PARENT_DENIED }
 
-    /** 执行终态（BUDGET_EXCEEDED＝EngineLimits 预算/deadline 超限，容量信号与技术故障分开告警）。 */
+    /** 执行终态（BUDGET_EXCEEDED＝保留边界〔上下文/准入快照〕超限，容量信号与技术故障分开告警；
+     *  内部计算规模与引擎时限预算已随 T-PERM-115 退役为观测，超阈仅 WARN 不再构成失败终态）。 */
     enum ExecutionOutcome { SUCCESS, BUDGET_EXCEEDED, TECHNICAL_FAILURE }
 
     /** 证据类别。 */

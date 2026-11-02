@@ -351,21 +351,101 @@ class QueryAuditAndTraceTest {
             .hasRootCauseMessage("budget exceeded");
     }
 
-    // ===== T-PERM-094：预算超限单列容量信号，终态带执行时长观测维度 =====
+    // ===== T-PERM-094 容量信号终态；T-PERM-115 收窄为保留边界超限（内部预算退役为观测） =====
 
     @Test
-    void should_reportBudgetExceededAsCapacityOutcome_withMeasuredDuration() {
-        engine = newEngine(metrics, new EngineLimits(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, java.time.Duration.ZERO));
-        scopeRows.add(grant(101, 1, null, 2));
-        scopeRows.add(grant(102, 1, null, 4));
+    void should_reportRetainedBoundaryExceededAsCapacityOutcome_withMeasuredDuration() {
+        // 上下文深度属保留边界（32/10000/262144 输入保护），超限仍整批技术失败并单列容量信号
+        engine = newEngine(metrics, new EngineLimits(0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, java.time.Duration.ZERO));
+        var nested = Map.of("child", Map.of("leaf", "v"));
+        var context = new CallerContext(null, Map.of("deep", nested));
         var item = QueryItem.decision("a", new TargetSet(List.of(clause(100)), Inheritance.SELF,
             TypeFallback.ALLOW, null), OutputSpec.minimal());
-        assertThatThrownBy(() -> execute(item)).isInstanceOf(QueryBudgetExceededException.class);
+        var request = new QueryRequest(1L, new User(500L), context, ReadOptions.defaults(), List.of(item));
+        when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L));
+        assertThatThrownBy(() -> engine.execute(request)).isInstanceOf(QueryBudgetExceededException.class)
+            .hasMessageContaining("CONTEXT_DEPTH");
         assertThat(metrics.events)
-            .as("超限=BUDGET_EXCEEDED（容量信号），不与装载/DB 类技术故障合并告警（2026-10-01 拍板超限细分）")
+            .as("保留边界超限=BUDGET_EXCEEDED（容量信号），不与装载/DB 类技术故障合并告警（T-PERM-115 收窄语义）")
             .contains("execution:BUDGET_EXCEEDED")
             .doesNotContain("execution:TECHNICAL_FAILURE");
         assertThat(metrics.executionNanos.getFirst()).isGreaterThanOrEqualTo(0L);
+    }
+
+    // ===== T-PERM-115：执行观测摘要——正常一条 DEBUG、超阈同次仅一条 WARN（含触发项），无敏感载荷 =====
+
+    @Test
+    void should_emitSingleDebugSummaryPerExecution_whenNoThresholdCrossed() {
+        var appender = attachSummaryAppender();
+        try {
+            scopeRows.add(grant(101, 1, null, 2));
+            execute(QueryItem.decision("a", new TargetSet(List.of(clause(100)), Inheritance.SELF,
+                TypeFallback.ALLOW, null), OutputSpec.minimal()));
+            var summaries = appender.events().stream().filter(e -> e.getLevel() == org.apache.logging.log4j.Level.DEBUG
+                && e.getMessage().getFormattedMessage().contains("query execution summary")).toList();
+            assertThat(summaries).hasSize(1);
+            var text = summaries.getFirst().getMessage().getFormattedMessage();
+            assertThat(text).contains("executionId=").contains("tenantId=").contains("outcome=SUCCESS")
+                .contains("items=1").contains("elapsedMillis=");
+            assertThat(text).doesNotContain("resourceCode").doesNotContain("permissionId=101");
+        } finally {
+            detachSummaryAppender(appender);
+        }
+    }
+
+    @Test
+    void should_emitSingleWarnWithTriggeredKinds_whenObservationLineCrossed() {
+        engine = newEngine(metrics, new EngineLimits(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, java.time.Duration.ZERO));
+        var appender = attachSummaryAppender();
+        try {
+            scopeRows.add(grant(101, 1, null, 2));
+            scopeRows.add(grant(102, 1, null, 4));
+            // 授权读取量 2 跨过观测线 1：继续完整执行，同次仅一条 WARN（不再 DEBUG、不再失败）
+            execute(QueryItem.decision("a", new TargetSet(List.of(clause(100)), Inheritance.SELF,
+                TypeFallback.ALLOW, null), OutputSpec.minimal()));
+            var warns = appender.events().stream().filter(e -> e.getLevel() == org.apache.logging.log4j.Level.WARN
+                && e.getMessage().getFormattedMessage().contains("exceeded observation thresholds")).toList();
+            assertThat(warns).hasSize(1);
+            assertThat(warns.getFirst().getMessage().getFormattedMessage()).contains("triggered=[GRANT_ROWS]")
+                .contains("grantRows=2").contains("outcome=SUCCESS");
+            var debugs = appender.events().stream().filter(e -> e.getLevel() == org.apache.logging.log4j.Level.DEBUG
+                && e.getMessage().getFormattedMessage().contains("query execution summary")).toList();
+            assertThat(debugs).isEmpty();
+        } finally {
+            detachSummaryAppender(appender);
+        }
+    }
+
+    private static org.apache.logging.log4j.core.Logger summaryLogger() {
+        return (org.apache.logging.log4j.core.Logger) org.apache.logging.log4j.LogManager.getLogger(QueryExecutionEngine.class);
+    }
+
+    /** 轻量事件收集 appender（log4j-core test 工件不在 classpath，自持最小实现）。 */
+    static final class RecordingAppender extends org.apache.logging.log4j.core.appender.AbstractAppender {
+        private final List<org.apache.logging.log4j.core.LogEvent> events = new ArrayList<>();
+        RecordingAppender() {
+            super("query-summary-recorder", null, null, true, org.apache.logging.log4j.core.config.Property.EMPTY_ARRAY);
+        }
+        @Override public void append(org.apache.logging.log4j.core.LogEvent event) {
+            events.add(event.toImmutable());
+        }
+        List<org.apache.logging.log4j.core.LogEvent> events() { return events; }
+    }
+
+    private static RecordingAppender attachSummaryAppender() {
+        var logger = summaryLogger();
+        var appender = new RecordingAppender();
+        appender.start();
+        logger.addAppender(appender);
+        logger.setLevel(org.apache.logging.log4j.Level.DEBUG);
+        return appender;
+    }
+
+    private static void detachSummaryAppender(RecordingAppender appender) {
+        var logger = summaryLogger();
+        logger.removeAppender(appender);
+        logger.setLevel(null);
+        appender.stop();
     }
 
     // ===== 角色对证据跨请求 1h 去重沿旧口径；PERM 规则证据不去重 =====

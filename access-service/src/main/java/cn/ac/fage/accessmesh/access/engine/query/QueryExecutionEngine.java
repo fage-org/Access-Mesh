@@ -119,12 +119,39 @@ public final class QueryExecutionEngine {
         } finally {
             // 证据提交先于释放；提交器内部消化一切提交期异常，不覆盖主异常（§4.1/§6.1）
             audit.submitConfirmedEvidenceOnce(run);
+            logExecutionSummary(run, executionOutcome(run));
             metrics.executionCompleted(executionOutcome(run), System.nanoTime() - startedNanos);
             run.release();
         }
     }
 
-    /** 执行终态：预算/deadline 超限单列为容量信号（BUDGET_EXCEEDED），其余失败为技术故障。 */
+    /**
+     * 执行观测摘要（T-PERM-115，口径见服务架构·查询观测边界）：成功与失败各一条结构化单行；
+     * 任一观测线跨越时同次仅一条 WARN（含触发项清单）替代 DEBUG。计数与日志失败不得改变
+     * 查询结果——整块防御吞掉，不放大为查询故障。耗时与 deadline 观测同源（Budget.started）。
+     */
+    private static void logExecutionSummary(RunState run, QueryEngineMetrics.ExecutionOutcome outcome) {
+        try {
+            EngineLimits.Budget.Summary summary = run.budget().summary();
+            String line = "executionId={} tenantId={} items={} selections={} grantRows={} closureEntries={}"
+                + " candidatePairs={} outputEntries={} evidence={} elapsedMillis={} outcome={}";
+            if (summary.triggered().isEmpty()) {
+                log.debug("query execution summary: " + line, run.executionId(), run.request().tenantId(),
+                    summary.items(), summary.selections(), summary.grants(), summary.closures(),
+                    summary.candidates(), summary.outputs(), summary.evidence(), summary.elapsedMillis(), outcome);
+            } else {
+                log.warn("query execution exceeded observation thresholds: " + line + " triggered={}",
+                    run.executionId(), run.request().tenantId(), summary.items(), summary.selections(),
+                    summary.grants(), summary.closures(), summary.candidates(), summary.outputs(),
+                    summary.evidence(), summary.elapsedMillis(), outcome, summary.triggered());
+            }
+        } catch (RuntimeException loggingFailure) {
+            log.warn("query execution summary logging failed", loggingFailure);
+        }
+    }
+
+    /** 执行终态：保留边界（上下文/准入快照）超限单列为容量信号（BUDGET_EXCEEDED），其余失败为技术故障；
+     *  内部计算规模与引擎时限预算已随 T-PERM-115 退役为观测（超阈仅 WARN，不再构成失败终态）。 */
     private static QueryEngineMetrics.ExecutionOutcome executionOutcome(RunState run) {
         if (!run.executionFailed()) {
             return QueryEngineMetrics.ExecutionOutcome.SUCCESS;

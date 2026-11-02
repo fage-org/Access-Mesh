@@ -136,7 +136,8 @@ final class QueryReadSupport {
         Map<Integer, List<ResultDetails.ResourceDescription>> result = new LinkedHashMap<>();
         types.forEach(type -> result.put(type, new ArrayList<>()));
         if (types.isEmpty()) return;
-        var rows = associations.exclusiveScope(run.request().tenantId(), context, types, run.budget().outputReadLimit());
+        // T-PERM-115：输出探测读取上限已随观测化退役——专属范围按真实范围全量读，不截断
+        var rows = associations.exclusiveScope(run.request().tenantId(), context, types);
         run.budget().outputs(rows.size());
         rows.forEach(row -> result.get(row.getResourceType()).add(ResultDetails.ResourceDescription.from(row)));
         result.replaceAll((type, values) -> List.copyOf(values));

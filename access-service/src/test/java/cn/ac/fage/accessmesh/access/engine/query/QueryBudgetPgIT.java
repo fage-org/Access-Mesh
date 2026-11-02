@@ -52,14 +52,16 @@ class QueryBudgetPgIT {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
 
+    /** T-PERM-115：maxItems 为 WARN 观测线——2 项请求跨线继续完整执行成功，后续请求不受影响
+     *  （旧实现此处整批 500+99999，本用例红跑锚点）。 */
     @Test
-    void should_failWholeHttpBatchAndRecoverNextRequest_whenConfiguredBudgetIsExceeded() throws Exception {
+    void should_completeHttpBatchAcrossObservationLine_andRecoverNextRequest() throws Exception {
         new R2BaselineFixture(jdbc).seedBaselineGraph();
         var item = Map.of("resourceTypeCode", R2BaselineFixture.TYPE_T1_CODE,
             "resourceCode", R2BaselineFixture.CODE_R1, "operationCode", "VIEW");
-        var single = Map.of("subjectTypeCode", "USER", "subjectExternalId", String.valueOf(R2BaselineFixture.USER_INST),
-            "items", List.of(item));
         for (int attempt = 0; attempt < 2; attempt++) {
+            var single = Map.of("subjectTypeCode", "USER", "subjectExternalId", String.valueOf(R2BaselineFixture.USER_INST),
+                "items", List.of(item));
             mvc.perform(post("/api/access/auth/batch-check").header("X-Tenant-Id", "1")
                     .header("X-Internal-Secret", "budget-it-internal").contentType(MediaType.APPLICATION_JSON)
                     .content(json.writeValueAsBytes(single)))
@@ -70,8 +72,27 @@ class QueryBudgetPgIT {
             mvc.perform(post("/api/access/auth/batch-check").header("X-Tenant-Id", "1")
                     .header("X-Internal-Secret", "budget-it-internal").contentType(MediaType.APPLICATION_JSON)
                     .content(json.writeValueAsBytes(excessive)))
-                .andExpect(status().isInternalServerError()).andExpect(jsonPath("$.code").value(99999))
-                .andExpect(jsonPath("$.data").doesNotExist());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.items[0].allowed").value(true))
+                .andExpect(jsonPath("$.data.items[1].allowed").value(true));
         }
+    }
+
+    /** T-PERM-115 保留边界：上下文深度属输入保护（32 层），超限仍整批技术失败 500+99999。 */
+    @Test
+    void should_failWholeHttpBatch_whenRetainedContextDepthBoundaryExceeded() throws Exception {
+        new R2BaselineFixture(jdbc).seedBaselineGraph();
+        Object nested = "leaf";
+        for (int depth = 0; depth < 40; depth++) nested = Map.of("child", nested);
+        var item = Map.of("resourceTypeCode", R2BaselineFixture.TYPE_T1_CODE,
+            "resourceCode", R2BaselineFixture.CODE_R1, "operationCode", "VIEW");
+        var request = Map.of("subjectTypeCode", "USER", "subjectExternalId", String.valueOf(R2BaselineFixture.USER_INST),
+            "context", Map.of("attributes", Map.of("deep", nested)),
+            "items", List.of(item));
+        mvc.perform(post("/api/access/auth/batch-check").header("X-Tenant-Id", "1")
+                .header("X-Internal-Secret", "budget-it-internal").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(request)))
+            .andExpect(status().isInternalServerError()).andExpect(jsonPath("$.code").value(99999))
+            .andExpect(jsonPath("$.data").doesNotExist());
     }
 }
