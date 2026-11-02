@@ -1,7 +1,7 @@
 ---
 doc_type: plan
 title: 架构边界修复与维护复杂度收敛
-status: proposed
+status: active
 domain: cross-service
 design_refs:
   - docs/design/access-service-architecture.md
@@ -35,7 +35,7 @@ tasks:
   - T-ACCESS-158
   - T-ACCESS-159
 acceptance: "原报告全部建议有明确去向；确认方案完成适用实施与验证，未决项经用户逐项确定，设计回写、联合验收及索引一致后归档。"
-last_updated: 2026-11-01
+last_updated: 2026-11-02
 ---
 
 # 架构边界修复与维护复杂度收敛计划
@@ -51,7 +51,7 @@ last_updated: 2026-11-01
 ## 准入条件
 
 - 实施前读取[定案入口](../design/decision-registry.md)、任务 design_refs、适用 Rules/Skills 与有效例外，复查工作树增量及消费方。
-- 计划保持 proposed；当前授权为制定计划，后续执行需用户明确启动。缓存、查询观测及审计的已确认目标按[服务架构](../design/access-service-architecture.md#operation-catalog-consistency)对应主题消费。
+- 计划已获用户启动确认（2026-11-02），首批执行已确认批 7 张源卡，核查批待已确认批收口后启动。缓存、查询观测及审计的已确认目标按[服务架构](../design/access-service-architecture.md#operation-catalog-consistency)对应主题消费。
 - 每项待定取舍逐项向用户展示真实场景、数据、后果与推荐/备选；答复前不进入相关实现，不把沉默、原报告建议或 agent 倾向当作确认。
 - 先执行核查/定稿卡，再登记获准的实现卡并重连依赖。已有问题/任务回链，避免为 Q-060、Q-068 或已受支持边界重复立项。
 - 任务验收仅采用适用性覆盖；优先复用现有测试和 ItInfra，不默认新增框架、笛卡尔积测试或每卡全量回归。
@@ -94,5 +94,5 @@ last_updated: 2026-11-01
 
 ## 当前进度
 
-计划与任务待启动。已确认目标见所属权威设计；零消费工具裁剪和图表按真实消费收窄按对应任务卡执行，结构建议按核查先行安排逐项讨论。实现、业务测试与性能验证均未执行。
+2026-11-02 用户确认计划启动，首批执行已确认批 7 张源卡（T-PERM-113、T-PERM-114、T-FE-081、T-ACCESS-151、T-ACCESS-153、T-FE-082、T-FE-083），下游 T-PERM-115、T-ACCESS-152 随各自上游完成后解锁；核查批（15 张）待已确认批收口后启动，结构建议按核查先行安排逐项讨论。已确认目标见所属权威设计；零消费工具裁剪和图表按真实消费收窄按对应任务卡执行。
 

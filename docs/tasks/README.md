@@ -22,7 +22,7 @@
 
 ## 当前待办入口
 
-[架构边界修复与维护复杂度收敛](../plans/architecture-boundary-remediation-plan.md)为 proposed，等待后续执行启动；全部报告范围已登记，未确认方案由任务卡门槛控制。
+[架构边界修复与维护复杂度收敛](../plans/architecture-boundary-remediation-plan.md)已启动（2026-11-02 用户确认），首批执行已确认批 7 张源卡，核查批待收口后启动；全部报告范围已登记，未确认方案由任务卡门槛控制。
 
 [专属资源归属与通用资源引用计划](../archive/2026-10-22/resource-association-plan.md)全部七项任务已完成并归档，证据见[联合验收](../archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)。[example 持久化权限演示](../archive/2026-10-20/example-permission-demo-plan.md)保持已归档，业务页面任务保持取消，其他暂缓事项不变。
 
