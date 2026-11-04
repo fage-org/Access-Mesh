@@ -8,7 +8,8 @@ import { DEFAULT_PAGE_SIZE } from "@/constants/access";
  *   （后端 body 文案优先，见 @/api/_envelope toErrorMessage）+ 失败保留旧数据
  *   （比清空友好；error 态与空态——成功且 items 空——区分）+ loading 仅最新请求复位。
  * - usePagedList——分页表格层：在 useListLoad 上叠 pagination 与翻页回调，
- *   total 仅随最新成功请求回写。
+ *   total 仅随最新成功请求回写；同上下文最新请求失败时 page/size 恢复到与
+ *   保留数据一致的成功身份（T-FE-081），迟到失败不回滚新请求。
  *
  * 上下文绑定（T-FE-059，F011）：contextKey 声明列表数据的归属上下文（选中服务/类型/
  * 组织等）——为不同上下文取数时发起即清空旧数据（旧上下文数据不得在新上下文下可写），
@@ -39,6 +40,9 @@ export interface ListLoadOptions<T> {
   contextKey?: () => unknown;
   /** 数据因上下文切换被清空或 clear() 时的副作用（如分页层重置 total） */
   onClear?: () => void;
+  /** 最新请求失败时的副作用（T-FE-081）：仅失败请求仍是最新代际时触发（迟到失败
+   *  已被代际守卫丢弃、不触发）——分页层据此把分页身份恢复到与保留数据一致 */
+  onLatestFailure?: () => void;
 }
 
 export function useListLoad<T>(opts: ListLoadOptions<T>) {
@@ -92,7 +96,9 @@ export function useListLoad<T>(opts: ListLoadOptions<T>) {
         if (seq !== reqSeq) return false;
         error.value = toErrorMessage(e, opts.errorText);
         message(error.value, { type: "error" });
-        // 同上下文刷新失败保留旧数据（比清空友好）；上下文切换已在上文清空
+        // 同上下文刷新失败保留旧数据（比清空友好）；上下文切换已在上文清空。
+        // 失败且为最新代际才通知（T-FE-081）——迟到失败不触发，不覆写新请求的状态
+        opts.onLatestFailure?.();
         return false;
       }
       // 过期请求静默丢弃（用户已发起更新的请求），含 onLoaded 副作用
@@ -137,28 +143,53 @@ export function usePagedList<T>(opts: PagedListOptions<T>) {
     total: 0
   });
 
+  // 保留数据（最后一次成功结果）的分页身份（T-FE-081）：onLoaded 记录、onClear 复位、
+  // 最新代失败恢复。恢复锚点是成功身份而非调用时快照——翻页回调先把 page/size 乐观
+  // 写入再发请求，交错时（A 翻页在途、B 再翻页后失败）快照会取到 A 的乐观值，
+  // 恢复出「页码=B 前的乐观页、数据=更早成功页」的失配；成功身份恒与保留数据一致。
+  let lastGood: { page: number; size: number } | null = null;
+
   // 复合结果通道（双轨评审 P3-1）：total 随请求自身结果走 await 链——若经共享变量暂存，
   // 同栈双 resolve（b.resolve 后紧跟 a.resolve、中间无宏任务边界）时后到的包装续体会
   // 覆写共享值，最新请求通过代际判定后读到旧 total（表格=B 而 total=A）。
   // 复合结果以单元素数组形态复用 useListLoad 的 T[] 通道，tableData 经 computed 解包。
+  // page/size 随请求捕获进同一通道（T-FE-081）：成功后即为本结果的分页身份。
   const {
     list: latestPage,
     loading,
     error,
     load,
     clear
-  } = useListLoad<{ items: T[]; total: number }>({
+  } = useListLoad<{ items: T[]; total: number; page: number; size: number }>({
     errorText: opts.errorText,
-    fetcher: async () => [await opts.fetcher(pagination.page, pagination.size)],
-    // total 仅随最新成功请求回写（迟到响应不回写；失败保留旧 total 与旧数据一致）
+    fetcher: async () => {
+      const page = pagination.page;
+      const size = pagination.size;
+      const res = await opts.fetcher(page, size);
+      return [{ items: res.items, total: res.total, page, size }];
+    },
+    // total 仅随最新成功请求回写（迟到响应不回写；失败保留旧 total 与旧数据一致）；
+    // 同步记录本结果的分页身份（T-FE-081）
     onLoaded: ([latest]) => {
       pagination.total = latest.total;
+      lastGood = { page: latest.page, size: latest.size };
     },
-    // 上下文切换清空：total/page 与空表格同步复位（T-FE-059）
+    // 同上下文最新请求失败（T-FE-081）：page/size 恢复到与保留数据一致的成功身份
+    // （翻页/改页大小/搜索复位失败均不留下「页码=新值、数据=旧结果」的失配）；
+    // 迟到失败不进本分支（代际守卫已丢弃），不覆写新请求的乐观页码。从未成功或
+    // 已随 clear/上下文切换复位时无身份可恢复，保持复位态与空数据一致。
+    onLatestFailure: () => {
+      if (lastGood) {
+        pagination.page = lastGood.page;
+        pagination.size = lastGood.size;
+      }
+    },
+    // 上下文切换清空：total/page 与空表格同步复位（T-FE-059），成功身份一并作废
     contextKey: opts.contextKey,
     onClear: () => {
       pagination.total = 0;
       pagination.page = 1;
+      lastGood = null;
     }
   });
 

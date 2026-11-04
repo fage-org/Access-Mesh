@@ -133,6 +133,39 @@ describe("useRemotePagedOptions", () => {
     expect(opts.pageNum.value).toBe(1);
     expect(opts.items.value).toEqual([9]);
   });
+
+  it("交错翻页：后发失败回滚到最后成功页而非前一乐观页（T-FE-081 类推，旧实现回到 2 必失败）", async () => {
+    let resolvePage2: (v: {
+      items: number[];
+      total: number;
+      hasNext: boolean;
+    }) => void = () => {};
+    const page2Promise = new Promise<{
+      items: number[];
+      total: number;
+      hasNext: boolean;
+    }>(res => {
+      resolvePage2 = res;
+    });
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [1], total: 31, hasNext: true }) // 第 1 页成功
+      .mockImplementationOnce(() => page2Promise) // A：nextPage → 2（慢）
+      .mockRejectedValueOnce(new Error("boom")); // B：nextPage → 3 失败
+    const opts = useRemotePagedOptions<number>(fetcher);
+
+    await opts.load(); // 第 1 页成功（保留数据所在页=1）
+    void opts.nextPage(); // A 在途（乐观页 2）
+    opts.nextPage(); // B 接管（乐观页 3）→ 立即失败
+    await vi.waitFor(() => expect(opts.loading.value).toBe(false));
+    // B 失败回滚到最后成功页 1；旧实现回滚到快照 prev=2（A 的乐观页）
+    expect(opts.pageNum.value).toBe(1);
+
+    resolvePage2({ items: [2], total: 31, hasNext: true }); // A 迟到成功：代际废弃
+    await vi.waitFor(() => expect(opts.loading.value).toBe(false));
+    expect(opts.pageNum.value).toBe(1);
+    expect(opts.items.value).toEqual([1]); // 保留第 1 页数据
+  });
 });
 
 describe("mergeSelected", () => {

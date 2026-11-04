@@ -35,20 +35,26 @@ export function useRemotePagedOptions<T>(
   const hasNext = ref(false);
   const loading = ref(false);
   let seq = 0;
+  /** 保留数据（最后一次成功加载）所在页（T-FE-081 类推）：翻页失败的恢复锚点=成功页
+   *  而非调用时快照——交错翻页（A 在途、B 再翻后失败）时快照是 A 的乐观页；reset 作废 */
+  let lastGoodPage: number | null = null;
 
   async function load() {
     const s = ++seq;
+    // 页码随请求捕获：响应返回前页码可能已被下一次翻页乐观改写
+    const reqPage = pageNum.value;
     loading.value = true;
     try {
       const res = await fetcher({
         keyword: keyword.value,
-        pageNum: pageNum.value,
+        pageNum: reqPage,
         pageSize
       });
       if (s !== seq) return;
       items.value = res.items;
       total.value = res.total;
       hasNext.value = res.hasNext;
+      lastGoodPage = reqPage;
     } catch (e) {
       if (s !== seq) return;
       // 失败保留当前页数据；反馈经 onError 回调由调用方 toast（不设内部错误态）。
@@ -68,25 +74,28 @@ export function useRemotePagedOptions<T>(
   }
 
   /** 翻页：页码先行更新，失败回滚到与保留数据一致的页（codex 外评 P2）；
+   *  回滚锚点=最后一次成功页（T-FE-081 类推，快照在交错翻页时会取到另一在途请求的乐观页），
    *  回滚仅在该请求仍是最新代际时执行（失败后有新请求接管页码时不覆写） */
   function prevPage() {
     if (pageNum.value > 1) {
-      const prev = pageNum.value;
       const mySeq = seq + 1;
       pageNum.value--;
       void load().catch(() => {
-        if (seq === mySeq) pageNum.value = prev;
+        if (seq === mySeq && lastGoodPage !== null) {
+          pageNum.value = lastGoodPage;
+        }
       });
     }
   }
 
   function nextPage() {
     if (hasNext.value) {
-      const prev = pageNum.value;
       const mySeq = seq + 1;
       pageNum.value++;
       void load().catch(() => {
-        if (seq === mySeq) pageNum.value = prev;
+        if (seq === mySeq && lastGoodPage !== null) {
+          pageNum.value = lastGoodPage;
+        }
       });
     }
   }
@@ -100,6 +109,7 @@ export function useRemotePagedOptions<T>(
     total.value = 0;
     hasNext.value = false;
     loading.value = false;
+    lastGoodPage = null;
   }
 
   return {

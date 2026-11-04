@@ -173,6 +173,7 @@ views/system/resource-operation/
 - `move` 防环（自身/子孙）+ 跨类型拦截（真实 20053）。
 - `remove` 级联软删子孙（resource，真实递归 CTE）。
 - `operation-permission list` 无分页，前端本地过滤，量小可接受。
+- 分页失败一致性（T-FE-081）：公共分页列表（`usePagedList`）同上下文最新请求失败时 page/size 恢复到与保留数据一致的成功身份、迟到失败不回滚（约束正文见工程规范 rule#list-context）；本页以树与本地过滤为主、不消费公共分页，不受该面影响。
 
 > mock 终态（T-FE-017，2026-09-02；2026-09-14 T-FE-044 更新）：`mock/resource-operation.ts` 的 11 个 fake-server 路由（旧 `/api/access/**`，自 T-FE-041 失配）已删除；原保留的数据导出（resources/operations/presetOperationsForType/InternalResource）已随三个消费页联调全部退役——type-def/permission-grant 随各自 Phase 3 联调任务退役，resource-dependency 页 T-FE-044 收官时 `mock/_shared/resource-fixtures.ts` 整删，mock 目录仅剩 login.ts（开关门控）与 asyncRoutes.ts（模板参考）。
 

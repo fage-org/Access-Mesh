@@ -158,6 +158,33 @@ describe("useListLoad（T-FE-051 通用列表层）", () => {
     expect(mockMessage).not.toHaveBeenCalled(); // 旧形态弹「callback bug」
     expect(error.value).toBeNull(); // 旧形态置位 error
   });
+
+  it("onLatestFailure 仅最新代失败触发：迟到失败已被代际丢弃不触发（T-FE-081 层契约）", async () => {
+    const a = defer<string[]>();
+    const b = defer<string[]>();
+    const onLatestFailure = vi.fn();
+    const fetcher = vi
+      .fn<() => Promise<string[]>>()
+      .mockImplementationOnce(() => a.promise)
+      .mockImplementationOnce(() => b.promise)
+      .mockRejectedValueOnce(new Error("最新失败"));
+    const { load } = useListLoad<string>({
+      errorText: "加载测试列表失败",
+      fetcher,
+      onLatestFailure
+    });
+
+    load(); // A
+    load(); // B
+    b.resolve(["B"]);
+    await flush();
+    a.reject(new Error("迟到失败")); // 代际丢弃：不触发
+    await flush();
+    expect(onLatestFailure).not.toHaveBeenCalled();
+
+    await load(); // 最新失败：触发一次
+    expect(onLatestFailure).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("useListLoad 上下文绑定（T-FE-059）", () => {
@@ -401,5 +428,160 @@ describe("usePagedList（T-FE-051 分页层）", () => {
     expect(pagination.total).toBe(30);
     expect(loading.value).toBe(false);
     expect(mockMessage).toHaveBeenCalledWith("第二次失败", { type: "error" });
+  });
+});
+
+describe("usePagedList 分页身份一致性（T-FE-081）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("翻页失败：page 恢复到保留数据所在页（旧实现停在 2、数据仍是第 1 页必失败）", async () => {
+    const fetcher = vi
+      .fn<
+        (
+          page: number,
+          size: number
+        ) => Promise<{ items: string[]; total: number }>
+      >()
+      .mockResolvedValueOnce({ items: ["p1"], total: 30 })
+      .mockRejectedValueOnce(new Error("翻页失败"));
+    const { tableData, pagination, onSearch, onPageChange } =
+      usePagedList<string>({ errorText: "加载测试分页失败", fetcher });
+
+    await onSearch(); // 第 1 页成功
+    await onPageChange(2); // 失败
+
+    expect(pagination.page).toBe(1); // 旧实现 2：页码与保留数据失配
+    expect(pagination.size).toBe(20);
+    expect(pagination.total).toBe(30);
+    expect(tableData.value).toEqual(["p1"]);
+  });
+
+  it("改页大小失败：size 与 page 恢复到最后一次成功身份（旧实现 size=50、page=1 必失败）", async () => {
+    const fetcher = vi
+      .fn<
+        (
+          page: number,
+          size: number
+        ) => Promise<{ items: string[]; total: number }>
+      >()
+      .mockResolvedValueOnce({ items: ["p1"], total: 40 })
+      .mockResolvedValueOnce({ items: ["p2"], total: 40 })
+      .mockRejectedValueOnce(new Error("改大小失败"));
+    const { tableData, pagination, onSearch, onPageChange, onPageSizeChange } =
+      usePagedList<string>({ errorText: "加载测试分页失败", fetcher });
+
+    await onSearch();
+    await onPageChange(2); // 第 2 页成功（成功身份 page=2/size=20）
+    await onPageSizeChange(50); // 失败
+
+    expect(pagination.page).toBe(2); // 旧实现 1（复位页码后不恢复）
+    expect(pagination.size).toBe(20); // 旧实现 50
+    expect(tableData.value).toEqual(["p2"]);
+    expect(pagination.total).toBe(40);
+  });
+
+  it("搜索复位失败：page 恢复到保留数据所在页（旧实现复位后停在 1 必失败）", async () => {
+    const fetcher = vi
+      .fn<
+        (
+          page: number,
+          size: number
+        ) => Promise<{ items: string[]; total: number }>
+      >()
+      .mockResolvedValueOnce({ items: ["p1"], total: 40 })
+      .mockResolvedValueOnce({ items: ["p2"], total: 40 })
+      .mockRejectedValueOnce(new Error("搜索失败"));
+    const { tableData, pagination, onSearch, onPageChange } =
+      usePagedList<string>({ errorText: "加载测试分页失败", fetcher });
+
+    await onSearch();
+    await onPageChange(2); // 第 2 页成功
+    await onSearch(); // 失败
+
+    expect(pagination.page).toBe(2); // 旧实现 1
+    expect(tableData.value).toEqual(["p2"]);
+    expect(pagination.total).toBe(40);
+  });
+
+  it("交错翻页：B 失败恢复到成功页，迟到的 A 成功不回写（旧实现 page 停在 3 必失败）", async () => {
+    const a = defer<{ items: string[]; total: number }>();
+    const fetcher = vi
+      .fn<
+        (
+          page: number,
+          size: number
+        ) => Promise<{ items: string[]; total: number }>
+      >()
+      .mockResolvedValueOnce({ items: ["p1"], total: 40 }) // 第 1 页成功
+      .mockImplementationOnce(() => a.promise) // A：翻到 2（慢）
+      .mockRejectedValueOnce(new Error("B 失败")); // B：翻到 3 失败
+    const { tableData, pagination, onSearch, onPageChange } =
+      usePagedList<string>({ errorText: "加载测试分页失败", fetcher });
+
+    await onSearch();
+    const pA = onPageChange(2); // A 在途（乐观页 2）
+    const pB = onPageChange(3); // B 接管（乐观页 3）
+    await pB; // B 失败且为最新代：恢复到成功身份 page=1
+
+    expect(pagination.page).toBe(1); // 旧实现 3
+    a.resolve({ items: ["p2"], total: 40 }); // A 迟到成功：代际丢弃不回写
+    await flush();
+    await pA;
+    expect(tableData.value).toEqual(["p1"]);
+    expect(pagination.page).toBe(1);
+    expect(pagination.total).toBe(40);
+  });
+
+  it("上下文切换后失败：保持空数据与复位分页，不恢复旧上下文身份", async () => {
+    let ctx = "A";
+    const fetcher = vi
+      .fn<
+        (
+          page: number,
+          size: number
+        ) => Promise<{ items: string[]; total: number }>
+      >()
+      .mockResolvedValueOnce({ items: ["A1"], total: 40 })
+      .mockResolvedValueOnce({ items: ["A2"], total: 40 })
+      .mockRejectedValueOnce(new Error("B 上下文失败"));
+    const { tableData, pagination, onSearch, onPageChange } =
+      usePagedList<string>({
+        errorText: "加载测试分页失败",
+        fetcher,
+        contextKey: () => ctx
+      });
+
+    await onSearch();
+    await onPageChange(2); // A 上下文第 2 页成功
+    ctx = "B";
+    await onSearch(); // 失败
+
+    expect(tableData.value).toEqual([]);
+    expect(pagination.page).toBe(1);
+    expect(pagination.total).toBe(0);
+  });
+
+  it("首次加载失败：无成功身份可恢复，保持初始分页不报错", async () => {
+    const fetcher = vi
+      .fn<
+        (
+          page: number,
+          size: number
+        ) => Promise<{ items: string[]; total: number }>
+      >()
+      .mockRejectedValueOnce(new Error("首载失败"));
+    const { tableData, pagination, loadTable } = usePagedList<string>({
+      errorText: "加载测试分页失败",
+      fetcher
+    });
+
+    await loadTable();
+
+    expect(tableData.value).toEqual([]);
+    expect(pagination.page).toBe(1);
+    expect(pagination.size).toBe(20);
+    expect(pagination.total).toBe(0);
   });
 });

@@ -176,9 +176,17 @@ function findNodeById(nodes: any[], id: number): any | null {
 /** 岗位列表请求代际（T-FE-057 双轨评审 P3-1，用户拍板顺手加）：筛选/组织切换/翻页并发时旧响应不回写 */
 let positionReqSeq = 0;
 
+/** 保留数据（最后一次成功加载）的分页身份（T-FE-081 类推）：翻页/改页大小失败的恢复
+ *  锚点=成功身份而非调用时快照——交错翻页（A 在途、B 再翻后失败）时快照是 A 的乐观页，
+ *  会恢复出「页码=乐观页、数据=更早成功页」的失配；切组织预清空时作废。 */
+let positionLastGood: { page: number; size: number } | null = null;
+
 /** 加载岗位列表；返回是否成功（翻页调用方据此回滚页码，codex 外评 P2） */
 async function loadPositions(): Promise<boolean> {
   const seq = ++positionReqSeq;
+  // 分页身份随请求捕获（T-FE-081 类推）：响应返回前页码可能已被下一次翻页乐观改写
+  const reqPage = positionPage.value;
+  const reqSize = positionPageSize.value;
   loading.value = true;
   try {
     const res = await getOrgPage(
@@ -186,13 +194,14 @@ async function loadPositions(): Promise<boolean> {
         orgId: props.orgId,
         status: statusFilter.value,
         orgName: searchKeyword.value,
-        pageNum: positionPage.value,
-        pageSize: positionPageSize.value
+        pageNum: reqPage,
+        pageSize: reqSize
       })
     );
     if (seq !== positionReqSeq) return false;
     positionList.value = res.items as PositionItem[];
     positionTotal.value = res.total;
+    positionLastGood = { page: reqPage, size: reqSize };
     // 并行加载每个岗位的用户数（避免 N+1 串行阻塞渲染）
     await Promise.all(
       positionList.value.map(pos => loadPositionUserCount(pos.id))
@@ -539,26 +548,26 @@ function onReset() {
 }
 
 function onPageChange(page: number) {
-  // 页码先行更新，失败回滚到与保留数据一致的页（codex 外评 P2）；
+  // 页码先行更新，失败回滚到与保留数据一致的页（codex 外评 P2）；回滚锚点=最后一次
+  // 成功页（T-FE-081 类推——快照在交错翻页时会取到另一在途请求的乐观页）；
   // 回滚仅在本次请求仍是最新代际时执行（迟到失败不覆写新请求的页码）
-  const prev = positionPage.value;
   const mySeq = positionReqSeq + 1;
   positionPage.value = page;
   void loadPositions().then(ok => {
-    if (!ok && positionReqSeq === mySeq) positionPage.value = prev;
+    if (!ok && positionReqSeq === mySeq && positionLastGood) {
+      positionPage.value = positionLastGood.page;
+    }
   });
 }
 
 function onPageSizeChange(size: number) {
-  const prevPage = positionPage.value;
-  const prevSize = positionPageSize.value;
   const mySeq = positionReqSeq + 1;
   positionPageSize.value = size;
   positionPage.value = 1;
   void loadPositions().then(ok => {
-    if (!ok && positionReqSeq === mySeq) {
-      positionPageSize.value = prevSize;
-      positionPage.value = prevPage;
+    if (!ok && positionReqSeq === mySeq && positionLastGood) {
+      positionPageSize.value = positionLastGood.size;
+      positionPage.value = positionLastGood.page;
     }
   });
 }
@@ -579,10 +588,12 @@ watch(
     positionUserCounts.value = {};
     positionUserFailed.value.clear();
     // 切换组织立即清空旧组织岗位行（T-FE-059，F011 同模式）：加载失败不回填，
-    // 旧组织岗位不得在新组织下可写；在途请求由 positionReqSeq 代际废弃
+    // 旧组织岗位不得在新组织下可写；在途请求由 positionReqSeq 代际废弃，
+    // 分页身份一并作废（T-FE-081 类推：失败不得恢复旧组织页码）
     positionList.value = [];
     positionPage.value = 1;
     positionTotal.value = 0;
+    positionLastGood = null;
     void loadPositions();
   },
   { immediate: true }
