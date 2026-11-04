@@ -548,14 +548,17 @@ function onReset() {
 }
 
 function onPageChange(page: number) {
-  // 页码先行更新，失败回滚到与保留数据一致的页（codex 外评 P2）；回滚锚点=最后一次
-  // 成功页（T-FE-081 类推——快照在交错翻页时会取到另一在途请求的乐观页）；
+  // 页码先行更新，失败回滚到与保留数据一致的分页身份（codex 外评 P2）；回滚锚点=最后一次
+  // 成功身份（T-FE-081 类推——快照在交错翻页时会取到另一在途请求的乐观页），且必须
+  // 恢复完整 page+size——本回调虽只改页码，交错时 size 可能是另一在途改页大小请求的
+  // 乐观值（该请求已被本次接管，不会自己回滚），只恢复页码会留下 size 失配甚至越界页码；
   // 回滚仅在本次请求仍是最新代际时执行（迟到失败不覆写新请求的页码）
   const mySeq = positionReqSeq + 1;
   positionPage.value = page;
   void loadPositions().then(ok => {
     if (!ok && positionReqSeq === mySeq && positionLastGood) {
       positionPage.value = positionLastGood.page;
+      positionPageSize.value = positionLastGood.size;
     }
   });
 }
