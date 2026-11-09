@@ -100,8 +100,9 @@ class BatchPermMutexEvaluatorTest {
         evaluator.compute(List.of(entry(VIEW_BIT), entry(UPDATE_BIT)));
         evaluator.compute(List.of(entry(VIEW_BIT)));
 
-        // 计算不通知（解耦）；规则请求级装载一次
+        // 计算不通知（解耦，T-ACCESS-152 起证据两入口都不得触达）；规则请求级装载一次
         verify(auditDomainService, never()).asyncRecordLog(any());
+        verify(auditDomainService, never()).asyncRecordQueryEvidence(any());
         verify(conflictRuleMapper, times(1)).selectByConflictType(eq(TENANT), eq("PERM_MUTEX"));
         // 操作索引按 distinct 类型装载一次
         verify(operationPermissionMapper, times(1)).selectByTenantAndResourceTypes(TENANT, java.util.Set.of(TYPE));

@@ -137,7 +137,7 @@ class QueryStagesTest {
         assertThatThrownBy(() -> execute(QueryItem.facts("facts", target(Inheritance.SELF, TypeFallback.ALLOW, clause(1)),
             Evaluation.full(), OutputSpec.rawAndKept()))).isInstanceOf(QueryExecutionException.class)
             .hasRootCauseMessage("grant db down");
-        verify(audit).asyncRecordLog(argThat(entry -> entry.summary().contains("EXECUTION_ERROR_AFTER_CONFIRMED_STAGE")));
+        verify(audit).asyncRecordQueryEvidence(argThat(entry -> entry.summary().contains("EXECUTION_ERROR_AFTER_CONFIRMED_STAGE")));
     }
 
     /** T-PERM-115：每次执行独立观测累计；输出规模跨观测线继续完成展示投影（旧实现此处抛 OUTPUT_ENTRIES）。 */
@@ -526,7 +526,7 @@ class QueryStagesTest {
         assertThat(decision(result, 1).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
         assertThat(decision(result, 2).reason()).isEqualTo(DecisionResult.Reason.PERMISSION_CONFLICT);
         assertThat(decision(result, 2).details().matchedPermissionIds()).isEmpty();
-        verify(audit, times(1)).asyncRecordLog(any());
+        verify(audit, times(1)).asyncRecordQueryEvidence(any());
     }
 
     @Test
@@ -755,7 +755,7 @@ class QueryStagesTest {
         assertThat(user.orderedResults()).allSatisfy(r -> assertThat(((DecisionResult) r).reason()).isEqualTo(DecisionResult.Reason.NO_ROLE));
         verify(subjects, times(1)).resolveEffectiveRoles(1L, 1000L);
         assertThat(decision(execute(item("explicit", clause(100))), 0).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
-        verify(audit, times(1)).asyncRecordLog(any());
+        verify(audit, times(1)).asyncRecordQueryEvidence(any());
     }
 
     @Test
@@ -916,7 +916,7 @@ class QueryStagesTest {
         verify(grants, times(1)).selectScopeAllPermsByBitsBatch(eq(1L), anySet(), anyList());
         org.mockito.ArgumentCaptor<cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService.OperationLogEntry> evidence =
             org.mockito.ArgumentCaptor.forClass(cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService.OperationLogEntry.class);
-        verify(audit, times(1)).asyncRecordLog(evidence.capture());
+        verify(audit, times(1)).asyncRecordQueryEvidence(evidence.capture());
         assertThat(evidence.getValue().summary())
             .as("共享父一条证据关联全部受影响根项（不虚构多次父冲突）")
             .contains("item=parent#1").contains("affected=[first, second]");
@@ -1028,7 +1028,7 @@ class QueryStagesTest {
         var result = listFacts(reportParent(), Evaluation.preserveSkip(), ListGrantRead.DATABASE);
         assertThat(result.collectionStatus()).isEqualTo(GrantSetResult.CollectionStatus.PARENT_DENIED);
         verify(rules, times(1)).selectByConflictType(1L, "PERM_MUTEX");
-        verify(audit, times(1)).asyncRecordLog(any());
+        verify(audit, times(1)).asyncRecordQueryEvidence(any());
     }
 
     @ParameterizedTest

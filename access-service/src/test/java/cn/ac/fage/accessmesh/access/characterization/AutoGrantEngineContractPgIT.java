@@ -128,15 +128,15 @@ class AutoGrantEngineContractPgIT {
         // VIEW 判定收集 VIEW 与覆盖它的 UPDATE；UPDATE 判定只收集 UPDATE。
         assertThat(check(f, "VIEW")).isFalse();
         assertThat(check(f, "UPDATE")).isTrue();
-        verify(audit, times(1)).asyncRecordLog(any(AuditDomainService.OperationLogEntry.class));
+        verify(audit, times(1)).asyncRecordQueryEvidence(any(AuditDomainService.OperationLogEntry.class));
         clearInvocations(audit);
         assertThat(batch(f, "VIEW", "UPDATE")).containsExactly(false, true);
-        verify(audit, times(1)).asyncRecordLog(any(AuditDomainService.OperationLogEntry.class));
+        verify(audit, times(1)).asyncRecordQueryEvidence(any(AuditDomainService.OperationLogEntry.class));
         clearInvocations(audit);
         assertThat(viewAppService.getEffectiveResourceAccess(TENANT, viewReq(f)).instanceIdsByType())
             .as("视图面 GRANT_LIST＋ENFORCE：互斥两端同场双丢，无实例事实")
             .isEmpty();
-        verify(audit, times(1)).asyncRecordLog(any(AuditDomainService.OperationLogEntry.class));
+        verify(audit, times(1)).asyncRecordQueryEvidence(any(AuditDomainService.OperationLogEntry.class));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE abstract_role_id=? AND delete_flag=0",
                 Integer.class, f.role())).as("互斥不改变已保留的物化事实").isEqualTo(2);
     }

@@ -527,7 +527,7 @@ class BatchAuthCheckPgIT {
         // 旧 (组,ruleId) 合并单行 hitItemCount=2 形态随旧执行体退场）。
         ArgumentCaptor<AuditDomainService.OperationLogEntry> captor =
             ArgumentCaptor.forClass(AuditDomainService.OperationLogEntry.class);
-        verify(auditDomainService, times(2)).asyncRecordLog(captor.capture());
+        verify(auditDomainService, times(2)).asyncRecordQueryEvidence(captor.capture());
         List<String> summaries = captor.getAllValues().stream()
             .map(entry -> String.valueOf(entry.summary())).toList();
         assertThat(summaries)
@@ -595,7 +595,9 @@ class BatchAuthCheckPgIT {
 
         // 条件先摘 VIEW → 互斥两端不齐 → UPDATE 保留放行（若互斥先算：两端同场全丢 = false deny + 虚假审计）
         assertThat(outcome.allowed()).as("条件先摘 VIEW 一端后互斥不成立，UPDATE 仍放行").isTrue();
+        // 双通道 never：T-ACCESS-152 起证据走专属通道，两入口都不应产生证据行（互斥不成立零审计）
         verify(auditDomainService, never()).asyncRecordLog(any());
+        verify(auditDomainService, never()).asyncRecordQueryEvidence(any());
     }
 
     // ===== ⑪ 条件增量快照次数锁 =====

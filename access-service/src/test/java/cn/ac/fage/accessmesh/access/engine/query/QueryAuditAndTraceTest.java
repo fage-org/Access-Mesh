@@ -179,7 +179,7 @@ class QueryAuditAndTraceTest {
     /** 全量提取审计 sink 收到的 CONFLICT_DETECTED 摘要（含旧通知入口混入时的全量面）。 */
     List<String> auditSummaries() {
         return org.mockito.Mockito.mockingDetails(audit).getInvocations().stream()
-            .filter(invocation -> invocation.getMethod().getName().equals("asyncRecordLog"))
+            .filter(invocation -> invocation.getMethod().getName().equals("asyncRecordQueryEvidence"))
             .map(invocation -> (AuditDomainService.OperationLogEntry) invocation.getArgument(0))
             .map(AuditDomainService.OperationLogEntry::summary)
             .toList();
@@ -333,7 +333,7 @@ class QueryAuditAndTraceTest {
             .as("X01：规则装载故障=技术异常，不是 DENY")
             .isInstanceOf(QueryExecutionException.class)
             .hasRootCauseMessage("rule db down");
-        verify(audit, never()).asyncRecordLog(any());
+        verify(audit, never()).asyncRecordQueryEvidence(any());
         assertThat(metrics.events).contains("execution:TECHNICAL_FAILURE");
     }
 
@@ -476,8 +476,9 @@ class QueryAuditAndTraceTest {
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
         instanceRows.add(grant(101, 1, 100L, 2));
-        org.mockito.Mockito.doThrow(new IllegalStateException("audit sink down")).doNothing()
-            .when(audit).asyncRecordLog(any());
+        org.mockito.Mockito.doThrow(new org.springframework.core.task.TaskRejectedException(
+            "query evidence executor rejected: pool full or shutdown")).doNothing()
+            .when(audit).asyncRecordQueryEvidence(any());
         executeAsUser(500L, QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
         assertThat(metrics.submissionFailures).singleElement()
             .isEqualTo(QueryEngineMetrics.EvidenceKind.ROLE_PAIR);
@@ -521,7 +522,8 @@ class QueryAuditAndTraceTest {
         permMutexRules(permRule(90L, 11L, 12L));
         instanceRows.add(grant(101, 1, 100L, 2));
         instanceRows.add(grant(102, 1, 100L, 4));
-        org.mockito.Mockito.doThrow(new IllegalStateException("audit pool exhausted")).when(audit).asyncRecordLog(any());
+        org.mockito.Mockito.doThrow(new org.springframework.core.task.TaskRejectedException(
+            "query evidence executor rejected: pool full or shutdown")).when(audit).asyncRecordQueryEvidence(any());
         var result = execute(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
         assertThat(((DecisionResult) result.orderedResults().get(0)).outcome())
             .as("提交失败不影响查询结果（非阻塞提交）")
@@ -625,7 +627,7 @@ class QueryAuditAndTraceTest {
         assertThat(((DecisionResult) result.orderedResults().get(0)).outcome())
             .as("打点实现抛异常不改变查询结果、不外抛（观测故障不放大为查询故障）")
             .isEqualTo(DecisionResult.Decision.ALLOW);
-        verify(audit, never()).asyncRecordLog(any());
+        verify(audit, never()).asyncRecordQueryEvidence(any());
     }
 
     // ===== T-PERM-094 复评 P3 回归锁：收集器侧打点失败不得逃出 finally（跳过终态上报/释放） =====
@@ -635,7 +637,8 @@ class QueryAuditAndTraceTest {
         permMutexRules(permRule(90L, 11L, 12L));
         instanceRows.add(grant(101, 1, 100L, 2));
         instanceRows.add(grant(102, 1, 100L, 4));
-        org.mockito.Mockito.doThrow(new IllegalStateException("audit pool exhausted")).when(audit).asyncRecordLog(any());
+        org.mockito.Mockito.doThrow(new org.springframework.core.task.TaskRejectedException(
+            "query evidence executor rejected: pool full or shutdown")).when(audit).asyncRecordQueryEvidence(any());
         QueryEngineMetrics throwingEvidence = new QueryEngineMetrics() {
             @Override public void itemStage(SelectionKind selection, Stage stage, StageOutcome outcome) { }
             @Override public void executionCompleted(ExecutionOutcome outcome, long durationNanos) { }

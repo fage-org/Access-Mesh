@@ -23,9 +23,11 @@ import java.util.Set;
  * 一次 execute 在根级至多提交一次（幂等闸），纯规则计算与父项自身不发日志：
  * 主体解析角色对、根项阶段命中、共享父阶段命中统一在提交期从 {@link RunState}
  * 聚合为 {@link ConflictEvidence}（父证据一条关联全部受影响根项）。保持既有非阻塞
- * 提交策略——每条证据一行 CONFLICT_DETECTED（{@code asyncRecordLog} 异步落库，
- * summary 由审计服务统一 512 截断兜底，单行单规则不落旧单条路径的多规则拼接形态）；
- * 提交失败只记技术日志与指标，不覆盖主查询异常，不宣称持久必达或跨请求 exactly-once。
+ * 提交策略——每条证据一行 CONFLICT_DETECTED（T-ACCESS-152 起经
+ * {@code asyncRecordQueryEvidence} 专属小型有界池异步落库：池满/停机时拒绝异常抛回本类
+ * 承接、绝不在鉴权线程同步落库；summary 由审计服务统一 512 截断兜底，单行单规则不落
+ * 旧单条路径的多规则拼接形态）；提交失败只记技术日志与指标，不覆盖主查询异常，
+ * 不宣称持久必达或跨请求 exactly-once。
  * 角色对证据沿旧口径按「租户×用户×命中对」每 JVM 1 小时去重（T-PERM-063 防快照链路
  * 刷屏；提交期同步失败回滚去重标记允许窗口内重试）；PERM 规则证据不去重（旧引擎
  * 批量 (组,ruleId) 轨亦无跨请求去重）——两类口径 2026-09-26 用户拍板沿旧。
@@ -93,7 +95,9 @@ final class QueryAuditCollector {
     private void submit(RunState run, ConflictEvidence evidence) {
         String subject = run.request().subject() instanceof User user
             ? "subjectUserId=" + user.userId() : "subject=ROLES";
-        audit.asyncRecordLog(new AuditDomainService.OperationLogEntry(
+        // T-ACCESS-152：证据走专属池提交（非共享 asyncRecordLog）——池满/停机时拒绝异常
+        // 同步抛回此处，由下方调用点的 catch 承接（去重标记回滚＋计失败），鉴权线程不落库
+        audit.asyncRecordQueryEvidence(new AuditDomainService.OperationLogEntry(
             run.request().tenantId(), "PERMISSION", "CONFLICT_DETECTED", "permission_conflict_rule", null,
             (run.request().items().getFirst().selection() instanceof OperationAdmission
                 ? "authorizationStage=OPERATION_ADMISSION, " : "") + subject + ", " + summary(evidence),

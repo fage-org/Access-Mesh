@@ -312,7 +312,7 @@ class AdmissionStagesTest {
             List.of(QueryItem.admission("user", VIEW, OutputSpec.minimal()))));
         assertThat(((AdmissionResult) result.orderedResults().getFirst()).reason()).isEqualTo(AdmissionResult.Reason.NO_ROLE);
         var captured = org.mockito.ArgumentCaptor.forClass(AuditDomainService.OperationLogEntry.class);
-        verify(audit).asyncRecordLog(captured.capture());
+        verify(audit).asyncRecordQueryEvidence(captured.capture());
         assertThat(captured.getValue().summary()).contains("authorizationStage=OPERATION_ADMISSION", "Role mutex evidence")
             .doesNotContain("Perm conflict evidence");
         verify(grants, never()).selectAdmissionCandidatesByTypeMasks(anyLong(), anySet(), anyList());

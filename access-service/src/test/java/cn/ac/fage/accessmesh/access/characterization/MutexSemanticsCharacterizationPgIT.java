@@ -278,7 +278,7 @@ class MutexSemanticsCharacterizationPgIT {
         // 合并单行形态随旧执行体退场；「hitItemCount=2」聚合语义由 item 级两行分别承载）。
         ArgumentCaptor<AuditDomainService.OperationLogEntry> captor =
             ArgumentCaptor.forClass(AuditDomainService.OperationLogEntry.class);
-        verify(auditDomainService, times(2)).asyncRecordLog(captor.capture());
+        verify(auditDomainService, times(2)).asyncRecordQueryEvidence(captor.capture());
         List<String> summaries = captor.getAllValues().stream()
             .map(entry -> String.valueOf(entry.summary())).toList();
         assertThat(summaries)

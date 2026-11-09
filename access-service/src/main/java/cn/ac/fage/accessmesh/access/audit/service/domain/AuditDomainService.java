@@ -36,6 +36,20 @@ public interface AuditDomainService {
      */
     void asyncRecordLog(OperationLogEntry entry);
 
+    /**
+     * 异步记录冲突判定证据（T-ACCESS-152 专属提交通道）
+     * <p>
+     * 与 {@link #asyncRecordLog} 同构（REQUIRES_NEW 独立短事务、同列截断与 requestId 兜底），
+     * 但经专属小型有界池 {@code queryEvidenceExecutor} 提交：池满/停机时拒绝异常同步抛回
+     * 提交方（无 CallerRuns 降级，绝不在鉴权线程同步落库），由 QueryAuditCollector 承接
+     * （角色对去重标记回滚＋既有证据失败指标）。仅供查询引擎证据提交口使用；
+     * 普通操作日志/入口级/网关审计/规则冲突通知继续走 {@link #asyncRecordLog} 共享池。
+     * </p>
+     *
+     * @param entry 操作日志条目（证据行：module=PERMISSION、action=CONFLICT_DETECTED）
+     */
+    void asyncRecordQueryEvidence(OperationLogEntry entry);
+
 
 
     // ===== 内部记录类型 =====

@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-04
+last_reviewed: 2026-11-09
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -531,7 +531,9 @@ scopeAll 条目不参与展开；query-resources 的树扩展（原 `expandResou
   `QueryEngineMetrics` 端口（低基数结构性锁定；Micrometer 绑定与超限细分见 §3.11）。
   提交饱和与事务连接占用的实测结论、CallerRuns 双连接风险量化与已知边界（含饱和失败首例的
   异常翻译双段等待）归[服务架构·判定证据专属提交目标](../access-service-architecture.md#query-evidence-submission)
-  （T-ACCESS-151，2026-11-04 实测收口）；查询证据当前仍经共享 `asyncRecordLog` 池的现状语义以该锚点为准。
+  （T-ACCESS-151，2026-11-04 实测收口）；T-ACCESS-152（2026-11-09）起查询证据经
+  `asyncRecordQueryEvidence` 专属池提交（饱和/停机拒绝抛回本提交器 catch 承接），
+  专属通道用途/容量/拒绝语义以该锚点为准。
 
 **操作准入（T-ACCESS-057）**：准入固定跳过 PERM_MUTEX，父行只核同租户、同角色、未软删和单层主行结构；不评父条件、不执行父目标检查。`GrantFact.admissionCandidateKind()` 区分 ALL、INSTANCE 与 CONTEXT_DEFERRED，父运行时判断延后业务。在线与 FACTS 共用新鲜操作目录和候选查询，不读普通长 TTL 掩码或 GRANT_LIST 结果。准入 FACTS 批量核条件四态及顶层逻辑/结构，坏条件排除并记诊断，不按当前环境筛除有效规则。在线成功可逻辑短路，拒绝必须穷尽；`requestedSelectionComplete` 如实反映是否穷尽，FACTS 完整收集。条件参数的实际求值仍复用既有领域算法；读取故障整体抛技术异常。协议与审计范围见[契约总册 §25.3](../access-service-api-contract.md#operation-admission-protocol)。
 
@@ -634,7 +636,7 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 
 ### 3.11 观测落地与上线门槛（T-PERM-094，2026-10-01）
 
-**已采纳目标与当前实现差异**：普通操作目录、查询计算预算转日志、判定证据提交的目标分别见[目录一致性](../access-service-architecture.md#operation-catalog-consistency)、[查询观测边界](../access-service-architecture.md#query-observation-boundary)、[证据提交](../access-service-architecture.md#query-evidence-submission)。其中普通操作目录统一已随 T-PERM-113、查询计算预算转日志已随 T-PERM-115（均 2026-11-02）实施完毕；判定证据提交尚未实施——本节及证据段的旧共享池描述仅为当前代码现状，不能据此否定已采纳目标。具体退役与保留边界按所链主题及其任务验收执行。
+**已采纳目标与当前实现差异**：普通操作目录、查询计算预算转日志、判定证据提交的目标分别见[目录一致性](../access-service-architecture.md#operation-catalog-consistency)、[查询观测边界](../access-service-architecture.md#query-observation-boundary)、[证据提交](../access-service-architecture.md#query-evidence-submission)。其中普通操作目录统一已随 T-PERM-113、查询计算预算转日志已随 T-PERM-115（均 2026-11-02）、判定证据专属提交已随 T-ACCESS-152（2026-11-09）实施完毕。具体退役与保留边界按所链主题及其任务验收执行。
 
 - **指标面（Micrometer 绑定已落地）**：`MicrometerQueryEngineMetrics`（engine.query 包）把
   `QueryEngineMetrics` 端口接入 MeterRegistry——`access.query.stage`（Counter，selection/stage/outcome；

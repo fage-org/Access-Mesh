@@ -110,10 +110,27 @@ public class AuditDomainServiceImpl implements AuditDomainService {
     @Async
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void asyncRecordLog(OperationLogEntry entry) {
-        // 对齐 operation_log 列上限统一截断：本实现是所有直接 asyncRecordLog
-        // 调用路径的统一落点（含 PermissionConflictDomainServiceImpl 冲突通知等绕过切面截断的
-        // 内部动态日志），在此截断确保任何路径都不因列值超长触发插入失败丢失审计。
-        // 入口级 @OperationLog 切面（OperationLogAspect）已在记录前截断，此处二次截断幂等兜底。
+        insertOperationLog(entry);
+    }
+
+    /**
+     * 冲突判定证据专属提交（T-ACCESS-152）：与 {@link #asyncRecordLog} 同构的独立短事务，
+     * 但经专属池 {@code queryEvidenceExecutor} 提交——池满/停机时拒绝异常同步抛回提交方
+     * （无 CallerRuns 降级），由 QueryAuditCollector 承接（去重标记回滚＋失败指标）。
+     */
+    @Override
+    @Async("queryEvidenceExecutor")
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void asyncRecordQueryEvidence(OperationLogEntry entry) {
+        insertOperationLog(entry);
+    }
+
+    /**
+     * operation_log 统一落库（两异步入口共享）：列上限截断与 requestId 兜底在落点统一执行，
+     * 确保任何路径都不因列值超长触发插入失败丢失审计；入口级 @OperationLog 切面
+     * （OperationLogAspect）已在记录前截断，此处二次截断幂等兜底。
+     */
+    private void insertOperationLog(OperationLogEntry entry) {
         OperationLog opLog = new OperationLog();
         opLog.setTenantId(entry.tenantId());
         opLog.setModule(entry.module());

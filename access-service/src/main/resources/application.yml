@@ -26,6 +26,12 @@ spring:
     username: ${DB_USERNAME:postgres}
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
+    # T-ACCESS-152 显式化（T-ACCESS-151 拍板）：原为 Boot 默认值未显式配置——写明原值，
+    # 运维可见、Nacos 可覆盖。maximum-pool-size=10 同时是证据专属池容量关系分母
+    # （access.query-evidence.executor.max-size=4，见 access 块注释）。
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 30000
   data:
     redis:
       # T-ACCESS-047：REDIS_HOST/REDIS_PORT 占位符化（对齐 gateway 既有形态，默认值不变）
@@ -60,6 +66,16 @@ spring:
 # 拒绝语义：队列满/停机时放弃本次提交并告警，执行租约到期后由接管扫描器按至少一次语义重试。
 access:
   task:
+    executor:
+      core-size: 2
+      max-size: 4
+      queue-capacity: 100
+      keep-alive: 60s
+  # T-ACCESS-152：冲突判定证据专属提交池（与共享审计异步 accessAsyncExecutor 容量隔离；
+  # 饱和/停机放弃本次提交＋告警，拒绝异常抛回提交方计失败指标，绝不在鉴权线程落库）。
+  # 容量 2026-11-09 用户拍板（accessTaskExecutor 同数值）：max=4 即证据通道最大连接占用
+  # （相对 Hikari maximum-pool-size=10），queue=100 吸收单次批量 execute 冲突突发，超出即放弃（尽力语义）。
+  query-evidence:
     executor:
       core-size: 2
       max-size: 4

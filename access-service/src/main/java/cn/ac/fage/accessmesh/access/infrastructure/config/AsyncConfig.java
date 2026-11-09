@@ -20,7 +20,9 @@ import java.util.concurrent.ThreadPoolExecutor;
  * 提供有界线程池执行 @Async 任务（独立日志异步写入），并处理未捕获异常。
  * T-ACCESS-007 落地架构 §8.2：操作日志异步写入使用有界线程池；
  * 队列满时不得静默丢弃，降级为调用者线程同步写入并记录告警日志。
- * 本线程池同时承载 auditDomainService.asyncRecordLog 等独立日志异步写入。
+ * 本线程池同时承载 auditDomainService.asyncRecordLog 等独立日志异步写入；
+ * 冲突判定证据自 T-ACCESS-152 起分流至 queryEvidenceExecutor 专属池
+ * （{@link QueryEvidenceExecutorConfig}，饱和/停机拒绝不降级调用者线程）。
  * </p>
  * <p>
  * 线程池容量参数唯一来源为 application.yml 的 spring.task.execution.pool

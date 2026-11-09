@@ -7,9 +7,12 @@ import cn.ac.fage.accessmesh.access.infrastructure.config.AsyncConfig;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -45,22 +48,36 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
  * 审计饱和与事务连接占用实测（T-ACCESS-151，真实 PG + ItInfra）。
  * <p>
  * 单元层已有证据（AsyncConfigTest 池满降级、QueryAuditAndTraceTest 提交失败隔离/请求关联）
- * 不重复；本类补真实连接池下的四项实测，对应任务卡验收：
+ * 不重复；本类补真实连接池下的实测，对应任务卡验收：
  * </p>
  * <ul>
  * <li>A 异步正常路径：外层业务事务占连接期间，证据经池线程以 REQUIRES_NEW 第二连接独立提交；
  *     外层回滚不吞证据（验收①外层资源保留＋实际提交线程）。</li>
  * <li>B CallerRuns 事务内降级：唯一 worker 被闸门占住后，拒绝处理器在调用者线程同步执行，
- *     同线程在持有外层连接时再取第二连接；WARN 告警（验收①＋②失败告警）。</li>
+ *     同线程在持有外层连接时再取第二连接；WARN 告警（验收①＋②失败告警）。
+ *     （T-ACCESS-152 后此形态仅属共享池普通操作日志；查询证据不再走此路径。）</li>
  * <li>C 第二连接有界等待与恢复：占满池后调用者线程确定性阻塞，释放可释放闸门后恢复提交
  *     （验收③等待与恢复结果；阻塞判据=记录器观测 getConnection 进入未返回，非 sleep 余量）。</li>
  * <li>D 全饱和超时：异步路径 2000ms（connection-timeout）获取失败，AsyncUncaughtExceptionHandler
  *     ERROR 告警、证据不落库（尽力而为，不宣称必达）、业务事务不受影响（验收②异常隔离）。</li>
+ * </ul>
+ * <p>
+ * T-ACCESS-152 专属池场景（冲突判定证据改走 queryEvidenceExecutor，消除 CallerRuns 形态）：
+ * </p>
+ * <ul>
+ * <li>E 专属池正常路径：证据经 access-query-evidence-* worker 以 REQUIRES_NEW 第二连接独立提交，
+ *     外层回滚不吞证据、requestId 落库（与 A 场景同断言形态，验证专属通道交付）。</li>
+ * <li>F 专属池饱和（核心回归锁）：唯一专属 worker 被占住后提交，拒绝异常立即同步抛回
+ *     （TaskRejectedException）——调用线程毫秒级返回、无第二连接获取、无同步落库、
+ *     证据不落库＋ERROR 告警（对照 B 场景 CallerRuns 同线程双连接，验收②最小口径）。</li>
+ * <li>G 停机拒绝：executor 关闭后提交同样抛回＋告警（拒绝处理器无静默丢弃分支，
+ *     停机丢弃不得静默——提交方需可计失败指标）。</li>
  * </ul>
  * <p>
  * 观测手段：测试侧 BeanPostProcessor 包装 DataSource，记录「线程×连接获取/释放」时序
@@ -79,6 +96,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest
 @ActiveProfiles("test")
+// G 场景（停机拒绝）shutdown 容器管理的专属池 bean，固定顺序放最后；其余场景互相独立
+// （RECORDER 每场景重置、闸门均等待退出），顺序仅约束 G 最后执行
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @Testcontainers(disabledWithoutDocker = true)
 @Import(AuditSaturationPgIT.RecordingDataSourceConfig.class)
 @TestPropertySource(properties = {
@@ -98,6 +118,10 @@ import static org.assertj.core.api.Assertions.assertThat;
     "spring.task.execution.pool.core-size=1",
     "spring.task.execution.pool.max-size=1",
     "spring.task.execution.pool.queue-capacity=0",
+    // 本类特化：证据专属池 1 线程 + 0 队列（占住唯一 worker 即饱和，F/G 场景可控）
+    "access.query-evidence.executor.core-size=1",
+    "access.query-evidence.executor.max-size=1",
+    "access.query-evidence.executor.queue-capacity=0",
 })
 class AuditSaturationPgIT {
 
@@ -116,6 +140,7 @@ class AuditSaturationPgIT {
     @Autowired private PlatformTransactionManager txManager;
     @Autowired private DataSource dataSource;
     @Autowired @Qualifier("accessAsyncExecutor") private Executor asyncExecutor;
+    @Autowired @Qualifier("queryEvidenceExecutor") private Executor queryEvidenceExecutor;
 
     private TransactionTemplate tx;
     private RecordingAppender appender;
@@ -146,6 +171,7 @@ class AuditSaturationPgIT {
 
     @Test
     @Timeout(60)
+    @Order(1)
     void should_commitEvidenceOnPoolThreadWithSecondConnection_whenOuterTransactionRollsBack() {
         String requestId = "t151-a-" + UUID.randomUUID();
         String evidenceSummary = "T-ACCESS-151 scenario=A evidence " + requestId;
@@ -184,6 +210,7 @@ class AuditSaturationPgIT {
 
     @Test
     @Timeout(60)
+    @Order(2)
     void should_degradeToCallerThreadInsideTransaction_acquiringSecondConnectionWhileHoldingOuter() throws Exception {
         WorkerGate worker = holdAsyncWorker();
         try {
@@ -219,6 +246,7 @@ class AuditSaturationPgIT {
 
     @Test
     @Timeout(60)
+    @Order(3)
     void should_recoverSecondConnectionAfterBoundedWait_whenPoolExhaustedThenReleased() throws Exception {
         WorkerGate worker = holdAsyncWorker();
         ExecutorService probe = Executors.newSingleThreadExecutor(r -> new Thread(r, PROBE_THREAD));
@@ -268,6 +296,7 @@ class AuditSaturationPgIT {
 
     @Test
     @Timeout(60)
+    @Order(4)
     void should_failEvidenceBoundedAndIsolateBusiness_whenConnectionStarvedUntilTimeout() throws Exception {
         ExecutorService probe = Executors.newSingleThreadExecutor(r -> new Thread(r, PROBE_THREAD));
         var txHold = new CountDownLatch(1);
@@ -318,6 +347,102 @@ class AuditSaturationPgIT {
         }
     }
 
+    // ===== 场景 E（T-ACCESS-152）：专属池正常路径——worker 独立事务提交，外层回滚不吞证据 =====
+
+    @Test
+    @Timeout(60)
+    @Order(5)
+    void should_commitEvidenceOnDedicatedPoolThread_withIndependentTransaction_whenOuterRollsBack() {
+        String requestId = "t152-e-" + UUID.randomUUID();
+        String evidenceSummary = "T-ACCESS-152 scenario=E evidence " + requestId;
+        String markerSummary = "T-ACCESS-152 scenario=E marker " + requestId;
+
+        tx.executeWithoutResult(status -> {
+            insertMarker(markerSummary);
+            // 冲突判定证据真实入口（专属池；module=PERMISSION、action=CONFLICT_DETECTED 与引擎同构）
+            auditDomainService.asyncRecordQueryEvidence(evidence(evidenceSummary, requestId));
+            assertThat(awaitSummary(evidenceSummary, 10_000))
+                .as("专属池 REQUIRES_NEW 独立短事务：外层提交前证据行已可见").isTrue();
+            status.setRollbackOnly();
+        });
+
+        assertThat(countBySummary(markerSummary)).as("外层回滚：业务标记行不存在").isZero();
+        assertThat(countBySummary(evidenceSummary)).as("证据行独立提交，不随外层回滚丢失").isEqualTo(1);
+        assertThat(requestIdOf(evidenceSummary)).as("请求关联：request_id 落库为提交时传入值").isEqualTo(requestId);
+
+        var events = RECORDER.snapshot();
+        var evidenceAcquired = events.stream()
+            .filter(e -> e.kind() == ConnEventKind.ACQUIRED && e.thread().startsWith("access-query-evidence-"))
+            .findFirst().orElseThrow(() -> new IllegalStateException("未观测到专属池 worker 的连接获取事件"));
+        assertThat(evidenceAcquired.elapsedNanos())
+            .as("专属池空闲时第二连接应立即可得").isLessThan(TimeUnit.SECONDS.toNanos(5));
+        assertThat(otherThreadConnectionOpenAt(events, evidenceAcquired))
+            .as("专属池 worker 取第二连接时，外层事务连接A仍被业务线程持有").isTrue();
+        assertThat(evidenceAcquired.sameThreadOverlap()).as("专属池 worker 自身只持一条连接").isFalse();
+        System.out.printf("[T-ACCESS-152][E] dedicated-pool evidence acquire thread=%s, waitMs=%.0f%n",
+            evidenceAcquired.thread(), evidenceAcquired.elapsedNanos() / 1e6);
+    }
+
+    // ===== 场景 F（T-ACCESS-152 核心回归锁）：专属池饱和——拒绝立即抛回，鉴权线程不同步落库 =====
+
+    @Test
+    @Timeout(60)
+    @Order(6)
+    void should_rejectImmediatelyWithoutCallerThreadSinking_whenDedicatedPoolSaturated() throws Exception {
+        WorkerGate worker = holdQueryEvidenceWorker();
+        try {
+            String requestId = "t152-f-" + UUID.randomUUID();
+            String evidenceSummary = "T-ACCESS-152 scenario=F evidence " + requestId;
+            String markerSummary = "T-ACCESS-152 scenario=F marker " + requestId;
+            String main = Thread.currentThread().getName();
+
+            // 唯一专属 worker 被占住 + 队列 0 → 拒绝异常同步抛回（无 CallerRuns）。
+            // 直调 service 验证池行为：真实调用方 QueryAuditCollector 在 catch 承接（单测轨已锁），
+            // 此处异常自然导致事务回滚（marker 不落库），与引擎路径「catch 后业务照常」互补。
+            long startNanos = System.nanoTime();
+            assertThatCode(() -> tx.executeWithoutResult(status -> {
+                insertMarker(markerSummary);
+                auditDomainService.asyncRecordQueryEvidence(evidence(evidenceSummary, requestId));
+            })).isInstanceOf(org.springframework.core.task.TaskRejectedException.class)
+                // 顶层消息是 @Async 切面包装（ExecutorService ... did not accept task），
+                // 根因才携带本仓拒绝处理器的语义——锁根因防「拒绝来自别处」的假绿
+                .hasRootCauseMessage("query evidence executor rejected: pool full or shutdown");
+            long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
+
+            System.out.printf("[T-ACCESS-152][F] rejection elapsedMs=%d（对照 151-B CallerRuns 需同线程取第二连接同步落库）%n", elapsedMs);
+            assertThat(elapsedMs).as("拒绝立即返回，鉴权线程不被同步落库阻塞（最小口径验收）").isLessThan(1_000);
+            assertThat(countBySummary(evidenceSummary)).as("放弃本次提交：证据不落库（尽力而为）").isZero();
+            assertThat(countBySummary(markerSummary)).as("直调路径事务回滚：业务标记行不存在").isZero();
+            long callerAcquires = RECORDER.snapshot().stream()
+                .filter(e -> e.thread().equals(main) && e.kind() == ConnEventKind.ACQUIRED).count();
+            assertThat(callerAcquires)
+                .as("调用线程仅有外层事务连接一次获取，无第二连接（对照 151-B 同线程双连接）").isEqualTo(1);
+            assertThat(awaitLogEvent(org.apache.logging.log4j.Level.ERROR, "证据提交线程池已满", 10_000))
+                .as("拒绝告警：QueryEvidenceExecutorConfig 拒绝处理器输出 ERROR").isTrue();
+        } finally {
+            worker.releaseAndAwait();
+        }
+    }
+
+    // ===== 场景 G（T-ACCESS-152）：停机阶段提交同样拒绝并告警（无静默丢弃分支） =====
+
+    @Test
+    @Timeout(60)
+    @Order(7)
+    void should_rejectAndAlarmOnShutdown_whenDedicatedPoolClosed() {
+        // 类内最后一个场景（@Order）：shutdown 容器管理的专属池 bean 后 DirtiesContext 兜底销毁
+        ((org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor) queryEvidenceExecutor).shutdown();
+        String requestId = "t152-g-" + UUID.randomUUID();
+        String evidenceSummary = "T-ACCESS-152 scenario=G evidence " + requestId;
+
+        assertThatCode(() -> auditDomainService.asyncRecordQueryEvidence(evidence(evidenceSummary, requestId)))
+            .isInstanceOf(org.springframework.core.task.TaskRejectedException.class)
+            .hasRootCauseMessage("query evidence executor rejected: pool full or shutdown");
+        assertThat(countBySummary(evidenceSummary)).as("停机放弃：证据不落库（尽力而为）").isZero();
+        assertThat(awaitLogEvent(org.apache.logging.log4j.Level.ERROR, "证据提交线程池已满或已关闭", 10_000))
+            .as("停机拒绝同样告警（无静默丢弃分支，提交方可计失败指标）").isTrue();
+    }
+
     // ===== 夹具与记录器 =====
 
     /** 有界轮询等 AsyncConfig 日志事件（失败告警经异常上抛/处理器输出，与事件记录存在毫秒级先后）。 */
@@ -352,10 +477,19 @@ class AuditSaturationPgIT {
     }
 
     private WorkerGate holdAsyncWorker() throws InterruptedException {
+        return holdWorkerOn(asyncExecutor, "唯一 worker 已被闸门占住");
+    }
+
+    /** T-ACCESS-152：占住唯一专属池 worker 的可释放闸门（与 holdAsyncWorker 同形态）。 */
+    private WorkerGate holdQueryEvidenceWorker() throws InterruptedException {
+        return holdWorkerOn(queryEvidenceExecutor, "唯一专属 worker 已被闸门占住");
+    }
+
+    private WorkerGate holdWorkerOn(Executor executor, String startedDescription) throws InterruptedException {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch finished = new CountDownLatch(1);
-        asyncExecutor.execute(() -> {
+        executor.execute(() -> {
             started.countDown();
             try {
                 release.await(10, TimeUnit.SECONDS);
@@ -365,7 +499,7 @@ class AuditSaturationPgIT {
                 finished.countDown();
             }
         });
-        assertThat(started.await(10, TimeUnit.SECONDS)).as("唯一 worker 已被闸门占住").isTrue();
+        assertThat(started.await(10, TimeUnit.SECONDS)).as(startedDescription).isTrue();
         return new WorkerGate(release, finished);
     }
 
@@ -511,19 +645,30 @@ class AuditSaturationPgIT {
         return false;
     }
 
+    /** 告警观测挂载的 logger 面：共享池降级（AsyncConfig）＋专属池拒绝（QueryEvidenceExecutorConfig，T-ACCESS-152）。 */
+    private static final org.apache.logging.log4j.Logger[] RECORDED_LOGGERS = {
+        org.apache.logging.log4j.LogManager.getLogger(AsyncConfig.class),
+        org.apache.logging.log4j.LogManager.getLogger(
+            cn.ac.fage.accessmesh.access.infrastructure.config.QueryEvidenceExecutorConfig.class)
+    };
+
     private static RecordingAppender attachAppender() {
-        var logger = (org.apache.logging.log4j.core.Logger) org.apache.logging.log4j.LogManager.getLogger(AsyncConfig.class);
         var appender = new RecordingAppender();
         appender.start();
-        logger.addAppender(appender);
-        logger.setLevel(org.apache.logging.log4j.Level.WARN);
+        for (var l : RECORDED_LOGGERS) {
+            var logger = (org.apache.logging.log4j.core.Logger) l;
+            logger.addAppender(appender);
+            logger.setLevel(org.apache.logging.log4j.Level.WARN);
+        }
         return appender;
     }
 
     private static void detachAppender(RecordingAppender appender) {
-        var logger = (org.apache.logging.log4j.core.Logger) org.apache.logging.log4j.LogManager.getLogger(AsyncConfig.class);
-        logger.removeAppender(appender);
-        logger.setLevel(null);
+        for (var l : RECORDED_LOGGERS) {
+            var logger = (org.apache.logging.log4j.core.Logger) l;
+            logger.removeAppender(appender);
+            logger.setLevel(null);
+        }
         appender.stop();
     }
 
