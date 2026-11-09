@@ -403,7 +403,7 @@ Gateway 自身维护操作准入与条件本地评估，空壳 perm-gateway star
 
 ## 7. 设计约定（与项目规范一致）
 
-- **无数据库外键**：所有关联为逻辑 ID
+- **无数据库外键**：所有关联默认为逻辑 ID（唯一例外：`resource_association` 以 `(tenant_id, id)` 复合外键校验同租户身份，见 [schema 唯一权威](schema/access-service.sql)）
 - **多租户**：所有表带 `tenant_id`
 - **软删除**：`delete_flag`（0=未删除，删除时填本行id）
 - **审计字段**：`created_by`、`updated_by`、`deleted_by`、`created_at`、`updated_at`、`deleted_at`

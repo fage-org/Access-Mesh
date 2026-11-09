@@ -64,10 +64,10 @@ session:
 ```
 
 必需配置：
-- **SSL/TLS**: 所有 Gateway 和对外端口使用 TLS
+- **SSL/TLS**: 所有对外入口（前端、Gateway 对外形态）仅 HTTPS——TLS 在最外层 LB/nginx 终止（[部署基线 §3](../../docs/ops/deployment.md)）；Gateway 自身不做 `server.ssl` 终止，上方 yml 仅为通用参考写法
 - **Secure Cookie**: Session Cookie 设置 `Secure` 属性
-- **HSTS Header**: `Strict-Transport-Security: max-age=31536000; includeSubDomains`（上线前确认全部子域均已具备 TLS，否则子域会被钉死强制 HTTPS）
-- **SSL Redirect**: Gateway 配置 HTTP → HTTPS 自动重定向
+- **HSTS Header**: `Strict-Transport-Security: max-age=31536000; includeSubDomains`（在 TLS 终止层配置；上线前确认全部子域均已具备 TLS，否则子域会被钉死强制 HTTPS）
+- **SSL Redirect**: HTTP → HTTPS 自动重定向在 TLS 终止层配置（非 Gateway 职责）
 
 ## 3. CSRF 保护
 
@@ -105,7 +105,9 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
 ## 4. API 限流
 
-**MUST** 在 Gateway 层配置限流策略。
+> **当前边界（已确认决策 Q3，[架构 §6](../../docs/design/architecture.md)：限流方案首期不做，后续按需集成）**：仓内 Gateway 无限流代码与 Resilience4j 依赖。本节 MUST 适用于后续按需集成引入限流之时；下述示例与阈值为引入时参考，非现役配置。
+
+**MUST**（限流引入时）在 Gateway 层配置限流策略。
 
 ```yaml
 # Resilience4j 限流配置
@@ -134,7 +136,7 @@ resilience4j:
 
 ## 5. 安全响应头
 
-**MUST** Gateway 与服务响应包含以下安全 Header：
+**MUST** 对外响应包含以下安全 Header（在 TLS 终止层统一注入，[部署基线 §3](../../docs/ops/deployment.md)；Gateway/服务侧不重复注入，仓内无应用层安全头过滤器）：
 
 | Header | 值 | 作用 |
 |--------|-----|------|
@@ -146,7 +148,7 @@ resilience4j:
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | 控制 Referrer 泄露 |
 
 ```java
-// Spring Security Header 配置（通用参考写法；本项目实际经 Gateway 过滤器设置安全头，勿照抄引入 Spring Security）
+// Spring Security Header 配置（通用参考写法；本项目安全头在 TLS 终止层配置、Gateway/服务侧不注入，勿照抄引入 Spring Security）
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
     http

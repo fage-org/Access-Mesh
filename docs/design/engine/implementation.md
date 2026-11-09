@@ -196,15 +196,21 @@ public interface SubjectDomainService {
 ```java
 public interface AuditDomainService {
 
-    // 变更日志记录
+    // 变更日志记录（与业务写事务同库同事务聚合提交）
     void recordChangeLog(ChangeLogContext context, List<ChangeLogEntry> changes);
 
-    // 操作日志记录（异步）
+    // 操作日志记录（异步，共享审计池 accessAsyncExecutor，饱和 CallerRuns）
     void asyncRecordLog(String module, String action, String targetType, Long targetId,
                         String summary, Long operatorId, String ipAddress, String requestId, Long tenantId);
 
+    // 判定证据提交（异步，专属小型有界池 queryEvidenceExecutor + REQUIRES_NEW；
+    // 池满/停机同步抛回提交方计失败指标，不在鉴权线程落库——T-ACCESS-152）
+    void asyncRecordQueryEvidence(OperationLogEntry entry);
+
 }
 ```
+
+> 提交通道分级（T-ACCESS-152 终态）：变更日志与业务提交绑定（同事务）；入口操作日志/内部动态日志走共享池尽力异步（饱和时 CallerRuns，可靠性不降级）；查询引擎冲突判定证据走专属有界池尽力提交（饱和/停机放弃并告警计失败）。通道细节见 [服务架构 #query-evidence-submission](../access-service-architecture.md#query-evidence-submission)。
 
 ---
 
@@ -847,7 +853,7 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
     → SubjectDomainService.invalidateRoleCacheByRoles(tenantId, roleIds)
       （批量反查直接用户 + 祖先 GROUP_ROLE 用户，一次 evictBatch(EFFECTIVE_ROLES)）
     → Redis pub/sub 广播 PermInvalidateEvent(tenantId, roleIds, userIds, serviceCodes)
-  → 订阅方（Gateway）收到事件 evict 本地快照；TTL（30-60s）兜底
+  → 订阅方（Gateway）收到事件 evict 本地快照；快照自身 TTL（≤15s，串行授权安全总预算 30s）兜底
 
 用户-角色关联变更（user_role）
   → PermissionChangeContext.markUsers 登记受影响用户

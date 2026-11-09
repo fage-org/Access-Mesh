@@ -201,7 +201,7 @@ Gateway 通过 Micrometer 暴露 Prometheus 指标。依赖 `spring-boot-starter
 ## 与权限中心的约定
 
 - 接口级鉴权契约以 `../access-service-api-contract.md`（契约总册）为准（§25 interface-admission / interface-admission-snapshot）。
-- 限流、请求体大小、安全响应头按网关配置实现；CORS 见上文「CORS 配置终态」段。
+- 请求体大小按网关配置实现（`WebFluxConfig` codec `maxInMemorySize` 10MB）；限流首期不做（[架构已确认决策 Q3](../architecture.md)，后续按需集成，仓内无限流代码/依赖）；安全响应头在 TLS 终止层配置、Gateway/服务侧不重复注入（[部署基线 §3](../../ops/deployment.md)）；CORS 见上文「CORS 配置终态」段。
 
 ## 测试域与 E2E IT（T-ACCESS-021 建链，T-ACCESS-031 分轨）
 

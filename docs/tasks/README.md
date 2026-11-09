@@ -40,7 +40,7 @@
 | [T-PERM-115](T-PERM-115.md) | 内部计算预算改为执行观测日志 | ✅ | T-PERM-114 |
 | [T-ACCESS-151](T-ACCESS-151.md) | 审计饱和与事务连接占用验证 | ✅ | — |
 | [T-ACCESS-152](T-ACCESS-152.md) | 判定证据提交饱和策略修复 | ✅ | T-ACCESS-151 |
-| [T-ACCESS-153](T-ACCESS-153.md) | 现役架构规则与交付状态订正 | ⚙️ | — |
+| [T-ACCESS-153](T-ACCESS-153.md) | 现役架构规则与交付状态订正 | ✅ | — |
 | [T-FE-082](T-FE-082.md) | 零消费存储与打印工具裁剪 | ⚙️ | — |
 | [T-FE-083](T-FE-083.md) | 依赖图的 ECharts 按需注册精简 | ⚙️ | — |
 | [T-ACCESS-154](T-ACCESS-154.md) | 认证通道矩阵与 OAuth2 职责核查 | ⚙️ | — |

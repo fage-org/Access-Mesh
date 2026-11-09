@@ -971,7 +971,7 @@ public UserDetailResp getUserDetail(Long userId) { ... }
 | 字段名       | 小写 + 下划线                 | `created_at`、`delete_flag`   |
 | 索引名       | `idx_{table}_{col1}_{col2}`   | `idx_user_tenant_id`          |
 | 唯一索引     | `uniq_{table}_{col1}_{col2}`  | `uniq_user_name_tenant`       |
-| 外键（逻辑） | 使用 `_id` 后缀，不建物理外键 | `role_id`、`tenant_id`        |
+| 外键（逻辑） | 使用 `_id` 后缀，默认不建物理外键（唯一例外见 §13.3） | `role_id`、`tenant_id`        |
 
 ### 13.2 必须字段
 
@@ -995,7 +995,7 @@ deleted_at  TIMESTAMPTZ
 
 ### 13.3 设计原则
 
-- **无物理外键**：所有表关联为逻辑 ID，由应用层保证数据一致性。
+- **无物理外键**：所有表关联默认为逻辑 ID，由应用层保证数据一致性。唯一例外：`resource_association` 按[资源关系设计](resource-association.md)使用 `(tenant_id, id)` 复合外键校验归属/引用目标的同租户身份（DDL 见 [schema 唯一权威](schema/access-service.sql)）；除此之外新增表不得引入物理外键。
 - **软删除**：统一使用 `delete_flag`（删除时设为本行 id 值），可变业务表的唯一约束必须附加 `WHERE delete_flag = 0`；四类日志表与纯关联状态表例外见 §13.2。
 - **无 ENUM 类型**：枚举值使用 `INT` 或 `VARCHAR`，枚举含义在代码枚举类中维护。
 - **租户隔离（生成 SQL 与显式 SQL 并存）**：

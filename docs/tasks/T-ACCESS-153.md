@@ -2,7 +2,7 @@
 doc_type: task
 id: T-ACCESS-153
 title: 现役架构规则与交付状态订正
-status: proposed
+status: done
 plan: docs/plans/architecture-boundary-remediation-plan.md
 domain: cross-service
 design_refs:
@@ -21,8 +21,8 @@ acceptance:
   - "链接/锚点/语义及过程词扫描通过；无生产代码、可执行 DDL 或未经批准的新安全策略变更。"
 design_writeback:
   required: true
-  status: pending
-last_updated: 2026-11-01
+  status: done
+last_updated: 2026-11-09
 ---
 
 ## 背景
@@ -41,11 +41,13 @@ last_updated: 2026-11-01
 
 权威回写位置：[docs/design/engine/overview.md](../../docs/design/engine/overview.md)、[docs/design/engine/implementation.md](../../docs/design/engine/implementation.md)、[docs/design/architecture.md](../../docs/design/architecture.md)、[docs/design/project-rules.md](../../docs/design/project-rules.md)、[docs/design/services/gateway.md](../../docs/design/services/gateway.md)、[docs/ops/deployment.md](../../docs/ops/deployment.md)、[docs/design/services/example-service.md](../../docs/design/services/example-service.md)、[docs/design/resource-association.md](../../docs/design/resource-association.md)。本卡处于 proposed，仅编排后续工作；本次建卡不执行生产代码或测试改动。核查卡只授权形成证据/方案，具体实现必须由用户确认后另行登记实现卡。现有明确取舍按原范围消费，不重复要求用户决定。
 
+2026-11-09 实施收口（用户授权执行，未消解项经逐项拍板）：按代码/schema/部署真值订正现役表述——overview.md 五处（设计原则补 `resource_association` 复合外键例外、有效角色改 `EFFECTIVE_ROLES` L2_ONLY 现役链路、同路径多资源 OR 旧语义改完整路由匹配/歧义拒绝/唯一要求终态、退役 SnapshotAssembler 叙事改 T-ACCESS-062 终态、广播兜底 TTL 修正 ≤15s/30s 总预算，另审计节补判定证据专属提交一句）；architecture.md §7 与 project-rules §13.1/§13.3 外键绝对句改「默认逻辑 ID＋resource_association 复合外键唯一例外」；gateway.md 边界句拆三项（请求体 10MB=WebFluxConfig 实存、限流=Q3 首期不做、安全响应头=TLS 终止层）；security-standards §2/§4/§5 订正（限流保留 MUST＋钉死 Q3 首期边界与适用时点、安全头改 TLS 终止层注入、删「经 Gateway 过滤器设头」不实句、SSL 重定向归位 TLS 终止层——限流规则形态经用户拍板「保留 MUST+边界注记」）；implementation.md §2.3 接口清单补 `asyncRecordQueryEvidence` 与三通道分级注记、§5.2 兜底 TTL 同步修正；example-service.md 演示场景表「报表范围权限」「条件权限」由「规划」改「已交付」（锚定 T-ACCESS-140/T-PERM-036/T-ACCESS-142），「菜单/按钮权限」保留「规划（无现役承接任务）」经用户拍板；resource-association.md §6「ALL 与实例选择」状态由「目标待实施」订正为已随 T-ACCESS-148~150 交付；deployment.md 核对后无需改动（TLS 终止层口径本为正确侧）。连带修正：计划任务表 T-PERM-113/114/115 状态快照 ⚙️→✅ 与看板对齐。验证：全部新写入事实逐项对代码实证（AccessCacheCatalog EFFECTIVE_ROLES 行、schema:883-885 复合外键、WebFluxConfig:29、网关无限流与安全头代码全模块扫描、QueryAuditCollector CONFLICT_DETECTED、引擎关系运行时面）；语义残留扫描（任一资源权限/同一路径可映射/L1 CacheService/30-60s/目标待实施）现役文档零命中；旧类名清扫——现役文件中 SnapshotAssembler/PermQueryEngine 等仅存于退役标注或 superseded 文档；双轨本地评审自修两处（共享池 bean 名 accessAsyncExecutor 非 accessTaskExecutor、overview 映射字段名改中性表述避免引入第三字段名）。无生产代码、可执行 DDL 或部署配置改动。
+
 ## 验收对照
 
-- [ ] 原报告 §六各项均有文件/章节级处置，涉及工程规范的同型表述一并核对。
-- [ ] 现役文档明确区分已采纳目标、代码现状、交付事实和历史追溯；旧类名仅在历史语境出现。
-- [ ] 链接/锚点/语义及过程词扫描通过；无生产代码、可执行 DDL 或未经批准的新安全策略变更。
+- [x] 原报告 §六各项均有文件/章节级处置，涉及工程规范的同型表述一并核对。（准入 OR/旧装配器/角色缓存三处归 overview.md 订正；无外键绝对规则归 overview/architecture/project-rules 三文件例外表述；限流安全头归 gateway.md+security-standards（deployment.md 为正确侧核对不动）；example/关系状态归 example-service.md 状态表+resource-association.md §6 标记；工程规范同型=project-rules §13.1/§13.3 两处一并订正）
+- [x] 现役文档明确区分已采纳目标、代码现状、交付事实和历史追溯；旧类名仅在历史语境出现。（implementation.md §3.11 差异段已随 T-PERM-113/115/152 收口标注实施完毕——本次核对无需改；本次订正后旧类名仅存于显式退役标注〔overview:110 终态句/implementation §3.9/gateway.md:65/api-contract:2468/capability-structure:389〕或 superseded 文档〔query-engine-unification/r2-unified〕）
+- [x] 链接/锚点/语义及过程词扫描通过；无生产代码、可执行 DDL 或未经批准的新安全策略变更。（新增链接六处目标与 #query-evidence-submission 锚点全部解析；语义残留扫描现役零命中；过程词扫描任务卡与 design_refs 通过；git diff 仅含 docs/*.md 与 .claude/rules/security-standards.md；限流规则改动按用户拍板形态执行）
 
 ## 非目标 / 遗留
 
