@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 v3.5 端到端设计（简化版）
 status: adopted
 domain: access-service
-last_reviewed: 2026-10-04
+last_reviewed: 2026-11-09（T-ACCESS-153：§1.3 两层判定与 perm-client 默认通道口径订正——原「接入侧鉴权全在 Gateway/无默认消费者」为 T-ACCESS-061 交付前旧口径）；此前 2026-10-04
 ---
 
 # AccessMesh 权限中心 v3.5 端到端设计（简化版）
@@ -59,7 +59,7 @@ v3.5 范围外的后续增量（L3 字段维度、`sys_menu_ref` 跨业务线复
 
 ### 1.3 IR-1.3 业务服务零启动耦合
 
-> 业务服务（如 example-service）启动时**不向 perm-center 推送任何配置**。type_definition / OperationPermission 字典完全由 admin 后台 UI 维护。对外接口鉴权统一由 Gateway 快照模式执行（本地匹配 + 条件回退实时鉴权 + fail-closed），业务服务自身不感知权限引擎；perm-client（Feign 远程查询 SDK）为可选直连查询途径，按需使用、当前无默认消费者。（2026-08-27 修订：原「业务服务运行期通过 `PermQueryEngine.hasPermission()` 调用」表述已过时——该 API 已删除，且接入侧鉴权全在 Gateway。）
+> 业务服务（如 example-service）启动时**不向 perm-center 推送任何配置**。type_definition / OperationPermission 字典完全由 admin 后台 UI 维护。对外接口鉴权分两层：Gateway 快照准入（本地四态判定 + 条件回源在线准入 + fail-closed）承担接口级 MAY_ENTER，业务最终检查由业务服务自 T-ACCESS-061（2026-09-28 拍板）起经 perm-client starter 消费 `auth/check` 族承担；perm-client 不再是「按需可选、无默认消费者」——它是业务最终检查的默认通道（example 先例，见 [example-service 设计](services/example-service.md)）。（2026-08-27 修订：原「业务服务运行期通过 `PermQueryEngine.hasPermission()` 调用」表述已过时——该 API 已删除；2026-11-09 订正〔T-ACCESS-153〕：原「接入侧鉴权全在 Gateway／业务服务自身不感知权限引擎／perm-client 当前无默认消费者」为 T-ACCESS-061 交付前旧口径。）
 
 ### 1.4 IR-1.4 多租户硬隔离
 

@@ -200,8 +200,7 @@ public interface AuditDomainService {
     void recordChangeLog(ChangeLogContext context, List<ChangeLogEntry> changes);
 
     // 操作日志记录（异步，共享审计池 accessAsyncExecutor，饱和 CallerRuns）
-    void asyncRecordLog(String module, String action, String targetType, Long targetId,
-                        String summary, Long operatorId, String ipAddress, String requestId, Long tenantId);
+    void asyncRecordLog(OperationLogEntry entry);
 
     // 判定证据提交（异步，专属小型有界池 queryEvidenceExecutor + REQUIRES_NEW；
     // 池满/停机同步抛回提交方计失败指标，不在鉴权线程落库——T-ACCESS-152）

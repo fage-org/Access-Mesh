@@ -3485,7 +3485,7 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 8. **全量范围**：`role_resource_permission` 保留内部 `scope_all` 字段；对外协议使用 `scopeMode=ALL` 显式表示某资源类型下的全量范围权限；空 `items=[]` 不表示全量。
 9. **类型模型**：对外 API 使用 `subjectTypeCode/resourceTypeCode/roleTypeCode`，内部存储继续使用 `type_value INT`，通过 `type_definition` 缓存解析；`type_value` 在同一 `tenant_id + type_key` 内全局唯一。
 10. **业务域模型**：角色、资源等实体**不内嵌 `bizDomainId` 列**，域分类通过 `domain_config` 表的 `CLASSIFY` 配置实现（按 `resourceTypeCode` 关联，管理查询经 `DomainClassifyService.matchesTypeCode/getClassifiedTypeCodes` 按 ALL / GLOBAL_PLUS / DOMAIN_ONLY 三种模式过滤，批量上下文走 `preloadCoveredTypeCodes` 预载，见 §2.4）；**查询管线不做按域的对象过滤，仅按域分类过滤资源类型**（`queryResources`/`queryScopes` 经 `DomainClassifyService(GLOBAL_PLUS)` 分类过滤）；对外管理接口的 `domainCode` 参数仅做域存在性校验与同步命名空间，不参与角色/资源定位（见 §11.2/§10.4，abstract_role/resource_entity 均无域列）。（ P2-3 修正：原"传域查域+全局，不传只查全局"为旧命名空间模型残留； P2-2 同步"仅分类过滤"措辞）
-11. **接口映射**：同一路径允许映射多个接口资源，Gateway 接口鉴权采用 OR 语义，任一映射资源权限通过即允许。
+11. **接口映射**：同一路径允许多条映射，映射必填所引用的业务操作（T-ACCESS-059 起无操作引用的映射为配置故障）；经完整路由匹配与要求去重后**要求必须唯一**——无命中＝未注册拒绝（DENY），命中多条不同业务操作要求＝配置故障（20070，网关侧 503）；准入按唯一要求的候选分支 OR 评估（任一分支通过＝MAY_ENTER，非最终许可，业务侧仍做最终检查），判定序与四态以 [§25](#operation-admission-protocol) 为准（T-ACCESS-153 订正：旧「任一映射资源权限通过即允许」的多要求 OR 语义已废弃）。
 12. **委托授权**：`canGrant=true` 表示可把同一条权限授权给他人，但不得扩大资源、操作或范围；被授权对象候选范围由业务服务控制。
 13. **资源依赖方向**：`resource_dependency.resource_entity_id` 是源资源/被授权资源，`depends_on_resource_entity_id` 是被源资源依赖、需要自动补全的目标资源。
 14. **同步所有权**：服务接口同步按映射自身 `maintain_source=SERVICE_SYNC` 与 `serviceCode` 限定 FULL diff 删除范围（T-ACCESS-058 起不从资源来源推断；映射行 `extra.syncKey` 已停写）；资源依赖同步通过 `ownerServiceCode + maintainSource + syncKey`（`resource_dependency.sync_key`，非 `resource_entity.sync_key`——后者已删除）。

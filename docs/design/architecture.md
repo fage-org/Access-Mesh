@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-10-20
+last_reviewed: 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -133,7 +133,7 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 | --- | ---------------- | ---------------------------------------------------------------------------------------------- |
 | 1   | 路由配置         | 基于 Nacos 动态路由配置，支持按服务名/路径匹配转发                                             |
 | 2   | Token 校验过滤器 | 全局 GatewayFilter，Sa-Token 解析令牌，校验有效性和登录状态                                    |
-| 3   | 接口鉴权过滤器   | 快照模式本地匹配（OR 合并 + 三态判定），条件不可本地评估时回退 access-service 实时鉴权；快照 L1 ≤15s，回源失败固定 fail-closed |
+| 3   | 接口鉴权过滤器   | 快照模式本地四态判定（完整路由匹配→唯一要求→候选分支 OR 评估），条件不可本地评估时回源 access-service 在线准入；快照 L1 ≤15s，回源失败固定 fail-closed |
 | 4   | 白名单管理       | 可配置的公开接口列表（Nacos 配置动态刷新），匹配的请求跳过鉴权                                 |
 | 5   | 请求头增强       | 注入标准请求头（X-Tenant-Id、X-User-Id、X-Request-Id），清洗外部伪造头                         |
 | 6   | 异常处理         | 统一 JSON 错误响应格式，鉴权失败/服务不可用等不同错误码                                        |
@@ -150,16 +150,17 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
     ├─ 提取 X-Tenant-Id、主体标识、serviceCode
     │
     ├─ 查本地快照缓存（tenantId + subjectTypeCode + userId + serviceCode）
-    │   ├─ 命中 → 本地内存匹配 allowedApis（OR 合并 + 三态判定）
-    │   │        ├─ 任一无条件授权 → 放行
-    │   │        ├─ 条件授权且条件规则已内联 → 本地评估，通过则放行
-    │   │        └─ 条件规则未下发 → 标记 FALLBACK，回退实时鉴权
+    │   ├─ 命中 → 本地四态判定（完整路由匹配 → 唯一要求 → 候选分支 OR）
+    │   │        ├─ 无条件主授权候选 → 放行（MAY_ENTER，业务侧仍做最终检查）
+    │   │        ├─ 条件候选且规则已内联 → 本地评估，通过则放行
+    │   │        ├─ 条件不可评估/CONTEXT_DEFERRED → 标记 FALLBACK，回源在线准入
+    │   │        └─ 未注册路由 → DENY；命中多条不同要求 → CONFIG_FAULT（503）
     │   └─ 未命中 → 在 5 秒全链路硬截止内回源拉取快照
     │              POST /api/access/auth/interface-admission-snapshot（access-service，T-ACCESS-059）
     │
     ├─ FALLBACK：POST /api/access/auth/interface-admission（access-service 在线准入判定）
     │
-    └─ 回源失败/超截止 → 固定 fail-closed 503；匹配拒绝 → 403
+    └─ 回源失败/超截止/配置故障 → 固定 fail-closed 503；未注册/准入拒绝 → 403
 ```
 
 > 快照缓存 TTL ≤15s，access-service 写路径在事务提交后经 Redis pub/sub（`perm:invalidate`）主动失效；权限主动撤销优先于不可达兜底，任何不确定性一律拒绝（fail-closed，不可配置）。完整规则见 [`services/gateway.md`](services/gateway.md)。
