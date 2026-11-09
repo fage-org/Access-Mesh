@@ -35,6 +35,8 @@ last_updated: 2026-11-01
 
 方案已确认，目标以服务架构对应锚点为准：冲突判定证据使用专属小型有界异步通道，饱和/关闭放弃本次提交并告警、计失败，不在鉴权线程落库，不增加补偿重试。普通操作日志保留原 CallerRuns，登录及权限事实变更审计保持各自语义。具体容量先核对现有负载与配置；新增容量取舍若无依据须再请用户确认。
 
+T-ACCESS-151 验证已收口（2026-11-04）并明确两项边界（拍板见[验证证据](evidence/architecture-boundary-remediation/T-ACCESS-151/verification.md)末节）：① 验收句「饱和场景不再造成连接等待/响应阻塞」取**最小口径**——消除 CallerRuns 形态的鉴权线程同步落库与同线程双连接；专属通道 worker 线程的连接获取等待保留为尽力而为（等满 connection-timeout 后放弃＋告警计失败），不另设独立短超时。② 饱和失败首例的异常翻译双段等待为**已知边界**，不入本卡范围（记录于服务架构锚点）；Hikari 生产池形态事实（Boot 默认 10 连接/30s）随本卡容量核对显式化。
+
 权威回写位置：[docs/design/access-service-architecture.md#query-evidence-submission](../../docs/design/access-service-architecture.md#query-evidence-submission)、[docs/design/engine/implementation.md](../../docs/design/engine/implementation.md)。本卡处于 proposed，仅编排后续工作；本次建卡不执行生产代码或测试改动。核查卡只授权形成证据/方案，具体实现必须由用户确认后另行登记实现卡。现有明确取舍按原范围消费，不重复要求用户决定。
 
 ## 验收对照

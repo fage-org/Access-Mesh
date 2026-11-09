@@ -469,6 +469,25 @@ class QueryAuditAndTraceTest {
             .singleElement().satisfies(s -> assertThat(s).contains("Perm conflict evidence"));
     }
 
+    // ===== T-ACCESS-151 核对：角色对证据提交失败回滚去重标记，窗口内允许重试 =====
+
+    @Test
+    void should_resubmitRolePairEvidence_withinDedupWindow_afterFailureRolledBackMark() {
+        roleMutexRules(roleRule(80L, 10L, 20L));
+        when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
+        instanceRows.add(grant(101, 1, 100L, 2));
+        org.mockito.Mockito.doThrow(new IllegalStateException("audit sink down")).doNothing()
+            .when(audit).asyncRecordLog(any());
+        executeAsUser(500L, QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
+        assertThat(metrics.submissionFailures).singleElement()
+            .isEqualTo(QueryEngineMetrics.EvidenceKind.ROLE_PAIR);
+        reset(audit);
+        executeAsUser(500L, QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
+        assertThat(auditSummaries()).as("首次提交失败已回滚去重标记：第二次执行在 1h 窗口内重新提交角色对证据（T-ACCESS-151 核对去重标记）")
+            .singleElement().satisfies(s -> assertThat(s).contains("Role mutex evidence"));
+        assertThat(metrics.submissionFailures).as("重试成功不再计失败").hasSize(1);
+    }
+
     // ===== NO_ROLE 全删仍提交角色对证据（早退不吞证据） =====
 
     @Test

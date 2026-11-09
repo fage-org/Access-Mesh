@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-01
+last_reviewed: 2026-11-04
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -529,6 +529,9 @@ scopeAll 条目不参与展开；query-resources 的树扩展（原 `expandResou
   A04 标 EXECUTION_ERROR_AFTER_CONFIRMED_STAGE）；单行单规则结构化摘要（远低于列上限；旧单条
   多规则拼接截断形态未进入）；角色对证据沿旧 1h 去重、PERM 规则不去重；指标走
   `QueryEngineMetrics` 端口（低基数结构性锁定；Micrometer 绑定与超限细分见 §3.11）。
+  提交饱和与事务连接占用的实测结论、CallerRuns 双连接风险量化与已知边界（含饱和失败首例的
+  异常翻译双段等待）归[服务架构·判定证据专属提交目标](../access-service-architecture.md#query-evidence-submission)
+  （T-ACCESS-151，2026-11-04 实测收口）；查询证据当前仍经共享 `asyncRecordLog` 池的现状语义以该锚点为准。
 
 **操作准入（T-ACCESS-057）**：准入固定跳过 PERM_MUTEX，父行只核同租户、同角色、未软删和单层主行结构；不评父条件、不执行父目标检查。`GrantFact.admissionCandidateKind()` 区分 ALL、INSTANCE 与 CONTEXT_DEFERRED，父运行时判断延后业务。在线与 FACTS 共用新鲜操作目录和候选查询，不读普通长 TTL 掩码或 GRANT_LIST 结果。准入 FACTS 批量核条件四态及顶层逻辑/结构，坏条件排除并记诊断，不按当前环境筛除有效规则。在线成功可逻辑短路，拒绝必须穷尽；`requestedSelectionComplete` 如实反映是否穷尽，FACTS 完整收集。条件参数的实际求值仍复用既有领域算法；读取故障整体抛技术异常。协议与审计范围见[契约总册 §25.3](../access-service-api-contract.md#operation-admission-protocol)。
 
