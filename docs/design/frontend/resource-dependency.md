@@ -7,7 +7,7 @@
 
 ## 1. 用途与边界
 
-**图表注册（T-FE-083 已实施，2026-11-16）**：`plugins/echarts.ts` 按真实消费收窄注册为 GraphChart、TooltipComponent、LegendComponent、CanvasRenderer（`echarts.init` 未指定渲染器即默认 canvas），移除 Pie/Bar/Line 图表、SVGRenderer 与 Grid/Title/Polar/Graphic/Toolbox/DataZoom/VisualMap 七组件共 11 项注册。全仓 echarts 消费仅本页 DependencyGraph（option 中 roam/draggable/label/force/edgeSymbol/emphasis 均为 graph series 内置能力，无其他组件消费）；`main.ts` 的 useEcharts 全局安装注释不作零消费认定，ECharts 整体保留；CDN external 配置（`VITE_CDN=false` 非现役）不受影响。图例、悬浮提示、拖拽缩放、resize 与销毁经 Playwright 冒烟与截图核验保持；依赖图 chunk 763.76 → 528.81 kB（gzip 257.36 → 178.27 kB，-30.8%）。
+**图表注册（T-FE-083 已实施，2026-11-16）**：`plugins/echarts.ts` 按真实消费注册 GraphChart、TooltipComponent、LegendComponent、CanvasRenderer（`echarts.init` 未指定渲染器即默认 canvas）；本页 DependencyGraph 是全仓唯一 echarts 消费者，新增图表消费时按实际所需重新扩注册，不为假想页面保留。`main.ts` 的 useEcharts 全局安装注释不作零消费认定，ECharts 整体保留；CDN external 配置不受收窄影响——默认/production 构建不启用（`.env` 与 `.env.production` 为 false），staging 模式仍启用（`.env.staging` 为 true，收窄前后形态一致）。图例、悬浮提示、拖拽缩放、resize 与销毁交互能力保持；裁剪范围、包体收益与冒烟证据见[任务卡](../../tasks/T-FE-083.md)完成记录。
 
 本页只读查看资源依赖图，并提供循环检查。依赖声明由所属业务服务通过 manifest 发布；页面提示修改入口所在服务。不存在手工新增、编辑、删除、批量导入或跨 owner override。
 

@@ -33,7 +33,7 @@ P2 风险：查询证据经 asyncRecordLog 提交，审计池满后 CallerRuns�
 
 验证须用可释放的闸门和有界等待，不靠裸 sleep 或制造无法清理的永久等待。不把 REQUIRES_NEW 本身或普通 CallerRuns 背压一概认定错误；区分操作日志与尽力查询证据。
 
-权威回写位置：[docs/design/access-service-architecture.md](../../docs/design/access-service-architecture.md)、[docs/design/engine/implementation.md](../../docs/design/engine/implementation.md)。本卡处于 proposed，仅编排后续工作；本次建卡不执行生产代码或测试改动。核查卡只授权形成证据/方案，具体实现必须由用户确认后另行登记实现卡。现有明确取舍按原范围消费，不重复要求用户决定。
+权威回写位置：[docs/design/access-service-architecture.md](../../docs/design/access-service-architecture.md)、[docs/design/engine/implementation.md](../../docs/design/engine/implementation.md)。
 
 2026-11-04 验证执行完毕（生产代码零改动）：四场景容器轨实测（A 异步独立事务提交/外层资源保留、B CallerRuns 同线程双连接〔获取等待 14ms＋持有重叠 ~7ms〕、C 有界等待 27ms 全程在释放前阻塞/释放后即时获得、D 全饱和 2011ms 超时失败+ERROR 告警+业务隔离）+ 去重标记回滚单测红跑实证；实测数据与新发现（饱和失败首例叠加异常翻译再取连接，进程级一次性）见[验证证据](evidence/architecture-boundary-remediation/T-ACCESS-151/verification.md)。运行记录：`AuditSaturationPgIT` 4/4 绿（29.71s）、`QueryAuditAndTraceTest` 23/23 绿（8.03s）。codex sol 外评处置随批：P2×3（C 阻塞判据加严/日志收集器并发安全/场景收尾等待后台退出）与 P3×1（量化口径订正）直修、StackWalker 裁剪、Awaitility 建议撤回（全仓无先例），处置后复跑全绿；同日用户三项拍板后回写收口：权威落点=[服务架构#query-evidence-submission](../../docs/design/access-service-architecture.md#query-evidence-submission) 饱和验证结论段（两项边界拍板+生产池形态事实）与 [engine/implementation](../../docs/design/engine/implementation.md) 审计证据条目指针；T-ACCESS-152 当前口径同批补两项边界。
 
