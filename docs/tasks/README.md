@@ -10,7 +10,7 @@
 
 | 领域 | 前缀 | 下一编号 |
 |---|---|---|
-| access-service 归并（跨服务） | `T-ACCESS` | 160 |
+| access-service 归并（跨服务） | `T-ACCESS` | 161 |
 | permission-center | `T-PERM` | 122 |
 | admin-service | `T-ADMIN` | 038 |
 | gateway | `T-GW` | 015 |
@@ -43,7 +43,7 @@
 | [T-ACCESS-153](T-ACCESS-153.md) | 现役架构规则与交付状态订正 | ✅ | — |
 | [T-FE-082](T-FE-082.md) | 零消费存储与打印工具裁剪 | ✅ | — |
 | [T-FE-083](T-FE-083.md) | 依赖图的 ECharts 按需注册精简 | ✅ | — |
-| [T-ACCESS-154](T-ACCESS-154.md) | 认证通道矩阵与 OAuth2 职责核查 | ⚙️ | — |
+| [T-ACCESS-154](T-ACCESS-154.md) | 认证通道矩阵与 OAuth2 职责核查 | ✅ | — |
 | [T-ACCESS-155](T-ACCESS-155.md) | 租户运营结果与运行时门禁表达核查 | ⚙️ | — |
 | [T-PERM-116](T-PERM-116.md) | SDK 协议与客户端职责边界核查 | ⚙️ | — |
 | [T-ACCESS-156](T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ⚙️ | — |
@@ -58,7 +58,8 @@
 | [T-FE-084](T-FE-084.md) | 授权交互状态与局部类型边界核查 | ⚙️ | — |
 | [T-FE-085](T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
 | [T-ACCESS-158](T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
-| [T-ACCESS-159](T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158 |
+| [T-ACCESS-159](T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160 |
+| [T-ACCESS-160](T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ⚙️ | — |
 
 
 ### 专属资源归属与通用资源引用（已归档）

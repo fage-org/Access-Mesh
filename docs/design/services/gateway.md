@@ -3,7 +3,7 @@ doc_type: design
 title: Gateway 服务设计
 status: adopted
 domain: gateway
-last_reviewed: 2026-10-17
+last_reviewed: 2026-11-17
 ---
 
 # Gateway 服务设计
@@ -26,6 +26,21 @@ last_reviewed: 2026-10-17
 4. **租户即时门禁**：`TenantGateFilter`（-65）在查询权限快照前经响应式 Redis Lua 读取共享门禁，无正向 L1。租户停用拒绝 403/11112、旧会话代次或 Redis 进程不匹配拒绝 401、Redis 故障或未知状态拒绝 503/11113；强制改密用户不能进入业务链。已透传的会话自助、OAuth2、M2M 入口由后端执行同一门禁。
 5. **准入快照鉴权**（T-ACCESS-059）：按 `(tenantId, subjectTypeCode, userId, serviceCode)` 查本地准入快照缓存——命中则本地四态判定；未命中在 5 秒全链路硬截止内回源拉取 `interface-admission-snapshot` 快照后缓存再判定。
 6. 允许时转发到目标服务；权限拒绝为统一 403，认证和门禁故障分别保留其状态码。
+
+## 认证通道汇总矩阵（T-ACCESS-154，2026-11-17）
+
+> 本表是**导出视图**，只做导航：一行一通道回答「什么请求走哪条链、互斥表现是什么、最终由谁验证」。规则的唯一权威仍是下列各节、[access-service-architecture](../access-service-architecture.md) §6.2 安全策略矩阵与契约总册（§24 服务认证、网页会话契约）及对应测试；通道规则变更时须同步本表。通道维持各自独立（T-ACCESS-154 核查评估：合并通道损失安全语义或兼容承诺，统一认证入口为负收益；Cookie 在网关内部适配为 Bearer 后即走共享下游链）。
+
+| 通道 | 识别条件（网关侧） | 网关动作 | 互斥 / 边界 | 终验归属 |
+|---|---|---|---|---|
+| 匿名白名单 | 路径命中 `gateway.whitelist.paths` 精确清单（会话入口族 + 自助改密 + 公告自服务两端点） | WhitelistFilter（-80）置 skipAuth 直接放行 | 清单外不放行（含 `/actuator/**`，经独立管理端口提供）；整族 `/api/access/auth/**` 不放行，运行时鉴权六端点须走会话/权限校验 | 服务层门禁（登录态、受众可见性等按端点各自声明） |
+| 浏览器 Cookie | 租户/平台两身份域固定名认证 Cookie + 会话标记 | BrowserSessionFilter（-85）校核来源、同域凭据混用、页面标记与 token-session 绑定，内部适配为 Bearer 走既有链 | 同身份域 Cookie+Bearer → 拒绝（400，契约网页会话节）；另一身份域 Cookie 共存不构成混用；平台 Cookie 不随租户业务流量下发 example-service | 网关既有认证/门禁/准入链 + access-service 服务端重复校核 |
+| Bearer 会话 | `Authorization: Bearer <uuid>`（Sa-Token 租户用户会话） | AuthTokenFilter（-70）会话校验（代次、强制改密标记、Redis 进程标识）+ TenantGateFilter（-65）门禁 Lua | 与同域 Cookie 互斥（见上）；M2M 半头/缺头凭证回落本链 401 | 网关终验（会话与门禁）+ 快照准入四态判定 |
+| OAuth2 委托 | 命中 `gateway.oauth2.passthrough-paths` 且 Authorization 为三段式 Bearer JWT（形态识别，不验签） | OAuth2PassthroughFilter（-79）置 skipAuth，Authorization 原样透传 | uuid 会话令牌、无 Authorization、非 Bearer 形态不透传（回会话链）；不注入身份头与签名 | access-service：验签 + 撤销黑名单 + 客户端启用 + clientIds/scope/audience 路径门禁 |
+| M2M 服务凭证 | 完整 `X-Credential-Id`+`X-Credential-Secret` + 精确 M2M 路径清单（单源 `M2mCredentialEndpoints`） | M2mCredentialFilter（-75）置 skipAuth 透传，网关不验密 | 半头/缺头回落会话链 401；完整凭证打管理端点同回落 401（管理端点不被凭证旁路） | access-service 仲裁器验密 + M2M 白名单强制 |
+| 平台端点 | `PlatformEndpoints` 精确 POST 清单 | WhitelistFilter（-80）识别并置 skipAuth 透传 | 平台身份不进入租户维护链路（见下文平台边界）；独立于租户会话域 | access-service 平台认证域（platform-operator 独立会话） |
+
+> 通道互斥由过滤器序与 skipAuth 约定承载：头清洗（-90）先于全部通道过滤器；白名单（-80）先于透传类过滤器（-79/-75）；透传类只认自身凭证形态，未命中者回落会话校验链（-70）。Cookie 适配完成后即 Bearer 会话链，不存在双通道并存判定。
 
 ## 请求头清洗与客户端 IP 重建（T-GW-008，2026-09-10）
 
@@ -145,6 +160,8 @@ Gateway 启动后订阅 Redis topic `perm:invalidate`。access-service 写路径
 ### 监控指标
 
 Gateway 通过 Micrometer 暴露 Prometheus 指标。依赖 `spring-boot-starter-actuator` + `micrometer-registry-prometheus`。
+
+> **Redis 往返与在线回源占比（T-ACCESS-154 核查拍板，2026-11-17）**：不立专项测量任务。观测面已具备——会话类路径（Cookie 适配后与原生 Bearer 同链）每请求约 2~3 次 Redis 往返（会话键校验、token-session 读、门禁 Lua），OAuth2/M2M 透传网关侧 0 次；在线回源仅快照未命中时发生（5s 全链路硬截止），占比由 `cache.l1.hits/misses`（catalog=`gw:interface-admission-snapshot`）、`gateway.perm.unreachable`、`gateway.perm.fallback` 直接观测，需要数据时从管理端口 Prometheus 取，零开发。
 
 **端点暴露（T-GW-007 收口）**：`health/info/prometheus/metrics` 全部仅经**独立管理端口**提供——`management.server.port`（默认 8081，`GATEWAY_MANAGEMENT_PORT` 可覆盖）+ `management.server.address`（默认 127.0.0.1 仅同机可达，`GATEWAY_MANAGEMENT_ADDRESS` 可放开）。注意：端口类变量**不支持空串禁用**——空串经 Binder 绑定为 null（等于未配置），管理端口回退主端口；此时默认 address 仍在会触发 Boot 同端口地址校验启动失败（fail-fast），仅端口与地址同时清空才真正回退为「actuator 主端口匿名可达」。主端口 8080 **不提供任何 `/actuator/**` 端点**（白名单同步移除，主端口 `/actuator/*` 经网关全局异常处理保留 404 状态码返回）；存活/就绪探针与 Prometheus 抓取一律访问管理端口。注意 Nacos 远端 `gateway.yml` 优先级高于本地 application.yml，远端覆盖需保持一致的收敛口径。
 
