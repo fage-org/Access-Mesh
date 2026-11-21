@@ -13,6 +13,10 @@ import {
 import { usePagedList } from "@/utils/list-load";
 import { message } from "@/utils/message";
 import { toErrorMessage } from "@/api/_envelope";
+import {
+  accessTag,
+  registrationTag
+} from "@/views/platform/utils/tenant-state";
 defineOptions({ name: "PlatformTenants" });
 const keyword = ref("");
 const list = usePagedList<Tenant>({
@@ -102,10 +106,13 @@ async function action(
     }
     await list.loadTable();
   } catch (e) {
-    if (e !== "cancel" && e !== "close")
-      message(toErrorMessage(e, "操作失败，请刷新租户状态核对结果"), {
+    if (e !== "cancel" && e !== "close") {
+      message(toErrorMessage(e, "操作失败，请核对租户双状态"), {
         type: "error"
       });
+      // 503（门禁发布失败）时数据库可能已提交：刷新列表暴露「登记状态已变 + 访问状态门禁未就绪」的真实组合
+      await list.loadTable();
+    }
   } finally {
     busy.value = false;
   }
@@ -140,23 +147,16 @@ onMounted(list.loadTable);
       <el-table-column prop="name" label="名称" />
       <el-table-column label="登记状态"
         ><template #default="{ row }"
-          ><el-tag :type="row.status === 1 ? 'success' : 'info'">{{
-            row.status === 1 ? "启用" : "停用"
+          ><el-tag :type="registrationTag(row.status).type">{{
+            registrationTag(row.status).label
           }}</el-tag></template
         ></el-table-column
       >
       <el-table-column label="访问状态"
         ><template #default="{ row }"
-          ><el-tag
-            :type="row.accessState === 'ENABLED' ? 'success' : 'warning'"
-            >{{
-              row.accessState === "ENABLED"
-                ? "可访问"
-                : row.accessState === "DISABLED"
-                  ? "已阻断"
-                  : "门禁未就绪"
-            }}</el-tag
-          ></template
+          ><el-tag :type="accessTag(row.accessState).type">{{
+            accessTag(row.accessState).label
+          }}</el-tag></template
         ></el-table-column
       >
       <el-table-column label="操作" min-width="330"
@@ -264,6 +264,16 @@ onMounted(list.loadTable);
       <el-descriptions-item label="首管理员 ID">{{
         detail.adminUserId
       }}</el-descriptions-item>
+      <el-descriptions-item label="登记状态"
+        ><el-tag :type="registrationTag(detail.status).type">{{
+          registrationTag(detail.status).label
+        }}</el-tag></el-descriptions-item
+      >
+      <el-descriptions-item label="访问状态"
+        ><el-tag :type="accessTag(detail.accessState).type">{{
+          accessTag(detail.accessState).label
+        }}</el-tag></el-descriptions-item
+      >
       <el-descriptions-item label="创建时间">{{
         detail.createdAt
       }}</el-descriptions-item>
