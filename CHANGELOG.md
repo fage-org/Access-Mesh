@@ -78,6 +78,7 @@
 
 ### Removed
 
+- **SDK 客户端移除管理面方法声明（T-PERM-122，破坏性）**：perm-client starter 的 `PermissionFeignClient` 只保留服务凭证通道方法——运行时查询（check、batch-check、query-resources、query-scopes）、资源同步（resource-entity 的 sync、full-sync）与接口准入（interface-admission、interface-admission-snapshot），含既有显式凭证头重载；用户删除、角色增查、用户角色查/分配/撤销、资源增改删、操作列表、有效权限码、资源关系候选与详情的方法声明移除。这些声明此前在任何受支持配置下调用均返回 403（拦截器不向白名单外路径注入凭证，服务端拒绝无凭证直连），移除不改变运行行为。编译期引用这些方法的接入方须改为经 Gateway 携带用户身份按契约调用，或经管理台操作；服务端端点不变。perm-common 中随之失去引用方的 `UserRolesResp` 同批移除（服务端使用自己的同名类，不受影响），其余协议 DTO 保留。
 - **功能角色候选端点 `/api/access/role/list` 退役（T-FE-058，破坏性）**：该端点服务端写死 `LIMIT 0,200` 且无 keyword/分页（第 201 个功能角色静默不可选），门禁仅类型级 `ROLE:VIEW`（与角色管理页实例准入口径分叉）——功能角色候选唯一消费方（用户详情「分配角色」选择器）迁 `POST /api/access/abstract-role/list`（`roleTypeCodes=[BASIC_ROLE,GROUP_ROLE,PERSONAL]`+keyword+分页；门禁随端点对齐实例准入），旧端点全链移除（无兼容层，POST 404；bootstrap 固定图行同批移除）。存量库资源行/映射/授权惰性残留的订正语句见 `docs/design/access-service-rebuild-runbook.md` 常见问题表。
 - **资源依赖管理写入口退役（T-PERM-071，破坏性）**：`resource-dependency/create|update|remove|batch-sync` 四端点、`ResourceDependencyResp.autoGrant` 字段、`DEPENDENCY:SYNC` 操作码与 bootstrap 固定图授权档、错误码 20048 全链移除——依赖声明唯一写入来源为所属服务 MANIFEST 发布；管理台只读（list/graph/check）。旧表保全迁移已于 2026-10-03 退出支持；原交付见 `docs/archive/2026-10-03/ops/runbook-auto-grant-migration.md`，当前按权威 schema 新建库。
 - **网关白名单死路由清理（T-GW-011，2026-10-06 补记）**：移除指向已删除端点的两条免鉴权白名单路径与 superseded 册死配置键描述；Nacos 远端 `gateway.yml` 携带同键列表会整体替换本地白名单（Spring 列表语义），自建远端配置须与本地清单同步维护——已补运维提示，与 CORS/管理端口「远端优先」口径对齐。

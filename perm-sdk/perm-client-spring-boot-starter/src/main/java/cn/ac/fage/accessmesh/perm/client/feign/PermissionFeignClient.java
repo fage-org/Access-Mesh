@@ -6,15 +6,8 @@ import cn.ac.fage.accessmesh.perm.common.dto.resp.AuthCheckResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.BatchAuthCheckResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.ItemsResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.OperationPermissionResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.PageResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryResourcesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryScopesResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.ResourceResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.RoleResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.UserEffectivePermissionCodesResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.UserRolesResp;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -22,15 +15,26 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import cn.ac.fage.accessmesh.perm.common.feign.PermFeignClientsConfiguration;
 
 /**
- * 权限服务Feign客户端接口
+ * 权限服务 Feign 客户端接口——服务凭证通道客户端
  * <p>
- * 用于从其他服务调用access-service的远程接口（T-ACCESS-010：目标由 permission-center 切换为
+ * 用于从其他服务调用 access-service 的远程接口（T-ACCESS-010：目标由 permission-center 切换为
  * access-service，服务发现名与部署单元统一，HTTP 契约不变）。
  * 所有接口路径遵循 {@code /api/access/*} 契约（T-ACCESS-042 单命名空间，外部=服务路径），使用 POST + JSON Body 方式调用。
+ * </p>
+ * <p>
+ * 接口只承载凭证通道方法：资源同步、运行时查询与接口准入，全部走服务凭证认证——
+ * 单 DTO 方法由 {@code FeignCredentialInterceptor} 注入配置凭证，运行时查询与资源同步
+ * 另有显式凭证头重载（按本次参数发头）。管理面端点不在 SDK 支持范围，本接口不声明管理方法：
+ * 拦截器不向白名单外路径注入凭证，经 SDK 调用管理端点被服务端拒绝；管理操作经管理台完成，
+ * 程序化调用须自行经 Gateway 携带用户身份（T-PERM-116/122，见
+ * docs/design/service-authentication.md §3.6）。
  * </p>
  */
 @FeignClient(name = "access-service", configuration = PermFeignClientsConfiguration.class)
 public interface PermissionFeignClient {
+
+    // ========== 资源同步 ==========
+
     @PostMapping("/api/access/resource-entity/sync")
     R<cn.ac.fage.accessmesh.perm.common.dto.resp.SyncResultResp> syncResource(@RequestBody ResourceEntitySyncReq req);
 
@@ -44,23 +48,6 @@ public interface PermissionFeignClient {
     @PostMapping("/api/access/resource-entity/full-sync")
     R<cn.ac.fage.accessmesh.perm.common.dto.resp.SyncResultResp> fullSyncResources(@RequestBody ResourceEntityFullSyncReq req,
         @RequestHeader("X-Credential-Id") String credentialId, @RequestHeader("X-Credential-Secret") String credentialSecret);
-
-    @PostMapping("/api/access/resource-entity/association-candidates")
-    R<PageResp<ResourceResp>> associationCandidates(@RequestBody ResourceAssociationCandidatesReq req);
-
-    @PostMapping("/api/access/resource-entity/association-detail")
-    R<cn.ac.fage.accessmesh.perm.common.dto.resp.ResourceAssociationDetailResp> associationDetail(@RequestBody ResourceKeyReq req);
-
-    // ========== 用户管理 ==========
-
-    /**
-     * 批量删除用户
-     *
-     * @param req 用户ID列表请求
-     * @return 删除结果
-     */
-    @PostMapping("/api/access/abstract-user/remove")
-    R<Void> deleteUsers(@RequestBody IdsReq req);
 
     // ========== 权限校验（新API，使用稳定业务键） ==========
 
@@ -168,127 +155,4 @@ public interface PermissionFeignClient {
      */
     @PostMapping("/api/access/auth/interface-admission-snapshot")
     R<InterfaceAdmissionSnapshotResp> interfaceAdmissionSnapshot(@RequestBody InterfaceAdmissionSnapshotReq req);
-
-    // ========== 角色管理 ==========
-
-    /**
-     * 创建角色
-     *
-     * @param req 角色创建请求
-     * @return 创建结果，包含角色详细信息
-     */
-    @PostMapping("/api/access/abstract-role/create")
-    R<RoleResp> createRole(@RequestBody RoleCreateReq req);
-
-    /**
-     * 查询角色列表
-     *
-     * @param req 角色列表查询请求，支持按角色类型过滤
-     * @return 角色列表
-     */
-    @PostMapping("/api/access/abstract-role/list")
-    R<PageResp<RoleResp>> listRoles(@RequestBody RoleListReq req);
-
-    @PostMapping("/api/access/abstract-role/detail")
-    R<RoleResp> getRole(@RequestBody RoleDetailReq req);
-
-    /**
-     * 查询用户角色列表
-     *
-     * @param req 用户角色列表查询请求
-     * @return 用户角色列表响应
-     */
-    @PostMapping("/api/access/user-role/list")
-    R<UserRolesResp> getUserRoles(@RequestBody UserRoleListReq req);
-
-    /**
-     * 为用户分配角色
-     * <p>
-     * 将指定角色分配给用户，用户将获得该角色下的所有权限。
-     * </p>
-     *
-     * @param req 用户角色分配请求
-     * @return 操作成功结果
-     */
-    @PostMapping("/api/access/user-role/assign")
-    R<Void> assignRole(@RequestBody UserAssignRoleReq req);
-
-    /**
-     * 批量撤销用户角色
-     * <p>
-     * 批量撤销用户的角色关联，用户将失去这些角色的权限。
-     * </p>
-     *
-     * @param req 批量角色撤销请求
-     * @return 操作成功结果
-     */
-    @PostMapping("/api/access/user-role/revoke")
-    R<Void> revokeRoles(@RequestBody UserRoleBatchRevokeReq req);
-
-    // ========== 赋源同步 ==========
-
-    /**
-     * 创建资源
-     *
-     * @param req 资源创建请求
-     * @return 创建结果，包含资源详细信息
-     */
-    @PostMapping("/api/access/resource-entity/create")
-    R<ResourceResp> createResource(@RequestBody ResourceCreateReq req);
-
-    /**
-     * 批量创建资源
-     *
-     * @param req 资源批量创建请求
-     * @return 创建结果，包含资源列表
-     */
-    @PostMapping("/api/access/resource-entity/batch-create")
-    R<ItemsResp<ResourceResp>> batchCreateResources(@RequestBody ResourceBatchCreateReq req);
-
-    /**
-     * 更新资源
-     *
-     * @param req 资源更新请求
-     * @return 更新结果，包含资源详细信息
-     */
-    @PostMapping("/api/access/resource-entity/update")
-    R<ResourceResp> updateResource(@RequestBody ResourceUpdateReq req);
-
-    /**
-     * 批量删除资源（按业务键集合，T-PERM-028 定稿；原 IdsReq 内部 id 形态已废弃）
-     *
-     * @param req 资源业务键集合请求
-     * @return 删除结果
-     */
-    @PostMapping("/api/access/resource-entity/remove")
-    R<Void> deleteResources(@RequestBody ResourceKeysReq req);
-
-    // ========== 操作权限 ==========
-
-    /**
-     * 查询操作权限列表
-     *
-     * @param req 操作列表查询请求
-     * @return 操作权限列表
-     */
-    @PostMapping("/api/access/operation-permission/list")
-    R<ItemsResp<OperationPermissionResp>> listOperations(@RequestBody OperationListReq req);
-
-    // ========== 权限授予/撤销 ==========
-    // 旧写入口 batchGrant(/save)/batchRevoke(/revoke) 已随 T-PERM-034 端点退役删除（2026-08-27）；
-    // 授权写入唯一入口为 /api/access/role-resource-permission/apply-grant-plan（记录级 plan 单事务原子）。
-
-    /**
-     * 查询用户有效权限码聚合（v1.4 双轨并行 / 命名空间统一）。
-     * <p>
-     * 不分页、扁平 {@code resourceTypeCode:operationCode} 字符串列表，可供前端 hasPerms、
-     * 功能开关、客户端能力下发等场景使用。
-     * 不分页聚合，杜绝大权限用户被分页截断的故障模式。
-     *
-     * @param req 有效权限码聚合请求（含 resourceTypeCodes 白名单）
-     * @return perm 串列表
-     */
-    @PostMapping("/api/access/permission-view/effective-permission-codes")
-    R<UserEffectivePermissionCodesResp> getEffectivePermissionCodes(
-        @RequestBody UserEffectivePermissionCodesReq req);
 }

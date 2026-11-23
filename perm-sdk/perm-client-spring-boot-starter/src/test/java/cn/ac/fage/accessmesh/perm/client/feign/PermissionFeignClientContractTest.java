@@ -23,10 +23,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * perm-sdk HTTP 契约固化测试（T-ACCESS-010）。
  * <p>
- * 证明 Feign 目标切换为 {@code access-service} 后，SDK 声明的对外 HTTP 契约
- * （路径、POST + JSON Body 形态、方法清单）与切换前完全一致——外部接入方
- * 仅受服务发现名变化影响，不受契约漂移影响。契约权威来源为
- * {@code docs/design/access-service-api-contract.md}。
+ * 锁定 SDK 声明的对外 HTTP 契约（路径、POST + JSON Body 形态、方法清单），外部接入方
+ * 不受契约漂移影响。{@code PermissionFeignClient} 只承载服务凭证通道方法（T-PERM-122），
+ * 管理面端点不在清单内、不得经 SDK 暴露。契约权威来源为
+ * {@code docs/design/access-service-api-contract.md}，SDK 支持范围见
+ * {@code docs/design/service-authentication.md} §3.6。
  * </p>
  * <p>
  * 封闭语义（评审 P2 修复）：接口的**全部**声明方法都必须满足 POST + 单一
@@ -38,29 +39,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class PermissionFeignClientContractTest {
 
-    /** SDK 对外契约的封闭路径清单（与单 DTO 方法一一对应）。 */
+    /**
+     * SDK 对外契约的封闭路径清单（与单 DTO 方法一一对应）：只含服务凭证通道端点，
+     * 管理面端点不在 SDK 支持范围（T-PERM-122）。
+     */
     private static final Set<String> CONTRACT_PATHS = Set.of(
-        "/api/access/abstract-user/remove",
         "/api/access/auth/check",
         "/api/access/auth/batch-check",
         "/api/access/auth/query-resources",
         "/api/access/auth/query-scopes",
-        "/api/access/abstract-role/create",
-        "/api/access/abstract-role/list",
-        "/api/access/abstract-role/detail",
-        "/api/access/user-role/list",
-        "/api/access/user-role/assign",
-        "/api/access/user-role/revoke",
-        "/api/access/resource-entity/create",
-        "/api/access/resource-entity/batch-create",
-        "/api/access/resource-entity/update",
-        "/api/access/resource-entity/remove",
         "/api/access/resource-entity/sync",
         "/api/access/resource-entity/full-sync",
-        "/api/access/resource-entity/association-candidates",
-        "/api/access/resource-entity/association-detail",
-        "/api/access/operation-permission/list",
-        "/api/access/permission-view/effective-permission-codes",
         "/api/access/auth/interface-admission",
         "/api/access/auth/interface-admission-snapshot"
     );

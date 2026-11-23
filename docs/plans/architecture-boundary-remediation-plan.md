@@ -92,7 +92,7 @@ last_updated: 2026-11-23
 | [T-ACCESS-159](../tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122 |
 | [T-ACCESS-160](../tasks/T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](../tasks/T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
-| [T-PERM-122](../tasks/T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ⚙️ | — |
+| [T-PERM-122](../tasks/T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ✅ | — |
 
 ## 归档条件
 
@@ -109,4 +109,6 @@ T-ACCESS-155 已于 2026-11-21 完成（五项结论全部已覆盖：accessStat
 T-ACCESS-160 已于 2026-11-23 完成（`UserDomainService.isActive` 成为 OAuth2 用户活跃判定的唯一实现，已签发令牌入口与授权码签发（含授权预览）、兑换、刷新路径调用它，各入口拒绝形态不变；access-service 单测轨道全绿，证据见任务卡）。
 
 T-PERM-116 已于 2026-11-23 完成（只读核查：SDK 客户端定位为服务凭证通道客户端，管理面方法不再支持并转出实现卡 [T-PERM-122](../tasks/T-PERM-122.md)；perm-common 包分层口径写入工程规范 §5.5；registration starter 显式发布边界写入扩展指南能力边界，两个宿主探针保留；未在 SDK 暴露的凭证端点登记 Q-090；已加入本计划与 T-ACCESS-159 依赖）。
+
+T-PERM-122 已于 2026-11-23 完成（`PermissionFeignClient` 只保留服务凭证通道方法，管理面方法声明移除，契约固化测试的封闭清单同步收窄；随方法移除而失去引用方的 perm-common `UserRolesResp` 经用户确认同批删除；SDK 三模块、两个宿主探针、example-service 与 e2e 轨道通过，gateway 与 access-service 强制全量编译通过；服务认证 §3.6、契约总册、架构与能力包结构文档的残余表述订正，CHANGELOG 记录不兼容变更；证据见[任务卡](../tasks/T-PERM-122.md)）。
 

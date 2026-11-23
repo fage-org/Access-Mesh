@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-11-23（T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
+last_reviewed: 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -368,7 +368,7 @@ perm-sdk/
 
 | 组件                           | 说明                                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `PermissionFeignClient`        | `@FeignClient(name="access-service")`：服务凭证通道客户端，承载运行时查询、资源同步与接口准入方法（api-contract 契约）；管理面方法不在 SDK 支持范围，接口中存量的管理方法声明由 T-PERM-122 移除，见 [服务认证 §3.6](service-authentication.md#sdk-client-scope) |
+| `PermissionFeignClient`        | `@FeignClient(name="access-service")`：服务凭证通道客户端，承载运行时查询、资源同步与接口准入方法（api-contract 契约）；不声明管理面方法（T-PERM-122），见 [服务认证 §3.6](service-authentication.md#sdk-client-scope) |
 | `FeignCredentialInterceptor` | 对运行时查询与同步的 M2M 精确清单注入 `X-Credential-Id/Secret`；运行时查询与资源 sync/full-sync 另有显式凭证头重载，共享实例按可信租户选取；SDK 不再分发内部共享密钥，服务身份由凭证绑定租户/服务；当前契约见 [服务认证](service-authentication.md) §3 与契约 §24。 |
 | `GatewaySignatureFilter` | Servlet 验签过滤器（自动装配注册）：复算 `X-User-Signature` HMAC 验证身份头确为 Gateway 注入，缺失/不匹配直写 `30003` 信封（不经 ResponseBodyAdvice，无 requestId——extension-guide §2.5 对应行）；未配密钥 fail-closed。T-API-007 自 example 收编（2026-10-06 逐任务评审补录组件行） |
 

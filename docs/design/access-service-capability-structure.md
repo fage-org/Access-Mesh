@@ -3,7 +3,7 @@ doc_type: design
 title: access-service 能力包结构与两域融合
 status: adopted
 domain: cross-service
-last_reviewed: 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
+last_reviewed: 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
 ---
 
 # access-service 能力包结构与两域融合
@@ -231,7 +231,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 | admin.dto.req.UserRoleListReq、admin.dto.resp：UserRoleItemResp、RoleListItemResp | role.dto | user-role 持有视角查询族（§2.1 role 行）；RoleListItemResp 已随 /role/list 退役删除（T-FE-058） |
 | permission.controller：PermRoleController、PermUserRoleController | role.controller | |
 | permission.dto.req：RoleMoveReq、RoleUpdateReq、RoleTreeReq、UserRoleBatchAssignReq | role.dto.req | |
-| permission.dto.resp：RoleResp、RoleTreeResp、UserRolesResp | role.dto.resp | access↔perm-common 同名跨模块不冲突，保名 |
+| permission.dto.resp：RoleResp、RoleTreeResp、UserRolesResp | role.dto.resp | access↔perm-common 同名跨模块不冲突，保名；perm-common 份 `UserRolesResp` 已随 T-PERM-122 删除（SDK 管理方法移除后失去引用方，仅存 access 侧） |
 | permission.service：RoleManageAppService/Impl、UserRoleSyncAppService/Impl、AbstractRoleSyncAppService + permission.service.impl.AbstractRoleSyncAppServiceImpl | role.service | 末两行为 sync 执行层，随实体 |
 | permission.service.domain.impl.UserRoleProjectionWriter | role.service.domain | |
 | application.query.UserRoleQueryService/Impl | role.service.**UserRoleQueryAppService**/Impl | 裁决 5 改名 |
@@ -433,7 +433,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 
 **（b）infrastructure 内部同名（子包隔离即可，无需改名）**：`OperationLog` 注解（infrastructure.aop）与实体（infrastructure.entity）→ 均迁 audit 包后以 `audit.aop` / `audit.entity` 子包分置，Java 全限定名不冲突。
 
-**（c）access-service ↔ perm-common 跨模块同名（不冲突，全保名——T-PERM-065 单源纪律维持）**：AuthCheckResp、BatchAuthCheckResp、CheckInterfaceResp、OperationPermissionResp、ResourceResp、RolePermissionItemResp、RolePermissionItemsResp、RoleResp、UserResp（SDK 份）、UserRolesResp、IdsReq、UserRoleListReq；另 common.model.IdReq ↔ perm.common.dto.req.IdReq。搬包后 access 侧进各能力包或 engine（check 族三件见 §8.2 engine 节），跨模块同名互不可见。
+**（c）access-service ↔ perm-common 跨模块同名（不冲突，全保名——T-PERM-065 单源纪律维持）**：AuthCheckResp、BatchAuthCheckResp、CheckInterfaceResp、OperationPermissionResp、ResourceResp、RolePermissionItemResp、RolePermissionItemsResp、RoleResp、UserResp（SDK 份）、UserRolesResp（perm-common 份已随 T-PERM-122 删除，仅存 access 侧）、IdsReq、UserRoleListReq；另 common.model.IdReq ↔ perm.common.dto.req.IdReq。搬包后 access 侧进各能力包或 engine（check 族三件见 §8.2 engine 节），跨模块同名互不可见。
 
 **（d）无关项**：common 与 gateway 各一份 GlobalExceptionHandler（跨模块、跨部署单元）。
 
