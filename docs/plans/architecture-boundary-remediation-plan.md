@@ -110,5 +110,5 @@ T-ACCESS-160 已于 2026-11-23 完成（`UserDomainService.isActive` 成为 OAut
 
 T-PERM-116 已于 2026-11-23 完成（只读核查：SDK 客户端定位为服务凭证通道客户端，管理面方法不再支持并转出实现卡 [T-PERM-122](../tasks/T-PERM-122.md)；perm-common 包分层口径写入工程规范 §5.5；registration starter 显式发布边界写入扩展指南能力边界，两个宿主探针保留；未在 SDK 暴露的凭证端点登记 Q-090；已加入本计划与 T-ACCESS-159 依赖）。
 
-T-PERM-122 已于 2026-11-23 完成（`PermissionFeignClient` 只保留服务凭证通道方法，管理面方法声明移除，契约固化测试的封闭清单同步收窄；随方法移除而失去引用方的 perm-common `UserRolesResp` 经用户确认同批删除；SDK 三模块、两个宿主探针、example-service 与 e2e 轨道通过，gateway 与 access-service 强制全量编译通过；服务认证 §3.6、契约总册、架构与能力包结构文档的残余表述订正，CHANGELOG 记录不兼容变更；证据见[任务卡](../tasks/T-PERM-122.md)）。
+T-PERM-122 已于 2026-11-23 完成（`PermissionFeignClient` 只保留服务凭证通道方法，管理面方法声明移除，契约固化测试的封闭清单同步收窄；随方法移除而失去引用方的 perm-common `UserRolesResp` 与仓库内零引用的 `IdWithTenantReq` 经用户确认删除；SDK 三模块、两个宿主探针、example-service 与 e2e 测试通过，全仓强制干净编译通过；服务认证 §3.6、契约总册、架构与能力包结构文档的残余表述订正，CHANGELOG 记录不兼容变更；证据见[任务卡](../tasks/T-PERM-122.md)）。
 

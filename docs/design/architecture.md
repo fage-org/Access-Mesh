@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
+last_reviewed: 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 数据权限演示行的「延后／仅演进方向」订正为已交付；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -336,7 +336,7 @@ sys_menu 的权威 DDL 见 [`schema/access-service.sql`](schema/access-service.s
 | 报表范围权限演示   | `query-scopes`、`DIRECT ∪ DEPENDENT`、`scopeMode=ALL`                                        | 已规划     |
 | 权限条件演示       | 时间范围/IP 白名单条件评估效果                                                                | 已规划     |
 | 权限查询演示       | `auth/check`、`auth/query-resources`、`auth/query-scopes`                                   | 已规划     |
-| 数据权限演示       | 查询附加数据权限过滤条件（依赖动态数据权限端到端链路，延后 example 阶段）                     | 仅演进方向 |
+| 数据权限演示       | 查询附加数据权限过滤条件（动态数据权限端到端链路已随 T-ACCESS-140、T-PERM-036 交付，交付事实见 services/example-service.md） | 已规划     |
 | SDK 注解式封装     | Starter 接口注册/鉴权注解/数据权限拦截器（perm-client 现为 Feign 远程查询 SDK，扫描/注解未实现） | 仅演进方向 |
 
 ### 4.3 数据库
