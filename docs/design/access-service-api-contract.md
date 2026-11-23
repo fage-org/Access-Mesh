@@ -6,7 +6,7 @@ domain: cross-service
 supersedes:
   - docs/design/permission-center/api-contract.md
   - docs/design/services/admin-service-api-contract.md
-last_reviewed: 2026-10-22
+last_reviewed: 2026-11-23
 ---
 
 # access-service API 契约总册
@@ -439,7 +439,7 @@ boolean hasTypeLevel(String resourceTypeCode, String operationCode);
 
 OAuth2 委托令牌访问业务 API 由显式配置的路径白名单 + 三重门禁控制（**默认拒绝**）：
 
-- 配置：`access.oauth2.resource-paths`（application.yml；默认仅 `/api/access/auth/oauth2/userinfo`；Ant 通配允许；显式配置为全量替换；启动防护禁止覆盖 `/api/access/auth/**` 会话端点与 `/api/access/**` 内部凭证空间（静态前缀保守判定，`/api/**/sync` 等绕过形态均拦截），且**业务开放路径必须声明 requiredScopes 与 audience**——缺失启动失败，防配置遗漏静默放行）。
+- 配置：`access.oauth2.resource-paths`（application.yml；默认仅 `/api/access/auth/oauth2/userinfo`；Ant 通配允许；显式配置为全量替换；启动防护禁止覆盖 `/api/access/auth/**` 会话端点（原「内部凭证空间重叠」防护已随 T-ACCESS-042 单命名空间退役，见架构 §6.1），且**业务开放路径必须声明 requiredScopes 与 audience**——缺失启动失败，防配置遗漏静默放行）。
 - 每条规则：`path` + `requiredScopes`（令牌 scope 子集校验，独立映射模型——不接入权限判定面）+ `audience`（业务路径强制；userinfo 豁免）+ `clientIds`（可选客户端限定，条目为结构化身份 `tenantId:clientId` 如 `1:trusted-app`——T-ACCESS-097 外评 P2 拍板：client_id 租户内唯一后限定对象是身份不是名字，按已解析客户端行精确比较，他租户同名客户端不通过；条目格式启动 fail-fast 校验）。
 - 恒定校验（无需配置）：验签 + 必填 claim（loginId/jti/client_id）+ 撤销黑名单 + 客户端启用动态校验（禁用立即失效 → 401）。门禁不满足 → 403。
 - 委托调用绑定 `USER + delegatedClientId` 上下文（审计可区分第三方委托）。

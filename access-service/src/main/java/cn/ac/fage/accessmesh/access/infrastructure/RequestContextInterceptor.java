@@ -517,7 +517,7 @@ public class RequestContextInterceptor implements AsyncHandlerInterceptor {
         // 令牌租户与客户端行租户的一致性由上方带租户点查保证（T-ACCESS-097），
         // 不再重复比对
         SysUser user = userDomainService.selectValidById(tenantId, operatorId);
-        // 用户活跃判定与授权码签发、兑换、刷新令牌路径共用 UserDomainService.isActive（T-ACCESS-160）
+        // 用户活跃判定与授权码签发（含授权预览）、兑换、刷新令牌路径共用 UserDomainService.isActive（T-ACCESS-160）
         if (!userDomainService.isActive(user)) {
             logSecurity(request, "oauth2 jwt user inactive");
             writeJson(response, HttpServletResponse.SC_UNAUTHORIZED, "认证失败");

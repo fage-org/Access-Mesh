@@ -15,7 +15,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * 用户活跃判定回归锁（T-ACCESS-160）：{@link UserDomainServiceImpl#isActive} 是 OAuth2
- * 已签发令牌入口与授权码签发、兑换及刷新令牌路径共用的唯一判定——用户存在、已启用、未处于强制
+ * 已签发令牌入口与授权码签发（含授权预览）、兑换及刷新令牌路径共用的唯一判定——用户存在、已启用、未处于强制
  * 重置密码状态，任一不满足即不活跃。
  */
 class UserDomainServiceImplTest {

@@ -112,7 +112,7 @@ public interface UserDomainService {
      * 判断用户是否处于活跃状态（认证入口共享判定，T-ACCESS-160）
      * <p>
      * 活跃 = 用户存在、已启用（status=1）且未处于强制重置密码状态。OAuth2 已签发令牌入口
-     * （{@code RequestContextInterceptor}）与授权码签发、兑换及刷新令牌路径（{@code OAuth2AppServiceImpl}）
+     * （{@code RequestContextInterceptor}）与授权码签发（含授权预览）、兑换及刷新令牌路径（{@code OAuth2AppServiceImpl}）
      * 共用本方法，停用形态的增减只改这一处；各入口的拒绝形态（HTTP 状态、错误码、审计）
      * 仍由调用方决定。纯内存判断，不访问数据库：用户行须由调用方经 {@link #selectValidById}、
      * {@link #lockValidById} 等有效读取取得。
