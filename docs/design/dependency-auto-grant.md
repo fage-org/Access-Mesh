@@ -4,7 +4,7 @@ title: 权限依赖声明与自动授权（简化方案）
 status: adopted
 domain: access-service
 supersedes: docs/archive/2026-09-20/dependency-auto-grant-path-design.md
-last_reviewed: 2026-10-17
+last_reviewed: 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
 ---
 
 # 权限依赖声明与自动授权（简化方案）
@@ -372,4 +372,4 @@ explain/preview 的条件装载必须带租户；apply 响应同事务新鲜读�
 | M4 | 共同 RESOURCE_ENTITY 串行边界与入口矩阵已细化并全部接线核对（072 补 apply-grant-plan 与角色删除） | 新种子未提交时删边不能留下旧图授权；删资源/角色/改操作交错同验（提交闸门 PgIT） | 071、072 |
 | M5 | 已实现（073，2026-09-21）：预览仅供参考、保存按最新事实重算；explain/预览只读一致视图、临时条件身份与接口已落地 | expected/actual 区分，各操作与条件来源可查（explain §12.3.1）；预览与实际影响不同仍可提交并刷新真实结果（preview-grant-plan §11.4.1）；失败不假报结果，显示截断不影响真实授权（AutoGrantInsightPgIT 锁定） | 073 |
 
-scope_all/父继承边界保持；动态 SQL 仍暂缓（T-PERM-036），API 派生已随 2026-09-25 方案 A 定稿解除暂缓（T-PERM-054 / T-ACCESS-056~062）。小图仅证明复杂度与正向推导可行性，实现仍须真实 SQL、引擎、并发与端到端验证。
+scope_all/父继承边界保持；动态 SQL 消费已随 [T-PERM-036](../archive/2026-10-20/tasks/T-PERM-036.md) 完成验证（原暂缓），API 派生已随 2026-09-25 方案 A 定稿解除暂缓（T-PERM-054 / T-ACCESS-056~062）。小图仅证明复杂度与正向推导可行性，实现仍须真实 SQL、引擎、并发与端到端验证。

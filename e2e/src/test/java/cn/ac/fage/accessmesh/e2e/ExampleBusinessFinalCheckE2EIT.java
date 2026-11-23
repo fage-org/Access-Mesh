@@ -60,8 +60,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * （暂停→恢复：代次单调递增、空快照 DENY、恢复以库为准）。
  *
  * <p><b>example-service 消费 perm-client SDK</b>（T-ACCESS-061 拍板）：业务最终检查经
- * PermissionFeignClient 调 auth/check 族端点（内部密钥通道），Feign 目标 access-service
- * 经 SimpleDiscoveryClient 静态实例解析（与 Gateway 同款免 Nacos 直连）。
+ * PermissionFeignClient 调 auth/check 族端点（服务凭证通道：按可信租户选取
+ * example.permission.tenant-credentials 中的凭证，经显式凭证头重载传入），Feign 目标
+ * access-service 经 SimpleDiscoveryClient 静态实例解析（与 Gateway 同款免 Nacos 直连）。
  *
  * <p>拓扑同 {@link ExampleProtectedApiE2EIT}：PG/Redis Testcontainers + 三服务子进程；
  * e2e 模块整轨即 E2E（日常 -DskipE2E=true 跳过、收口必跑）。
