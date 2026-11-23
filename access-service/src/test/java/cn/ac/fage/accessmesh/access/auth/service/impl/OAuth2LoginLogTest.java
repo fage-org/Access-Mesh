@@ -103,6 +103,7 @@ class OAuth2LoginLogTest {
         user.setPassword(OAuth2CredentialFixtures.PASSWORD_HASH);
         user.setUsername("oauth-user");
         when(userDomainService.selectValidById(10L, 100L)).thenReturn(user);
+        when(userDomainService.isActive(user)).thenReturn(true);
         // generateAccessToken / 刷新令牌存储用 opsForValue
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 

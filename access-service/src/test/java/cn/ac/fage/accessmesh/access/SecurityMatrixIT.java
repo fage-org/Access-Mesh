@@ -237,6 +237,7 @@ class SecurityMatrixIT {
         user.setPassword(OAuth2CredentialFixtures.PASSWORD_HASH);
         user.setStatus(1);
         when(userDomainService.selectValidById(1L, 100L)).thenReturn(user);
+        when(userDomainService.isActive(user)).thenReturn(true);
 
         mockMvc.perform(post("/api/access/auth/oauth2/userinfo")
                 .header("Authorization", "Bearer " + jwt))

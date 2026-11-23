@@ -874,7 +874,7 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
     }
 
     /**
-     * 同源检查用户仍属于本租户、未删除且启用，技术故障不降级。
+     * 同源检查用户仍属于本租户、未删除且活跃，技术故障不降级。
      * <p>
      * 匿名兑换/刷新入口传 failureClientId：拒绝前记失败审计——此时码/刷新记录可能已被
      * 一次性消费，无审计则该次失效凭据使用不可追踪（服务架构 §8.2）；authorize 为平台
@@ -887,7 +887,8 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
     }
 
     private SysUser assertActiveUser(SysUser user, AccessErrorCode error, String failureClientId) {
-        if (user == null || !Integer.valueOf(1).equals(user.getStatus()) || Boolean.TRUE.equals(user.getForceResetPwd())) {
+        // 活跃判定与已签发令牌入口共用 UserDomainService.isActive（T-ACCESS-160）；本方法只决定拒绝形态
+        if (!userDomainService.isActive(user)) {
             if (failureClientId != null) {
                 recordOauth2Failure(failureClientId, "user inactive, deleted or tenant mismatch");
             }

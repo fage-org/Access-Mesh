@@ -109,6 +109,21 @@ public interface UserDomainService {
     SysUser lockValidById(Long tenantId, Long userId);
 
     /**
+     * 判断用户是否处于活跃状态（认证入口共享判定，T-ACCESS-160）
+     * <p>
+     * 活跃 = 用户存在、已启用（status=1）且未处于强制重置密码状态。OAuth2 已签发令牌入口
+     * （{@code RequestContextInterceptor}）与授权码签发、兑换及刷新令牌路径（{@code OAuth2AppServiceImpl}）
+     * 共用本方法，停用形态的增减只改这一处；各入口的拒绝形态（HTTP 状态、错误码、审计）
+     * 仍由调用方决定。纯内存判断，不访问数据库：用户行须由调用方经 {@link #selectValidById}、
+     * {@link #lockValidById} 等有效读取取得。
+     * </p>
+     *
+     * @param user 用户实体；有效读取未命中时传 null
+     * @return 活跃返回 true；用户不存在、未启用或处于强制重置密码状态返回 false
+     */
+    boolean isActive(SysUser user);
+
+    /**
      * 根据手机号查询用户
      * <p>
      * 通过手机号查找用户，用于手机号唯一性校验（短信登录已删除，历史调用面不复存在）。

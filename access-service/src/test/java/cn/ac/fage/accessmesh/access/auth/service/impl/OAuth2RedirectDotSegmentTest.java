@@ -81,6 +81,7 @@ class OAuth2RedirectDotSegmentTest {
         user.setStatus(1);
         user.setPassword(cn.dev33.satoken.secure.BCrypt.hashpw("initial-password"));
         lenient().when(userDomainService.lockValidById(1L, 100L)).thenReturn(user);
+        lenient().when(userDomainService.isActive(user)).thenReturn(true);
         TenantContextHolder.setTenantId(1L);
     }
 

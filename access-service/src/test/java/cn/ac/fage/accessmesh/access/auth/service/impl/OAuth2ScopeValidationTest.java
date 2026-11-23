@@ -71,6 +71,7 @@ class OAuth2ScopeValidationTest {
         lenient().when(userDomainService.selectValidById(1L, 100L)).thenReturn(activeUser);
         // authorize 签发关键段改行锁读（2026-10-06 逐任务评审 P2，行锁串行化拍板延伸）
         lenient().when(userDomainService.lockValidById(1L, 100L)).thenReturn(activeUser);
+        lenient().when(userDomainService.isActive(activeUser)).thenReturn(true);
     }
 
     private SysOauth2Client clientWithScopes(String scopes) {

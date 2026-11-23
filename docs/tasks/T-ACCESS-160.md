@@ -2,7 +2,7 @@
 doc_type: task
 id: T-ACCESS-160
 title: OAuth2 用户活跃判定收敛共享
-status: proposed
+status: done
 plan: docs/plans/architecture-boundary-remediation-plan.md
 domain: access-service
 design_refs:
@@ -14,7 +14,7 @@ acceptance:
   - "access-service 单测轨道全绿；无契约、DTO、schema 改动。"
 design_writeback:
   required: false
-last_updated: 2026-11-17
+last_updated: 2026-11-23
 ---
 
 ## 背景
@@ -29,14 +29,26 @@ last_updated: 2026-11-17
 
 ## 当前口径
 
-用户已确认实施（2026-11-17，T-ACCESS-154 核查取舍：收敛共享）。本卡为该拍板的实现载体，无待定项。
+用户已确认实施（2026-11-17，T-ACCESS-154 核查取舍：收敛共享）。当前口径：OAuth2 用户活跃判定由 `UserDomainService.isActive` 单源承担，已签发令牌入口与授权码签发、兑换、刷新令牌路径调用它，各入口拒绝形态不变；实现与验证见完成记录。
 
 ## 验收对照
 
-- [ ] 收敛为单一共享方法，两处调用，两份拷贝删除。
-- [ ] 行为零变化（错误码与拒绝路径不变）。
-- [ ] access-service 单测轨道全绿。
+- [x] 收敛为单一共享方法，两处调用，两份拷贝删除。
+- [x] 行为零变化（错误码与拒绝路径不变）。
+- [x] access-service 单测轨道全绿。
 
 ## 非目标 / 遗留
 
 不做认证通道统一、不拆 `OAuth2AppServiceImpl`、不改其他认证逻辑——T-ACCESS-154 已评估并拍板维持现状（依据见该卡完成记录）。
+
+## 完成记录
+
+2026-11-23 完成。
+
+实现：`UserDomainService.isActive(SysUser)`（用户存在、已启用且未处于强制重置密码状态，启用即 status=1）是 OAuth2 用户活跃判定的唯一实现；`RequestContextInterceptor`（已签发令牌入口）与 `OAuth2AppServiceImpl.assertActiveUser`（授权码签发、兑换及刷新令牌路径）改为调用它，两份内联判断删除。拒绝形态不变：令牌入口 401；authorize 为 OAUTH2_CLIENT_INVALID，兑换为 OAUTH2_CODE_INVALID，刷新为 OAUTH2_TOKEN_INVALID，失败审计保留。范围举例的 `assertActive(SysUser)` 只能抛单一错误码，无法保持各路径原有错误码，故共享的是返回布尔值的判定，拒绝仍由调用方执行。无契约、DTO、schema 改动。
+
+测试：新增 `UserDomainServiceImplTest`（判定真值表；纯内存判定、不访问数据库）。mock `UserDomainService` 的既有用例补「判定为活跃」的设定，断言未改；`RequestContextInterceptorTest.shouldBindUser_whenValidOAuth2Jwt` 与 `OAuth2AuthorizeSerializeRecheckTest.authorizeRejectedWhenSessionSubjectChangedAfterLockRead` 各加一条「入口确实调用共享方法」的断言，入口重新内联判断时失败。断言有效性实证：判定实现临时漏掉强制改密条件时 `shouldReturnInactive_whenUserForcedToResetPassword` 失败（`Expecting value to be false but was true`）；两处入口临时还原为内联判断时上述两条调用断言失败（`Wanted but not invoked: userDomainService.isActive(`）。
+
+验证（2026-11-23）：`mvn test -pl access-service -DskipTestcontainers=true` — 1996 项（含新增 6 项）0 失败 0 错误 0 跳过。容器轨道与 E2E 未运行，由 T-ACCESS-159 联合验收覆盖。
+
+设计核对：架构 §6.1 与契约不描述该判定的代码位置，行为口径（未改密用户不能签发或使用 OAuth2 委托凭据）未变，无设计文本变更。登录入口的状态检查（`AuthAppServiceImpl`，仅判断启用——强制改密用户须能登录改密）语义不同，不在收敛范围。

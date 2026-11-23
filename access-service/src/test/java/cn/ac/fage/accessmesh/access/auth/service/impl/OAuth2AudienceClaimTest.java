@@ -69,6 +69,7 @@ class OAuth2AudienceClaimTest {
         activeUser.setStatus(1);
         activeUser.setPassword(OAuth2CredentialFixtures.PASSWORD_HASH);
         lenient().when(userDomainService.selectValidById(1L, 9L)).thenReturn(activeUser);
+        lenient().when(userDomainService.isActive(activeUser)).thenReturn(true);
     }
 
     private SysOauth2Client clientWithAudiences(String audiences) {

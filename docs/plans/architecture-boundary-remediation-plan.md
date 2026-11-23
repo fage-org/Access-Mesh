@@ -37,7 +37,7 @@ tasks:
   - T-ACCESS-160
   - T-FE-086
 acceptance: "原报告全部建议有明确去向；确认方案完成适用实施与验证，未决项经用户逐项确定，设计回写、联合验收及索引一致后归档。"
-last_updated: 2026-11-21
+last_updated: 2026-11-23
 ---
 
 # 架构边界修复与维护复杂度收敛计划
@@ -53,7 +53,7 @@ last_updated: 2026-11-21
 ## 准入条件
 
 - 实施前读取[定案入口](../design/decision-registry.md)、任务 design_refs、适用 Rules/Skills 与有效例外，复查工作树增量及消费方。
-- 计划已获用户启动确认（2026-11-02），首批执行已确认批 7 张源卡，核查批待已确认批收口后启动。缓存、查询观测及审计的已确认目标按[服务架构](../design/access-service-architecture.md#operation-catalog-consistency)对应主题消费。
+- 计划已获用户启动确认（2026-11-02），首批执行已确认批 7 张源卡，核查批须在已确认批收口后启动。缓存、查询观测及审计的已确认目标按[服务架构](../design/access-service-architecture.md#operation-catalog-consistency)对应主题消费。
 - 每项待定取舍逐项向用户展示真实场景、数据、后果与推荐/备选；答复前不进入相关实现，不把沉默、原报告建议或 agent 倾向当作确认。
 - 先执行核查/定稿卡，再登记获准的实现卡并重连依赖。已有问题/任务回链，避免为 Q-060、Q-068 或已受支持边界重复立项。
 - 任务验收仅采用适用性覆盖；优先复用现有测试和 ItInfra，不默认新增框架、笛卡尔积测试或每卡全量回归。
@@ -89,7 +89,7 @@ last_updated: 2026-11-21
 | [T-FE-085](../tasks/T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
 | [T-ACCESS-158](../tasks/T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
 | [T-ACCESS-159](../tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086 |
-| [T-ACCESS-160](../tasks/T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ⚙️ | — |
+| [T-ACCESS-160](../tasks/T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](../tasks/T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
 
 ## 归档条件
@@ -103,4 +103,6 @@ last_updated: 2026-11-21
 核查批进度：T-ACCESS-154 已于 2026-11-17 完成（五项结论+三项拍板：认证通道维持现状并在 gateway.md 增补认证通道汇总矩阵、Redis 往返/回源占比不立测量任务（观测面已具备）、OAuth2 用户活跃判定两份拷贝收敛转出实现卡 T-ACCESS-160——已加入本计划与 T-ACCESS-159 依赖）。
 
 T-ACCESS-155 已于 2026-11-21 完成（五项结论全部已覆盖：accessState 双状态表达/审计 PENDING 区分/Redis 进程身份/会话代次/恢复步骤均有实现与测试或实测证据，无需设计变更；两处前端表达缺口经用户拍板补齐，转出实现卡 T-FE-086 同日实施完成——详情弹窗双状态+失败后自动刷新，前端门禁全绿；已加入本计划与 T-ACCESS-159 依赖）。
+
+T-ACCESS-160 已于 2026-11-23 完成（`UserDomainService.isActive` 成为 OAuth2 用户活跃判定的唯一实现，已签发令牌入口与授权码签发、兑换、刷新路径调用它，各入口拒绝形态不变；access-service 单测轨道全绿，证据见任务卡）。
 

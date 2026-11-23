@@ -22,7 +22,7 @@
 
 ## 当前待办入口
 
-[架构边界修复与维护复杂度收敛](../plans/architecture-boundary-remediation-plan.md)已启动（2026-11-02 用户确认），首批执行已确认批 7 张源卡，核查批待收口后启动；全部报告范围已登记，未确认方案由任务卡门槛控制。
+[架构边界修复与维护复杂度收敛](../plans/architecture-boundary-remediation-plan.md)已启动（2026-11-02 用户确认）；已确认批全部完成，核查批与派生实现卡按卡推进，进度见计划「当前进度」；全部报告范围已登记，未确认方案由任务卡门槛控制。
 
 [专属资源归属与通用资源引用计划](../archive/2026-10-22/resource-association-plan.md)全部七项任务已完成并归档，证据见[联合验收](../archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)。[example 持久化权限演示](../archive/2026-10-20/example-permission-demo-plan.md)保持已归档，业务页面任务保持取消，其他暂缓事项不变。
 
@@ -59,7 +59,7 @@
 | [T-FE-085](T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
 | [T-ACCESS-158](T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
 | [T-ACCESS-159](T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086 |
-| [T-ACCESS-160](T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ⚙️ | — |
+| [T-ACCESS-160](T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
 
 

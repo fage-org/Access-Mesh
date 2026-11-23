@@ -144,6 +144,13 @@ public class UserDomainServiceImpl implements UserDomainService {
         return userMapper.selectByIdForUpdate(tenantId, userId);
     }
 
+    @Override
+    public boolean isActive(SysUser user) {
+        return user != null
+            && Integer.valueOf(1).equals(user.getStatus())
+            && !Boolean.TRUE.equals(user.getForceResetPwd());
+    }
+
     /**
      * 根据手机号查询用户
      * <p>

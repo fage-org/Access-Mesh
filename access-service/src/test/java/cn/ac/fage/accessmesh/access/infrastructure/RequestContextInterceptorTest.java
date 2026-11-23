@@ -70,7 +70,7 @@ class RequestContextInterceptorTest {
             mock(cn.ac.fage.accessmesh.access.tenant.service.TenantAccessGuard.class));
         ReflectionTestUtils.setField(interceptor, "jwtSecretKey", JWT_SECRET);
 
-        // 默认 mock：客户端启用（禁用用例单独覆盖）
+        // 默认 mock：客户端启用、用户活跃（禁用/不活跃用例单独覆盖；未设定 isActive 的用户默认不活跃）
         SysOauth2Client activeClient = new SysOauth2Client();
         activeClient.setClientId(CLIENT_ID);
         activeClient.setStatus(1);
@@ -79,6 +79,7 @@ class RequestContextInterceptorTest {
         activeUser.setStatus(1);
         activeUser.setPassword(OAuth2CredentialFixtures.PASSWORD_HASH);
         when(userDomainService.selectValidById(1L, 100L)).thenReturn(activeUser);
+        when(userDomainService.isActive(activeUser)).thenReturn(true);
         when(oauth2ClientDomainService.findActiveByClientId(1L, CLIENT_ID)).thenReturn(activeClient);
         when(stringRedisTemplate.hasKey(anyString())).thenReturn(false);
     }
@@ -302,6 +303,9 @@ class RequestContextInterceptorTest {
         // T-ACCESS-013：委托上下文第五要素（审计区分第三方委托调用与用户直调）
         assertThat(AccessRequestContext.getDelegatedClientId()).isEqualTo(CLIENT_ID);
         org.mockito.Mockito.verify(stringRedisTemplate).hasKey("oauth2:blacklist:jti-1");
+        // T-ACCESS-160：活跃判定经共享方法 UserDomainService.isActive，入口不得内联判定
+        org.mockito.Mockito.verify(userDomainService).isActive(
+            org.mockito.ArgumentMatchers.any(cn.ac.fage.accessmesh.access.user.entity.SysUser.class));
     }
 
     @Test

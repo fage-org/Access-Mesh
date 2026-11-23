@@ -104,7 +104,9 @@ class OAuth2AuthorizeSerializeRecheckTest {
     @DisplayName("锁读后复核会话：主体已变（重置吊销后重建）→ authorize 拒绝且不签发码（旧实现无复核必红）")
     void authorizeRejectedWhenSessionSubjectChangedAfterLockRead() {
         when(oauth2ClientDomainService.findActiveByClientId(1L, CLIENT_ID)).thenReturn(confidentialClient());
-        when(userDomainService.lockValidById(1L, 100L)).thenReturn(activeUser());
+        var user = activeUser();
+        when(userDomainService.lockValidById(1L, 100L)).thenReturn(user);
+        when(userDomainService.isActive(user)).thenReturn(true);
 
         try (MockedStatic<StpUtil> stp = mockStatic(StpUtil.class)) {
             stp.when(StpUtil::getLoginIdAsLong).thenReturn(100L).thenReturn(999L);
@@ -117,6 +119,8 @@ class OAuth2AuthorizeSerializeRecheckTest {
 
         // 签发关键段确实走了行锁读（旧实现走 selectValidById，本 verify 必红）
         verify(userDomainService).lockValidById(1L, 100L);
+        // T-ACCESS-160：活跃判定经共享方法 UserDomainService.isActive，入口不得内联判定
+        verify(userDomainService).isActive(user);
         // 拒绝发生在授权码存储之前——无任何签发副作用
         verifyNoInteractions(valueOperations);
     }
@@ -125,7 +129,9 @@ class OAuth2AuthorizeSerializeRecheckTest {
     @DisplayName("会话稳定路径不受影响：复核通过 → 正常签发授权码")
     void authorizeSucceedsWhenSessionStable() {
         when(oauth2ClientDomainService.findActiveByClientId(1L, CLIENT_ID)).thenReturn(confidentialClient());
-        when(userDomainService.lockValidById(1L, 100L)).thenReturn(activeUser());
+        var user = activeUser();
+        when(userDomainService.lockValidById(1L, 100L)).thenReturn(user);
+        when(userDomainService.isActive(user)).thenReturn(true);
 
         AuthorizeResp resp;
         try (MockedStatic<StpUtil> stp = mockStatic(StpUtil.class)) {
