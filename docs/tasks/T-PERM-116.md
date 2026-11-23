@@ -60,7 +60,7 @@ perm-common 含协议与 Feign 传输适配；PermissionFeignClient 混有运行
 
 2026-11-23 完成（只读核查，无生产代码与测试改动）。
 
-盘点：`PermissionFeignClient` 共 29 个方法声明——凭证通道 8 个方法（运行时查询 4、资源同步 2、接口准入 2，其中 6 个另有显式凭证头重载）与管理面 15 个方法。仓库内经 SDK 调用的生产代码只有 example-service 的 `BusinessPermChecker`、`DemoDataPermissions`、`DemoPublicationAppServiceImpl`，使用 checkAuth、batchCheckAuth、queryResources、queryScopes、syncResource；15 个管理面方法与 fullSyncResources、interfaceAdmission 没有仓库内消费方。管理面路径不在 `M2mCredentialEndpoints` 白名单，SDK 凭证拦截器不注入凭证，`ServiceAuthArbiter` 对无凭证、无内部密钥的直连请求返回 403。perm-common 的 `dto`、`enums`、`event`、`util` 四个包不依赖 Spring、Feign 与 `feign` 包，`feign` 包只被两个 starter 的 `@FeignClient` 接口引用。registration starter 开关默认关闭，无定时、异步、重试或扫描，仅配置 `manifest-location` 时启动发布一次。两个宿主探针各锁一种宿主侵入回归，Log4j2 宿主形态只有 `sdk-host-probe-log4j2` 能测到。
+盘点：`PermissionFeignClient` 的方法声明分两组——凭证通道方法（运行时查询、资源同步、接口准入，前两组各有显式凭证头重载）与管理面方法（用户、角色、用户角色、资源、操作、有效权限码、资源关系候选与详情），声明清单以 `PermissionFeignClientContractTest` 的封闭路径清单为准。仓库内经 SDK 调用的生产代码只有 example-service 的 `BusinessPermChecker`、`DemoDataPermissions`、`DemoPublicationAppServiceImpl`，使用 checkAuth、batchCheckAuth、queryResources、queryScopes、syncResource；管理面方法与 fullSyncResources、interfaceAdmission 没有仓库内消费方。管理面路径不在 `M2mCredentialEndpoints` 白名单，SDK 凭证拦截器不注入凭证，`ServiceAuthArbiter` 对无凭证、无内部密钥的直连请求返回 403。perm-common 的 `dto`、`enums`、`event`、`util` 四个包不依赖 Spring、Feign 与 `feign` 包，`feign` 包只被两个 starter 的 `@FeignClient` 接口引用。registration starter 开关默认关闭，无定时、异步、重试或扫描，仅配置 `manifest-location` 时启动发布一次。两个宿主探针各锁一种宿主侵入回归，Log4j2 宿主形态只有 `sdk-host-probe-log4j2` 能测到。
 
 原报告建议判定（§二 perm-common／client／registration、§五 宿主探针、§七 SDK 管理接口、§四 接入旅程）：
 
@@ -73,6 +73,8 @@ perm-common 含协议与 Feign 传输适配；PermissionFeignClient 混有运行
 核查中发现、原报告未列：白名单中 service-config/sync-v2 与 abstract-user、abstract-role、user-role 的 sync、full-sync 未在 SDK 暴露，登记 Q-090；管理面方法曾与服务端形态不一致（契约总册资源同步章节记载 T-PERM-028 三处订正）；契约 §24.3「只允许四运行时查询追加显式凭证头」与接口现状（资源 sync/full-sync 亦有显式凭证头重载）不一致，已订正。
 
 本地双轨核对：无代码改动；文档轨将各新增表述与代码逐项对照（接口方法与白名单、拦截器与仲裁器拒绝路径、perm-common 各包 import、registration starter 装配、探针用例），无待处置项。
+
+**codex sol 外评处置（2026-11-23，gpt-6.1-sol + max，read-only，multi_agent 硬关）**：评审范围 `1b86b3f4a..aa08493c2`，未发现具有明确证据的生产级缺陷，过度设计可裁剪项无，专项核查全部通过，T-ACCESS-160 的外评处置提交 `b2d8a0397` 一并复核通过。文字订正已采纳：T-PERM-122 对 DTO 守卫测试的描述改为「检查 DTO 契约，不依赖 Feign 方法声明」；服务认证 §3.6 与本卡完成记录去掉清单总量数字，改以接口与 `PermissionFeignClientContractTest` 的封闭清单为准，Q-090 同款一并处理。
 
 design_writeback：service-authentication.md（新增 §3.6 SDK 客户端支持范围，订正 §4 候选与详情表述）、extension-guide.md（§2.3 支持范围表述，§6 能力边界新增 SDK 调用管理接口与 registration 自动化两行）、access-service-api-contract.md（§24.3 新增 SDK 支持范围并订正显式凭证头重载表述，资源关系章节订正候选与详情表述）、architecture.md（§4.4 与 §4.5.1 的 SDK 组件口径对齐，显式凭证头重载表述补资源同步）、project-rules.md §5.5（perm-common 包分层）。T-PERM-122 完成时，由该卡清除服务认证 §3.6 的存量声明移除说明，并订正其余文档对管理方法的表述。
 

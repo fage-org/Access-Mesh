@@ -85,7 +85,7 @@ last_updated: 2026-11-23
 - **来源**：[T-PERM-116](tasks/T-PERM-116.md) 核查盘点（原报告未列）；处理方式为登记待定，不并入其转出的实现卡 [T-PERM-122](tasks/T-PERM-122.md)
 - **关联**：[服务认证 §3.6](design/service-authentication.md#sdk-client-scope)、[扩展指南 §2.3](design/extension-guide.md#23-sdk-接线)
 
-**现象与证据**：服务凭证白名单（`common` 的 `M2mCredentialEndpoints`）中，SDK 客户端只覆盖运行时查询、接口准入、资源同步与依赖清单发布四组；`/api/access/service-config/sync-v2`、`abstract-user/sync`、`abstract-user/full-sync`、`abstract-role/sync`、`abstract-role/full-sync`、`user-role/sync`、`user-role/full-sync` 没有 SDK 方法。Java 接入方调用这些端点只能自行发送 HTTP 并自造请求体；仓库 e2e 用例（`ExampleProtectedApiE2EIT`）即直接发 HTTP。
+**现象与证据**：服务凭证白名单（`common` 的 `M2mCredentialEndpoints`）中，SDK 客户端只覆盖运行时查询、接口准入、资源同步与依赖清单发布；`/api/access/service-config/sync-v2`、`abstract-user/sync`、`abstract-user/full-sync`、`abstract-role/sync`、`abstract-role/full-sync`、`user-role/sync`、`user-role/full-sync` 没有 SDK 方法。Java 接入方调用这些端点只能自行发送 HTTP 并自造请求体；仓库 e2e 用例（`ExampleProtectedApiE2EIT`）即直接发 HTTP。
 
 **影响与边界**：扩展指南接入主线第②步「声明接口」（service-config/sync-v2）与场景三的主体、角色同步没有 SDK 方法可调。指南已写明可按契约直接发送凭证头，当前没有接入方因此受阻的记录，不构成缺陷。SDK 定位见服务认证 §3.6；补方法属于新增能力，须逐端点核对请求体与服务端 DTO 并同步契约固化测试。
 

@@ -29,7 +29,7 @@ last_updated: 2026-11-23
 
 ## 范围
 
-移除 `PermissionFeignClient` 的管理面方法声明（用户删除、角色增查、用户角色查/分配/撤销、资源增改删、操作列表、有效权限码、资源关系候选与详情），保留凭证通道方法并补充类注释；同步 `PermissionFeignClientContractTest` 的封闭路径清单；订正引用这些方法的文档表述——含契约总册「Req 单源」段落对 SDK 消费方及 `PermissionFeignClient.getRole`、`deleteResources` 的记述，以及各设计文档中的存量声明移除过渡说明；CHANGELOG 记录不兼容变更。协议 DTO 保留在 perm-common：服务端控制器与前端对账清单仍在使用，`PermCommonReqContractTest`、`BatchEntrySizeValidationTest` 只检查 DTO 注解，不受方法移除影响。
+移除 `PermissionFeignClient` 的管理面方法声明（用户删除、角色增查、用户角色查/分配/撤销、资源增改删、操作列表、有效权限码、资源关系候选与详情），保留凭证通道方法并补充类注释；同步 `PermissionFeignClientContractTest` 的封闭路径清单；订正引用这些方法的文档表述——含契约总册「Req 单源」段落对 SDK 消费方及 `PermissionFeignClient.getRole`、`deleteResources` 的记述，以及各设计文档中的存量声明移除过渡说明；CHANGELOG 记录不兼容变更。协议 DTO 保留在 perm-common：服务端控制器与前端对账清单仍在使用；`PermCommonReqContractTest`（注解签名、组件顺序与类型快照）与 `BatchEntrySizeValidationTest` 检查的是 DTO 契约，不依赖 Feign 方法声明，不受方法移除影响。
 
 ## 当前口径
 
