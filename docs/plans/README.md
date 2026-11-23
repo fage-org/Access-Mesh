@@ -6,9 +6,9 @@
 
 | 计划 | 状态 | 任务入口 |
 |---|---|---|
-| [架构边界修复与维护复杂度收敛](architecture-boundary-remediation-plan.md) | proposed | [任务看板](../tasks/README.md) |
+| [架构边界修复与维护复杂度收敛](architecture-boundary-remediation-plan.md) | active | [任务看板](../tasks/README.md) |
 
-以上计划尚未启动实施。原报告全部范围纳入跟踪，未确认建议由任务卡门槛控制；其他暂缓事项保持原边界。
+该计划已于 2026-11-02 启动，进度见计划「当前进度」。原报告全部范围纳入跟踪，未确认建议由任务卡门槛控制；其他暂缓事项保持原边界。
 
 ## 已归档计划
 

@@ -6,7 +6,7 @@ domain: common
 design_refs:
   - docs/design/architecture.md
   - docs/design/access-service-api-contract.md
-last_reviewed: 2026-10-22
+last_reviewed: 2026-11-23
 ---
 
 # AccessMesh 扩展指南（接入与二次开发全景）
@@ -98,8 +98,8 @@ Path 覆盖登记的 basePath；metadata.serviceCode 与登记的 serviceCode �
 - `perm-client-spring-boot-starter` 通过 `PermissionFeignClient` 调用远程查询/同步；`FeignCredentialInterceptor` 仅对精确 M2M 清单注入凭证。配置 `perm.credential-id`、`perm.credential-secret` 和 `perm.allow-insecure`（true=单信任域明文 hop 可接受；false=跨边界要求 TLS，须由部署保障）。无需配置全局内部密钥。
 - example-service 共享多租户部署：按可信请求租户从 `example.permission.tenant-credentials` 选择独立凭证，通过运行时查询的显式头重载传递；没有配置的租户拒绝，不回落全局固定凭证。非空映射须声明 `example.permission.allow-insecure`；异步导出也按捕获租户重新选择。配置示例见服务认证 §3.5。
 - **接入方业务错误码避开 SDK 占用段**：SDK starter 进程内已占用 `30003`（验签失败，`PermClientErrorCode`）——接入方自有业务错误码请从 `30004` 起顺延自段并避开 SDK/平台已用码，撞码后信封 `code` 无法区分验签失败与业务错误（2026-10-06 逐任务评审补指引）。
-- Gateway 仍负责接口操作准入，业务服务负责实际对象最终检查。非 Java 服务可直接按契约发送凭证头，不必使用 SDK；管理面 Feign 方法仍需另行提供有效用户身份，服务凭证不能替代。
-- Gateway 的准入过滤器在 gateway 服务中维护；空壳 perm-gateway starter 已删除。可选 registration starter 只负责依赖发布。
+- Gateway 仍负责接口操作准入，业务服务负责实际对象最终检查。非 Java 服务可直接按契约发送凭证头，不必使用 SDK。SDK 只提供服务凭证通道方法（运行时查询、资源同步、接口准入），不承载管理面方法：管理操作经管理台完成，程序化调用管理接口须自行经 Gateway 携带用户身份并按契约实现（[服务认证 §3.6](service-authentication.md#sdk-client-scope)）。接口声明同步（service-config/sync-v2）与主体、角色、用户角色同步没有 SDK 方法，同样按契约直接发送凭证头。
+- Gateway 的准入过滤器在 gateway 服务中维护；空壳 perm-gateway starter 已删除。可选 registration starter 只负责依赖发布，只做显式发布，不启动后台扫描或重试。
 - SDK 默认操作码为 VIEW/UPDATE/DELETE，原 EDIT 已退役。旧 PermContext/PermCheckReq/PermCheckResp 无消费者，已删除；运行时请求使用当前 AuthCheckReq/BatchAuthCheckReq 等 DTO。
 
 `perm.client.enabled` 默认 true：类路径引入 starter 即启用 Feign 客户端，Servlet 应用同时获得验签过滤器；设 false 会同时关闭这两部分，不能把关闭开关当作保留验签的方式。非 Servlet 应用不注册 Servlet 过滤器。签名配置为 `perm.client.signature.secret`（缺省从 ACCESSMESH_SIGNATURE_SECRET 获取，必须与 Gateway 同源）和 `perm.client.signature.valid-seconds`（默认 300，验签时钟偏差窗口）；原 example.signature 配置名随收编退役。
@@ -277,6 +277,8 @@ URL 指向服务根地址，不附加 /api/access（方法映射已包含完整�
 | 内置事实链路类型写入 | **禁止** | USER/ORG/MENU/ROLE 等归 access-service 内部 SYNC，外部同步一律拒（§4） |
 | 异常告警通知渠道 | **不做** | 异步异常可观测性由 log.error 承载；钉钉/邮件等告警渠道不在开源 IAM 核心范围（T-PERM-038 定性），接入方经日志采集侧自行对接 |
 | resource-dependency 管理写入 | **已关闭** | 管理页只读；所属服务经独立 manifest 发布，旧 create/update/remove/batch-sync 不再提供 |
+| SDK 调用管理接口 | **不提供** | `PermissionFeignClient` 只承载服务凭证通道方法；管理操作经管理台，程序化调用须自行经 Gateway 携带用户身份并按契约实现（[服务认证 §3.6](service-authentication.md#sdk-client-scope)） |
+| registration starter 自动化 | **不做** | 只做显式发布：开关 `perm.registration.enabled` 默认关闭；无后台扫描、自动重试、自动建资源、自动授权；仅配置 `manifest-location` 时在启动时发布一次，发布不完整即启动失败，重试由调用方按发布结果分类处理 |
 
 ## 7. 场景五：前端页面扩展（管理台二开）
 

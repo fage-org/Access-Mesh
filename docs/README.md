@@ -105,7 +105,7 @@ docs/
 
 ## 执行计划
 
-[架构边界修复与维护复杂度收敛计划](plans/architecture-boundary-remediation-plan.md)已建立，状态 proposed；[任务看板](tasks/README.md)为唯一任务清单，[原报告范围映射](tasks/evidence/architecture-boundary-remediation/scope-map.md)提供来源导航。当前仅制定计划，实施尚未启动。
+[架构边界修复与维护复杂度收敛计划](plans/architecture-boundary-remediation-plan.md)已于 2026-11-02 启动，状态 active；[任务看板](tasks/README.md)为唯一任务清单，[原报告范围映射](tasks/evidence/architecture-boundary-remediation/scope-map.md)提供来源导航。进度见计划「当前进度」。
 
 [专属资源归属与通用资源引用](archive/2026-10-22/resource-association-plan.md)已完成并归档，后端、原管理页面及 example 联合验收通过；现行规则见[资源关系设计](design/resource-association.md)，证据见[联合验收](archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)。
 

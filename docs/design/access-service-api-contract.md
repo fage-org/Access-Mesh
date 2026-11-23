@@ -1914,7 +1914,7 @@ ResourceDependencyResp 提供 id、tenantId、源/目标实体 ID 与业务编�
 
 `sub-perm-allowed-types` 增加可选 `parentResourceCode` / `parentCodeType`：提供主资源编码时，类型候选同时剔除未引用的 SHARED 类型及不允许该主类型的关联类型；EXCLUSIVE 类型即使当前没有实例仍可提供，支持首次配置。省略主资源编码时按父 ALL 的类型上下文，只做声明适用性过滤，不要求当前已有引用实例。SUB_PERM 的解析仍唯一复用原策略入口；过滤后无允许类型返回 `ALLOW_NONE / ASSOCIATION_NOT_AVAILABLE`，不把缺关系误报配置损坏。资源树节点补 `associationMode` / `associationOwner`（同上 owner 形状）；enabledOnly=true 时专属实例还须有有效且启用的归属主资源。
 
-SDK 单源请求为 perm-common 的 `ResourceEntitySyncReq`、`ResourceEntitySyncItem`、`ResourceEntitySyncScope`、`ResourceEntityFullSyncReq`、`SyncVersionRef` 和 `ResourceAssociationOwnerReq`。`PermissionFeignClient.syncResource/fullSyncResources` 同时提供配置凭证与显式凭证头重载；候选和详情方法仍为管理身份入口。原注册 starter 的 ResourcePreparation 闭包可复用这些调用，不从依赖 manifest 推导归属或引用。
+SDK 单源请求为 perm-common 的 `ResourceEntitySyncReq`、`ResourceEntitySyncItem`、`ResourceEntitySyncScope`、`ResourceEntityFullSyncReq`、`SyncVersionRef` 和 `ResourceAssociationOwnerReq`。`PermissionFeignClient.syncResource/fullSyncResources` 同时提供配置凭证与显式凭证头重载；候选和详情是用户管理面入口，不在 SDK 支持范围（[服务认证 §3.6](service-authentication.md#sdk-client-scope)）。原注册 starter 的 ResourcePreparation 闭包可复用这些调用，不从依赖 manifest 推导归属或引用。
 
 **关系错误分类**（保留现有错误码，新增资源关系段）：
 
@@ -3591,7 +3591,9 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 <a id="contract-section-24-3"></a>
 ### 24.3 两类接入形态与 SDK 配置
 
-SDK 运行时查询方法保留单 DTO 入口，并增加 `(req, credentialId, credentialSecret)` 重载；只允许四运行时查询追加这两个认证头，JSON DTO 与服务端契约不变。共享实例必须依据可信租户选取对应凭证，不能修改全局拦截器凭证或按用户请求体选租户。示例配置见服务认证 §3.5。
+SDK 的运行时查询方法与资源 sync/full-sync 方法保留单 DTO 入口，并提供 `(req, credentialId, credentialSecret)` 重载；只有这两组方法允许追加这两个认证头，JSON DTO 与服务端契约不变。共享实例必须依据可信租户选取对应凭证，不能修改全局拦截器凭证或按用户请求体选租户。示例配置见服务认证 §3.5。
+
+SDK 支持范围：`PermissionFeignClient` 只承载凭证通道方法（四运行时查询、资源 sync/full-sync、接口准入两端点），保持单一接口；管理面端点不在 SDK 支持范围，经 SDK 调用恒被拒绝。完整口径与存量管理方法声明的移除安排见[服务认证 §3.6](service-authentication.md#sdk-client-scope)。
 
 - **经 Gateway**：`M2mCredentialFilter`（-75，白名单后用户认证前）完整凭证头+M2M 路径 → skipAuth 语义（仅透传、服务端仲裁器终验）；`InternalSecretFilter` 收窄为「无凭证头且路由目的为 access-service 才注入」（T-GW-014）；半头/缺头回落 AuthTokenFilter 401。**禁止把 /api/access/** 整体加入白名单**。
 - **SDK 直连**：`perm-common` 的 `FeignCredentialInterceptor`（client 与 registration〔071〕两 starter 共用），配置键：

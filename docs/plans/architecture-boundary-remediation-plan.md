@@ -36,6 +36,7 @@ tasks:
   - T-ACCESS-159
   - T-ACCESS-160
   - T-FE-086
+  - T-PERM-122
 acceptance: "原报告全部建议有明确去向；确认方案完成适用实施与验证，未决项经用户逐项确定，设计回写、联合验收及索引一致后归档。"
 last_updated: 2026-11-23
 ---
@@ -75,7 +76,7 @@ last_updated: 2026-11-23
 | [T-FE-083](../tasks/T-FE-083.md) | 依赖图的 ECharts 按需注册精简 | ✅ | — |
 | [T-ACCESS-154](../tasks/T-ACCESS-154.md) | 认证通道矩阵与 OAuth2 职责核查 | ✅ | — |
 | [T-ACCESS-155](../tasks/T-ACCESS-155.md) | 租户运营结果与运行时门禁表达核查 | ✅ | — |
-| [T-PERM-116](../tasks/T-PERM-116.md) | SDK 协议与客户端职责边界核查 | ⚙️ | — |
+| [T-PERM-116](../tasks/T-PERM-116.md) | SDK 协议与客户端职责边界核查 | ✅ | — |
 | [T-ACCESS-156](../tasks/T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ⚙️ | — |
 | [T-PERM-117](../tasks/T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ⚙️ | — |
 | [T-ADMIN-036](../tasks/T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ⚙️ | — |
@@ -88,9 +89,10 @@ last_updated: 2026-11-23
 | [T-FE-084](../tasks/T-FE-084.md) | 授权交互状态与局部类型边界核查 | ⚙️ | — |
 | [T-FE-085](../tasks/T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
 | [T-ACCESS-158](../tasks/T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
-| [T-ACCESS-159](../tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086 |
+| [T-ACCESS-159](../tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122 |
 | [T-ACCESS-160](../tasks/T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](../tasks/T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
+| [T-PERM-122](../tasks/T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ⚙️ | — |
 
 ## 归档条件
 
@@ -105,4 +107,6 @@ last_updated: 2026-11-23
 T-ACCESS-155 已于 2026-11-21 完成（五项结论全部已覆盖：accessState 双状态表达/审计 PENDING 区分/Redis 进程身份/会话代次/恢复步骤均有实现与测试或实测证据，无需设计变更；两处前端表达缺口经用户拍板补齐，转出实现卡 T-FE-086 同日实施完成——详情弹窗双状态+失败后自动刷新，前端门禁全绿；已加入本计划与 T-ACCESS-159 依赖）。
 
 T-ACCESS-160 已于 2026-11-23 完成（`UserDomainService.isActive` 成为 OAuth2 用户活跃判定的唯一实现，已签发令牌入口与授权码签发（含授权预览）、兑换、刷新路径调用它，各入口拒绝形态不变；access-service 单测轨道全绿，证据见任务卡）。
+
+T-PERM-116 已于 2026-11-23 完成（只读核查：SDK 客户端定位为服务凭证通道客户端，管理面方法不再支持并转出实现卡 [T-PERM-122](../tasks/T-PERM-122.md)；perm-common 包分层口径写入工程规范 §5.5；registration starter 显式发布边界写入扩展指南能力边界，两个宿主探针保留；未在 SDK 暴露的凭证端点登记 Q-090；已加入本计划与 T-ACCESS-159 依赖）。
 

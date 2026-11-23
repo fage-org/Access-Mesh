@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
+last_reviewed: 2026-11-23（T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -357,7 +357,7 @@ perm-sdk/
 | Starter                          | 功能                                                                                                                       |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | perm-common | 共享请求/响应 DTO、操作码、条件求值、失效事件与 SDK 工具；不保留旧 PermContext/PermCheckReq/PermCheckResp |
-| perm-client-spring-boot-starter | Feign 查询/同步客户端 + Servlet Gateway 身份签名验证；默认启用，M2M 方法/路径精确清单与 common 同源，管理写仍需要用户身份 |
+| perm-client-spring-boot-starter | Feign 查询/同步客户端 + Servlet Gateway 身份签名验证；默认启用，M2M 方法/路径精确清单与 common 同源；不承载管理面方法（[服务认证 §3.6](service-authentication.md#sdk-client-scope)） |
 | perm-registration-spring-boot-starter | 可选依赖发布，默认关闭；不承担 Gateway 准入 |
 
 > 数据权限参考实现（@DataPermission 注解、JSqlParser SQL 改写、请求级数据范围缓存——原规划的 perm-data starter）：**演进方向，未提供模块**（2026-06-20 审计 S-011 登记仅空装配类；2026-08-28 移除空模块，将来实现时重新立项）。
@@ -368,8 +368,8 @@ perm-sdk/
 
 | 组件                           | 说明                                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `PermissionFeignClient`        | `@FeignClient(name="access-service")`：checkAuth/batchCheckAuth 等远程查询与角色/资源/授权维护方法（api-contract 契约） |
-| `FeignCredentialInterceptor` | 对运行时查询与同步的 M2M 精确清单注入 `X-Credential-Id/Secret`；四运行时查询另有显式凭证头重载，共享实例按可信租户选取；SDK 不再分发内部共享密钥，服务身份由凭证绑定租户/服务；当前契约见 [服务认证](service-authentication.md) §3 与契约 §24。 |
+| `PermissionFeignClient`        | `@FeignClient(name="access-service")`：服务凭证通道客户端，承载运行时查询、资源同步与接口准入方法（api-contract 契约）；管理面方法不在 SDK 支持范围，接口中存量的管理方法声明由 T-PERM-122 移除，见 [服务认证 §3.6](service-authentication.md#sdk-client-scope) |
+| `FeignCredentialInterceptor` | 对运行时查询与同步的 M2M 精确清单注入 `X-Credential-Id/Secret`；运行时查询与资源 sync/full-sync 另有显式凭证头重载，共享实例按可信租户选取；SDK 不再分发内部共享密钥，服务身份由凭证绑定租户/服务；当前契约见 [服务认证](service-authentication.md) §3 与契约 §24。 |
 | `GatewaySignatureFilter` | Servlet 验签过滤器（自动装配注册）：复算 `X-User-Signature` HMAC 验证身份头确为 Gateway 注入，缺失/不匹配直写 `30003` 信封（不经 ResponseBodyAdvice，无 requestId——extension-guide §2.5 对应行）；未配密钥 fail-closed。T-API-007 自 example 收编（2026-10-06 逐任务评审补录组件行） |
 
 #### 4.5.2 Gateway 与 SDK 的分工

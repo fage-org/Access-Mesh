@@ -3,7 +3,7 @@ doc_type: design
 title: 公共服务认证模块（per-service credential）
 status: adopted
 domain: access-service
-last_reviewed: 2026-10-22
+last_reviewed: 2026-11-23
 ---
 
 # 公共服务认证模块（per-service credential）设计
@@ -163,11 +163,20 @@ Compose 环境变量注入时，更新私密 env 后须 `up -d` 重建 example-s
 
 发布边界：当前无部署且已确认无仓外旧调用方（2026-10-04），查询和剩余同步端点、SDK、示例同批切换，取代原阶段一兼容窗口。验收节点为端点与 SDK 接线、仓内外旧业务调用清零、旧纯服务通道关闭、部署时轮换平台内部密钥。轮换操作见 [部署指南](../ops/deployment.md)，未执行真实轮换前不声称旧密钥副本已失效；Gateway/内部设施继续使用内部互信密钥，不以全仓密钥使用清零为退出标准。
 
+<a id="sdk-client-scope"></a>
+### 3.6 SDK 客户端支持范围（T-PERM-116，2026-11-23 确认）
+
+`perm-client-spring-boot-starter` 的 `PermissionFeignClient` 定位为服务凭证通道客户端，只承载经 SDK 暴露的凭证端点方法：运行时查询四件套（check、batch-check、query-resources、query-scopes）、资源同步（resource-entity 的 sync、full-sync）与接口准入（interface-admission、interface-admission-snapshot）；运行时查询与资源同步另有显式凭证头重载。这些方法认证前提相同，保持单一接口，不按用途拆分。
+
+管理面端点不在 SDK 支持范围。SDK 拦截器不向白名单外路径注入凭证；服务端仲裁器对无凭证、无内部密钥的直连请求返回 403，经 SDK 调用管理端点恒被拒绝。管理操作经管理台完成；程序化调用管理接口由调用方自行经 Gateway 携带用户身份并按契约实现，SDK 不承载管理方法，也不提供用户身份通道。接口中存量的 15 个管理方法声明由 [T-PERM-122](../tasks/T-PERM-122.md) 移除，移除前这些声明存在但不可调用。
+
+白名单中的 service-config/sync-v2 与 abstract-user、abstract-role、user-role 的 sync、full-sync 未在 SDK 暴露，调用方按契约直接发送凭证头；缺口登记见 [Q-090](../pending-problems.md#q-090)。
+
 ---
 
 ## 4. 错误码与契约（已登记）
 
-资源关系发布（T-ACCESS-147）继续使用原 resource-entity/sync 与 full-sync 凭证通道：请求 sourceService 必须匹配凭证绑定服务，租户来自可信上下文；associationOwner.sourceEntityId 只用于实例代际核验，不是身份凭证，不能替代来源资格检查。新增 association-candidates / association-detail 是用户管理面只读入口，未加入 M2M 白名单；SDK 管理方法仍须有效用户身份。具体字段及失败分类见[资源关系契约](access-service-api-contract.md#resource-association-contract)，不增加另一套密钥或信任头。
+资源关系发布（T-ACCESS-147）继续使用原 resource-entity/sync 与 full-sync 凭证通道：请求 sourceService 必须匹配凭证绑定服务，租户来自可信上下文；associationOwner.sourceEntityId 只用于实例代际核验，不是身份凭证，不能替代来源资格检查。新增 association-candidates / association-detail 是用户管理面只读入口，未加入 M2M 白名单，不在 SDK 支持范围（[§3.6](#sdk-client-scope)）。具体字段及失败分类见[资源关系契约](access-service-api-contract.md#resource-association-contract)，不增加另一套密钥或信任头。
 
 凭证认证失败 403 错误码四枚（2026-09-20 拍板三码细分 + 服务停用码）：**20065** `SERVICE_CREDENTIAL_INVALID`（定位失败/secret 错误/半头/白名单外路径——仲裁器对白名单外完整凭证头统一落本码，T-ACCESS-053 实测确认）/ **20066** `SERVICE_CREDENTIAL_EXPIRED` / **20067** `SERVICE_CREDENTIAL_DISABLED` / **20068** `SERVICE_CREDENTIAL_SERVICE_INACTIVE`（凭证有效但绑定服务未注册/停用——「沿用既有拒绝口径」的仲裁器细分形态）。端点契约、仲裁状态表、M2M 白名单与 SDK 配置键全部登记于契约总册 §24（T-PERM-070 落地，实现语义以该章为准）。业务键构造唯一入口 `BusinessKeyUtil`。
 
