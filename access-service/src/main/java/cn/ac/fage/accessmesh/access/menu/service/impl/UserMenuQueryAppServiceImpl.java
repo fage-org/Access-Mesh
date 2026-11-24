@@ -17,8 +17,6 @@ import cn.ac.fage.accessmesh.access.engine.service.PermissionViewAppService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.perm.common.dto.req.UserEffectivePermissionCodesReq;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.UserEffectivePermissionCodesResp;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,11 +53,14 @@ import java.util.stream.Collectors;
  * （component=null、showLink=true、keepAlive=false、auths=null）。存量 DDL-实体漂移（菜单 CRUD
  * 写路径仍使用旧实体字段）登记于 T-ACCESS-006 完成记录，由 T-ACCESS-012 统一收口。
  * </p>
+ * <p>
+ * 聚合读取（角色、权限码、有效资源访问、类型与资源解析、组织关系）失败时原样抛出（T-ADMIN-038）：
+ * 请求失败由前端按加载失败处理并提供重试，不把技术故障表达成空角色、空权限码或缩减菜单。
+ * 解析不到投影主体不是读取失败，仍按无角色处理。
+ * </p>
  */
 @Service
 public class UserMenuQueryAppServiceImpl implements UserMenuQueryAppService {
-
-    private static final Logger log = LoggerFactory.getLogger(UserMenuQueryAppServiceImpl.class);
 
     private static final String MENU_TYPE_DIR = "DIR";
     private static final String MENU_TYPE_MENU = "MENU";
@@ -129,22 +130,11 @@ public class UserMenuQueryAppServiceImpl implements UserMenuQueryAppService {
     @Transactional(readOnly = true)
     public UserMenuResp buildUserMenuTree(Long userId) {
         Long tenantId = TenantContextHolder.getTenantId();
-        // 角色/权限加载失败时降级为空（登录链路容错：菜单树仍可构建，原 getUserMenu 语义）
-        UserInfoResp rolePermInfo;
-        try {
-            rolePermInfo = loadUserRolesAndPermissions(userId);
-        } catch (Exception e) {
-            log.warn("Failed to load user roles/permissions for tenant={}, userId={}", tenantId, userId, e);
-            rolePermInfo = null;
-        }
-        List<String> roles = rolePermInfo != null && rolePermInfo.roles() != null
-            ? rolePermInfo.roles().stream()
-                .map(UserInfoResp.RoleInfo::roleName)
-                .collect(Collectors.toList())
-            : List.of();
-        List<String> permissions = rolePermInfo != null && rolePermInfo.permissions() != null
-            ? new ArrayList<>(rolePermInfo.permissions())
-            : List.of();
+        UserInfoResp rolePermInfo = loadUserRolesAndPermissions(userId);
+        List<String> roles = rolePermInfo.roles().stream()
+            .map(UserInfoResp.RoleInfo::roleName)
+            .collect(Collectors.toList());
+        List<String> permissions = new ArrayList<>(rolePermInfo.permissions());
         List<MenuProjection> allMenus = userMenuQueryMapper.selectMenus(tenantId);
         // v3.5 §4.1 派生公式：计算用户可见菜单 ID（DIR 由树构建剪枝，HIDDEN 不进 menus[]）
         Set<Long> visibleMenuIds = deriveVisibleMenuIds(tenantId, userId, allMenus);
@@ -192,30 +182,18 @@ public class UserMenuQueryAppServiceImpl implements UserMenuQueryAppService {
         Set<String> menuTypeCodes = businessMenus.stream()
             .map(MenuProjection::resourceType)
             .collect(Collectors.toCollection(LinkedHashSet::new));
-        PermissionViewAppService.EffectiveResourceAccess access;
-        try {
-            access = permissionViewAppService.getEffectiveResourceAccess(tenantId,
-                new UserEffectivePermissionCodesReq(
-                    LocalProjectionOwner.SUBJECT_LOCAL_USER, String.valueOf(userId), List.copyOf(menuTypeCodes)));
-        } catch (Exception e) {
-            log.warn("Failed to load effective resource access for tenant={}, userId={}", tenantId, userId, e);
-            return visible;
-        }
+        PermissionViewAppService.EffectiveResourceAccess access = permissionViewAppService.getEffectiveResourceAccess(
+            tenantId, new UserEffectivePermissionCodesReq(
+                LocalProjectionOwner.SUBJECT_LOCAL_USER, String.valueOf(userId), List.copyOf(menuTypeCodes)));
         // 菜单资源类型码 → 值（scopeAll 匹配需要 int 值）；资源业务键 → 资源实例 ID。
-        // 解析失败降级为业务菜单不可见（fail-closed），仅保留 DIR/纯展示菜单，不中断登录（评审 P2 修复）。
-        Map<String, Integer> typeValueByCode;
-        Map<ResourceResolveKey, Long> resolved;
-        try {
-            typeValueByCode = typeResolutionService.batchResolveTypeValues(
-                tenantId, RESOURCE_TYPE_KEY, menuTypeCodes);
-            List<ResourceResolveRequest> requests = businessMenus.stream()
-                .map(m -> new ResourceResolveRequest(m.resourceType(), m.resourceCode(), null, null))
-                .toList();
-            resolved = typeResolutionService.batchResolveResourceIds(tenantId, requests);
-        } catch (Exception e) {
-            log.warn("Failed to resolve menu resource types/ids for tenant={}, userId={}", tenantId, userId, e);
-            return visible;
-        }
+        // 读取失败原样抛出，不把技术故障表达成业务菜单不可见（T-ADMIN-038）；
+        // 实例解析不到（resolved 无该键）仍按不可见处理（fail-closed）。
+        Map<String, Integer> typeValueByCode = typeResolutionService.batchResolveTypeValues(
+            tenantId, RESOURCE_TYPE_KEY, menuTypeCodes);
+        List<ResourceResolveRequest> requests = businessMenus.stream()
+            .map(m -> new ResourceResolveRequest(m.resourceType(), m.resourceCode(), null, null))
+            .toList();
+        Map<ResourceResolveKey, Long> resolved = typeResolutionService.batchResolveResourceIds(tenantId, requests);
         for (MenuProjection menu : businessMenus) {
             Integer typeValue = typeValueByCode.get(menu.resourceType());
             if (typeValue != null && access.allScopeTypes().contains(typeValue)) {
@@ -351,39 +329,28 @@ public class UserMenuQueryAppServiceImpl implements UserMenuQueryAppService {
     }
 
     private List<UserInfoResp.RoleInfo> fetchUserRoles(Long tenantId, Long userId) {
-        try {
-            Long abstractUserId = typeResolutionService.resolveUserId(
-                tenantId, LocalProjectionOwner.SUBJECT_LOCAL_USER, String.valueOf(userId));
-            if (abstractUserId == null) {
-                return List.of();
-            }
-            List<UserRoleProjection> projections =
-                subjectDomainService.selectUserRoleProjections(tenantId, abstractUserId, java.time.LocalDateTime.now());
-            return projections.stream()
-                .filter(p -> p.roleName() != null)
-                .map(p -> new UserInfoResp.RoleInfo(null, p.roleName()))
-                .collect(Collectors.toList());
-        } catch (Exception e) {
-            log.warn("Failed to fetch user roles for tenant={}, userId={}", tenantId, userId, e);
+        // 解析不到投影主体不是读取失败：用户尚无权限投影时按无角色处理
+        Long abstractUserId = typeResolutionService.resolveUserId(
+            tenantId, LocalProjectionOwner.SUBJECT_LOCAL_USER, String.valueOf(userId));
+        if (abstractUserId == null) {
+            return List.of();
         }
-        return List.of();
+        List<UserRoleProjection> projections =
+            subjectDomainService.selectUserRoleProjections(tenantId, abstractUserId, java.time.LocalDateTime.now());
+        return projections.stream()
+            .filter(p -> p.roleName() != null)
+            .map(p -> new UserInfoResp.RoleInfo(null, p.roleName()))
+            .collect(Collectors.toList());
     }
 
     private List<String> fetchUserPermissions(Long tenantId, Long userId) {
-        try {
-            UserEffectivePermissionCodesReq req = new UserEffectivePermissionCodesReq(
-                LocalProjectionOwner.SUBJECT_LOCAL_USER,
-                String.valueOf(userId),
-                EFFECTIVE_PERMISSION_CODE_RESOURCE_TYPES
-            );
-            UserEffectivePermissionCodesResp result =
-                permissionViewAppService.getEffectivePermissionCodes(tenantId, req);
-            if (result != null && result.permissions() != null) {
-                return new ArrayList<>(result.permissions());
-            }
-        } catch (Exception e) {
-            log.warn("Failed to fetch user permissions for tenant={}, userId={}", tenantId, userId, e);
-        }
-        return List.of();
+        UserEffectivePermissionCodesReq req = new UserEffectivePermissionCodesReq(
+            LocalProjectionOwner.SUBJECT_LOCAL_USER,
+            String.valueOf(userId),
+            EFFECTIVE_PERMISSION_CODE_RESOURCE_TYPES
+        );
+        UserEffectivePermissionCodesResp result =
+            permissionViewAppService.getEffectivePermissionCodes(tenantId, req);
+        return new ArrayList<>(result.permissions());
     }
 }

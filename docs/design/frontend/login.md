@@ -48,7 +48,7 @@ pure-admin 模板登录布局不变（背景插画 + 右侧登录框 + 主题切
 
 - `POST /api/access/auth/captcha` → `R<CaptchaResp{captchaId, image}>`（契约来源：后端 `AdminAuthController`/`CaptchaResp`——租户登录端点族已在契约总册 §6.4 登记）
 - `POST /api/access/auth/browser-login` → `R<BrowserLoginResp>`（仅 sessionId/用户元数据，认证值只经 HttpOnly Cookie）；请求复用 LoginReq，详见[网页会话契约](../access-service-api-contract.md#browser-session-contract)。原 Bearer 登录入口继续供工具使用。
-- `POST /api/access/auth/user-menu` → `R<UserMenuData{menus, roles, permissions}>`（拉取时机（T-FE-048 起）：登录（loginByUsername 直调）、会话恢复（initRouter 拉取分支，F5/启动）、403 自动刷新、顶栏手动入口、授予页重试（retryLoadDeps）、menu-retry 重试（reloadSessionMenus，T-FE-056 起）——登录外各路均收敛到「会话权限热刷新」节的能力刷新入口，登录路径复用 loginByUsername 已拉取结果不重复请求；HTTP 401 会话失效不降级 rethrow，其余异常仅 console.warn 不阻断登录；后端聚合读取〔角色、权限码、有效资源访问、类型与资源解析、组织关系〕失败同样使本请求失败并进入上述失败分支——T-ADMIN-036 定向、[T-ADMIN-038](../../tasks/T-ADMIN-038.md) 实施，实施前的当前实现见[服务架构](../access-service-architecture.md#menu-read-failure)）
+- `POST /api/access/auth/user-menu` → `R<UserMenuData{menus, roles, permissions}>`（拉取时机（T-FE-048 起）：登录（loginByUsername 直调）、会话恢复（initRouter 拉取分支，F5/启动）、403 自动刷新、顶栏手动入口、授予页重试（retryLoadDeps）、menu-retry 重试（reloadSessionMenus，T-FE-056 起）——登录外各路均收敛到「会话权限热刷新」节的能力刷新入口，登录路径复用 loginByUsername 已拉取结果不重复请求；HTTP 401 会话失效不降级 rethrow，其余异常仅 console.warn 不阻断登录；后端聚合读取〔角色、权限码、有效资源访问、类型与资源解析、组织关系〕失败同样使本请求失败并进入上述失败分支（[T-ADMIN-038](../../tasks/T-ADMIN-038.md)））
 - 路径经 Gateway 统一路由（`/api/access/**` 单命名空间，无 StripPrefix——T-ACCESS-042）；开发环境由 vite proxy 单条 `/api` 同路径转发（`VITE_PROXY_TARGET`）
 
 ## 组件结构（含可复用组件识别）

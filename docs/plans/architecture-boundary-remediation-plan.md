@@ -81,7 +81,7 @@ last_updated: 2026-11-24
 | [T-ACCESS-156](../tasks/T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ✅ | — |
 | [T-PERM-117](../tasks/T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ⚙️ | — |
 | [T-ADMIN-036](../tasks/T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ✅ | — |
-| [T-ADMIN-038](../tasks/T-ADMIN-038.md) | 菜单聚合读取失败改为请求失败 | ⚙️ | T-ADMIN-036 |
+| [T-ADMIN-038](../tasks/T-ADMIN-038.md) | 菜单聚合读取失败改为请求失败 | ✅ | T-ADMIN-036 |
 | [T-PERM-118](../tasks/T-PERM-118.md) | 角色类型支持面与管理提示核查 | ⚙️ | — |
 | [T-PERM-119](../tasks/T-PERM-119.md) | 授权计划处理阶段与目录装载核查 | ⚙️ | — |
 | [T-PERM-120](../tasks/T-PERM-120.md) | 资源类型配置与生命周期职责核查 | ⚙️ | — |
@@ -116,5 +116,7 @@ T-PERM-122 已于 2026-11-23 完成（`PermissionFeignClient` 只保留服务凭
 
 T-ACCESS-156 已于 2026-11-24 完成（只读核查：入口文档已按 hello、首次接入、持久化演示分工；内存报表路由族的定位在文档间不一致，且「独有证据迁移」没有载体。当前口径为路由族过渡保留、迁出后删除，批量判定、列表范围与带父资源检查的 SDK 调用形态由持久化演示新增行为承接，迁出范围与完成条件写入[服务设计](../design/services/example-service.md#report-probe-transition)。核查中修正演示接口清单的分组名乱码；转出独立计划 [example 内存报表路由族证据迁出](example-report-probe-migration-plan.md)与方案定稿卡 T-ACCESS-161，只建卡未启动。详情见[任务卡](../tasks/T-ACCESS-156.md)）。
 
-T-ADMIN-036 已于 2026-11-24 完成（只读核查：前端已能区分加载失败与账号无菜单；后端 `UserMenuQueryAppServiceImpl` 捕获聚合读取异常，经事务代理的权限视图读取失败表现为请求失败，类型与资源解析、组织关系与角色读取的非 SQL 异常被吞成成功响应。用户确认目标口径为聚合读取失败一律使请求失败，不新增字段与错误码，转出实现卡 [T-ADMIN-038](../tasks/T-ADMIN-038.md)，只建卡未启动，已加入本计划与 T-ACCESS-159 依赖；服务架构新增「菜单聚合读取失败的表达」段，契约总册 §6.4 与登录设计补读取失败语义。详情见[任务卡](../tasks/T-ADMIN-036.md)）。
+T-ADMIN-036 已于 2026-11-24 完成（只读核查：前端已能区分加载失败与账号无菜单；后端 `UserMenuQueryAppServiceImpl` 捕获聚合读取异常，经事务代理的权限视图读取失败表现为请求失败，类型与资源解析、组织关系与角色读取的非 SQL 异常被吞成成功响应。用户确认目标口径为聚合读取失败一律使请求失败，不新增字段与错误码，转出实现卡 [T-ADMIN-038](../tasks/T-ADMIN-038.md)（同日完成），已加入本计划与 T-ACCESS-159 依赖；服务架构新增「菜单聚合读取失败的表达」段，契约总册 §6.4 与登录设计补读取失败语义。详情见[任务卡](../tasks/T-ADMIN-036.md)）。
+
+T-ADMIN-038 已于 2026-11-24 完成（`UserMenuQueryAppServiceImpl` 不再捕获角色、权限码、有效资源访问、类型与资源解析、组织关系的读取异常，`user-menu`、`user/user-menus`、`role/my-info` 读取失败按全局异常处理返回，日志记录根因异常；解析不到投影主体仍按无角色处理，前端无代码改动。各读取点与经事务代理的失败路径均有回归锁并在旧实现下失败；access-service 单测轨道通过，证据见[任务卡](../tasks/T-ADMIN-038.md)）。
 

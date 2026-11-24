@@ -490,7 +490,7 @@ OAuth2 委托令牌访问业务 API 由显式配置的路径白名单 + 三重�
 | `/api/access/auth/userinfo` | `{}` + Bearer | 既有用户信息响应 |
 | `/api/access/auth/user-menu` | `{}` + Bearer | `{menus,roles,permissions}` |
 
-`/api/access/auth/user-menu` 的读取失败语义（T-ADMIN-036 定向，[T-ADMIN-038](../tasks/T-ADMIN-038.md) 实施）：角色、权限码、有效资源访问、类型与资源解析、组织关系任一读取失败时请求失败（按全局异常处理返回，不新增字段与错误码），不返回空角色、空权限码或只含纯展示菜单的成功响应；前端按加载失败处理并提供重试（[登录设计](frontend/login.md#session-permissions)）。同一聚合服务支撑的 `/api/access/user/user-menus` 与 `/api/access/role/my-info` 同口径。实施前的当前实现见[服务架构](access-service-architecture.md#menu-read-failure)。
+`/api/access/auth/user-menu` 的读取失败语义（[T-ADMIN-038](../tasks/T-ADMIN-038.md)）：角色、权限码、有效资源访问、类型与资源解析、组织关系任一读取失败时请求失败（按全局异常处理返回，不新增字段与错误码），不返回空角色、空权限码或只含纯展示菜单的成功响应；前端按加载失败处理并提供重试（[登录设计](frontend/login.md#session-permissions)）。同一聚合服务支撑的 `/api/access/user/user-menus` 与 `/api/access/role/my-info` 同口径。
 
 `tenantCode` 必填，严格匹配 `[a-z][a-z0-9-]{0,63}`，通过注册表解析内部租户 ID；停止接受旧 `tenantId` 登录协议。`clientId` 可选，仅用于登录审计来源标签，不校验 OAuth2 注册、不赋予访问权。登录成功要求用户密码正确、用户启用、未临时锁定、租户共享门禁启用且代次匹配。不存在的租户不构造虚拟 tenant_id 写租户日志。
 

@@ -76,7 +76,7 @@ public interface PermissionViewAppService {
     record EffectiveResourceAccess(Set<Integer> allScopeTypes, Set<Long> resourceEntityIds,
                                    Map<Integer, Set<Long>> instanceIdsByType) {
 
-        /** 全空访问事实（主体无角色/查询失败时调用方兜底用） */
+        /** 全空访问事实（主体无投影、无有效角色或无保留事实时返回） */
         public static EffectiveResourceAccess empty() {
             return new EffectiveResourceAccess(Set.of(), Set.of(), Map.of());
         }

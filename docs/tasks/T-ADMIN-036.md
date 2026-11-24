@@ -36,9 +36,9 @@ UserMenuQueryAppServiceImpl 对部分权限读取异常返回空权限或缩减�
 核查完成（2026-11-24）。当前口径：
 
 1. 前端已能区分加载失败与账号无菜单：`user-menu` 请求失败时，登录提示为「登录成功，但菜单与权限加载失败」，侧栏占位为「菜单加载失败，点击重试」，着陆页提供重试；请求成功但菜单为空时提示联系管理员（T-FE-049、T-FE-056）。
-2. 后端 `UserMenuQueryAppServiceImpl` 对角色、权限码、有效资源访问、类型与资源解析、组织关系的读取异常逐处捕获。经 `PermissionViewAppService` 事务代理的读取失败在外层提交时抛 `UnexpectedRollbackException`，表现为请求失败；类型与资源解析、组织关系与角色读取的非 SQL 异常被吞掉，返回成功响应。原报告所述「技术故障被理解成权限被撤回」在后一类成立。
-3. 目标口径：上述聚合读取失败一律使请求失败，由前端既有的加载失败与重试表达承接，不新增响应字段与错误码（2026-11-24 用户确认）。实施卡为 [T-ADMIN-038](T-ADMIN-038.md)，已加入本计划与 T-ACCESS-159 的依赖。
-4. `/api/access/user/user-menus` 与 `/api/access/role/my-info` 由同一聚合服务支撑，前端没有消费方，随 T-ADMIN-038 同口径处理。
+2. 聚合读取（角色、权限码、有效资源访问、类型与资源解析、组织关系）失败一律使请求失败，由前端既有的加载失败与重试表达承接，不新增响应字段与错误码（2026-11-24 用户确认）。实施卡 [T-ADMIN-038](T-ADMIN-038.md) 同日完成，已加入本计划与 T-ACCESS-159 的依赖。
+3. `/api/access/user/user-menus` 与 `/api/access/role/my-info` 由同一聚合服务支撑，前端没有消费方，同口径。
+4. 核查发现原报告所述「技术故障被理解成权限被撤回」成立：核查时类型与资源解析、组织关系与角色读取的失败被吞成成功响应，实测结果见完成记录。
 
 权威回写位置：[登录设计](../../docs/design/frontend/login.md#session-permissions)（API 依赖的 `user-menu` 条目）、[服务架构](../../docs/design/access-service-architecture.md#menu-read-failure)（菜单聚合读取失败的表达）、[契约总册](../../docs/design/access-service-api-contract.md#contract-section-6-4)（`user-menu` 读取失败语义）。本卡只做只读核查，不修改生产代码与测试。
 

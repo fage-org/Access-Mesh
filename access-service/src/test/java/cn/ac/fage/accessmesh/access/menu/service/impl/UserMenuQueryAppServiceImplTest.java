@@ -29,17 +29,19 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
  * 用户菜单聚合查询服务（跨域只读）行为测试。
  * <p>
  * 覆盖 v3.5 §4.1 菜单可见性派生公式（业务菜单资源匹配 / scopeAll 全范围 / 纯展示全员可见 /
- * DIR 剪枝 / HIDDEN 排除）、菜单树构建默认值与过滤、角色/权限聚合容错。
+ * DIR 剪枝 / HIDDEN 排除）、菜单树构建默认值与过滤、聚合读取失败的表达。
  * </p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -113,18 +115,58 @@ class UserMenuQueryAppServiceImplTest {
         }
 
         @Test
-        @DisplayName("角色或权限加载失败降级为空列表（登录链路容错）")
-        void roleOrPermissionFailure_degradesToEmpty() {
+        @DisplayName("解析不到投影主体不是读取失败：按无角色处理，权限码照常聚合")
+        void shouldReturnEmptyRoles_whenSubjectNotProjected() {
             when(userMenuQueryMapper.selectUserOrgsByUserIds(TENANT, List.of(USER)))
                 .thenReturn(List.of());
-            when(typeResolutionService.resolveUserId(TENANT, SUBJECT, "100"))
-                .thenThrow(new RuntimeException("db down"));
+            when(typeResolutionService.resolveUserId(TENANT, SUBJECT, "100")).thenReturn(null);
+            when(permissionViewAppService.getEffectivePermissionCodes(eq(TENANT), any(UserEffectivePermissionCodesReq.class)))
+                .thenReturn(new UserEffectivePermissionCodesResp(List.of("USER:VIEW")));
 
             UserInfoResp result = service.loadUserRolesAndPermissions(USER);
 
             assertThat(result.roles()).isEmpty();
-            assertThat(result.permissions()).isEmpty();
-            assertThat(result.orgs()).isEmpty();
+            assertThat(result.permissions()).containsExactly("USER:VIEW");
+            verifyNoInteractions(subjectDomainService);
+        }
+
+        @Test
+        @DisplayName("主体解析读取失败原样抛出，不降级为空角色")
+        void shouldPropagate_whenSubjectResolutionFails() {
+            when(userMenuQueryMapper.selectUserOrgsByUserIds(TENANT, List.of(USER)))
+                .thenReturn(List.of());
+            RuntimeException failure = new RuntimeException("subject resolution failure");
+            when(typeResolutionService.resolveUserId(TENANT, SUBJECT, "100")).thenThrow(failure);
+
+            assertThatThrownBy(() -> service.loadUserRolesAndPermissions(USER)).isSameAs(failure);
+        }
+
+        @Test
+        @DisplayName("角色投影读取失败原样抛出，不降级为空角色")
+        void shouldPropagate_whenRoleProjectionReadFails() {
+            when(userMenuQueryMapper.selectUserOrgsByUserIds(TENANT, List.of(USER)))
+                .thenReturn(List.of());
+            when(typeResolutionService.resolveUserId(TENANT, SUBJECT, "100")).thenReturn(9000L);
+            RuntimeException failure = new RuntimeException("role projection read failure");
+            when(subjectDomainService.selectUserRoleProjections(eq(TENANT), eq(9000L), any()))
+                .thenThrow(failure);
+
+            assertThatThrownBy(() -> service.loadUserRolesAndPermissions(USER)).isSameAs(failure);
+        }
+
+        @Test
+        @DisplayName("权限码读取失败原样抛出，不降级为空权限")
+        void shouldPropagate_whenPermissionCodesReadFails() {
+            when(userMenuQueryMapper.selectUserOrgsByUserIds(TENANT, List.of(USER)))
+                .thenReturn(List.of());
+            when(typeResolutionService.resolveUserId(TENANT, SUBJECT, "100")).thenReturn(9000L);
+            when(subjectDomainService.selectUserRoleProjections(eq(TENANT), eq(9000L), any()))
+                .thenReturn(List.of());
+            RuntimeException failure = new RuntimeException("permission codes read failure");
+            when(permissionViewAppService.getEffectivePermissionCodes(eq(TENANT), any(UserEffectivePermissionCodesReq.class)))
+                .thenThrow(failure);
+
+            assertThatThrownBy(() -> service.loadUserRolesAndPermissions(USER)).isSameAs(failure);
         }
     }
 
@@ -139,6 +181,17 @@ class UserMenuQueryAppServiceImplTest {
                 .thenReturn(List.of());
             when(permissionViewAppService.getEffectivePermissionCodes(eq(TENANT), any(UserEffectivePermissionCodesReq.class)))
                 .thenReturn(new UserEffectivePermissionCodesResp(List.of()));
+        }
+
+        private void stubMenusWithBusinessAndPlain() {
+            when(userMenuQueryMapper.selectMenus(TENANT)).thenReturn(List.of(
+                new MenuProjection(1L, null, "MENU", "业务菜单", "/biz", null, 1, 1, "USER", "100"),
+                new MenuProjection(2L, null, "MENU", "纯展示", "/plain", null, 2, 1, null, null)));
+        }
+
+        private void stubEmptyResourceAccess() {
+            when(permissionViewAppService.getEffectiveResourceAccess(eq(TENANT), any(UserEffectivePermissionCodesReq.class)))
+                .thenReturn(new PermissionViewAppService.EffectiveResourceAccess(Set.of(), Set.of(), Map.of()));
         }
 
         @Test
@@ -226,34 +279,65 @@ class UserMenuQueryAppServiceImplTest {
         }
 
         @Test
-        @DisplayName("角色/权限加载失败仍返回菜单树（登录链路容错）")
-        void roleFailure_stillBuildsMenuTree() {
-            when(userMenuQueryMapper.selectUserOrgsByUserIds(TENANT, List.of(USER)))
-                .thenThrow(new RuntimeException("db down"));
-            when(userMenuQueryMapper.selectMenus(TENANT)).thenReturn(List.of());
+        @DisplayName("组织关系读取失败原样抛出，不返回空角色权限的菜单树")
+        void shouldPropagate_whenOrgReadFails() {
+            RuntimeException failure = new RuntimeException("org read failure");
+            when(userMenuQueryMapper.selectUserOrgsByUserIds(TENANT, List.of(USER))).thenThrow(failure);
 
-            UserMenuResp result = service.buildUserMenuTree(USER);
-
-            assertThat(result.menus()).isEmpty();
-            assertThat(result.roles()).isEmpty();
-            assertThat(result.permissions()).isEmpty();
+            assertThatThrownBy(() -> service.buildUserMenuTree(USER)).isSameAs(failure);
         }
 
         @Test
-        @DisplayName("有效资源访问查询失败时降级为纯展示菜单（不抛异常）")
-        void resourceAccessFailure_degradesToPlainMenus() {
+        @DisplayName("权限码读取失败原样抛出，不返回空权限码的菜单树")
+        void shouldPropagate_whenPermissionCodesReadFails() {
+            when(userMenuQueryMapper.selectUserOrgsByUserIds(TENANT, List.of(USER))).thenReturn(List.of());
+            when(typeResolutionService.resolveUserId(TENANT, SUBJECT, "100")).thenReturn(9000L);
+            when(subjectDomainService.selectUserRoleProjections(eq(TENANT), eq(9000L), any()))
+                .thenReturn(List.of());
+            RuntimeException failure = new RuntimeException("permission codes read failure");
+            when(permissionViewAppService.getEffectivePermissionCodes(eq(TENANT), any(UserEffectivePermissionCodesReq.class)))
+                .thenThrow(failure);
+
+            assertThatThrownBy(() -> service.buildUserMenuTree(USER)).isSameAs(failure);
+        }
+
+        @Test
+        @DisplayName("有效资源访问读取失败原样抛出，不降级为纯展示菜单")
+        void shouldPropagate_whenResourceAccessReadFails() {
             mockUserContext();
-            when(userMenuQueryMapper.selectMenus(TENANT)).thenReturn(List.of(
-                new MenuProjection(1L, null, "MENU", "业务菜单", "/biz", null, 1, 1, "USER", "100"),
-                new MenuProjection(2L, null, "MENU", "纯展示", "/plain", null, 2, 1, null, null)));
+            stubMenusWithBusinessAndPlain();
+            RuntimeException failure = new RuntimeException("resource access read failure");
             when(permissionViewAppService.getEffectiveResourceAccess(eq(TENANT), any(UserEffectivePermissionCodesReq.class)))
-                .thenThrow(new RuntimeException("engine down"));
+                .thenThrow(failure);
 
-            UserMenuResp result = service.buildUserMenuTree(USER);
+            assertThatThrownBy(() -> service.buildUserMenuTree(USER)).isSameAs(failure);
+        }
 
-            // 纯展示菜单仍可见，业务菜单降级不可见
-            assertThat(result.menus()).extracting(UserMenuResp.MenuRouteItem::path)
-                .containsExactly("/plain");
+        @Test
+        @DisplayName("类型值解析失败原样抛出，不降级为纯展示菜单")
+        void shouldPropagate_whenTypeValueResolutionFails() {
+            mockUserContext();
+            stubMenusWithBusinessAndPlain();
+            stubEmptyResourceAccess();
+            RuntimeException failure = new RuntimeException("type value resolution failure");
+            when(typeResolutionService.batchResolveTypeValues(eq(TENANT), eq("resource_type"), anySet()))
+                .thenThrow(failure);
+
+            assertThatThrownBy(() -> service.buildUserMenuTree(USER)).isSameAs(failure);
+        }
+
+        @Test
+        @DisplayName("资源实例解析失败原样抛出，不降级为纯展示菜单")
+        void shouldPropagate_whenResourceResolutionFails() {
+            mockUserContext();
+            stubMenusWithBusinessAndPlain();
+            stubEmptyResourceAccess();
+            when(typeResolutionService.batchResolveTypeValues(eq(TENANT), eq("resource_type"), anySet()))
+                .thenReturn(Map.of("USER", 1));
+            RuntimeException failure = new RuntimeException("resource resolution failure");
+            when(typeResolutionService.batchResolveResourceIds(eq(TENANT), anyList())).thenThrow(failure);
+
+            assertThatThrownBy(() -> service.buildUserMenuTree(USER)).isSameAs(failure);
         }
 
         @Test

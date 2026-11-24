@@ -95,7 +95,7 @@ cn.ac.fage.accessmesh.access
 - 递归环保护（P2-4）：菜单树构建以 `visited` 集合防脏数据 parent 环/重复（重复祖先导致死循环时停止递归），避免脏数据引发栈溢出。
 
 <a id="menu-read-failure"></a>
-**菜单聚合读取失败的表达**（T-ADMIN-036 定向，[T-ADMIN-038](../tasks/T-ADMIN-038.md) 实施，2026-11-24 用户确认）：目标口径——`/api/access/auth/user-menu`、`/api/access/user/user-menus`、`/api/access/role/my-info` 聚合读取中，角色、权限码、有效资源访问、类型与资源解析、组织关系的读取失败一律使请求失败，由前端既有的加载失败与重试承接（[登录设计](frontend/login.md#session-permissions)）；不返回空角色、空权限码或只含纯展示菜单的成功响应，不新增响应字段与错误码。解析不到投影主体（`resolveUserId` 为空）不是读取失败，仍按无角色处理。当前实现（T-ADMIN-038 完成前）：`UserMenuQueryAppServiceImpl` 对上述读取逐处捕获异常。经 `PermissionViewAppService`（类级事务注解）的权限码与有效资源访问读取失败时，外层捕获后提交仍抛 `UnexpectedRollbackException`，表现为请求失败；类型与资源解析、组织关系与角色读取的非 SQL 异常被吞掉，返回成功响应，业务菜单消失或角色、权限码为空。
+**菜单聚合读取失败的表达**（[T-ADMIN-038](../tasks/T-ADMIN-038.md) 交付，方向由 T-ADMIN-036 核查、2026-11-24 用户确认）：`/api/access/auth/user-menu`、`/api/access/user/user-menus`、`/api/access/role/my-info` 聚合读取中，角色、权限码、有效资源访问、类型与资源解析、组织关系的读取失败一律使请求失败：`UserMenuQueryAppServiceImpl` 不捕获这些读取的异常，失败按全局异常处理返回通用系统错误，日志记录根因异常；前端按加载失败处理并提供重试（[登录设计](frontend/login.md#session-permissions)）。不返回空角色、空权限码或只含纯展示菜单的成功响应，不新增响应字段与错误码。解析不到投影主体（`resolveUserId` 为空）不是读取失败，仍按无角色处理。回归锁见 `UserMenuQueryAppServiceImplTest`（各读取点异常原样抛出）与 `UserMenuQueryAppServiceTransactionTest`（经 `PermissionViewAppService` 事务代理的失败抛出原始异常）。
 
 门禁与限额：
 
