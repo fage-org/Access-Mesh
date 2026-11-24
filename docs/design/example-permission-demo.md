@@ -3,7 +3,7 @@ doc_type: design
 title: example-service 持久化权限演示需求与设计
 status: adopted
 domain: example-service
-last_reviewed: 2026-10-22
+last_reviewed: 2026-11-24
 ---
 
 # example-service 持久化权限演示
@@ -157,7 +157,7 @@ AccessMesh 决定主体具有哪些主资源操作及有效范围，继续复用
 <a id="operations"></a>
 ## 5. 最小 API 与权限演示
 
-所有入口 POST + JSON DTO；CSV 上传与受保护下载沿仓库已允许的例外。新增业务族可采用 `/api/example/demo-data/**`，保留现有 hello/report 探针直到独有证据迁移完成；不并列建设两个真实业务产品。
+所有入口 POST + JSON DTO；CSV 上传与受保护下载沿仓库已允许的例外。新增业务族可采用 `/api/example/demo-data/**`；内存报表路由族为过渡保留，独有证据迁出后删除，批量判定、列表范围与带父资源检查的调用形态由本演示新增行为承接——定位、迁出范围与完成条件见[服务设计](services/example-service.md#report-probe-transition)，编排见[迁出计划](../plans/example-report-probe-migration-plan.md)。不并列建设两个真实业务产品。
 
 请求、响应与错误语义在[example API 契约](example-service-api-contract.md)定稿；该文为采纳目标，不表示接口已上线。
 
@@ -330,7 +330,7 @@ API 演示等待可核对的状态和结果，不固定 sleep 后宣称撤权或
 
 ## 10. 实施边界与执行预算
 
-API 细化见[专属契约](example-service-api-contract.md)，PG 复用路径见 §7.2，旧探针迁移证据见 T-ACCESS-136。新业务、原样 DDL、真实行列权限及可执行 JAR 的验证见 [最终验收](../archive/2026-10-20/tasks/evidence/example-permission-demo/T-ACCESS-142.md)。
+API 细化见[专属契约](example-service-api-contract.md)，PG 复用路径见 §7.2，旧探针迁移的当前安排见[服务设计](services/example-service.md#report-probe-transition)，首次安排的形成记录见 T-ACCESS-136。新业务、原样 DDL、真实行列权限及可执行 JAR 的验证见 [最终验收](../archive/2026-10-20/tasks/evidence/example-permission-demo/T-ACCESS-142.md)。
 
 <a id="admission-binding"></a>
 ### 网关准入与主操作绑定

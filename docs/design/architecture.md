@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
+last_reviewed: 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -24,7 +24,7 @@ last_reviewed: 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改�
 | ----------------------------- | ------------------------------ | ---------------------- | ---------- | ---------------------------------------------------------------------- |
 | gateway                       | Spring Cloud Gateway (WebFlux) | 无（纯网关）           | 8080       | 流量入口：路由转发、Token 校验、接口鉴权                               |
 | access-service（访问控制服务）| Spring Boot 4 (WebMVC)         | PostgreSQL（access_db，public schema） | 9100 | 用户、组织、菜单、认证、字典/通知/文件/审计/调度（管理面）+ 通用权限管理与鉴权引擎（权限面）；能力包模块化单体（13 能力包 + sync/engine/projection/bootstrap/infrastructure，T-ACCESS-033），默认组织树是用户目录；组织既是业务树也是角色容器 |
-| example-service（演示服务）   | Spring Boot 4 (WebMVC)         | PostgreSQL / MyBatis-Flex（独立 example_db） | 9300       | 持久化权限接入示例：动态 SQL 行列、CSV、快照与内部任务；保留报表探针族和单受保护接口 `POST /api/example/demo/hello`（身份回显，3xxxx 错误码段）；接口级鉴权（第一层）由 Gateway 承担（规范 §2.4）；业务最终检查（第二层，T-ACCESS-061 拍板）经 perm-client SDK starter 调 auth/check 族端点（服务凭证通道）；可选 registration 只发布依赖，默认关闭 |
+| example-service（演示服务）   | Spring Boot 4 (WebMVC)         | PostgreSQL / MyBatis-Flex（独立 example_db） | 9300       | 持久化权限接入示例：动态 SQL 行列、CSV、快照与内部任务；单受保护接口 `POST /api/example/demo/hello`（身份回显，3xxxx 错误码段）与过渡保留的内存报表路由族（迁出后删除，见 [services/example-service.md](services/example-service.md#report-probe-transition)）；接口级鉴权（第一层）由 Gateway 承担（规范 §2.4）；业务最终检查（第二层，T-ACCESS-061 拍板）经 perm-client SDK starter 调 auth/check 族端点（服务凭证通道）；可选 registration 只发布依赖，默认关闭 |
 
 ### 1.2 基础设施
 
@@ -324,7 +324,7 @@ sys_menu 的权威 DDL 见 [`schema/access-service.sql`](schema/access-service.s
 
 ### 4.1 职责
 
-作为独立微服务，演示第三方业务系统如何对接 access-service 权限能力实现权限管控。包含前后端，是开发者的**接入参考实现**。
+作为独立微服务，演示第三方业务系统如何对接 access-service 权限能力实现权限管控，是开发者的**接入参考实现**。不含独立业务前端：角色、授权与类型在管理台配置，example 经 POST API 与脚本操作。
 
 ### 4.2 演示模块（三档口径标注，交付事实见 [services/example-service.md](services/example-service.md)）
 
@@ -341,7 +341,7 @@ sys_menu 的权威 DDL 见 [`schema/access-service.sql`](schema/access-service.s
 
 ### 4.3 数据库
 
-example-service 使用独立 example_db/example_app，按 [schema/example-service.sql](schema/example-service.sql) 保存报表/字段、策略、记录与导入、资源发布、任务和有界结果；不读取 IAM 内部表。旧 BI DDL 已被当前演示 schema 替换，初始化及备份范围见[业务库说明](../ops/example-database.md)。旧 hello/report 内存探针保留独有接线证据，不能与新持久业务族混用。
+example-service 使用独立 example_db/example_app，按 [schema/example-service.sql](schema/example-service.sql) 保存报表/字段、策略、记录与导入、资源发布、任务和有界结果；不读取 IAM 内部表。旧 BI DDL 已被当前演示 schema 替换，初始化及备份范围见[业务库说明](../ops/example-database.md)。内存报表路由族为过渡保留独有接线证据，迁出后删除（见[过渡定位](services/example-service.md#report-probe-transition)）；hello 与内存报表数据都不与持久业务族混用。
 
 ### 4.4 SDK / Starter 规划
 

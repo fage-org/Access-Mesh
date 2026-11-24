@@ -3,14 +3,14 @@ doc_type: design
 title: example-service 持久化权限演示 API 契约
 status: adopted
 domain: example-service
-last_reviewed: 2026-10-22
+last_reviewed: 2026-11-24
 ---
 
 # example-service 持久化权限演示 API 契约
 
 > **资源关系接入（T-ACCESS-149）**：通用范围实例由 IAM 管理；`demo-scope/save` 已退役，example 发布队列只维护报表和字段。字段发布携带唯一报表归属，通用范围按类型整体引用，用户仍可获部分实例授权。现有行 ALL 的全数据语义、导入前提和缺业务映射时的配置错误保留，见[演示设计](example-permission-demo.md)及[资源关系契约](access-service-api-contract.md#resource-association-contract)；接线及验收状态见下节。
 
-本文件由 T-ACCESS-136 定稿，元数据与资源发布已由 T-ACCESS-139 交付，策略配置与记录查询/备注修改由 T-ACCESS-140 实现，验收状态见任务卡；CSV 导入由 T-ACCESS-138 实现，任务按计划实施。现役 hello/report 探针继续按[服务设计](services/example-service.md)运行，未交付的路由不描述为已上线，也不进入可用接口声明。
+本文件由 T-ACCESS-136 定稿，元数据与资源发布已由 T-ACCESS-139 交付，策略配置与记录查询/备注修改由 T-ACCESS-140 实现，验收状态见任务卡；CSV 导入由 T-ACCESS-138 实现，任务按计划实施。内存报表路由族（`/api/example/report/**`）为过渡保留并继续按[服务设计](services/example-service.md#report-probe-transition)运行，迁出后删除；承接批量判定、列表范围与带父资源检查的新增接口由迁出方案的定稿卡写入本文件，定稿前不描述为已上线，也不进入可用接口声明。
 
 报表入口采用已确认的[固定主类型/主操作边界](example-permission-demo.md#admission-binding)：主类型为 DEMO_REPORT，读取/编辑/导出分别为 DATA_READ / DATA_EDIT / EXPORT；它们不作为策略可编辑字段。动态范围、字段与谓词配置继续生效。
 
@@ -104,7 +104,7 @@ SDK 适配须在对外仍返回 30005 的同时保留内部受控失败分类：
 
 初始化脚本使用租户管理员的现役 API 建类型、操作及服务所有权；example 后端不拿 M2M 凭证调用管理写接口。默认演示类型为 DEMO_REPORT、DEMO_DATA_SCOPE、DEMO_REPORT_FIELD、DEMO_POLICY、DEMO_DATASET、DEMO_TASK。类型名是场景配置，不用 Java 按本人/团队/部门分支。
 
-service-config/sync-v2 接口声明使用完整清单，须保留仍受支持的 hello/report 探针，不用仅含新业务族的 FULL 请求隐式撤销旧入口。requiredPermission 与业务门禁对应：policy/scope/publication 为 DEMO_POLICY:MANAGE，import/status/revoke 为 DEMO_DATASET:MANAGE，task/execution 按各表列出的 DEMO_TASK 操作；记录 fields/page/get/batch-get 为 DEMO_REPORT:DATA_READ，update/batch-update 为 DEMO_REPORT:DATA_EDIT；报表 create/get/update 分别为 DEMO_REPORT:CREATE/VIEW/UPDATE，字段管理为 DEMO_REPORT:UPDATE。快照入口先按 DEMO_TASK:TRIGGER 准入，example 再检查报表 EXPORT 与 DATA_READ，不把复合最终门禁塞进接口声明。
+service-config/sync-v2 接口声明使用完整清单，须保留仍受支持的 hello 与过渡期内的内存报表路由族，不用仅含新业务族的 FULL 请求隐式撤销旧入口。requiredPermission 与业务门禁对应：policy/scope/publication 为 DEMO_POLICY:MANAGE，import/status/revoke 为 DEMO_DATASET:MANAGE，task/execution 按各表列出的 DEMO_TASK 操作；记录 fields/page/get/batch-get 为 DEMO_REPORT:DATA_READ，update/batch-update 为 DEMO_REPORT:DATA_EDIT；报表 create/get/update 分别为 DEMO_REPORT:CREATE/VIEW/UPDATE，字段管理为 DEMO_REPORT:UPDATE。快照入口先按 DEMO_TASK:TRIGGER 准入，example 再检查报表 EXPORT 与 DATA_READ，不把复合最终门禁塞进接口声明。
 
 安全管理入口固定检查 `DEMO_POLICY:MANAGE`，数据维护入口固定检查 `DEMO_DATASET:MANAGE`，任务控制按 `DEMO_TASK` 族检查；这些门禁不能被被管理的策略改写。报表类型固定，字段类型由元数据登记保存，范围类型/操作按生效策略绑定；默认行/字段操作同名 DATA_READ / DATA_EDIT。业务最终检查仍读取真实报表身份，不由客户端替换主类型/主操作。
 

@@ -3,7 +3,7 @@ doc_type: design
 title: Example Service 设计
 status: adopted
 domain: example-service
-last_reviewed: 2026-11-09（T-ACCESS-153：演示场景表「报表范围权限」「条件权限」由「规划」订正为已交付——与持久化演示已交付事实对齐；「菜单/按钮权限」保留规划并注明无承接任务）
+last_reviewed: 2026-11-24（T-ACCESS-156：新增「内存报表路由族的过渡定位」，路由族改为过渡保留并写明迁出范围与完成条件；此前 T-ACCESS-153：演示场景表「报表范围权限」「条件权限」由「规划」订正为已交付——与持久化演示已交付事实对齐；「菜单/按钮权限」保留规划并注明无承接任务）
 ---
 
 # Example Service 设计
@@ -12,7 +12,23 @@ last_reviewed: 2026-11-09（T-ACCESS-153：演示场景表「报表范围权限�
 
 ## 持久化权限演示进度
 
-[权限演示设计](../example-permission-demo.md)与[API 契约](../example-service-api-contract.md)为现役依据。独立业务库、元数据可靠发布、动态 SQL 行列过滤、CSV 导入、持久快照和内部定时任务已交付；[执行计划](../../archive/2026-10-20/example-permission-demo-plan.md)已完成并归档。[接入指南](../../../example-service/examples/permission-demo.md)与[联合场景包](../../../example-service/examples/permission-demo-scenarios.md)提供可执行脚本和请求预期。普通用户、双租户、同一主体联合权限变化及可执行 JAR 重启证据见 [T-ACCESS-142](../../archive/2026-10-20/tasks/T-ACCESS-142.md)。既有 hello/report 路由继续保留其内存探针和独有回归证据，不与持久业务数据混用。
+[权限演示设计](../example-permission-demo.md)与[API 契约](../example-service-api-contract.md)为现役依据。独立业务库、元数据可靠发布、动态 SQL 行列过滤、CSV 导入、持久快照和内部定时任务已交付；[执行计划](../../archive/2026-10-20/example-permission-demo-plan.md)已完成并归档。[接入指南](../../../example-service/examples/permission-demo.md)与[联合场景包](../../../example-service/examples/permission-demo-scenarios.md)提供可执行脚本和请求预期。普通用户、双租户、同一主体联合权限变化及可执行 JAR 重启证据见 [T-ACCESS-142](../../archive/2026-10-20/tasks/T-ACCESS-142.md)。内存报表路由族（`/api/example/report/**`）为过渡保留，定位与迁出条件见下节；hello 与内存报表数据都不与持久业务数据混用。
+
+<a id="report-probe-transition"></a>
+## 内存报表路由族的过渡定位
+
+目标状态是 example 只保留 hello 与持久化演示两族。当前实现是内存报表路由族（`/api/example/report/**`，数据在进程内存、不承诺持久化）及其测试全部保留并继续运行；它在独有证据迁出后删除（来源 T-ACCESS-156，用户 2026-11-24 确认）。
+
+- **SDK 调用形态的承接**：批量判定 `batch-check`、列表范围 `query-resources`、带父资源与父操作的 `check`，生产源码中只被 `ReportController` 调用。这些调用由持久化演示新增行为承接，SDK 方法保留；具体接口由[迁出计划](../../plans/example-report-probe-migration-plan.md)的方案定稿卡确定，定稿前不改变现有接口声明。
+- **持久化演示侧已有的接替证据**（`DemoDataPgIT`、`MetadataPersistencePgIT`、`ExampleServiceApplicationTest` 与 `ExampleBusinessFinalCheckE2EIT` 的持久化演示各步；通过记录见各任务卡的归档验收）：实际目标检查与拒绝时不取数；批量逐项读的混合结果；列表过滤、分页与 total 同口径；类型级创建门禁的参数与拒绝副作用；字段按报表隔离；执行时对 TRIGGER、字段与行范围的重查；他人与他租户的任务及结果访问拒绝；跨租户隔离。
+- **持久化演示侧尚未等价承接的证据**（现由 `ExampleBusinessFinalCheckE2EIT` 的内存报表各步与 `ReportControllerTest`、`ReportControllerValidationTest`、`BusinessPermCheckerTest` 覆盖）：
+  - 端到端场景：服务暂停与恢复演练；权限互斥（`PERM_MUTEX`）的业务最终检查，即跨实例不误拒、同实例被拒且网关准入照常放行；类型级创建的完整前提，即实例 CREATE 候选通过网关、业务类型级拒绝、类型级授予后放行；直连伪造身份头拒绝（服务级 HTTP 测试已覆盖未签名请求，端到端各步没有同类断言）；共享实例的第二租户凭证（第二租户真实凭证的读写已有，错主体、未接入租户、吊销后不回落的组合没有）。
+  - 异步执行：EXPORT 本身在提交与执行之间撤销后执行拒绝；候选转移后新提交在提交时点被拒；异步线程按捕获租户选择凭证的断言只见于内存导出。
+  - 批量与归属：整批拒绝无数据泄漏；他人结果与不存在同响应的成对比较。
+  - 入口示例：[首次接入示例](../../../example-service/examples/first-access.md)用 `report/view` 与 `report/list` 做的允许/拒绝对照。
+- **未核实项**：持久化演示是否逐路由具备反向拒绝与 HTTP 入参边界证据，列入迁出方案的核对范围。
+- **迁出完成条件**：上述证据各有已通过的替代载体，并且[契约总册 §25.7](../access-service-api-contract.md#contract-section-25-7)的参考路由族、[扩展指南](../extension-guide.md)中引用该路由族的示例、本文件演示场景表与[运维手册](../../ops/runbook-service-mode-switch.md)的演练证据改指新载体之后，才删除路由族代码及其接口声明。删除前不得以已有持久化版本为由裁掉内存样例，也不得只凭本节的概括删除旧测试；逐项映射在迁出方案的定稿卡（T-ACCESS-161）落定。
+- **过渡期约束**：新增演示行为只加在持久化演示族，不向内存报表路由族增加接口。
 
 ## 职责边界
 
@@ -29,7 +45,7 @@ T-ACCESS-135 在相同冻结镜像上完成源栈/恢复栈普通用户允许、
 
 - `POST /api/example/demo/hello`（身份回显接口）：入参 `{name}`，返回问候语 + Gateway `HeaderEnrichFilter` 注入的 `X-User-Id`/`X-Tenant-Id` 回显；`name` 空白拒绝 30001、身份头缺失拒绝 30002（example 业务域错误码段 30001-39999，`ExampleErrorCode`）。
 - 接口级鉴权（第一层）由 Gateway 承担（规范 §2.4）：Gateway `Path=/api/example/**` 路由（无 StripPrefix、`serviceCode=example-service`，T-ACCESS-042 单命名空间）按操作准入快照放行/拒绝（MAY_ENTER=存在类型-操作覆盖候选，非最终许可）。
-- **业务最终检查（第二层，T-ACCESS-061 §8.6 逐路由参考实现）**：`ReportController` 七路由覆盖检查表全部七行——`view`（实际资源+对应操作）、`batch-view`（独立批量逐项 DECISION）、`list`（`query-resources` 范围过滤+分页 total 同口径）、`create`（TYPE_LEVEL）、`sub-view`（depend_on 真实父上下文）、`export/submit`+`export/status`（异步作业提交与执行时点各自鉴权）；`/hello` 最终检查定位=身份头存在性。主体/租户恒取自已验签身份头（请求 DTO 无主体/租户字段）；业务拒绝=信封 **30004**、鉴权服务不可用=fail-closed **30005**；反向拒绝测试=`ReportControllerTest` + `ReportControllerValidationTest`（HTTP 入参边界）（迁移资格载体——契约 §25.7）。
+- **业务最终检查（第二层，T-ACCESS-061 §8.6 逐路由参考实现）**：`ReportController` 逐行覆盖检查表——`view`（实际资源+对应操作）、`batch-view`（独立批量逐项 DECISION）、`list`（`query-resources` 范围过滤+分页 total 同口径）、`create`（TYPE_LEVEL）、`sub-view`（depend_on 真实父上下文）、`export/submit`+`export/status`（异步作业提交与执行时点各自鉴权）；`/hello` 最终检查定位=身份头存在性。主体/租户恒取自已验签身份头（请求 DTO 无主体/租户字段）；业务拒绝=信封 **30004**、鉴权服务不可用=fail-closed **30005**；反向拒绝测试=`ReportControllerTest` + `ReportControllerValidationTest`（HTTP 入参边界）（迁移资格载体——契约 §25.7）。该路由族为过渡保留，见[过渡定位](#report-probe-transition)。
 - 接入路径（E2E `ExampleProtectedApiE2EIT` ③~⑧ 钉死；T-ACCESS-059/061 现行口径）：管理员经 Gateway 先建业务类型与实例（`type-definition/create` 建 `EXAMPLE`、`resource-entity/create` 建示例报表实例），再调 `/api/access/service-config/sync-v2`（FULL 接口声明，ApiItem 必填 `requiredPermission={resourceTypeCode:EXAMPLE, operationCode:VIEW}`）一步创建 API 登记资源与 `resource_api_mapping`（owner=example-service、maintainSource=SERVICE_SYNC、pathPattern=basePath+path=外部路径）→ 授予角色业务操作授权（`EXAMPLE:VIEW`）→ 网关操作准入放行（MAY_ENTER）→ 业务最终检查放行 → 200。旧 `/sync`（v1）协议不携带操作引用，不再用于新链接入；`API:ACCESS` 授权行自 T-ACCESS-059 起不参与网关判定（legacy 资源语义，062 受控清理面）。API 登记资源的唯一事实入口仍是 service-config 声明通道（API 类型种子声明 SYNC+access-service，T-PERM-069：外部同步来源不匹配一律 RESOURCE_TYPE_OWNERSHIP_DENIED、资源管理面手工 CRUD 20055）。
 - 依赖形态（T-ACCESS-061 用户拍板修订）：POM 重新引入 `perm-client-spring-boot-starter`（Feign——业务最终检查调用 `auth/check` 族端点；服务认证=per-service 凭证；共享实例按网关验签租户从 `example.permission.tenant-credentials` 选择独立凭证并显式传入 SDK；无映射拒绝 30004，不回落固定凭证，异步执行沿捕获租户重查；原租户发头 ThreadLocal 已退役）；T-ACCESS-137 接入 MyBatis-Flex/PostgreSQL；仍无缓存消费（`accessmesh.cache.enabled=false`），不引入 perm-data、Redis、MapStruct 或 JSqlParser。
 - 报表范围权限与条件权限演示已随持久化演示交付（见下方演示场景表）；菜单/按钮权限演示仍为规划，暂无承接任务。
@@ -54,8 +70,8 @@ T-ACCESS-135 在相同冻结镜像上完成源栈/恢复栈普通用户允许、
 | 菜单/按钮权限      | 展示前端资源和操作权限控制                                     | 规划（无现役承接任务） |
 | 报表范围权限       | 展示 `query-scopes`、`DIRECT ∪ DEPENDENT`、`scopeMode=ALL`     | ✅ 已交付（真实 SQL 行列过滤与字段投影 T-ACCESS-140、行列四报表隔离 T-PERM-036、联合场景包 T-ACCESS-142） |
 | 条件权限           | 展示时间、IP 等条件评估                                        | ✅ 已交付（时间/IP 条件夹具入联合场景包并经 T-ACCESS-142 验收；任务侧按实际执行时点评估） |
-| 业务最终检查       | 展示 §8.6 两层判定：网关准入 MAY_ENTER + 业务实例级最终检查（N01 双路/批量/列表/CREATE/子权限/异步/N25） | ✅ 已交付（T-ACCESS-061，E2E `ExampleBusinessFinalCheckE2EIT`；模式切换 runbook 演练⑪） |
-| 权限查询           | 展示 `auth/check`、`auth/query-resources`、`auth/query-scopes` | ✅ 已交付（业务最终检查路由族经 SDK 消费 check/batch-check/query-resources，T-ACCESS-061） |
+| 业务最终检查       | 展示 §8.6 两层判定：网关准入 MAY_ENTER + 业务实例级最终检查（N01 双路/批量/列表/CREATE/子权限/异步/N25） | ✅ 已交付（T-ACCESS-061，E2E `ExampleBusinessFinalCheckE2EIT`；模式切换 runbook 演练⑪）；参考路由族为过渡保留，见[过渡定位](#report-probe-transition) |
+| 权限查询           | 展示 `auth/check`、`auth/query-resources`、`auth/query-scopes` | ✅ 已交付（业务最终检查路由族经 SDK 消费 check/batch-check/query-resources，T-ACCESS-061）；该路由族为过渡保留，批量判定与列表范围由持久化演示承接后迁出，见[过渡定位](#report-probe-transition) |
 
 ## 报表范围权限推荐模型
 

@@ -10,7 +10,7 @@
 
 | 领域 | 前缀 | 下一编号 |
 |---|---|---|
-| access-service 归并（跨服务） | `T-ACCESS` | 161 |
+| access-service 归并（跨服务） | `T-ACCESS` | 162 |
 | permission-center | `T-PERM` | 123 |
 | admin-service | `T-ADMIN` | 038 |
 | gateway | `T-GW` | 015 |
@@ -23,6 +23,8 @@
 ## 当前待办入口
 
 [架构边界修复与维护复杂度收敛](../plans/architecture-boundary-remediation-plan.md)已启动（2026-11-02 用户确认）；已确认批全部完成，核查批与派生实现卡按卡推进，进度见计划「当前进度」；全部报告范围已登记，未确认方案由任务卡门槛控制。
+
+[example 内存报表路由族证据迁出](../plans/example-report-probe-migration-plan.md)已建卡未启动（由 T-ACCESS-156 转出），启动须经用户确认。
 
 [专属资源归属与通用资源引用计划](../archive/2026-10-22/resource-association-plan.md)全部七项任务已完成并归档，证据见[联合验收](../archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)。[example 持久化权限演示](../archive/2026-10-20/example-permission-demo-plan.md)保持已归档，业务页面任务保持取消，其他暂缓事项不变。
 
@@ -46,7 +48,7 @@
 | [T-ACCESS-154](T-ACCESS-154.md) | 认证通道矩阵与 OAuth2 职责核查 | ✅ | — |
 | [T-ACCESS-155](T-ACCESS-155.md) | 租户运营结果与运行时门禁表达核查 | ✅ | — |
 | [T-PERM-116](T-PERM-116.md) | SDK 协议与客户端职责边界核查 | ✅ | — |
-| [T-ACCESS-156](T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ⚙️ | — |
+| [T-ACCESS-156](T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ✅ | — |
 | [T-PERM-117](T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ⚙️ | — |
 | [T-ADMIN-036](T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ⚙️ | — |
 | [T-PERM-118](T-PERM-118.md) | 角色类型支持面与管理提示核查 | ⚙️ | — |
@@ -63,6 +65,13 @@
 | [T-FE-086](T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
 | [T-PERM-122](T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ✅ | — |
 
+### example 内存报表路由族证据迁出
+
+[执行计划](../plans/example-report-probe-migration-plan.md)
+
+| ID | 标题 | 状态 | 直接依赖 |
+|---|---|---|---|
+| [T-ACCESS-161](T-ACCESS-161.md) | 内存报表路由族迁出方案定稿 | ⚙️ | — |
 
 ### 专属资源归属与通用资源引用（已归档）
 
