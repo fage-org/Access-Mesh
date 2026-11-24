@@ -4,7 +4,7 @@ title: access-service 目标架构与归并约束
 status: adopted
 domain: cross-service
 supersedes: docs/archive/2026-08-15/admin-permission-sync.md
-last_reviewed: 2026-11-09
+last_reviewed: 2026-11-24
 ---
 
 # access-service 目标架构与归并约束
@@ -91,8 +91,11 @@ cn.ac.fage.accessmesh.access
 菜单可见性判定（v3.5 §4.1 派生公式）：
 
 - `UserMenuQueryAppServiceImpl` 不再按「用户菜单 = 角色授权的子集」的 ADMIN_MENU 模型（v3.5 已删除 ADMIN_MENU 资源类型），改为按 v3.5 §4.1 派生：业务菜单（`resource_type` 非空；`resource_code` 为空按不可解析资源 fail-closed，评审 P2-1）→ 用户对该资源有任意有效操作码即可见；纯展示菜单（`resource_type IS NULL`）→ 全员可见；DIR → 存在可见子节点（树构建剪枝）；HIDDEN/EXTERNAL/IFRAME → 派生方式同业务菜单（HIDDEN 不进 `menus[]`）。
-- 有效操作码判定经 `PermissionViewAppService.getEffectiveResourceAccess`（评审新增）：复用 `buildEffectiveView` 公共 pipeline 收集两类事实——资源类型 `scopeAll` 全范围授权（`allScopeTypes`）与用户有任意有效操作码的资源实例 ID 集合（`resourceEntityIds`）；菜单资源实例经 `TypeResolutionService.batchResolveResourceIds` 解析后匹配（未解析 fail-closed 不可见）。权限事实查询失败降级为纯展示菜单（登录链路容错）。
+- 有效操作码判定经 `PermissionViewAppService.getEffectiveResourceAccess`：复用 `buildEffectiveView` 公共 pipeline 收集两类事实——资源类型 `scopeAll` 全范围授权（`allScopeTypes`）与用户有任意有效操作码的资源实例 ID 集合（`resourceEntityIds`）；菜单资源实例经 `TypeResolutionService.batchResolveResourceIds` 解析后匹配（未解析 fail-closed 不可见）。读取失败的表达见下段。
 - 递归环保护（P2-4）：菜单树构建以 `visited` 集合防脏数据 parent 环/重复（重复祖先导致死循环时停止递归），避免脏数据引发栈溢出。
+
+<a id="menu-read-failure"></a>
+**菜单聚合读取失败的表达**（T-ADMIN-036 定向，[T-ADMIN-038](../tasks/T-ADMIN-038.md) 实施，2026-11-24 用户确认）：目标口径——`/api/access/auth/user-menu`、`/api/access/user/user-menus`、`/api/access/role/my-info` 聚合读取中，角色、权限码、有效资源访问、类型与资源解析、组织关系的读取失败一律使请求失败，由前端既有的加载失败与重试承接（[登录设计](frontend/login.md#session-permissions)）；不返回空角色、空权限码或只含纯展示菜单的成功响应，不新增响应字段与错误码。解析不到投影主体（`resolveUserId` 为空）不是读取失败，仍按无角色处理。当前实现（T-ADMIN-038 完成前）：`UserMenuQueryAppServiceImpl` 对上述读取逐处捕获异常。经 `PermissionViewAppService`（类级事务注解）的权限码与有效资源访问读取失败时，外层捕获后提交仍抛 `UnexpectedRollbackException`，表现为请求失败；类型与资源解析、组织关系与角色读取的非 SQL 异常被吞掉，返回成功响应，业务菜单消失或角色、权限码为空。
 
 门禁与限额：
 

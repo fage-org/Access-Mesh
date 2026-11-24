@@ -12,7 +12,7 @@
 |---|---|---|
 | access-service 归并（跨服务） | `T-ACCESS` | 162 |
 | permission-center | `T-PERM` | 123 |
-| admin-service | `T-ADMIN` | 038 |
+| admin-service | `T-ADMIN` | 039 |
 | gateway | `T-GW` | 015 |
 | 组织/用户（跨 admin+perm） | `T-ORG` | 006 |
 | 跨服务 API 契约 | `T-API` | 015 |
@@ -50,7 +50,8 @@
 | [T-PERM-116](T-PERM-116.md) | SDK 协议与客户端职责边界核查 | ✅ | — |
 | [T-ACCESS-156](T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ✅ | — |
 | [T-PERM-117](T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ⚙️ | — |
-| [T-ADMIN-036](T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ⚙️ | — |
+| [T-ADMIN-036](T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ✅ | — |
+| [T-ADMIN-038](T-ADMIN-038.md) | 菜单聚合读取失败改为请求失败 | ⚙️ | T-ADMIN-036 |
 | [T-PERM-118](T-PERM-118.md) | 角色类型支持面与管理提示核查 | ⚙️ | — |
 | [T-PERM-119](T-PERM-119.md) | 授权计划处理阶段与目录装载核查 | ⚙️ | — |
 | [T-PERM-120](T-PERM-120.md) | 资源类型配置与生命周期职责核查 | ⚙️ | — |
@@ -60,7 +61,7 @@
 | [T-FE-084](T-FE-084.md) | 授权交互状态与局部类型边界核查 | ⚙️ | — |
 | [T-FE-085](T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
 | [T-ACCESS-158](T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
-| [T-ACCESS-159](T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122 |
+| [T-ACCESS-159](T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038 |
 | [T-ACCESS-160](T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
 | [T-PERM-122](T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ✅ | — |
