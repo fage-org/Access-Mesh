@@ -36,7 +36,7 @@ full-sync `items` 维持完整快照豁免，不套用查询的 1000 或分页�
 ## 2. 触发前置检查清单
 
 - [ ] **类型声明**（资源实体通道）：目标 `resourceTypeCode` 已经 `type-definition/create` 建为自有类型，且 `extra.managedMode=SYNC`、`extra.syncSourceService=<本服务>`。门禁不满足一律 `SECURITY_DENIED`/`RESOURCE_TYPE_OWNERSHIP_DENIED`（类型不存在同码 fail-closed，真实原因只在服务端日志）。事实链路七类型 `USER/ORG/MENU/ROLE/ADMIN_FILE/TYPE_DEFINITION/CONDITION` 为 access-service 内部独占，外部一律入口拒绝。
-- [ ] **主体/角色/成员通道**：`subjectTypeCode`/`roleTypeCode`/`sourceType` 均为本服务自有类型，且命中 service-config `extra.syncTypes` 三维白名单（subjectTypeCodes/roleTypeCodes/sourceTypes）；保留键 `LOCAL_USER`、`ORG|POSITION`、`SYS_USER_ORG` 一律 20045 拒绝。
+- [ ] **主体/角色/成员通道**：`subjectTypeCode`/`roleTypeCode`/`sourceType` 均为本服务自有类型，且命中 service-config `extra.syncTypes` 三维白名单（subjectTypeCodes/roleTypeCodes/sourceTypes）；保留键 `LOCAL_USER`、`ORG|POSITION`、`SYS_USER_ORG` 一律 20045 拒绝。角色同步的 `roleTypeCode` 只能是自定义类型：预置 `BASIC_ROLE`、`PERSONAL`、`GROUP_ROLE` 入口 20022 拒绝，白名单声明不生效；成员关系同步绑定 `BASIC_ROLE` 属于例外，白名单声明后放行，绑定 `PERSONAL` 拒绝（契约 §10.6）。角色同步的父角色类型须与角色自身类型一致，跨类型父边按 `NON_RETRYABLE`/`PARENT_TYPE_MISMATCH` 返回、不推进版本。
 - [ ] **服务注册与凭证**：本服务在 service_config 注册、未软删、`status=1` 启用；服务凭证已配置并生效（身份由凭证行派生，`sourceService` 必须与凭证所属服务一致，不匹配 `SECURITY_DENIED`；自报 `X-Service-Code`/`X-Tenant-Id` 头不参与判定）。服务停用/注销 = 四个同步通道一起断。
 - [ ] **scope 规划**（full-sync）：明确 `scope`（资源实体=`sourceService+resourceTypeCode`；主体=`subjectTypeCode`；角色=`roleTypeCode+treeRootExternalId`；成员=`sourceType+roleTypeCode+treeRootExternalId`）。scope 是删除边界——**请求中缺失的同步事实会被软删/解绑**。
 - [ ] **租户备份**：full-sync 前对目标租户 `resource_entity`/`abstract_user`/`abstract_role`/`user_role` 做快照或备份（见 §6 回滚）。

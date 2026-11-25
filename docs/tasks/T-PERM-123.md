@@ -11,6 +11,7 @@ design_refs:
   - docs/design/engine/core-flows.md
   - docs/design/engine/overview.md
   - docs/design/frontend/role-manage.md
+  - docs/design/iam-task-closure.md
   - docs/design/schema/access-service.sql
 depends_on:
   - T-PERM-118
@@ -40,7 +41,7 @@ last_updated: 2026-11-25
 
 运行时展开退役，`target_type='GROUP_ROLE'` 的绑定行被忽略。没有在用的环境存在 GROUP_ROLE 存量行，不提供数据订正语句（2026-11-25 用户确认）。
 
-保留不动：`RoleType.GROUP_ROLE` 与 role_type 种子；`create`、`update`、`abstract-role` 同步、`assign`、`batch-assign` 与成员关系同步对 GROUP_ROLE 的拒绝；`tree`、`list`、`/user-role/view` 对存量行的读取；`move`、`remove`、`user-role/revoke` 清理通道；互斥规则页的角色选项。
+保留不动：`RoleType.GROUP_ROLE` 与 role_type 种子；`create`、`update`、`abstract-role` 同步、`assign`、`batch-assign` 与成员关系同步对 GROUP_ROLE 的拒绝；`tree`、`list`、`/user-role/view` 对存量行的读取；`move`、`remove` 清理通道；互斥规则页的角色选项。`user-role/revoke` 按 `target_type='ROLE'` 查既有关系，查不到 `target_type='GROUP_ROLE'` 形态的存量绑定行；这类行不产生持有，不需要清理。
 
 随展开退役一并删除的无调用方代码：`SubjectDomainService.invalidateRoleCacheByRole`（单角色版缓存失效，主代码无调用方）与 `SubjectDomainServiceImpl` 只为解析 `extra.basicRoleIds` 而持有的 JSON 解析器依赖。
 
@@ -84,4 +85,6 @@ last_updated: 2026-11-25
 - `mvn test -pl access-service -am -DskipTestcontainers=true` — access-service 2012 项 0 失败 0 错误 0 跳过，BUILD SUCCESS。
 - E2E 未运行，由 T-ACCESS-159 联合验收覆盖。
 
-本地双轨核对：代码轨核对有效角色、原始持有候选、缓存失效反查与互斥存量查询各路径只剩直接绑定；存量行清理通道（`move`、`remove`、`revoke`）与各入口拒绝的代码未改动；已删方法在主代码与测试中没有残留调用，全仓其余模块不引用；主代码与测试里「组展开」「首期功能角色」的现在时表述已清除。文档轨核对契约总册 §10.5、§10.6、§15.2 与引擎实现、核心流程、概览、角色管理页设计、schema 注释、CHANGELOG 表述一致，看板与计划的状态、链接与锚点通过检查，轮次词扫描无命中。
+本地双轨核对：代码轨核对有效角色、原始持有候选、缓存失效反查与互斥存量查询各路径只剩直接绑定；存量角色行清理通道（`move`、`remove`）、`user-role/revoke` 与各入口拒绝的代码未改动；已删方法在主代码与测试中没有残留调用，全仓其余模块不引用；主代码与测试里「组展开」「首期功能角色」的现在时表述已清除。文档轨核对契约总册 §10.5、§10.6、§15.2 与引擎实现、核心流程、概览、角色管理页设计、schema 注释、CHANGELOG 表述一致，看板与计划的状态、链接与锚点通过检查，轮次词扫描无命中。
+
+**codex sol 外评处置（2026-11-25，gpt-6.1-sol + max，read-only，multi_agent 硬关）**：评审范围 `1935439ac..1d7a50fa2`，与 T-PERM-118、T-PERM-124 同批。引擎忽略存量组绑定行、缓存失效反查只查直接绑定、互斥存量候选三处，未发现仍让该形态行产生权限的读路径；删除的 Mapper 方法与测试用例没有带走仍保留行为的唯一断言。处置：`SubjectDomainServiceImpl` 中展开逻辑删除后已无引用的日志字段，以及仍写「批量展开组角色」的步骤注释，一并清除；`findUserIdsByEffectiveRoles` 的接口注释不再称反查依赖角色树；契约 §15.2、引擎实现文档、核心流程、用户角色控制器注释中仍把组展开、祖先组反查或已删除方法写成现状的表述订正，同类关键词全扫补订正文未点名的同类残留；`RoleManageAppServiceImpl.moveRole` 中移动前的旧树用户预查询与重复的用户失效登记经用户确认删除（见 T-PERM-124 记录）；`design_refs` 补入实际回写的 `iam-task-closure.md`。`user-role/revoke` 对 `GROUP_ROLE` 形态存量绑定行的实际情况见「当前口径」。验证见 T-PERM-124 的外评处置记录。

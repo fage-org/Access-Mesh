@@ -1340,7 +1340,7 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 - `move`：目标父须与移动角色**同角色类型**（同类型内嵌套合法，跨类型嵌套拒绝 **20022** `ROLE_TYPE_MISMATCH`）；目标父为移动角色**自身或其子孙**拒绝 **20050** `ROLE_PARENT_INVALID`（新增错误码，perm 段顺延——parent 链成环后祖先/子孙递归 CTE 不收敛、环节点从树构建中静默消失；对齐管理面 `ORG_PARENT_CYCLE`/`MENU_PARENT_INVALID` 先例）。`parentId=null`（移到顶层）不受两者限制。存量 GROUP_ROLE 组树为冻结读模型，跨类型装配自本任务起无 API 通道。并发语义（T-PERM-044 收口）：校验前先取 (abstract_role, 租户) 树级分布式锁（Redisson，事务提交/回滚后经 afterCompletion 释放），同树 parent 写路径（含 sync/full-sync）串行化，交叉移动的后进锁者校验时可见先提交的 parent——环无法落库；环脏数据下递归 CTE/祖先链遍历亦有防环止损（architecture §17）。
 - `list`/`detail` 读门禁（T-PERM-022 补齐 + T-ACCESS-052 实例准入）：`tree`/`list`/`count` 类型级 `ROLE:VIEW` 通过全量；否则持任一角色实例 VIEW（ROLE 业务码=roleId，含继承覆盖）者进入并按可见角色裁剪（树保留可见节点∪祖先导航链，list/count 可见集合下推，先过滤再分页/计数）；零可见角色 403（`list` 信息量不低于 `tree`，不设门禁会使 tree 门禁事实可绕）。`detail` 门禁改实例级（ROLE 业务码=roleId；无权与不存在同返回 null——查询语义防探测，与 list 空分页口径一致）。
 - `update` 补 `extraClear` 显式清空标志（T-FE-016 联调收口，对齐 §12 resource-entity 同款口径）：boolean 可选，`true`=清空 `extra` 为 null（JSON null 无法区分「未传」与「清空」）；其余字段 null=不更新维持。前端编辑表单按「原 extra 非空且表单清空」判定传 `true`（resource-operation 同构公式）。**T-API-004（U006 拍板）起 `extra` 与 `extraClear` 同传 400 拒绝**——取代旧「true 优先于 extra」的静默丢值口径（全端点冲突拒绝统一协议，§2.7 清空协议注记）。
-- `sync`/`full-sync` 的 parent 同款环路判定（评审收口补齐）：parent 为目标角色自身或其子孙时拒绝（单条 nonRetryable、批量该项 failed + `ROLE_PARENT_INVALID`）；只读版本预判先行——旧版本无条件按 STALE 钝化（§19.5 成功 no-op，含携带非法父边的旧事件），新版本才进入父解析/判环，判环拒绝不推进版本（上游修正后同版本重试不被判 STALE；预判与写入间的并发交错由 applyVersion 原子判定兜底）。full-sync 为**写入前逐项判定**：当前生效图 = 库内既有关系 + 本事务已应用项的边，内存图严格镜像写入语义（未携带父字段的更新不清图内旧边）——STALE 项不落边、天然保持旧边（含同批次多边共同成环、批内/库内混合、STALE+APPLIED 混合的组合均覆盖），仅拒绝真正闭合环的项、指向环的前缀安全项放行。同批重复 `businessKey` 的后续项写入前拒绝（`DUPLICATE_BUSINESS_KEY`，对齐 user-role/full-sync 先例）。item 省略 `parentRoleTypeCode` 时缺省 = `scope.roleTypeCode`（§19.7 既有规则，父解析/判环/写入均按缺省类型）。
+- `sync`/`full-sync` 的 parent 同款环路判定（评审收口补齐）：parent 为目标角色自身或其子孙时拒绝（单条 nonRetryable、批量该项 failed + `ROLE_PARENT_INVALID`）；只读版本预判先行——旧版本无条件按 STALE 钝化（§19.5 成功 no-op，含携带非法父边的旧事件），新版本才进入父解析/判环，判环拒绝不推进版本（上游修正后同版本重试不被判 STALE；预判与写入间的并发交错由 applyVersion 原子判定兜底）。full-sync 为**写入前逐项判定**：当前生效图 = 库内既有关系 + 本事务已应用项的边，内存图严格镜像写入语义（未携带父字段的更新不清图内旧边）——STALE 项不落边、天然保持旧边（含同批次多边共同成环、批内/库内混合、STALE+APPLIED 混合的组合均覆盖），仅拒绝真正闭合环的项、指向环的前缀安全项放行。同批重复 `businessKey` 的后续项写入前拒绝（`DUPLICATE_BUSINESS_KEY`，对齐 user-role/full-sync 先例）。item 省略 `parentRoleTypeCode` 时缺省 = `scope.roleTypeCode`（§19.7 既有规则，父解析/判环/写入均按缺省类型）；显式传入其他类型时该项写入前拒绝（`NON_RETRYABLE` + `PARENT_TYPE_MISMATCH`，不推进版本，对齐资源同步 T-PERM-068，见 §10.6）。
 - `remove` 级联覆盖 BASIC_ROLE 子孙（容器类型 GROUP_ROLE/ORG 之外）；级联根有权即整棵子树可删、不对子孙做独立权限过滤（项目规则「父级有权限子级即有权限」，2026-08-28 设计定案——统一引擎判定面继承落地登记 T-PERM-057，终态设计已并入 engine/implementation.md §3；原 T-PERM-045 已取消并入 057）。**类型所有者引用守卫（T-PERM-099，2026-10-03 用户拍板：硬守卫整批拒绝 + 覆盖缺省引用）**：最终删除集（直接目标∪级联子孙）内任一角色被 `resource_type` 的 `extra.grantOriginRole` 显式引用，或命中无指针类型的缺省所有者 `BASIC_ROLE/bootstrap-admin` 时，整批拒绝 **20073** `ROLE_GRANT_ORIGIN_CONFLICT`（message 携带命中角色与引用类型）——删除所有者会随授权回收清掉 AUTHORITY_ROOT 种子（§13.1 恢复路径与边界），守卫前置于任何软删/回收写。
 
 <a id="contract-section-10-4"></a>
@@ -1431,10 +1431,10 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 - `sync`/`full-sync`：`roleTypeCode=GROUP_ROLE` 抛 `ROLE_TYPE_MISMATCH(20022)`（外部同步通道与通用入口同口径拒绝，GROUP_ROLE 生命周期冻结）。预置类型 `BASIC_ROLE`、`PERSONAL` 在同步入口同样拒绝，先于服务-类型白名单（T-PERM-124，见 §10.6）。
 - `user-role/assign|batch-assign`：`roleTypeCode=GROUP_ROLE`（含映射 `role_type=5` 的自定义别名，类型值层双保险）抛 `ROLE_TYPE_MISMATCH(20022)`——**T-PERM-097 绑定面收紧（2026-10-02）**：组角色不能配权限，绑定只会产生零权限假持有，冻结口径随本任务覆盖绑定面；原「assign 对存量 GROUP_ROLE 行仍可用」口径随之废止。
 - `user-role/sync`/`full-sync`（成员关系通道）：BIND 目标 `roleTypeCode=GROUP_ROLE` 抛 `ROLE_TYPE_MISMATCH(20022)`（single=请求级、full-sync=scope 级，先于服务-类型白名单，白名单声明 `role:GROUP_ROLE` 亦不生效；与角色面 sync 同口径）。
-- `user-role/revoke` 对存量 GROUP_ROLE 行仍可用（撤销/清理通道，不受收紧影响）。
+- `user-role/revoke` 不拒绝 `roleTypeCode=GROUP_ROLE`，但它按 `target_type='ROLE'` 形态查既有关系：存量 `target_type='GROUP_ROLE'` 绑定行查不到，返回 `USER_ROLE_RELATION_NOT_FOUND`。该形态行不产生持有（运行时展开已退役），不需要经 revoke 清理；角色行本身的清理走 `move`、`remove`。
 - `move`/`remove` 不拒绝 GROUP_ROLE：保留为存量行的清理通道（move 的同类型校验不排斥组树内部同类型移动与解挂，见 §10 角色管理契约要点）。
 - 运行时展开已退役（T-PERM-123）：存量 `target_type='GROUP_ROLE'` 绑定行被忽略，不产生任何持有，互斥候选与缓存失效反查也不包含它；没有在用的环境存在存量行，不提供数据订正。`extra.basicRoleIds` 已无写入方与读取方，T-PERM-043 登记的「双事实源」技术债随展开退役消解；角色包含关系如需恢复，按 role_inclusion 单事实源另行立项。
-- GROUP_ROLE 枚举与 role_type 种子保留；读模型的读取面（tree/list 过滤值、`/user-role/view`）保留，`move`、`remove`、`user-role/revoke` 保留为存量行的清理通道。各角色类型在各入口的支持面见 §10.6。
+- GROUP_ROLE 枚举与 role_type 种子保留；读模型的读取面（tree/list 过滤值、`/user-role/view`）保留，`move`、`remove` 保留为存量角色行的清理通道。各角色类型在各入口的支持面见 §10.6。
 
 <a id="contract-section-10-6"></a>
 ### 10.6 角色类型支持矩阵
@@ -1445,15 +1445,17 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 |---|---|---|---|---|---|---|---|
 | `BASIC_ROLE` | 增改删 | 可 | 拒 `20022` | 可 | 须声明 | 可 | — |
 | `PERSONAL` | 不展示 | 可 | 拒 `20022` | 用户详情与接口均可 | 拒 `20022` | 可 | — |
-| 自定义类型 | 不展示 | 可 | 须声明 | 接口可，用户详情候选不含 | 须声明 | 可 | — |
-| `GROUP_ROLE` | 不展示 | 拒 `20022` | 拒 `20022` | 拒 `20022` | 拒 `20022` | 可 | `move`、`remove`、`user-role/revoke` 可用 |
+| 自定义类型 | 不展示 | 创建不可（400）、更新可 | 须声明 | 接口可，用户详情候选不含 | 须声明 | 可 | — |
+| `GROUP_ROLE` | 不展示 | 拒 `20022` | 拒 `20022` | 拒 `20022` | 拒 `20022` | 可 | 角色行：`move`、`remove` 可用；`user-role/revoke` 查不到该形态的绑定行 |
 | `ORG`、`POSITION` | 不展示 | 拒 `20045` | 拒 `20045` | 拒 `20045`（经组织成员关系写入） | 拒 `20045` | 可 | 随组织变更 |
 
 - 管理台角色页的「新增角色」与表单类型选项只有 `BASIC_ROLE`。`ORG`、`POSITION` 由能力写编排层随组织事实同事务维护（本地投影，`owner_service_code=access-service`），通用接口对投影行的更新、移动、删除按 §5 的本地投影保护拒绝。
 - 角色同步（`abstract-role/sync|full-sync`，T-PERM-124）只接受自定义类型：预置类型在入口拒绝（`ROLE_TYPE_MISMATCH(20022)`），先于服务-类型白名单，白名单（§19.9）声明 `BASIC_ROLE` 或 `PERSONAL` 不生效；同步自定义类型仍须在白名单声明。外部服务因此不能按业务键改写同名已有角色行。
 - 成员关系同步（`user-role/sync|full-sync`，T-PERM-124）：`BASIC_ROLE` 是普通功能角色，白名单声明后可绑定；`PERSONAL` 拒绝（`20022`，先于白名单）。
 - `PERSONAL` 当前没有生命周期：创建主体不自动创建个人角色，没有每用户一个的约束，授权页没有个人入口。个人角色随用户创建的生命周期由[个人角色计划](../plans/personal-role-lifecycle-plan.md)定稿（T-ACCESS-162），实施前本表不变。
-- `GROUP_ROLE` 的运行时展开已退役（T-PERM-123）：引擎忽略存量 `target_type='GROUP_ROLE'` 绑定行，该形态行不产生持有，不提供数据订正；类型码、类型种子、各入口的拒绝与清理通道保留。
+- `GROUP_ROLE` 的运行时展开已退役（T-PERM-123）：引擎忽略存量 `target_type='GROUP_ROLE'` 绑定行，该形态行不产生持有，不提供数据订正；类型码、类型种子与各入口的拒绝保留。`user-role/revoke` 按 `target_type='ROLE'` 查关系，查不到该形态的绑定行（返回 `USER_ROLE_RELATION_NOT_FOUND`），这类行不需要清理。
+- 自定义类型的角色只能经角色同步创建。`abstract-role/create` 在领域层按预置枚举校验类型值（`RoleType.fromValue`），自定义类型值不在枚举内，请求以 HTTP 400「参数错误」返回，角色不落库；已存在的行可经 `update`、`move`、`remove` 维护。
+- 角色同步的父角色类型须与角色自身类型一致（同管理接口 `create`、`move` 的规则）：`parentRoleTypeCode` 可省略或传同类型；传其他类型时逐条返回 `NON_RETRYABLE`、full-sync 该项记 `failed`，原因均为 `PARENT_TYPE_MISMATCH`，位于只读版本预判之后、不推进同步版本（与资源同步 §19.1、§19.2 同款）。跨类型父边会让外部角色挂到管理台角色之下，管理面删除父角色时按 `parent_id` 级联软删全部子孙并回收其授权。
 - 同步入口与管理接口（`create`、`update`、`assign`、`batch-assign`）的拒绝提示说明文字已按本表订正，不使用「首期」「仅 BASIC_ROLE」这类与接口实际支持面不符的说法。
 
 <a id="contract-section-11"></a>
@@ -2093,7 +2095,7 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 - **门禁四档类型级**（2026-08-30 口径，经决策）：读 list/detail/detect = CONFLICT_RULE:VIEW、写 create/update/remove = CONFLICT_RULE:CREATE/UPDATE/DELETE，全部类型级（scope_all）——CONFLICT_RULE 无 resource_entity 实例投影，实例级授权无从配置，原「编码轨传内部 id」的实例级声称系 ID 空间错位已废弃（原与 CONDITION 同口径收窄；CONDITION 已随 T-PERM-048 落地实例投影与实例级写门禁，CONFLICT_RULE 维持类型级——投影如需另立任务）。remove 类型级全有或全无，幽灵 id 静默跳过（幂等，对齐 resource-entity/condition remove）。
 - **update 全量覆盖语义**（PUT）：`conflictType` 必填，按类型字段集全量覆盖、对侧字段强制 null（UpdateEntity 显式写列）；PERM_MUTEX 下 `resourceTypeValue` 显式传（null=清空"全部"）；对象对写库前规范化 first&lt;second（对齐 uk_conflict_rule_perm/role 唯一索引）；审计 updatedBy/updatedAt 随写。等价规则（同类型+同对象对双向+同 rtv）拒绝 **20032** `CONFLICT_RULE_DUPLICATE`（业务层预查 + DB 唯一约束兜底，NULLS NOT DISTINCT 覆盖 NULL 全局规则）。
 - **detect**（T-PERM-063 扩展双形态二选一）：**操作权限对**（`firstOperationPermissionId` + `secondOperationPermissionId`，PERM_MUTEX 场景——双向匹配（规则 (A,B) 对请求 (A,B)/(B,A) 均命中）；`resourceTypeValue` 可空过滤，`resource_type_value IS NULL` 的全局规则始终参与（schema「NULL=所有」语义，SQL 层保证））；**角色对**（`firstAbstractRoleId` + `secondAbstractRoleId`，ROLE_MUTEX 场景——立规前预检：回传持有窗口重叠（未过期原始持有候选，含禁用/未来持有）的用户清单，两端相同拒绝 VALIDATION_FAILED）。形态完整性 fail-closed：任一对字段出现即要求配对字段同现（半传拒绝），且两对恰现其一——违反拒绝 VALIDATION_FAILED。响应 `{conflictDetected, matchedRules[], conflictedUserIds[]}`——角色对形态 `conflictDetected` 以 `conflictedUserIds` 非空判定（非空 = create/update 该规则将被 20063 存量守卫拒绝），操作权限对形态 `conflictedUserIds` 恒空列表、`conflictDetected` 以 matchedRules 非空判定；纯查询无副作用。
-- **角色互斥三面守卫（T-PERM-063 落地，2026-09-12 三项用户拍板见 [历史定案原文](../archive/2026-09-26/decision-registry-before.md) 同日行）**：①**授予守卫**——`user-role/assign`、`batch-assign` 事务内校验「未过期原始持有候选」（T-PERM-075 U002 两项拍板 2026-09-22：未过期原始行 ∪ 本批未过期新增含禁用目标，闭区间口径 null=无限期、未来 valid_from 窗口同入、已过期不计；写守卫看原始候选不经运行时过滤），命中互斥对整批原子拒绝 **20062** `ROLE_MUTEX_ASSIGN_CONFLICT`；规则 DB 直查（不经 ROLE_MUTEX_RULE 缓存），新建规则即刻生效；并发双开两笔授予与「禁用角色绑定 vs 启用」竞态窗口接受（运行时双删兜底 fail-closed；角色启用动作不查存量互斥——启用保持全局性）。①′**sync 通道面守卫（T-PERM-064 补全）**——`user-role/sync`、`full-sync` 的 BIND 分支同款校验，冲突 item 按通道语义返回 `NON_RETRYABLE` + `reason=ROLE_MUTEX_CONFLICT`（见 §19.4）；规则面并拒绝 ORG/POSITION 角色对（VALIDATION_FAILED——结构角色由本地投影通道维护，规则面拒绝后投影通道结构性造不出违规；角色行缺失维持惰性规则语义）。②**存量守卫**——create/update 的 ROLE_MUTEX 分支写入前检查存量双持（T-PERM-075 口径扩展：收敛到未过期原始持有候选——禁用/未来持有同计，消除「绑定时拒、立规时放」双通道不一致；候选经 `findUserIdsByEffectiveRoles` 三路反查含组角色间接持有），非空拒绝 **20063** `ROLE_MUTEX_EXISTING_HOLDERS`（message 含用户 id 清单截断上限 20；同对重写幂等——系统干净时自然放行）；PERM_MUTEX 分支与 remove 不适用。③**运行时共同判定语义（T-PERM-075，2026-09-22）**——check/batch-check/validate/scope/getDenied*/菜单权限串/接口快照全部经 `resolveJudgementRoleIds` 消费互斥过滤后角色集（双删=两端同场同时失效，取代「快照专有过滤」形态）；双删命中记 CONFLICT_DETECTED 操作日志（对齐 PERM_MUTEX 先例；每「租户×用户×规则对」每 JVM 1 小时至多一条，Caffeine 有界去重，多实例独立记账；仅提交期异常回滚去重标记——证据自 T-ACCESS-152 走专属有界池提交，池满/停机拒绝同步抛回提交方计失败指标、不在鉴权线程落库，worker 落库失败由 AsyncUncaughtExceptionHandler 兜底）；规则变更沿 ROLE_MUTEX_RULE 10s TTL 收敛（空规则集也缓存防穿透），EFFECTIVE_ROLES 缓存维持过滤前语义。
+- **角色互斥三面守卫（T-PERM-063 落地，2026-09-12 三项用户拍板见 [历史定案原文](../archive/2026-09-26/decision-registry-before.md) 同日行）**：①**授予守卫**——`user-role/assign`、`batch-assign` 事务内校验「未过期原始持有候选」（T-PERM-075 U002 两项拍板 2026-09-22：未过期原始行 ∪ 本批未过期新增含禁用目标，闭区间口径 null=无限期、未来 valid_from 窗口同入、已过期不计；写守卫看原始候选不经运行时过滤），命中互斥对整批原子拒绝 **20062** `ROLE_MUTEX_ASSIGN_CONFLICT`；规则 DB 直查（不经 ROLE_MUTEX_RULE 缓存），新建规则即刻生效；并发双开两笔授予与「禁用角色绑定 vs 启用」竞态窗口接受（运行时双删兜底 fail-closed；角色启用动作不查存量互斥——启用保持全局性）。①′**sync 通道面守卫（T-PERM-064 补全）**——`user-role/sync`、`full-sync` 的 BIND 分支同款校验，冲突 item 按通道语义返回 `NON_RETRYABLE` + `reason=ROLE_MUTEX_CONFLICT`（见 §19.4）；规则面并拒绝 ORG/POSITION 角色对（VALIDATION_FAILED——结构角色由本地投影通道维护，规则面拒绝后投影通道结构性造不出违规；角色行缺失维持惰性规则语义）。②**存量守卫**——create/update 的 ROLE_MUTEX 分支写入前检查存量双持（T-PERM-075 口径扩展：收敛到未过期原始持有候选——禁用/未来持有同计，消除「绑定时拒、立规时放」双通道不一致；候选经 `findUserIdsByEffectiveRoles` 按直接绑定反查，存量 `target_type='GROUP_ROLE'` 绑定行不参与），非空拒绝 **20063** `ROLE_MUTEX_EXISTING_HOLDERS`（message 含用户 id 清单截断上限 20；同对重写幂等——系统干净时自然放行）；PERM_MUTEX 分支与 remove 不适用。③**运行时共同判定语义（T-PERM-075，2026-09-22）**——check/batch-check/validate/scope/getDenied*/菜单权限串/接口快照全部经 `resolveJudgementRoleIds` 消费互斥过滤后角色集（双删=两端同场同时失效，取代「快照专有过滤」形态）；双删命中记 CONFLICT_DETECTED 操作日志（对齐 PERM_MUTEX 先例；每「租户×用户×规则对」每 JVM 1 小时至多一条，Caffeine 有界去重，多实例独立记账；仅提交期异常回滚去重标记——证据自 T-ACCESS-152 走专属有界池提交，池满/停机拒绝同步抛回提交方计失败指标、不在鉴权线程落库，worker 落库失败由 AsyncUncaughtExceptionHandler 兜底）；规则变更沿 ROLE_MUTEX_RULE 10s TTL 收敛（空规则集也缓存防穿透），EFFECTIVE_ROLES 缓存维持过滤前语义。
 - **ConflictRuleResp**：`{id, tenantId, conflictType, firstOperationPermissionId, secondOperationPermissionId, resourceTypeValue, firstAbstractRoleId, secondAbstractRoleId, description, createdAt, updatedAt}`——`updatedAt` 为本次补齐（entity 列本就存在）；description ≤512 列宽校验（create/update）。
 - **bootstrap 固定图**：CONFLICT_RULE:VIEW/CREATE/UPDATE/DELETE 四条类型级不可转授随本批补入（空库无授予起点死锁防护，同 DOMAIN/SERVICE 先例）；顺带补 CONDITION:CREATE/UPDATE/DELETE 三条（T-PERM-029 遗漏的同款缺口，读取无门禁故无 VIEW 条目）。
 
@@ -3029,7 +3031,7 @@ FULL 缺失/null/空白 `publicationGeneration`、缺失/null `items` 在 HTTP D
 非资源实体 full-sync 规则：
 
 - `abstract-user/full-sync` 对比 `sync_metadata(entityKind=ABSTRACT_USER, sourceService, scopeKey)`。
-- `abstract-role/full-sync` 对比 `sync_metadata(entityKind=ABSTRACT_ROLE, sourceService, scopeKey)`；item 的父角色默认与 scope 中的 `roleTypeCode` 同类型，如需跨类型必须显式传 `parentRoleTypeCode`。
+- `abstract-role/full-sync` 对比 `sync_metadata(entityKind=ABSTRACT_ROLE, sourceService, scopeKey)`；item 的父角色默认与 scope 中的 `roleTypeCode` 同类型，显式传 `parentRoleTypeCode` 时必须等于它（跨类型父边按 `PARENT_TYPE_MISMATCH` 逐项拒绝，见 §10.6）。
 - `user-role/full-sync` 对比 `sync_metadata(entityKind=USER_ROLE, sourceService, scopeKey)`；请求缺失的旧关系按 `UNBOUND` 处理，不删除正式功能角色分配。items 允许空清单=按 scope 全量解绑校准（2026-10-06 逐任务评审 P2：`@NotEmpty`→`@NotNull` 对齐资源通道先例——最后一名成员删除后的 FULL 校准路径此前被挡死为必 400）。
 - 所有 full-sync 接口只清理命中 `sync_metadata` 的同步事实，不扫描删除人工维护或正式管理 API 创建的事实。
 
@@ -3580,8 +3582,8 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 | `POST /api/access/auth/interface-admission`、`interface-admission-snapshot` | 凭证只查询自身服务的准入；Gateway 内部互信保留 |
 | `POST /api/access/auth/check`、`batch-check`、`query-resources`、`query-scopes` | 查询凭证租户内任意主体/资源，不开放管理写能力 |
 | `POST /api/access/abstract-user/sync`、`full-sync` | 主体同步，保留类型白名单与保留键守卫 |
-| `POST /api/access/abstract-role/sync`、`full-sync` | 角色同步，只接受自定义角色类型（预置类型入口 20022 拒绝），保留类型白名单 |
-| `POST /api/access/user-role/sync`、`full-sync` | 绑定同步，保留主体/角色/来源类型守卫 |
+| `POST /api/access/abstract-role/sync`、`full-sync` | 角色同步，只接受自定义角色类型（`BASIC_ROLE`、`PERSONAL`、`GROUP_ROLE` 入口 20022 拒绝，`ORG`、`POSITION` 20045 拒绝），须在类型白名单声明 |
+| `POST /api/access/user-role/sync`、`full-sync` | 绑定同步，保留主体/角色/来源类型守卫；`BASIC_ROLE` 须在类型白名单声明后可绑定，`PERSONAL` 与 `GROUP_ROLE` 入口 20022 拒绝 |
 
 白名单外凭证请求一律 403（不依赖 Gateway，SDK 直连同款受限——防凭证能力半径扩大到管理端点）。两处限定：①仲裁器豁免的会话入口族（§7.7 清单）上凭证头不参与仲裁（无 SERVICE 绑定，回落用户链 401/匿名/会话语义）；②经 Gateway 的半头/白名单外请求不置 skipAuth、回落 AuthTokenFilter **401**（服务端 403 仅发生在仲裁器已注册且完整凭证头的路径上）。现役同步族与运行时查询均已接入；外部调用不再使用共享密钥，部署轮换步骤见服务认证 §3.5。
 

@@ -289,11 +289,10 @@ public interface SubjectDomainService {
     void invalidateRoleCacheByRoles(Long tenantId, Set<Long> roleIds);
 
     /**
-     * 反查有效角色包含任一给定角色的用户 ID（直接绑定；存量组绑定行不参与反查，T-PERM-123）。
+     * 反查直接持有任一给定角色的用户 ID（存量组绑定行不参与反查，T-PERM-123）。
      * <p>
-     * 按**当前**角色树解析——移动/删除角色场景须在树变更**前**调用，
-     * 提交后旧树关系不可再发现（受影响用户在事务内
-     * 预计算并 markUsers，afterCommit 按显式用户 ID 失效，不依赖提交后反查）。
+     * 只按 {@code user_role} 的直接绑定查询，不依赖角色树，角色移动不改变查询结果。
+     * 受影响用户由调用方在事务内登记（markUsers/markRoles），afterCommit 按显式用户 ID 失效。
      * 与 {@link #invalidateRoleCacheByRoles} 共用同一查询口径。
      * </p>
      *

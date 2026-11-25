@@ -15,8 +15,6 @@ import cn.ac.fage.accessmesh.access.role.dto.projection.UserRoleProjection;
 import cn.ac.fage.accessmesh.common.cache.CacheReadToken;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -64,8 +62,6 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
     public List<UserRole> findRoleBindings(Long tenantId, Long roleId) {
         return userRoleMapper.selectValidByTargetIdAndType(tenantId, roleId, PermConstants.TargetType.ROLE);
     }
-
-    private static final Logger log = LoggerFactory.getLogger(SubjectDomainServiceImpl.class);
 
     private final AbstractUserMapper abstractUserMapper;
     private final AbstractRoleMapper abstractRoleMapper;
@@ -355,7 +351,7 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
      * 实现真正的批量查询逻辑：
      * 1. 先通过 CacheService 检查 L1/L2 缓存
      * 2. 批量查询未命中用户的UserRole记录
-     * 3. 批量展开组角色
+     * 3. 按用户分组直接持有的角色（存量 GROUP_ROLE 绑定行跳过）
      * 4. 批量过滤角色状态
      * 5. 写入缓存并返回结果
      * </p>

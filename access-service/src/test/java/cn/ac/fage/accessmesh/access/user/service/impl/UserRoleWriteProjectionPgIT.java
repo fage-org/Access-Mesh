@@ -310,7 +310,7 @@ class UserRoleWriteProjectionPgIT {
         assertThat(((Number) resourceRow(RESOURCE_TYPE_ROLE, String.valueOf(child.id()))
             .get("parent_id")).longValue()).isEqualTo(parentAProjectionId);
 
-        // moveRole 同步迁移投影父节点（旧父链成员事务内预计算失效）
+        // moveRole 同步迁移投影父节点（受影响用户由移动后按角色登记失效）
         roleManageAppService.moveRole(TENANT, child.id(), parentB.id(), creator);
         assertThat(((Number) resourceRow(RESOURCE_TYPE_ROLE, String.valueOf(child.id()))
             .get("parent_id")).longValue()).isEqualTo(parentBProjectionId);

@@ -29,7 +29,7 @@ last_reviewed: 2026-11-25   # T-PERM-118 核查收口：§1 补类型支持面�
 - **本页可 CRUD**：BASIC_ROLE（`MANAGEABLE_ROLE_TYPES`，T-PERM-043 后仅此一项）。
 - **配权入口已恢复（T-FE-036，2026-08-02）**：角色信息卡片提供「权限授予」按钮（`ROLE:VIEW` 门控），跳转 `/perm/grant?subjectType=ROLE`；BASIC_ROLE 携带 `roleExternalId` 预选。本页不内嵌配权矩阵。**按钮文案按 ROLE:MANAGE 二分（T-FE-055，2026-09-20）**：另持 `ROLE:MANAGE` 显示「权限授予」、仅 `ROLE:VIEW` 显示「查看权限」（进授予页为只读矩阵，文案不承诺授予；`grant-entry.ts` 三入口单源）。
 - **树结构（C2）**：后端 `getRoleTree` 返回**扁平森林**——根 = `parentId=null` 的真实角色，`TreeBuilder` 按 parentId 组装，**无任何"类型虚拟根"节点**。前端 hook `filterVisibleTree` 裁剪为仅 BASIC_ROLE 展示（跳过 mock ROOT 容器、按类型过滤；GROUP_ROLE 节点整棵裁掉）。
-- **类型支持面**：各角色类型在管理台、通用接口、同步与读取入口的支持面以[契约总册 §10.6](../access-service-api-contract.md#contract-section-10-6)为准；后端通用接口对 PERSONAL 与自定义类型开放，本页不提供入口。
+- **类型支持面**：各角色类型在管理台、通用接口、同步与读取入口的支持面以[契约总册 §10.6](../access-service-api-contract.md#contract-section-10-6)为准；后端通用接口对 PERSONAL 开放，自定义类型的角色只能经角色同步创建（通用接口可以更新、移动、删除已存在的行），本页不提供入口。
 
 ## 2. 布局结构
 

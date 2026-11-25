@@ -17,7 +17,7 @@ import java.util.Map;
  * @param roleTypeCode          角色类型编码（调用方自有 role_type；预置类型在入口拒绝，见契约 §10.6）
  * @param roleExternalId        外部稳定 ID
  * @param name                  名称
- * @param parentRoleTypeCode    父角色类型编码（可选）
+ * @param parentRoleTypeCode    父角色类型编码（可选，须与 roleTypeCode 一致；跨类型按 PARENT_TYPE_MISMATCH 拒绝）
  * @param parentRoleExternalId  父角色外部 ID（可选）
  * @param treeRootExternalId    树根外部 ID（用于 scopeKey）
  * @param status                状态值（可选）

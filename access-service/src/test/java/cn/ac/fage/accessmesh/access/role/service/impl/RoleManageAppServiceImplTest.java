@@ -649,8 +649,6 @@ class RoleManageAppServiceImplTest {
         when(subjectDomainService.selectValidRoleById(1L, 123L)).thenReturn(role);
         when(engine.hasPermissionByCode(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE),
             eq("123"), eq(OperationCode.MANAGE))).thenReturn(true);
-        when(subjectDomainService.findUserIdsByEffectiveRoles(1L, java.util.Set.of(123L)))
-            .thenReturn(java.util.Set.of(66L));
 
         try (MockedStatic<OperatorContext> operatorContext = mockStatic(OperatorContext.class)) {
             operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
@@ -671,7 +669,7 @@ class RoleManageAppServiceImplTest {
         verify(localProjectionDomainService).upsertRoleResource(1L, 123L, "运维角色", 1, null);
     }
 
-    /** T-ACCESS-019：moveRole 投影镜像新父节点，旧父链成员在树变更前预计算失效。 */
+    /** T-ACCESS-019：moveRole 投影镜像新父节点；受影响用户由移动后的按角色登记覆盖，不预查旧树成员。 */
     @Test
     void shouldProjectRoleResourceOnMove() {
         AbstractRole role = new AbstractRole();
@@ -688,8 +686,6 @@ class RoleManageAppServiceImplTest {
         when(subjectDomainService.selectValidRoleById(1L, 200L)).thenReturn(newParent);
         when(engine.hasPermissionByCode(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE),
             eq("123"), eq(OperationCode.MANAGE))).thenReturn(true);
-        when(subjectDomainService.findUserIdsByEffectiveRoles(1L, java.util.Set.of(123L)))
-            .thenReturn(java.util.Set.of(66L));
 
         try (MockedStatic<OperatorContext> operatorContext = mockStatic(OperatorContext.class)) {
             operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);

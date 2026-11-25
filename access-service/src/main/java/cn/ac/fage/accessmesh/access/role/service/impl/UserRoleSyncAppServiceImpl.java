@@ -133,6 +133,8 @@ public class UserRoleSyncAppServiceImpl implements UserRoleSyncAppService {
         }
         localProjectionGuard.rejectInternalSourceService(req.scope().sourceService());
         localProjectionGuard.rejectReservedUserRoleSource(req.scope().sourceType());
+        // scope 级保留角色类型拒绝（与 single 同口径；items 为空时没有 item 层检查，须在此拦住）
+        localProjectionGuard.rejectReservedRoleType(req.scope().roleTypeCode());
         // scope 级拒绝（item.roleTypeCode 须等于 scope 的既有守卫覆盖 item 面；先于服务-类型白名单，
         // 白名单声明亦不生效；与角色面 fullSync 同口径）
         rejectNonSyncableRoleType(req.scope().roleTypeCode());

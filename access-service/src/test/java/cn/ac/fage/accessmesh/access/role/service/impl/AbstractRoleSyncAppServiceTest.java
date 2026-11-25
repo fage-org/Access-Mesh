@@ -346,58 +346,66 @@ class AbstractRoleSyncAppServiceTest {
         org.mockito.Mockito.verifyNoInteractions(abstractRoleMapper);
     }
 
-    /** 类型值层双保险：自定义别名 type_code 映射到预置类型的 type_value 时同样拒绝，不推进版本、不写角色。 */
-    @Test
-    void shouldRejectAliasMappedToPresetRoleTypeValueOnSync() {
+    /**
+     * 父角色类型须与角色自身类型一致（跨类型父边收紧，对齐资源同步 T-PERM-068）：显式异类型按
+     * NON_RETRYABLE/PARENT_TYPE_MISMATCH 返回，先于父解析不查库、不推进版本、不写角色。
+     * 父解析桩放行——旧实现会解析到父角色并落库，拒绝只能来自类型比对。
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"BASIC_ROLE", "ORG", "OTHER_TEAM"})
+    void shouldRejectMismatchedParentRoleTypeOnSync(String parentRoleTypeCode) {
         mockHeaderMatch();
-        // 别名码不在预置枚举内（字符串层放行、白名单已声明），类型解析得到 BASIC_ROLE 的类型值
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "ALIAS_ROLE"))
-                .thenReturn(cn.ac.fage.accessmesh.access.type.enums.RoleType.BASIC_ROLE.getValue());
-        AbstractRoleSyncReq req = new AbstractRoleSyncReq("UPSERT", "ALIAS_ROLE", "ext-1",
-                "Ext 1", null, null, "ROOT",
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        lenient().when(typeResolutionService.resolveRoleId(TENANT_ID, parentRoleTypeCode, "parent-1", null))
+                .thenReturn(9L);
+        AbstractRoleSyncReq req = new AbstractRoleSyncReq("UPSERT", "TEAM_ROLE", "ext-1",
+                "Ext 1", parentRoleTypeCode, "parent-1", "ROOT",
                 1, 0, null,
                 SOURCE_SERVICE, "role", "1",
                 new SyncVersionRef(OCCURRED_AT, 1L));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.sync(TENANT_ID, req, httpRequest))
-                .isInstanceOf(BizException.class)
-                .extracting(ex -> ((BizException) ex).getErrorCode())
-                .isEqualTo(PRESET_REJECT_CODE.getCode());
-        org.mockito.Mockito.verify(syncMetadataDomainService, org.mockito.Mockito.never()).applyVersion(
+        SyncResultResp resp = service.sync(TENANT_ID, req, httpRequest);
+
+        assertThat(resp.applied()).isFalse();
+        assertThat(resp.retryClass()).isEqualTo(SyncResultBuilder.RETRY_NON_RETRYABLE);
+        assertThat(resp.reason()).isEqualTo("PARENT_TYPE_MISMATCH: " + parentRoleTypeCode + ":parent-1");
+        verify(typeResolutionService, org.mockito.Mockito.never()).resolveRoleId(any(), any(), any(), any());
+        verify(syncMetadataDomainService, org.mockito.Mockito.never()).applyVersion(
                 org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.anyLong());
-        org.mockito.Mockito.verify(abstractRoleMapper, org.mockito.Mockito.never()).insert(any(AbstractRole.class));
+                org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verifyNoInteractions(abstractRoleMapper);
     }
 
+    /**
+     * full-sync 条目显式异类型父边时逐项 NON_RETRYABLE/PARENT_TYPE_MISMATCH（对齐资源同步 T-PERM-068）：
+     * 该项不推进版本、不写角色，同批的同类型父边项与无父项照常应用。异类型父解析桩放行——
+     * 旧实现会把该项挂到异类型父下。
+     */
     @Test
-    void shouldRejectAliasMappedToPresetRoleTypeValueOnFullSync() {
+    void shouldRejectMismatchedParentRoleTypeOnFullSync() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "ALIAS_ROLE"))
-                .thenReturn(cn.ac.fage.accessmesh.access.type.enums.RoleType.GROUP_ROLE.getValue());
-        cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleFullSyncReq req =
-                new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleFullSyncReq(
-                        new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncScope(
-                                SOURCE_SERVICE, "ALIAS_ROLE", "ROOT"),
-                        java.util.List.of(new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncItem(
-                                "ext-1", "Ext 1", null, null, 1, 0, null,
-                                "role", "1", new SyncVersionRef(OCCURRED_AT, 1L))));
+        AbstractRole parent = role(7L, null);
+        parent.setExternalId("ext-1");
+        stubFullSyncBase(java.util.List.of(parent), java.util.Map.of("ext-1", 7L));
+        lenient().when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("BASIC_ROLE"), any(), isNull()))
+                .thenReturn(java.util.Map.of("ext-1", 99L));
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.fullSync(TENANT_ID, req, httpRequest))
-                .isInstanceOf(BizException.class)
-                .extracting(ex -> ((BizException) ex).getErrorCode())
-                .isEqualTo(PRESET_REJECT_CODE.getCode());
-        org.mockito.Mockito.verify(syncMetadataDomainService, org.mockito.Mockito.never()).applyVersion(
-                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.anyLong());
-        org.mockito.Mockito.verify(abstractRoleMapper, org.mockito.Mockito.never()).insert(any(AbstractRole.class));
+        SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(
+                item("ext-1", null, null, 1L),
+                item("ext-2", "TEAM_ROLE", "ext-1", 2L),
+                item("ext-3", "BASIC_ROLE", "ext-1", 3L))), httpRequest);
+
+        assertThat(resp.detail().appliedCount()).isEqualTo(2);
+        assertThat(resp.detail().failedCount()).isEqualTo(1);
+        assertThat(resp.detail().itemResults().get(2).retryClass()).isEqualTo(SyncResultBuilder.RETRY_NON_RETRYABLE);
+        assertThat(resp.detail().itemResults().get(2).reason()).isEqualTo("PARENT_TYPE_MISMATCH: BASIC_ROLE:ext-1");
+        // 既有项更新一次、同类型父边的新项插入一次；跨类型父边的新项不落库
+        org.mockito.Mockito.verify(abstractRoleMapper, org.mockito.Mockito.times(1)).update(any(AbstractRole.class));
+        org.mockito.Mockito.verify(abstractRoleMapper, org.mockito.Mockito.times(1)).insert(any(AbstractRole.class));
     }
 
     /** T-PERM-022 评审收口：sync 通道 parent 环路防护——parent 指向角色自身时 nonRetryable 拒绝，

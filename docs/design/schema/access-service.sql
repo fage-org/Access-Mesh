@@ -726,11 +726,12 @@ COMMENT ON COLUMN abstract_user.delete_flag IS '逻辑删除：0=未删除，删
 -- -----------------------------------------------------------------------------
 -- 20. abstract_role - 抽象角色表（树形结构，通过 parent_id 支持层级）
 --     角色类型说明：
---       ORG(1) 组织：树形，同步自 sys_org
+--       ORG(1) 组织：树形，随 sys_org 同事务维护
 --       POSITION(2) 职位：平铺（不可有子级），分配给用户时 user_role.relation_id 记录所属组织 abstract_role.id
---       PERSONAL(3) 个人：平铺，每用户1个，独立
+--       PERSONAL(3) 个人：平铺，独立；随用户创建的生命周期机制未实现
 --       GROUP_ROLE(5) 分组角色：已冻结——写入入口全部拒绝，运行时不展开存量组绑定（T-PERM-043、T-PERM-123），仅保留存量行的读取与清理
---       BASIC_ROLE(6) 基本角色：平铺（不可有子级），承载实际权限配置
+--       BASIC_ROLE(6) 基本角色：支持同类型嵌套（删除级联子孙），承载实际权限配置；
+--                            自定义 role_type 的角色行只能经角色同步创建（abstract-role/create 只接受预置类型值）
 --     owner_service_code 语义同 abstract_user
 -- -----------------------------------------------------------------------------
 CREATE TABLE abstract_role (

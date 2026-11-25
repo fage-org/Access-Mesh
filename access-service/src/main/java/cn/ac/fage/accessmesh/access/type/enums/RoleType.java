@@ -57,7 +57,7 @@ public enum RoleType {
      * 基本角色
      * <p>
      * 表示基础业务角色，如管理员、普通用户等。
-     * 不支持层级结构，删除时不会级联删除。
+     * 支持同类型层级结构，删除时级联删除所有子孙角色。
      * 可以配置权限。
      * </p>
      */
@@ -125,24 +125,6 @@ public enum RoleType {
         }
         for (RoleType t : values()) {
             if (t.name().equals(code)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 类型值是否属于预置角色类型
-     *
-     * @param value 角色类型值，可以为null
-     * @return 属于预置角色类型返回 true
-     */
-    public static boolean isPresetValue(Integer value) {
-        if (value == null) {
-            return false;
-        }
-        for (RoleType t : values()) {
-            if (t.value == value) {
                 return true;
             }
         }

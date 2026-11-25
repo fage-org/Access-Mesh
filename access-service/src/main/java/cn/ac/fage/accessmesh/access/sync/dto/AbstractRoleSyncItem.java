@@ -12,7 +12,7 @@ import java.util.Map;
  *
  * @param roleExternalId        外部稳定 ID
  * @param name                  名称
- * @param parentRoleTypeCode    父角色类型编码（可选）
+ * @param parentRoleTypeCode    父角色类型编码（可选，缺省为 scope 的角色类型；显式传入须与之一致，跨类型该项按 PARENT_TYPE_MISMATCH 拒绝）
  * @param parentRoleExternalId  父角色外部 ID（可选）
  * @param status                状态值（可选）
  * @param sortOrder             排序（可选）

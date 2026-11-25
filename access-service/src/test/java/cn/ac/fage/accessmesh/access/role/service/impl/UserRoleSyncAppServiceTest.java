@@ -251,8 +251,8 @@ class UserRoleSyncAppServiceTest {
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).getErrorCode())
                 .isEqualTo(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
-        org.mockito.Mockito.verifyNoInteractions(syncTypeGuard);
-        verify(userRoleMapper, never()).insert(any(UserRole.class));
+        // 拒绝先于白名单、版本写入与绑定表的一切读写
+        org.mockito.Mockito.verifyNoInteractions(syncTypeGuard, syncMetadataDomainService, userRoleMapper);
     }
 
     /** full-sync 的 scope 角色类型为 PERSONAL 时整单拒绝（item 类型须等于 scope 的既有守卫覆盖 item 面）。 */
@@ -272,8 +272,8 @@ class UserRoleSyncAppServiceTest {
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).getErrorCode())
                 .isEqualTo(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
-        org.mockito.Mockito.verifyNoInteractions(syncTypeGuard);
-        verify(userRoleMapper, never()).insert(any(UserRole.class));
+        // 拒绝先于白名单、版本写入与绑定表的一切读写
+        org.mockito.Mockito.verifyNoInteractions(syncTypeGuard, syncMetadataDomainService, userRoleMapper);
     }
 
     /** BASIC_ROLE 是普通角色：服务白名单声明后，成员关系同步可把自有主体绑到它（setUp 默认放行白名单）。 */
@@ -496,6 +496,25 @@ class UserRoleSyncAppServiceTest {
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).getErrorCode())
                 .isEqualTo(AccessErrorCode.LOCAL_PROJECTION_IMMUTABLE.getCode());
+    }
+
+    /**
+     * full-sync 的 scope 角色类型为保留键（ORG/POSITION）时整单拒绝（20045，与 single 同口径）。
+     * items 为空时没有 item 层检查，scope 层必须拦住；旧实现下空清单校准可以通过（本用例不抛 20045）。
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"ORG", "POSITION"})
+    void shouldRejectReservedRoleScope_whenFullSync(String roleTypeCode) {
+        mockHeaderMatch();
+        UserRoleFullSyncReq req = new UserRoleFullSyncReq(
+                new UserRoleSyncScope(SOURCE_SERVICE, "HR_MEMBER", roleTypeCode, "1"), List.of());
+
+        assertThatThrownBy(() -> service.fullSync(TENANT_ID, req, httpRequest))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getErrorCode())
+                .isEqualTo(AccessErrorCode.LOCAL_PROJECTION_IMMUTABLE.getCode());
+        // 拒绝先于白名单、版本写入与绑定表的一切读写
+        org.mockito.Mockito.verifyNoInteractions(syncTypeGuard, syncMetadataDomainService, userRoleMapper);
     }
 
     @Test

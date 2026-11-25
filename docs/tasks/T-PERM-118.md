@@ -40,7 +40,7 @@ last_updated: 2026-11-25
 核查完成（2026-11-25）。当前口径：
 
 1. 角色类型在各入口的支持面以[契约总册 §10.6](../../docs/design/access-service-api-contract.md#contract-section-10-6) 的矩阵为准。管理台角色页只维护 `BASIC_ROLE`，「新增角色」与表单类型选项只有它。
-2. `GROUP_ROLE`：写入入口全部拒绝，存量行可读、可清理；运行时展开退役已由 [T-PERM-123](T-PERM-123.md) 实施。没有在用的环境存在存量行，不提供数据订正。
+2. `GROUP_ROLE`：写入入口全部拒绝，存量角色行可读、可经 `move`、`remove` 清理；运行时展开退役已由 [T-PERM-123](T-PERM-123.md) 实施。没有在用的环境存在存量行，不提供数据订正。
 3. 角色同步只接受自定义类型；成员关系同步对 `BASIC_ROLE` 须声明后放行、对 `PERSONAL` 拒绝。两者已由 [T-PERM-124](T-PERM-124.md) 实施。
 4. `PERSONAL`：维持现状——通用接口可创建、授权与分配，没有生命周期，管理台没有维护页与授权入口。个人角色随用户创建的生命周期转入独立[计划](../plans/personal-role-lifecycle-plan.md)，由 [T-ACCESS-162](T-ACCESS-162.md) 定稿，只建卡未启动。
 5. 拒绝提示的说明文字与表结构注释已随 T-PERM-123、T-PERM-124 订正，以契约总册 §10.6 为准。
@@ -56,7 +56,7 @@ last_updated: 2026-11-25
 
 ## 非目标 / 遗留
 
-- 自定义 role_type 之间的同名改写：两个服务声明同一个自定义类型时，后同步者仍可改写前者写入的同名角色行。行为由读代码得出、未运行实证，是否处理待用户确认，登记在 [T-PERM-124](T-PERM-124.md) 的非目标。
+- 自定义 role_type 之间的同名改写：两个服务声明同一个自定义类型时，后同步者仍可改写前者写入的同名角色行。行为已由 T-PERM-124 的旧实现下失败用例实证（单测与容器测试两层）；本次不处理（2026-11-25 用户确认），登记在 [T-PERM-124](T-PERM-124.md) 的非目标。
 - `RoleResp.roleTypeName` 对自定义角色类型返回空串（`RoleType.safeGetLabel`）。用户详情的分配候选只含 `BASIC_ROLE` 与 `PERSONAL`，其他页面是否展示它未核。
 - 成员关系同步的绑定经过角色互斥写守卫：`UserRoleSyncAppServiceImpl` 在绑定路径装载互斥规则（T-PERM-064、T-PERM-075 的守卫），核对于 T-PERM-124。
 - 同步通道的结论（预置类型放行、同名角色行改写）已由 T-PERM-124 的旧实现下失败用例实证，单测与容器测试两层。
@@ -70,7 +70,7 @@ last_updated: 2026-11-25
 盘点（按源码核对）：
 
 - 管理台角色页：`MANAGEABLE_ROLE_TYPES` 只含 `BASIC_ROLE`，「新增角色」下拉与表单类型选项由它派生。
-- `abstract-role/create`：`ORG`、`POSITION` 由本地投影保护拒绝（20045），`GROUP_ROLE` 拒绝（20022），`PERSONAL` 与自定义类型走通用路径。`update` 对 `GROUP_ROLE` 与本地投影行拒绝；`move`、`remove` 对本地投影行拒绝，对 `GROUP_ROLE` 可用。
+- `abstract-role/create`：`ORG`、`POSITION` 由本地投影保护拒绝（20045），`GROUP_ROLE` 拒绝（20022），`PERSONAL` 走通用路径；自定义类型在应用服务层放行，但领域层的类型枚举校验只接受预置类型值，实际以 400 返回。`update` 对 `GROUP_ROLE` 与本地投影行拒绝；`move`、`remove` 对本地投影行拒绝，对 `GROUP_ROLE` 可用。
 - 同步：`abstract-role` 的 `sync|full-sync` 拒绝保留键与 `GROUP_ROLE`，其余按服务-类型白名单放行；`user-role` 的 `sync|full-sync` 同样只拦这两类。白名单保存只校验结构。
 - 用户详情的分配候选为 `BASIC_ROLE` 与 `PERSONAL`；授权页角色入口只列 `BASIC_ROLE`；互斥规则页的角色选项请求 `BASIC_ROLE` 与 `GROUP_ROLE`。
 - 拒绝点：管理接口与同步接口对 `GROUP_ROLE` 的拒绝共用 `ROLE_TYPE_MISMATCH(20022)` 与同一句式，括注「首期功能角色仅 BASIC_ROLE」与接口实际支持面不符。
@@ -97,3 +97,5 @@ design_writeback：契约总册（§10.1 过时表述订正、新增 §10.6 角�
 本地双轨核对：无生产代码与测试改动。代码轨核对各入口的类型判定、拒绝先后顺序与测试消费者，写入的代码事实与源码逐项对照。文档轨核对本卡与新卡的 frontmatter、看板与计划的状态、计数器、相对链接与显式锚点，轮次词扫描无命中。
 
 验证方式：后端与前端代码只读对照，未运行测试，未在浏览器中操作页面。
+
+**codex sol 外评处置（2026-11-25，gpt-6.1-sol + max，read-only，multi_agent 硬关）**：评审范围 `1935439ac..1d7a50fa2`，本卡与 T-PERM-124、T-PERM-123 同批。核查结论有两处与代码不符，均已订正：`abstract-role/create` 对自定义类型实际以 400 返回（领域层只接受预置类型值），本卡盘点与契约 §10.6 的「自定义类型可经管理接口创建」改为「创建不可、更新可」，按用户确认不改实现；`user-role/revoke` 查不到 `GROUP_ROLE` 形态的存量绑定行，「存量行可读、可清理」限定为角色行经 `move`、`remove` 清理。同名改写的遗留项表述与 T-PERM-124 的非目标对齐（本次不处理）。实现侧的处置见 T-PERM-123、T-PERM-124。

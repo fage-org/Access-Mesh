@@ -225,14 +225,14 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         for (String code : roleTypeCodes) {
             if (PermConstants.TargetType.GROUP_ROLE.equals(code)) {
                 throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                    "GROUP_ROLE 分组角色已冻结，不支持绑定（存量绑定可撤销）");
+                    "GROUP_ROLE 分组角色已冻结，不支持绑定");
             }
         }
         Map<String, Integer> typeValues = typeResolutionService.batchResolveTypeValues(tenantId, "role_type", roleTypeCodes);
         for (Integer value : typeValues.values()) {
             if (value != null && value == RoleType.GROUP_ROLE.getValue()) {
                 throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                    "GROUP_ROLE 分组角色已冻结，不支持绑定（存量绑定可撤销）");
+                    "GROUP_ROLE 分组角色已冻结，不支持绑定");
             }
         }
     }

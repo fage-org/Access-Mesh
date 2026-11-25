@@ -45,7 +45,9 @@ import java.util.Set;
  * abstract-role 同步应用服务实现。
  * <p>
  * T-PERM-124：角色同步只接受调用方自有 role_type。预置角色类型在入口拒绝，先于服务-类型白名单，
- * 白名单声明 BASIC_ROLE 或 PERSONAL 也不生效；各类型在各入口的支持面见契约总册 §10.6。
+ * 白名单声明 BASIC_ROLE 或 PERSONAL 也不生效；父角色类型须与角色自身类型一致（跨类型父边按
+ * PARENT_TYPE_MISMATCH 拒绝且不推进版本，对齐资源同步；管理面删除父角色不会级联到其他类型的角色）；
+ * 各类型在各入口的支持面见契约总册 §10.6。
  * </p>
  */
 @Service
@@ -137,7 +139,6 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         if (roleType == null) {
             return SyncResultBuilder.nonRetryable("Unknown roleTypeCode: " + req.roleTypeCode());
         }
-        rejectPresetRoleTypeValue(req.roleTypeCode(), roleType);
 
         // 4. 计算 keys（版本预判需 businessKeyHash/scopeKeyHash，前移）
         String businessKey = SyncKeyCodecUtil.abstractRoleBusinessKey(req.roleTypeCode(), req.roleExternalId());
@@ -162,6 +163,12 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         if (OP_UPSERT.equals(op)
                 && req.parentRoleTypeCode() != null && !req.parentRoleTypeCode().isBlank()
                 && req.parentRoleExternalId() != null && !req.parentRoleExternalId().isBlank()) {
+            // 跨类型父边收紧（对齐资源同步 T-PERM-068）：显式异类型 NON_RETRYABLE，先于父解析不查库；
+            // 位于只读版本预判之后——旧事件按 STALE 钝化，新版本才判定，拒绝不推进同步版本
+            if (!req.roleTypeCode().equals(req.parentRoleTypeCode())) {
+                return SyncResultBuilder.nonRetryable(parentTypeMismatchReason(
+                        req.parentRoleTypeCode(), req.parentRoleExternalId()));
+            }
             parentId = typeResolutionService.resolveRoleId(
                     tenantId, req.parentRoleTypeCode(), req.parentRoleExternalId(), null);
             if (parentId == null) {
@@ -277,7 +284,6 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
                     "Unknown roleTypeCode: " + req.scope().roleTypeCode(),
                     req.items().size(), List.of(denied));
         }
-        rejectPresetRoleTypeValue(req.scope().roleTypeCode(), roleType);
 
         String scopeKey = SyncKeyCodecUtil.abstractRoleScopeKey(req.scope().roleTypeCode(), req.scope().treeRootExternalId());
         String scopeKeyHash = SyncKeyCodecUtil.sha256Hex(scopeKey);
@@ -375,6 +381,15 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
             }
 
             if (item.parentRoleExternalId() != null && !item.parentRoleExternalId().isBlank()) {
+                // 跨类型父边收紧（对齐资源同步 T-PERM-068）：显式异类型 item 级 NON_RETRYABLE，
+                // 先于 applyVersion 不推进同步版本；位于版本预判之后（旧事件按 STALE 钝化）
+                if (!itemParentTypeCode.equals(req.scope().roleTypeCode())) {
+                    failed++;
+                    itemResults.add(new SyncResultResp.ItemResult(businessKey, false, false,
+                            SyncResultBuilder.RETRY_NON_RETRYABLE,
+                            parentTypeMismatchReason(itemParentTypeCode, item.parentRoleExternalId())));
+                    continue;
+                }
                 Map<String, Long> parentMap = parentResolvedByType.get(itemParentTypeCode);
                 parentId = parentMap == null ? null : parentMap.get(item.parentRoleExternalId());
                 if (parentId == null) {
@@ -499,7 +514,11 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
     // helpers
     // ---------------------------------------------------------------------
 
-    /** 契约 总册 §19.7：full-sync item 的父角色类型缺省 = scope.roleTypeCode（跨类型须显式传） */
+    /**
+     * 契约总册 §19.7：full-sync item 的父角色类型缺省 = scope.roleTypeCode。显式传入时须与
+     * scope.roleTypeCode 一致（跨类型父边按 PARENT_TYPE_MISMATCH 逐项拒绝），通过校验的项返回值
+     * 恒等于 scope 的角色类型。
+     */
     private String effectiveParentTypeCode(AbstractRoleSyncItem item, String scopeRoleTypeCode) {
         return (item.parentRoleTypeCode() == null || item.parentRoleTypeCode().isBlank())
                 ? scopeRoleTypeCode : item.parentRoleTypeCode();
@@ -566,21 +585,19 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
     }
 
     /**
-     * 预置角色的类型值校验（防御纵深，对齐 createRole 的类型值层判定）。
+     * 跨类型父边的拒绝原因（对齐资源同步 T-PERM-068 的 {@code PARENT_TYPE_MISMATCH}）。
      * <p>
-     * 自定义别名 type_code 映射到预置类型值时同样拒绝。现实被 type_definition 的类型值唯一约束
-     * 与自动分配规则封死，此处为入口字符串层之外的类型值层保险。
+     * 父角色类型须与角色自身类型一致（同管理接口 createRole、moveRole 的同类型规则）：跨类型父边会把
+     * 外部角色挂到其他类型的节点（含管理台功能角色）之下，管理面删除父角色时按 parent_id 级联软删
+     * 全部子孙并回收其授权，不看子孙类型。
      * </p>
      *
-     * @param roleTypeCode 请求的角色类型码
-     * @param roleType      数据库解析出的角色类型值
-     * @throws BizException 类型值属于预置角色类型（20022）
+     * @param parentRoleTypeCode   请求的父角色类型码
+     * @param parentRoleExternalId 请求的父角色外部 ID
+     * @return 同步结果中的 reason 文本
      */
-    private void rejectPresetRoleTypeValue(String roleTypeCode, Integer roleType) {
-        if (RoleType.isPresetValue(roleType)) {
-            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "角色同步只接受自定义角色类型，类型 " + roleTypeCode + " 映射到预置角色类型值: " + roleType);
-        }
+    private static String parentTypeMismatchReason(String parentRoleTypeCode, String parentRoleExternalId) {
+        return "PARENT_TYPE_MISMATCH: " + parentRoleTypeCode + ":" + parentRoleExternalId;
     }
 
     /**

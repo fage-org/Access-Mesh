@@ -318,9 +318,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
                     "父角色不能是自身或该角色的子孙: " + parentId);
             }
         }
-        // 旧父链成员须在树变更前反查（提交后旧链关系不可再发现）；
-        // 新父链成员由提交后 markRoles 反查覆盖（新树可达）
-        Set<Long> oldTreeUserIds = subjectDomainService.findUserIdsByEffectiveRoles(tenantId, Set.of(roleId));
         role.setParentId(parentId);
         role.setUpdatedBy(operatorId);
         role.setUpdatedAt(LocalDateTime.now());
@@ -342,7 +339,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         localProjectionDomainService.upsertRoleResource(
             tenantId, roleId, role.getName(), role.getStatus(), role.getParentId());
         recordProjectionChange(tenantId, operatorId, roleId, "UPSERT");
-        PermissionChangeContext.markUsers(tenantId, oldTreeUserIds);
+        // 移动不改变直接绑定关系，受影响用户即该角色的直接持有者，由 markRoles 反查覆盖
         PermissionChangeContext.markRoles(tenantId, Set.of(roleId));
     }
 

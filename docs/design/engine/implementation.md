@@ -156,7 +156,7 @@ cn.ac.fage.accessmesh.permission
 
 合并了旧 `AbstractUserDomainService`、`AbstractRoleDomainService` 和 `UserRoleDomainService`。
 
-组角色的批量装载与内存遍历共用实现（T-PERM-101）：运行时解析剪掉 status≠1 的组及其子树，原始持有检查不剪禁用组；绑定有效期窗口仍由原始持有侧保留，缓存和基础角色有效性过滤保持原入口职责。
+运行时不装载组角色（T-PERM-123，组展开已退役）：有效角色解析与原始持有候选只计直接持有行，存量 `target_type='GROUP_ROLE'` 绑定行被跳过；绑定有效期窗口仍由原始持有侧保留，缓存和基础角色有效性过滤保持原入口职责。
 
 ```java
 public interface SubjectDomainService {
@@ -174,7 +174,7 @@ public interface SubjectDomainService {
 
     // 缓存失效
     void invalidateRoleCacheBatch(Long tenantId, Set<Long> userIds);
-    void invalidateRoleCacheByRole(Long tenantId, Long roleId);
+    void invalidateRoleCacheByRoles(Long tenantId, Set<Long> roleIds);
 }
 ```
 

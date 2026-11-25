@@ -101,7 +101,7 @@ public final class OperationCode {
      */
     public static final String RESET_PASSWORD = "RESET_PASSWORD";
 
-    // ===== ROLE（分组角色分配/撤销；MANAGE 见通用段） =====
+    // ===== ROLE（角色分配/撤销；MANAGE 见通用段） =====
     // （ADMIN_ROLE:GRANT/REVOKE 已随 T-ACCESS-018 类型收敛删除：零生产消费者，职责由 ROLE:MANAGE 承担）
 
     /**
