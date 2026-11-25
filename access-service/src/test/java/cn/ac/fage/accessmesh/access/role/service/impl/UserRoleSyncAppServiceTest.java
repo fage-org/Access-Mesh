@@ -235,6 +235,70 @@ class UserRoleSyncAppServiceTest {
         verify(userRoleMapper, never()).insert(any(UserRole.class));
     }
 
+    /**
+     * T-PERM-124：成员关系同步拒绝 PERSONAL 目标（20022，先于服务-类型白名单）；个人角色不开放给外部
+     * 同步绑定。旧实现经白名单声明可走到绑定落库（本用例在旧实现下不抛 20022）。
+     */
+    @Test
+    void shouldRejectPersonalRoleBinding_whenBind() {
+        mockHeaderMatch();
+        UserRoleSyncReq req = new UserRoleSyncReq("BIND", "HR_MEMBER",
+                "EMP", "e-100", "PERSONAL", "1", "personal-1", "TEAM_ROLE:team-2",
+                null, null, SOURCE_SERVICE, "user", "u1",
+                new SyncVersionRef(OCCURRED_AT, 1L));
+
+        assertThatThrownBy(() -> service.sync(TENANT_ID, req, httpRequest))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getErrorCode())
+                .isEqualTo(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
+        org.mockito.Mockito.verifyNoInteractions(syncTypeGuard);
+        verify(userRoleMapper, never()).insert(any(UserRole.class));
+    }
+
+    /** full-sync 的 scope 角色类型为 PERSONAL 时整单拒绝（item 类型须等于 scope 的既有守卫覆盖 item 面）。 */
+    @Test
+    void shouldRejectPersonalRoleScope_whenFullSync() {
+        mockHeaderMatch();
+        UserRoleFullSyncReq req = new UserRoleFullSyncReq(
+                new UserRoleSyncScope(SOURCE_SERVICE, "HR_MEMBER", "PERSONAL", "1"),
+                List.of(new UserRoleSyncItem(
+                        "EMP", "e-100",
+                        "PERSONAL", "personal-1",
+                        "TEAM_ROLE:team-2",
+                        null, null, "user", "e-100",
+                        new SyncVersionRef(OCCURRED_AT, 1L))));
+
+        assertThatThrownBy(() -> service.fullSync(TENANT_ID, req, httpRequest))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getErrorCode())
+                .isEqualTo(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
+        org.mockito.Mockito.verifyNoInteractions(syncTypeGuard);
+        verify(userRoleMapper, never()).insert(any(UserRole.class));
+    }
+
+    /** BASIC_ROLE 是普通角色：服务白名单声明后，成员关系同步可把自有主体绑到它（setUp 默认放行白名单）。 */
+    @Test
+    void shouldApply_whenBindBuiltinBasicRole() {
+        mockHeaderMatch();
+        mockApplyVersionApplied();
+        when(typeResolutionService.resolveUserId(TENANT_ID, "EMP", "e-100")).thenReturn(100L);
+        when(typeResolutionService.resolveRoleId(TENANT_ID, "BASIC_ROLE", "basic-1", null)).thenReturn(200L);
+        when(typeResolutionService.resolveRoleId(TENANT_ID, "TEAM_ROLE", "team-2", null)).thenReturn(300L);
+        when(userRoleMapper.insert(any(UserRole.class))).thenReturn(1);
+        UserRoleSyncReq req = new UserRoleSyncReq("BIND", "HR_MEMBER",
+                "EMP", "e-100", "BASIC_ROLE", "1", "basic-1", "TEAM_ROLE:team-2",
+                null, null, SOURCE_SERVICE, "hr_member", "e-100:basic-1",
+                new SyncVersionRef(OCCURRED_AT, 1L));
+
+        SyncResultResp resp = service.sync(TENANT_ID, req, httpRequest);
+
+        assertThat(resp.applied()).isTrue();
+        ArgumentCaptor<UserRole> cap = ArgumentCaptor.forClass(UserRole.class);
+        verify(userRoleMapper).insert(cap.capture());
+        assertThat(cap.getValue().getAbstractUserId()).isEqualTo(100L);
+        assertThat(cap.getValue().getTargetId()).isEqualTo(200L);
+    }
+
     @Test
     void shouldRejectReservedRelationType_whenBind() {
         mockHeaderMatch();

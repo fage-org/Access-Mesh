@@ -177,13 +177,13 @@ class FullSyncResponseContractTest {
     @Test
     void abstractRoleFullSync_allSuccess_topLevelMatchesSyncContract() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(1);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
         when(syncMetadataDomainService.applyVersion(eq(TENANT_ID), anyString(), anyString(),
                 anyString(), anyString(), anyString(), anyString(),
                 anyString(), anyString(), any(LocalDateTime.class), anyLong()))
                 .thenReturn(SyncMetadataDomainService.ApplyVersionResult.APPLIED);
-        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(1), any())).thenReturn(java.util.Collections.emptyList());
-        lenient().when(abstractRoleMapper.selectByTypeAndExternalId(eq(TENANT_ID), eq(1), anyString())).thenReturn(null);
+        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(21), any())).thenReturn(java.util.Collections.emptyList());
+        lenient().when(abstractRoleMapper.selectByTypeAndExternalId(eq(TENANT_ID), eq(21), anyString())).thenReturn(null);
         lenient().when(abstractRoleMapper.insert(any(AbstractRole.class))).thenReturn(1);
         lenient().when(syncMetadataDomainService.listScopeForFullSync(anyLong(), anyString(), anyString(), anyString()))
                 .thenReturn(Collections.emptyList());
@@ -198,7 +198,7 @@ class FullSyncResponseContractTest {
                 org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
                 org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class));
         AbstractRoleFullSyncReq req = new AbstractRoleFullSyncReq(
-                new AbstractRoleSyncScope(SOURCE_SERVICE, "BASIC_ROLE", "ROOT"),
+                new AbstractRoleSyncScope(SOURCE_SERVICE, "TEAM_ROLE", "ROOT"),
                 List.of(new AbstractRoleSyncItem("org-1", "Org 1", null, null,
                         1, 0, null, null, null, new SyncVersionRef(OCCURRED_AT, 1L))));
 
@@ -217,10 +217,10 @@ class FullSyncResponseContractTest {
     @Test
     void abstractRoleFullSync_partialFailure_topLevelRetryable() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(1);
-        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("BASIC_ROLE"), any(), eq(null)))
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("TEAM_ROLE"), any(), eq(null)))
                 .thenReturn(java.util.Collections.emptyMap());
-        lenient().when(typeResolutionService.resolveRoleId(eq(TENANT_ID), eq("BASIC_ROLE"), eq("missing-parent"), eq(null)))
+        lenient().when(typeResolutionService.resolveRoleId(eq(TENANT_ID), eq("TEAM_ROLE"), eq("missing-parent"), eq(null)))
                 .thenReturn(null);
         lenient().when(syncMetadataDomainService.listScopeForFullSync(anyLong(), anyString(), anyString(), anyString()))
                 .thenReturn(Collections.emptyList());
@@ -235,8 +235,8 @@ class FullSyncResponseContractTest {
                 org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
                 org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class));
         AbstractRoleFullSyncReq req = new AbstractRoleFullSyncReq(
-                new AbstractRoleSyncScope(SOURCE_SERVICE, "BASIC_ROLE", "ROOT"),
-                List.of(new AbstractRoleSyncItem("org-1", "Org 1", "BASIC_ROLE", "missing-parent",
+                new AbstractRoleSyncScope(SOURCE_SERVICE, "TEAM_ROLE", "ROOT"),
+                List.of(new AbstractRoleSyncItem("org-1", "Org 1", "TEAM_ROLE", "missing-parent",
                         1, 0, null, null, null, new SyncVersionRef(OCCURRED_AT, 1L))));
 
         SyncResultResp resp = service.fullSync(TENANT_ID, req, httpRequest);

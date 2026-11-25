@@ -106,4 +106,44 @@ public enum RoleType {
             return "";
         }
     }
+
+    /**
+     * 类型码是否属于预置角色类型
+     * <p>
+     * 按枚举名判定。预置角色类型即租户初始化种子里 {@code is_system=true} 的 role_type，
+     * 与本枚举一一对应（系统预置类型只能经种子产生，接口创建的类型 {@code is_system} 固定为 false）。
+     * </p>
+     *
+     * @param code 角色类型码，可以为null
+     * @return 属于预置角色类型返回 true
+     */
+    public static boolean isPresetCode(String code) {
+        if (code == null) {
+            return false;
+        }
+        for (RoleType t : values()) {
+            if (t.name().equals(code)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 类型值是否属于预置角色类型
+     *
+     * @param value 角色类型值，可以为null
+     * @return 属于预置角色类型返回 true
+     */
+    public static boolean isPresetValue(Integer value) {
+        if (value == null) {
+            return false;
+        }
+        for (RoleType t : values()) {
+            if (t.value == value) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

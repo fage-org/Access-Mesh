@@ -14,7 +14,7 @@ import java.util.Map;
  * </p>
  *
  * @param operation             UPSERT / DISABLE / DELETE
- * @param roleTypeCode          角色类型编码
+ * @param roleTypeCode          角色类型编码（调用方自有 role_type；预置类型在入口拒绝，见契约 §10.6）
  * @param roleExternalId        外部稳定 ID
  * @param name                  名称
  * @param parentRoleTypeCode    父角色类型编码（可选）

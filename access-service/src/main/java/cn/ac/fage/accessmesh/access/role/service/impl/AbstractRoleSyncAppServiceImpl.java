@@ -16,6 +16,7 @@ import cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
 import cn.ac.fage.accessmesh.access.role.service.AbstractRoleSyncAppService;
+import cn.ac.fage.accessmesh.access.type.enums.RoleType;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadataDomainService;
@@ -42,6 +43,10 @@ import java.util.Set;
 
 /**
  * abstract-role 同步应用服务实现。
+ * <p>
+ * T-PERM-124：角色同步只接受调用方自有 role_type。预置角色类型在入口拒绝，先于服务-类型白名单，
+ * 白名单声明 BASIC_ROLE 或 PERSONAL 也不生效；各类型在各入口的支持面见契约总册 §10.6。
+ * </p>
  */
 @Service
 public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppService {
@@ -110,11 +115,7 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         }
         localProjectionGuard.rejectInternalSourceService(req.sourceService());
         localProjectionGuard.rejectReservedRoleType(req.roleTypeCode());
-        // T-PERM-043：GROUP_ROLE 生命周期冻结——外部同步通道与通用 create/update 同口径拒绝（20022）
-        if (PermConstants.TargetType.GROUP_ROLE.equals(req.roleTypeCode())) {
-            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "不支持同步 GROUP_ROLE 分组角色（首期功能角色仅 BASIC_ROLE）");
-        }
+        rejectNonOwnRoleType(req.roleTypeCode());
         // 服务-类型白名单（service_config.extra.syncTypes，fail-closed）：服务须声明该角色类型
         if (!syncTypeGuard.validate(tenantId, req.sourceService(), SyncTypes.role(req.roleTypeCode()))) {
             return SyncResultBuilder.securityDenied("SERVICE_TYPE_NOT_ALLOWED");
@@ -136,6 +137,7 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         if (roleType == null) {
             return SyncResultBuilder.nonRetryable("Unknown roleTypeCode: " + req.roleTypeCode());
         }
+        rejectPresetRoleTypeValue(req.roleTypeCode(), roleType);
 
         // 4. 计算 keys（版本预判需 businessKeyHash/scopeKeyHash，前移）
         String businessKey = SyncKeyCodecUtil.abstractRoleBusinessKey(req.roleTypeCode(), req.roleExternalId());
@@ -247,11 +249,7 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         }
         localProjectionGuard.rejectInternalSourceService(req.scope().sourceService());
         localProjectionGuard.rejectReservedRoleType(req.scope().roleTypeCode());
-        // T-PERM-043：GROUP_ROLE 生命周期冻结——外部同步通道与通用 create/update 同口径拒绝（20022）
-        if (PermConstants.TargetType.GROUP_ROLE.equals(req.scope().roleTypeCode())) {
-            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "不支持同步 GROUP_ROLE 分组角色（首期功能角色仅 BASIC_ROLE）");
-        }
+        rejectNonOwnRoleType(req.scope().roleTypeCode());
         // 服务-类型白名单（fail-closed）：scope 角色类型须在服务声明的 roleTypeCodes 内
         if (!syncTypeGuard.validate(tenantId, req.scope().sourceService(),
                 SyncTypes.role(req.scope().roleTypeCode()))) {
@@ -279,6 +277,7 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
                     "Unknown roleTypeCode: " + req.scope().roleTypeCode(),
                     req.items().size(), List.of(denied));
         }
+        rejectPresetRoleTypeValue(req.scope().roleTypeCode(), roleType);
 
         String scopeKey = SyncKeyCodecUtil.abstractRoleScopeKey(req.scope().roleTypeCode(), req.scope().treeRootExternalId());
         String scopeKeyHash = SyncKeyCodecUtil.sha256Hex(scopeKey);
@@ -541,6 +540,47 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
             return true;
         }
         return subjectDomainService.resolveDescendantRoleIdsBatch(tenantId, Set.of(roleId)).contains(parentId);
+    }
+
+    /**
+     * 角色同步的目标类型校验（先于服务-类型白名单，白名单声明亦不生效）。
+     * <p>
+     * T-PERM-043：GROUP_ROLE 生命周期冻结。T-PERM-124：其余预置角色类型（BASIC_ROLE、PERSONAL）
+     * 同样拒绝——管理台维护的功能角色与个人角色不开放给外部同步写入，外部同步不再能按业务键
+     * 改写同名已有角色行。保留类型 ORG、POSITION 由 {@link LocalProjectionGuard#rejectReservedRoleType}
+     * 在此前拒绝（20045）。
+     * </p>
+     *
+     * @param roleTypeCode 请求的角色类型码
+     * @throws BizException 目标类型为预置角色类型（20022）
+     */
+    private void rejectNonOwnRoleType(String roleTypeCode) {
+        if (PermConstants.TargetType.GROUP_ROLE.equals(roleTypeCode)) {
+            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
+                "GROUP_ROLE 分组角色已冻结，不支持同步");
+        }
+        if (RoleType.isPresetCode(roleTypeCode)) {
+            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
+                "角色同步只接受自定义角色类型，不支持预置类型: " + roleTypeCode);
+        }
+    }
+
+    /**
+     * 预置角色的类型值校验（防御纵深，对齐 createRole 的类型值层判定）。
+     * <p>
+     * 自定义别名 type_code 映射到预置类型值时同样拒绝。现实被 type_definition 的类型值唯一约束
+     * 与自动分配规则封死，此处为入口字符串层之外的类型值层保险。
+     * </p>
+     *
+     * @param roleTypeCode 请求的角色类型码
+     * @param roleType      数据库解析出的角色类型值
+     * @throws BizException 类型值属于预置角色类型（20022）
+     */
+    private void rejectPresetRoleTypeValue(String roleTypeCode, Integer roleType) {
+        if (RoleType.isPresetValue(roleType)) {
+            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
+                "角色同步只接受自定义角色类型，类型 " + roleTypeCode + " 映射到预置角色类型值: " + roleType);
+        }
     }
 
     /**

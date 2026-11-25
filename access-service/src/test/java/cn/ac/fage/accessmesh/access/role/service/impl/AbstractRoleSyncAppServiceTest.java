@@ -43,15 +43,20 @@ import static org.mockito.Mockito.when;
 class AbstractRoleSyncAppServiceTest {
     @Mock private cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService tenantAdminContinuity;
 
+    /**
+     * T-PERM-124：预置角色类型在入口拒绝后，角色同步只处理自定义类型；最后管理员守卫与类型所有者守卫
+     * 保留为纵深防御（同步路径上没有能触发它们的请求）。下列守卫用例以自定义类型样例配合守卫 mock，
+     * 锁定「守卫命中时先于版本推进与事实写入拒绝」的接线。
+     */
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"DISABLE", "DELETE", "UPSERT"})
-    void shouldRejectBuiltinRoleLossBeforeConsumingVersion(String operation) {
+    void shouldRejectProtectedRoleLossBeforeConsumingVersion(String operation) {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(6);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
         AbstractRole existing = role(123L, null);
-        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 6, "bootstrap-admin")).thenReturn(existing);
+        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 21, "team-admin")).thenReturn(existing);
         when(tenantAdminContinuity.isProtectedRole(isNull(), eq(123L))).thenReturn(true);
-        var req = new AbstractRoleSyncReq(operation, "BASIC_ROLE", "bootstrap-admin", null, null, null,
+        var req = new AbstractRoleSyncReq(operation, "TEAM_ROLE", "team-admin", null, null, null,
             "ROOT", 0, null, null, SOURCE_SERVICE, "role", "123", new SyncVersionRef(OCCURRED_AT, 1L));
         var result = service.sync(TENANT_ID, req, httpRequest);
         assertThat(result.retryClass()).isEqualTo(SyncResultBuilder.RETRY_NON_RETRYABLE);
@@ -62,15 +67,15 @@ class AbstractRoleSyncAppServiceTest {
     }
 
     @Test
-    void shouldRejectFullSyncBuiltinDisableWithoutConsumingItemVersion() {
+    void shouldRejectProtectedRoleFullSyncDisableWithoutConsumingItemVersion() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(6);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
         AbstractRole existing = role(123L, null);
-        existing.setExternalId("bootstrap-admin");
-        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(6), any()))
+        existing.setExternalId("team-admin");
+        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(21), any()))
             .thenReturn(java.util.List.of(existing));
         when(tenantAdminContinuity.isProtectedRole(isNull(), eq(123L))).thenReturn(true);
-        var item = new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncItem("bootstrap-admin", null,
+        var item = new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncItem("team-admin", null,
             null, null, 0, null, null, null, null, new SyncVersionRef(OCCURRED_AT, 1L));
         var result = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(item)), httpRequest);
         assertThat(result.detail().failedCount()).isEqualTo(1);
@@ -81,11 +86,11 @@ class AbstractRoleSyncAppServiceTest {
     }
 
     @Test
-    void shouldRejectFullSyncBuiltinMissingDeletionBeforeMetadataChange() {
+    void shouldRejectProtectedRoleFullSyncMissingDeletionBeforeMetadataChange() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(6);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
         var metadata = new cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata();
-        metadata.setBusinessKeyHash("missing-builtin-role");
+        metadata.setBusinessKeyHash("missing-protected-role");
         metadata.setTargetId(123L);
         metadata.setTargetStatus("ACTIVE");
         when(syncMetadataDomainService.listScopeForFullSync(eq(TENANT_ID), eq("ABSTRACT_ROLE"), eq(SOURCE_SERVICE), anyString()))
@@ -147,7 +152,7 @@ class AbstractRoleSyncAppServiceTest {
      * UPSERT 请求，无 parent。
      */
     private AbstractRoleSyncReq upsertReqNoParent() {
-        return new AbstractRoleSyncReq("UPSERT", "BASIC_ROLE", "org-100",
+        return new AbstractRoleSyncReq("UPSERT", "TEAM_ROLE", "org-100",
                 "Org 100", null, null, "ROOT",
                 1, 0, null,
                 SOURCE_SERVICE, "org", "100",
@@ -158,8 +163,8 @@ class AbstractRoleSyncAppServiceTest {
      * UPSERT 请求，带 parent。
      */
     private AbstractRoleSyncReq upsertReqWithParent() {
-        return new AbstractRoleSyncReq("UPSERT", "BASIC_ROLE", "org-200",
-                "Org 200", "BASIC_ROLE", "org-100", "ROOT",
+        return new AbstractRoleSyncReq("UPSERT", "TEAM_ROLE", "org-200",
+                "Org 200", "TEAM_ROLE", "org-100", "ROOT",
                 1, 0, null,
                 SOURCE_SERVICE, "org", "200",
                 new SyncVersionRef(OCCURRED_AT, 1L));
@@ -174,12 +179,12 @@ class AbstractRoleSyncAppServiceTest {
         // 树写锁先于任何树结构校验（T-PERM-044）：外部同步与 moveRole 共持同把锁
         org.mockito.Mockito.clearInvocations(treeWriteLockSupport);
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
         when(syncMetadataDomainService.applyVersion(eq(TENANT_ID), eq("ABSTRACT_ROLE"),
                 eq(SOURCE_SERVICE), anyString(), anyString(), anyString(), anyString(),
                 anyString(), anyString(), eq(OCCURRED_AT), eq(1L)))
                 .thenReturn(SyncMetadataDomainService.ApplyVersionResult.APPLIED);
-        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 2, "org-100")).thenReturn(null);
+        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 21, "org-100")).thenReturn(null);
         lenient().when(abstractRoleMapper.insert(any(AbstractRole.class))).thenReturn(1);
 
         SyncResultResp resp = service.sync(TENANT_ID, upsertReqNoParent(), httpRequest);
@@ -195,7 +200,7 @@ class AbstractRoleSyncAppServiceTest {
     @Test
     void shouldReturnStale_whenVersionStale() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
         stubNewerExistingMetadata("org-100");
 
         SyncResultResp resp = service.sync(TENANT_ID, upsertReqNoParent(), httpRequest);
@@ -218,11 +223,11 @@ class AbstractRoleSyncAppServiceTest {
     @Test
     void shouldReturnStaleForOldCyclicEventInsteadOfFailure() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
         stubNewerExistingMetadata("org-200");
 
-        AbstractRoleSyncReq req = new AbstractRoleSyncReq("UPSERT", "BASIC_ROLE", "org-200",
-                "Org 200", "BASIC_ROLE", "org-200", "ROOT",
+        AbstractRoleSyncReq req = new AbstractRoleSyncReq("UPSERT", "TEAM_ROLE", "org-200",
+                "Org 200", "TEAM_ROLE", "org-200", "ROOT",
                 1, 0, null,
                 SOURCE_SERVICE, "org", "200",
                 new SyncVersionRef(OCCURRED_AT, 1L));
@@ -237,8 +242,8 @@ class AbstractRoleSyncAppServiceTest {
     @Test
     void shouldReturnDependencyMissing_whenParentRoleNotFound() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
-        when(typeResolutionService.resolveRoleId(TENANT_ID, "BASIC_ROLE", "org-100", null)).thenReturn(null);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(typeResolutionService.resolveRoleId(TENANT_ID, "TEAM_ROLE", "org-100", null)).thenReturn(null);
 
         SyncResultResp resp = service.sync(TENANT_ID, upsertReqWithParent(), httpRequest);
 
@@ -294,6 +299,107 @@ class AbstractRoleSyncAppServiceTest {
         org.mockito.Mockito.verifyNoInteractions(abstractRoleMapper);
     }
 
+    // ===== T-PERM-124：角色同步只接受自定义角色类型 =====
+
+    private static final cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode PRESET_REJECT_CODE =
+            cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.ROLE_TYPE_MISMATCH;
+
+    /** 预置类型在入口拒绝（先于服务-类型白名单）：白名单声明也不生效，不碰版本与角色表。 */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"PERSONAL", "BASIC_ROLE"})
+    void shouldRejectPresetRoleTypeOnSyncEvenWhenWhitelisted(String roleTypeCode) {
+        mockHeaderMatch();
+        AbstractRoleSyncReq req = new AbstractRoleSyncReq("UPSERT", roleTypeCode, "ext-1",
+                "Ext 1", null, null, "ROOT",
+                1, 0, null,
+                SOURCE_SERVICE, "role", "1",
+                new SyncVersionRef(OCCURRED_AT, 1L));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.sync(TENANT_ID, req, httpRequest))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getErrorCode())
+                .isEqualTo(PRESET_REJECT_CODE.getCode());
+        org.mockito.Mockito.verifyNoInteractions(syncTypeGuard);
+        org.mockito.Mockito.verifyNoInteractions(syncMetadataDomainService);
+        org.mockito.Mockito.verifyNoInteractions(abstractRoleMapper);
+    }
+
+    /** full-sync 的 scope 角色类型为预置类型时整单拒绝，白名单声明也不生效。 */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"PERSONAL", "BASIC_ROLE"})
+    void shouldRejectPresetRoleTypeOnFullSyncEvenWhenWhitelisted(String roleTypeCode) {
+        mockHeaderMatch();
+        cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleFullSyncReq req =
+                new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleFullSyncReq(
+                        new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncScope(
+                                SOURCE_SERVICE, roleTypeCode, "ROOT"),
+                        java.util.List.of(new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncItem(
+                                "ext-1", "Ext 1", null, null, 1, 0, null,
+                                "role", "1", new SyncVersionRef(OCCURRED_AT, 1L))));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.fullSync(TENANT_ID, req, httpRequest))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getErrorCode())
+                .isEqualTo(PRESET_REJECT_CODE.getCode());
+        org.mockito.Mockito.verifyNoInteractions(syncTypeGuard);
+        org.mockito.Mockito.verifyNoInteractions(syncMetadataDomainService);
+        org.mockito.Mockito.verifyNoInteractions(abstractRoleMapper);
+    }
+
+    /** 类型值层双保险：自定义别名 type_code 映射到预置类型的 type_value 时同样拒绝，不推进版本、不写角色。 */
+    @Test
+    void shouldRejectAliasMappedToPresetRoleTypeValueOnSync() {
+        mockHeaderMatch();
+        // 别名码不在预置枚举内（字符串层放行、白名单已声明），类型解析得到 BASIC_ROLE 的类型值
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "ALIAS_ROLE"))
+                .thenReturn(cn.ac.fage.accessmesh.access.type.enums.RoleType.BASIC_ROLE.getValue());
+        AbstractRoleSyncReq req = new AbstractRoleSyncReq("UPSERT", "ALIAS_ROLE", "ext-1",
+                "Ext 1", null, null, "ROOT",
+                1, 0, null,
+                SOURCE_SERVICE, "role", "1",
+                new SyncVersionRef(OCCURRED_AT, 1L));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.sync(TENANT_ID, req, httpRequest))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getErrorCode())
+                .isEqualTo(PRESET_REJECT_CODE.getCode());
+        org.mockito.Mockito.verify(syncMetadataDomainService, org.mockito.Mockito.never()).applyVersion(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyLong());
+        org.mockito.Mockito.verify(abstractRoleMapper, org.mockito.Mockito.never()).insert(any(AbstractRole.class));
+    }
+
+    @Test
+    void shouldRejectAliasMappedToPresetRoleTypeValueOnFullSync() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "ALIAS_ROLE"))
+                .thenReturn(cn.ac.fage.accessmesh.access.type.enums.RoleType.GROUP_ROLE.getValue());
+        cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleFullSyncReq req =
+                new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleFullSyncReq(
+                        new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncScope(
+                                SOURCE_SERVICE, "ALIAS_ROLE", "ROOT"),
+                        java.util.List.of(new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncItem(
+                                "ext-1", "Ext 1", null, null, 1, 0, null,
+                                "role", "1", new SyncVersionRef(OCCURRED_AT, 1L))));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.fullSync(TENANT_ID, req, httpRequest))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getErrorCode())
+                .isEqualTo(PRESET_REJECT_CODE.getCode());
+        org.mockito.Mockito.verify(syncMetadataDomainService, org.mockito.Mockito.never()).applyVersion(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyLong());
+        org.mockito.Mockito.verify(abstractRoleMapper, org.mockito.Mockito.never()).insert(any(AbstractRole.class));
+    }
+
     /** T-PERM-022 评审收口：sync 通道 parent 环路防护——parent 指向角色自身时 nonRetryable 拒绝，
      * 不落事实变更也不推进同步版本（判环先于 applyVersion，上游修正后同版本重试不被判 STALE）。 */
     @Test
@@ -304,12 +410,12 @@ class AbstractRoleSyncAppServiceTest {
         existing.setTenantId(TENANT_ID);
         existing.setRoleType(2);
         existing.setExternalId("org-200");
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
-        when(typeResolutionService.resolveRoleId(TENANT_ID, "BASIC_ROLE", "org-200", null)).thenReturn(7L);
-        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 2, "org-200")).thenReturn(existing);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(typeResolutionService.resolveRoleId(TENANT_ID, "TEAM_ROLE", "org-200", null)).thenReturn(7L);
+        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 21, "org-200")).thenReturn(existing);
 
-        AbstractRoleSyncReq req = new AbstractRoleSyncReq("UPSERT", "BASIC_ROLE", "org-200",
-                "Org 200", "BASIC_ROLE", "org-200", "ROOT",
+        AbstractRoleSyncReq req = new AbstractRoleSyncReq("UPSERT", "TEAM_ROLE", "org-200",
+                "Org 200", "TEAM_ROLE", "org-200", "ROOT",
                 1, 0, null,
                 SOURCE_SERVICE, "org", "200",
                 new SyncVersionRef(OCCURRED_AT, 1L));
@@ -338,16 +444,16 @@ class AbstractRoleSyncAppServiceTest {
         existing.setExternalId("org-200");
         AbstractRole child = role(8L, 7L);
         child.setExternalId("org-300");
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
-        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(2), any()))
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(21), any()))
                 .thenReturn(java.util.List.of(existing));
-        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("BASIC_ROLE"), any(), isNull()))
+        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("TEAM_ROLE"), any(), isNull()))
                 .thenReturn(java.util.Map.of("org-300", 8L));
         when(abstractRoleMapper.selectValidRoleTree(TENANT_ID, false))
                 .thenReturn(java.util.List.of(existing, child));
 
         SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(
-                item("org-200", "BASIC_ROLE", "org-300", 1L))), httpRequest);
+                item("org-200", "TEAM_ROLE", "org-300", 1L))), httpRequest);
 
         assertThat(resp.detail().failedCount()).isEqualTo(1);
         assertThat(resp.detail().itemResults().get(0).retryClass())
@@ -376,8 +482,8 @@ class AbstractRoleSyncAppServiceTest {
         stubFullSyncBase(java.util.List.of(a, b), java.util.Map.of("org-a", 7L, "org-b", 8L));
 
         SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(
-                item("org-a", "BASIC_ROLE", "org-b", 1L),
-                item("org-b", "BASIC_ROLE", "org-a", 2L))), httpRequest);
+                item("org-a", "TEAM_ROLE", "org-b", 1L),
+                item("org-b", "TEAM_ROLE", "org-a", 2L))), httpRequest);
 
         assertThat(resp.detail().appliedCount()).isEqualTo(1);
         assertThat(resp.detail().failedCount()).isEqualTo(1);
@@ -406,9 +512,9 @@ class AbstractRoleSyncAppServiceTest {
                 java.util.Map.of("org-a", 7L, "org-b", 8L, "org-c", 9L));
 
         SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(
-                item("org-a", "BASIC_ROLE", "org-b", 1L),
-                item("org-b", "BASIC_ROLE", "org-c", 2L),
-                item("org-c", "BASIC_ROLE", "org-a", 3L))), httpRequest);
+                item("org-a", "TEAM_ROLE", "org-b", 1L),
+                item("org-b", "TEAM_ROLE", "org-c", 2L),
+                item("org-c", "TEAM_ROLE", "org-a", 3L))), httpRequest);
 
         assertThat(resp.detail().appliedCount()).isEqualTo(2);
         assertThat(resp.detail().failedCount()).isEqualTo(1);
@@ -425,10 +531,10 @@ class AbstractRoleSyncAppServiceTest {
         a.setExternalId("org-a");
         AbstractRole b = role(8L, null);
         b.setExternalId("org-b");
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
-        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(2), any()))
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(21), any()))
                 .thenReturn(java.util.List.of(a, b));
-        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("BASIC_ROLE"), any(), isNull()))
+        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("TEAM_ROLE"), any(), isNull()))
                 .thenReturn(java.util.Map.of("org-c", 9L, "org-a", 7L));
         when(abstractRoleMapper.selectValidRoleTree(TENANT_ID, false))
                 .thenReturn(java.util.List.of(a, b));
@@ -442,8 +548,8 @@ class AbstractRoleSyncAppServiceTest {
                 .thenReturn(SyncMetadataDomainService.ApplyVersionResult.STALE);
 
         SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(
-                item("org-a", "BASIC_ROLE", "org-c", 1L),
-                item("org-b", "BASIC_ROLE", "org-a", 2L))), httpRequest);
+                item("org-a", "TEAM_ROLE", "org-c", 1L),
+                item("org-b", "TEAM_ROLE", "org-a", 2L))), httpRequest);
 
         assertThat(resp.detail().staleCount()).isEqualTo(1);
         assertThat(resp.detail().failedCount()).isEqualTo(1);
@@ -467,9 +573,9 @@ class AbstractRoleSyncAppServiceTest {
                 java.util.Map.of("org-a", 7L, "org-b", 8L));
 
         SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(
-                item("org-x", "BASIC_ROLE", "org-a", 1L),
-                item("org-a", "BASIC_ROLE", "org-b", 2L),
-                item("org-b", "BASIC_ROLE", "org-a", 3L))), httpRequest);
+                item("org-x", "TEAM_ROLE", "org-a", 1L),
+                item("org-a", "TEAM_ROLE", "org-b", 2L),
+                item("org-b", "TEAM_ROLE", "org-a", 3L))), httpRequest);
 
         assertThat(resp.detail().appliedCount()).isEqualTo(2);
         assertThat(resp.detail().failedCount()).isEqualTo(1);
@@ -490,8 +596,8 @@ class AbstractRoleSyncAppServiceTest {
         stubFullSyncBase(java.util.List.of(a, b), java.util.Map.of("org-b", 8L));
 
         SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(
-                item("org-a", "BASIC_ROLE", "org-b", 1L),
-                item("org-a", "BASIC_ROLE", "org-a", 2L))), httpRequest);
+                item("org-a", "TEAM_ROLE", "org-b", 1L),
+                item("org-a", "TEAM_ROLE", "org-a", 2L))), httpRequest);
 
         assertThat(resp.detail().appliedCount()).isEqualTo(1);
         assertThat(resp.detail().failedCount()).isEqualTo(1);
@@ -518,7 +624,7 @@ class AbstractRoleSyncAppServiceTest {
 
         assertThat(resp.detail().appliedCount()).isEqualTo(1);
         // 父解析按缺省类型（scope 的 BASIC_ROLE）分桶
-        verify(typeResolutionService).batchResolveRoleIds(eq(TENANT_ID), eq("BASIC_ROLE"), any(), isNull());
+        verify(typeResolutionService).batchResolveRoleIds(eq(TENANT_ID), eq("TEAM_ROLE"), any(), isNull());
     }
 
     /** 评审修复：内存图镜像写入语义——已有角色名称-only 更新（未携带父字段）不改库内父，
@@ -537,7 +643,7 @@ class AbstractRoleSyncAppServiceTest {
                         "org-a", "A2", null, null, 1, 0, null, "org", "a",
                         new SyncVersionRef(OCCURRED_AT, 1L));
         SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(
-                nameOnly, item("org-b", "BASIC_ROLE", "org-a", 2L))), httpRequest);
+                nameOnly, item("org-b", "TEAM_ROLE", "org-a", 2L))), httpRequest);
 
         assertThat(resp.detail().appliedCount()).isEqualTo(1);
         assertThat(resp.detail().failedCount()).isEqualTo(1);
@@ -552,15 +658,15 @@ class AbstractRoleSyncAppServiceTest {
         mockHeaderMatch();
         AbstractRole a = role(7L, null);
         a.setExternalId("org-a");
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
-        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(2), any()))
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(21), any()))
                 .thenReturn(java.util.List.of(a));
-        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("BASIC_ROLE"), any(), isNull()))
+        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("TEAM_ROLE"), any(), isNull()))
                 .thenReturn(java.util.Map.of("org-a", 7L));
         stubNewerExistingMetadata("org-a");
 
         SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of(
-                item("org-a", "BASIC_ROLE", "org-a", 1L))), httpRequest);
+                item("org-a", "TEAM_ROLE", "org-a", 1L))), httpRequest);
 
         assertThat(resp.detail().staleCount()).isEqualTo(1);
         assertThat(resp.detail().failedCount()).isZero();
@@ -599,16 +705,16 @@ class AbstractRoleSyncAppServiceTest {
             java.util.List<cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncItem> items) {
         return new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleFullSyncReq(
                 new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncScope(
-                        SOURCE_SERVICE, "BASIC_ROLE", "ROOT"), items);
+                        SOURCE_SERVICE, "TEAM_ROLE", "ROOT"), items);
     }
 
     /** 测试夹具：full-sync 公共桩（类型解析/存量预载/父解析/内存图/版本 APPLIED） */
     private void stubFullSyncBase(java.util.List<AbstractRole> existingRoles,
                                   java.util.Map<String, Long> parentIds) {
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
-        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(2), any()))
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(21), any()))
                 .thenReturn(existingRoles);
-        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("BASIC_ROLE"), any(), isNull()))
+        when(typeResolutionService.batchResolveRoleIds(eq(TENANT_ID), eq("TEAM_ROLE"), any(), isNull()))
                 .thenReturn(parentIds);
         when(abstractRoleMapper.selectValidRoleTree(TENANT_ID, false)).thenReturn(existingRoles);
         when(syncMetadataDomainService.applyVersion(eq(TENANT_ID), eq("ABSTRACT_ROLE"), eq(SOURCE_SERVICE),
@@ -622,7 +728,7 @@ class AbstractRoleSyncAppServiceTest {
     /** 测试夹具：角色业务键（与实现 SyncKeyCodecUtil 同构） */
     private String businessKey(String externalId) {
         return cn.ac.fage.accessmesh.access.sync.SyncKeyCodecUtil
-                .abstractRoleBusinessKey("BASIC_ROLE", externalId);
+                .abstractRoleBusinessKey("TEAM_ROLE", externalId);
     }
 
     /** 测试夹具：预载「现存版本严格更新」的元数据（使该角色的事件按 STALE 钝化） */
@@ -658,12 +764,12 @@ class AbstractRoleSyncAppServiceTest {
     @Test
     void shouldBackfillTargetId_whenUpsertCreatesNewAbstractRole() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
         when(syncMetadataDomainService.applyVersion(eq(TENANT_ID), eq("ABSTRACT_ROLE"),
                 eq(SOURCE_SERVICE), anyString(), anyString(), anyString(), anyString(),
                 anyString(), anyString(), eq(OCCURRED_AT), eq(1L)))
                 .thenReturn(SyncMetadataDomainService.ApplyVersionResult.APPLIED);
-        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 2, "org-100")).thenReturn(null);
+        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 21, "org-100")).thenReturn(null);
         // 模拟 mapper.insert 设置 id
         when(abstractRoleMapper.insert(any(AbstractRole.class))).thenAnswer(inv -> {
             AbstractRole r = inv.getArgument(0);
@@ -685,13 +791,13 @@ class AbstractRoleSyncAppServiceTest {
     @Test
     void shouldRejectSyncDeleteWhenTargetIsGrantOriginOwner() {
         mockHeaderMatch();
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
         AbstractRole existing = role(123L, null);
         existing.setExternalId("pm-admin");
-        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 2, "pm-admin")).thenReturn(existing);
+        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 21, "pm-admin")).thenReturn(existing);
         when(grantOriginDomainService.resolveGrantOriginReferenceDetail(TENANT_ID, java.util.Set.of(123L)))
-                .thenReturn("BASIC_ROLE/pm-admin <- [PROJECT]");
-        AbstractRoleSyncReq deleteReq = new AbstractRoleSyncReq("DELETE", "BASIC_ROLE", "pm-admin",
+                .thenReturn("TEAM_ROLE/pm-admin <- [PROJECT]");
+        AbstractRoleSyncReq deleteReq = new AbstractRoleSyncReq("DELETE", "TEAM_ROLE", "pm-admin",
                 null, null, null, "ROOT", null, null, null,
                 SOURCE_SERVICE, "x", "1", new SyncVersionRef(OCCURRED_AT, 1L));
 
@@ -718,8 +824,8 @@ class AbstractRoleSyncAppServiceTest {
     void shouldRejectFullSyncCalibrationWhenDeactivateSetHitsGrantOriginOwner() {
         mockHeaderMatch();
         // 窄桩（不走 stubFullSyncBase：本用例 item 无 parent、应用面不触发 batchResolveRoleIds/applyVersion）
-        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "BASIC_ROLE")).thenReturn(2);
-        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(2), any()))
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(21), any()))
                 .thenReturn(java.util.List.of());
         lenient().when(abstractRoleMapper.selectValidRoleTree(TENANT_ID, false)).thenReturn(java.util.List.of());
         lenient().when(abstractRoleMapper.insert(any(AbstractRole.class))).thenReturn(1);
@@ -732,7 +838,7 @@ class AbstractRoleSyncAppServiceTest {
                 eq(SOURCE_SERVICE), org.mockito.ArgumentMatchers.anyString()))
                 .thenReturn(java.util.List.of(md));
         when(grantOriginDomainService.resolveGrantOriginReferenceDetail(eq(TENANT_ID), eq(java.util.List.of(456L))))
-                .thenReturn("BASIC_ROLE/pm-admin <- [PROJECT]");
+                .thenReturn("TEAM_ROLE/pm-admin <- [PROJECT]");
 
         SyncResultResp resp = service.fullSync(TENANT_ID,
                 fullSyncReq(java.util.List.of(item("other-role", null, null, 1L))), httpRequest);

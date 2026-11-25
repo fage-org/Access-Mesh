@@ -11,6 +11,7 @@ import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionOwner;
 import cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata;
 import cn.ac.fage.accessmesh.access.role.entity.UserRole;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
+import cn.ac.fage.accessmesh.access.type.enums.RoleType;
 import cn.ac.fage.accessmesh.access.role.mapper.UserRoleMapper;
 import cn.ac.fage.accessmesh.access.role.service.UserRoleSyncAppService;
 import cn.ac.fage.accessmesh.access.projection.PermConstants;
@@ -101,12 +102,7 @@ public class UserRoleSyncAppServiceImpl implements UserRoleSyncAppService {
         localProjectionGuard.rejectReservedSubjectType(req.subjectTypeCode());
         localProjectionGuard.rejectReservedRoleType(req.roleTypeCode());
         rejectReservedRelationType(req.relationKey());
-        // T-PERM-097：GROUP_ROLE 绑定面收紧——与角色面 sync 同口径拒绝（20022，先于服务-类型
-        // 白名单，白名单声明 role:GROUP_ROLE 亦不生效）；组角色不能配权限，绑定只产生零权限假持有
-        if (PermConstants.TargetType.GROUP_ROLE.equals(req.roleTypeCode())) {
-            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "不支持绑定 GROUP_ROLE 分组角色（首期功能角色仅 BASIC_ROLE）");
-        }
+        rejectNonSyncableRoleType(req.roleTypeCode());
         // 服务-类型白名单（service_config.extra.syncTypes，fail-closed）：服务须声明
         // sourceType/主体/目标角色类型（relationKey 角色类型为引用，由依赖解析负责）
         if (!syncTypeGuard.validate(tenantId, req.sourceService(),
@@ -137,12 +133,9 @@ public class UserRoleSyncAppServiceImpl implements UserRoleSyncAppService {
         }
         localProjectionGuard.rejectInternalSourceService(req.scope().sourceService());
         localProjectionGuard.rejectReservedUserRoleSource(req.scope().sourceType());
-        // T-PERM-097：GROUP_ROLE 绑定面收紧——scope 级拒绝（item.roleTypeCode 须等于 scope 的
-        // 既有守卫覆盖 item 面；与角色面 fullSync 同口径，白名单声明亦不生效）
-        if (PermConstants.TargetType.GROUP_ROLE.equals(req.scope().roleTypeCode())) {
-            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "不支持绑定 GROUP_ROLE 分组角色（首期功能角色仅 BASIC_ROLE）");
-        }
+        // scope 级拒绝（item.roleTypeCode 须等于 scope 的既有守卫覆盖 item 面；先于服务-类型白名单，
+        // 白名单声明亦不生效；与角色面 fullSync 同口径）
+        rejectNonSyncableRoleType(req.scope().roleTypeCode());
         String scopeKey = SyncKeyCodecUtil.userRoleScopeKey(
                 req.scope().sourceType(), req.scope().roleTypeCode(), req.scope().treeRootExternalId());
         String scopeKeyHash = SyncKeyCodecUtil.sha256Hex(scopeKey);
@@ -556,6 +549,28 @@ public class UserRoleSyncAppServiceImpl implements UserRoleSyncAppService {
                         tenantId, ENTITY_KIND, sourceService, scopeKeyHash, businessKeyHash)
                 .map(id -> id.equals(row.getId()))
                 .orElse(false);
+    }
+
+    /**
+     * 成员关系同步的目标角色类型校验（先于服务-类型白名单，白名单声明亦不生效）。
+     * <p>
+     * T-PERM-097：GROUP_ROLE 已冻结，绑定只产生零权限假持有。T-PERM-124：PERSONAL 个人角色不开放给
+     * 外部同步绑定。BASIC_ROLE 是普通功能角色，服务声明后可绑定（契约 §10.6）。
+     * 保留类型 ORG、POSITION 由 {@link LocalProjectionGuard#rejectReservedRoleType} 在此前拒绝（20045）。
+     * </p>
+     *
+     * @param roleTypeCode 目标角色类型码
+     * @throws BizException 目标角色类型不开放给成员关系同步（20022）
+     */
+    private void rejectNonSyncableRoleType(String roleTypeCode) {
+        if (PermConstants.TargetType.GROUP_ROLE.equals(roleTypeCode)) {
+            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
+                "GROUP_ROLE 分组角色已冻结，不支持经成员关系同步绑定");
+        }
+        if (RoleType.PERSONAL.name().equals(roleTypeCode)) {
+            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
+                "PERSONAL 个人角色不支持经成员关系同步绑定");
+        }
     }
 
     /**

@@ -86,6 +86,7 @@ class AutoGrantMaterializationPgIT {
     private static final long READ = 4L;
     private static final long EXPORT = 8L;
     private static int nextType = 1900;
+    private static int nextRoleType;
 
     @DynamicPropertySource static void configure(DynamicPropertyRegistry registry) { ItInfra.register(registry, AutoGrantMaterializationPgIT.class); }
     @Autowired private PermissionGrantAppService grants;
@@ -348,16 +349,19 @@ class AutoGrantMaterializationPgIT {
 
     @Test void shouldRecycleGrantsOnRoleSyncDeleteChannel_andNotLockOperationGuard() {
         // 外评 P2-1 通道接线：角色同步 DELETE 同事务回收授权行（拍板 A 同款）；回收后死角色
-        // 不参与物化重建、不构成 20069 引用
-        Fixture f = fixture();
-        // fixture 服务声明 BASIC_ROLE 同步白名单（service_config.extra.syncTypes）
-        jdbc.update("UPDATE service_config SET extra=CAST('{\"syncTypes\":{\"roleTypeCodes\":[\"BASIC_ROLE\"]}}' AS jsonb) WHERE tenant_id=1 AND service_code=?", f.source());
+        // 不参与物化重建、不构成 20069 引用。角色同步只接受自定义类型（T-PERM-124），
+        // 夹具角色改用测试内建的自定义角色类型，保留本通道的行为锁
+        String roleTypeCode = insertCustomRoleType();
+        Fixture f = fixture(roleTypeCode);
+        // fixture 服务声明该自定义类型的同步白名单（service_config.extra.syncTypes）
+        jdbc.update("UPDATE service_config SET extra=CAST(? AS jsonb) WHERE tenant_id=1 AND service_code=?",
+                "{\"syncTypes\":{\"roleTypeCodes\":[\"" + roleTypeCode + "\"]}}", f.source());
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
         grantTo(f, "a", "VIEW", null);
         assertThat(autoFacts(f)).containsExactly("b:READ");
         bind(f);
         roleSync.sync(1L, new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncReq(
-            "DELETE", "BASIC_ROLE", f.roleExternal(), null, null, null, f.roleExternal(), null, null, null,
+            "DELETE", roleTypeCode, f.roleExternal(), null, null, null, f.roleExternal(), null, null, null,
             f.source(), null, null, new SyncVersionRef(AT, 1L)), null);
         assertThat(autoFacts(f)).isEmpty();
         assertThat(manualFacts(f)).isEmpty();
@@ -366,7 +370,28 @@ class AutoGrantMaterializationPgIT {
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         operations.deleteOperations(1L, List.of(new OperationKeyReq(f.code(), "VIEW")), 100L);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE abstract_role_id=? AND delete_flag=0",
-            Integer.class, f.roleId())).isZero();
+                Integer.class, f.roleId())).isZero();
+    }
+
+    @Test void shouldRejectRoleSyncOnPresetRoleType_andKeepManagementPlaneRole() {
+        // T-PERM-124：角色同步只接受自定义类型——服务把 BASIC_ROLE 写进白名单，也不能经同步删除
+        // 管理面创建的功能角色：入口 20022，角色与其 MANUAL/AUTO_DEP 授权行原样保留
+        Fixture f = fixture();
+        jdbc.update("UPDATE service_config SET extra=CAST('{\"syncTypes\":{\"roleTypeCodes\":[\"BASIC_ROLE\"]}}' AS jsonb) WHERE tenant_id=1 AND service_code=?", f.source());
+        publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
+        grantTo(f, "a", "VIEW", null);
+        assertThat(autoFacts(f)).containsExactly("b:READ");
+        bind(f);
+        assertThatThrownBy(() -> roleSync.sync(1L, new cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncReq(
+                "DELETE", "BASIC_ROLE", f.roleExternal(), null, null, null, f.roleExternal(), null, null, null,
+                f.source(), null, null, new SyncVersionRef(AT, 1L)), null))
+                .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
+                .extracting(ex -> ((cn.ac.fage.accessmesh.common.exception.BizException) ex).getErrorCode())
+                .isEqualTo(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
+        assertThat(manualFacts(f)).containsExactly("a:VIEW");
+        assertThat(autoFacts(f)).containsExactly("b:READ");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM abstract_role WHERE id=? AND delete_flag=0",
+                Integer.class, f.roleId())).isEqualTo(1);
     }
 
     @Test void shouldNotRebuildAutoDepForDeletedRoleOnRecomputeDefense() {
@@ -426,9 +451,12 @@ class AutoGrantMaterializationPgIT {
 
     // ========== 夹具与辅助 ==========
 
-    private record Fixture(String source, String code, int type, long roleId, String roleExternal) {}
+    private record Fixture(String source, String code, int type, String roleTypeCode, long roleId, String roleExternal) {}
 
-    private Fixture fixture() {
+    private Fixture fixture() { return fixture("BASIC_ROLE"); }
+
+    /** roleTypeCode：夹具角色所属角色类型（预置 BASIC_ROLE，或 {@link #insertCustomRoleType} 建的自定义类型）。 */
+    private Fixture fixture(String roleTypeCode) {
         int type = nextType++;
         String code = "AG_" + type;
         String source = "autogrant-" + UUID.randomUUID();
@@ -437,7 +465,8 @@ class AutoGrantMaterializationPgIT {
         jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,extra) VALUES(1,'resource_type',?,?,'autogrant',CAST(? AS jsonb))",
             code, type, "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + source + "\"}");
         jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(1,?,'VIEW','View',2,0),(1,?,'READ','Read',4,0),(1,?,'EXPORT','Export',8,0)", type, type, type);
-        long roleId = jdbc.queryForObject("INSERT INTO abstract_role(tenant_id,role_type,external_id,name) VALUES(1,6,?,'ag role') RETURNING id", Long.class, roleExternal);
+        long roleId = jdbc.queryForObject("INSERT INTO abstract_role(tenant_id,role_type,external_id,name) VALUES(1,(SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_key='role_type' AND type_code=?),?,'ag role') RETURNING id",
+                Long.class, roleTypeCode, roleExternal);
         // 操作者（bootstrap-admin）类型级 canGrant 覆盖行：单 canonical 位各一行（MANUAL 单位约束）；
         // 100L 绑定 bootstrap-admin 使 checkCanGrant 真实装载操作者授权事实（引擎真实查询）
         long operatorRoleId = jdbc.queryForObject("SELECT id FROM abstract_role WHERE tenant_id=1 AND role_type=6 AND external_id='bootstrap-admin' AND delete_flag=0", Long.class);
@@ -446,7 +475,7 @@ class AutoGrantMaterializationPgIT {
             jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,?,NULL,?,?,true,true,'MANUAL')",
                 operatorRoleId, type, bit);
         }
-        Fixture f = new Fixture(source, code, type, roleId, roleExternal);
+        Fixture f = new Fixture(source, code, type, roleTypeCode, roleId, roleExternal);
         bind(f);
         var items = List.of("a", "b", "c", "d").stream()
             .map(c -> new ResourceEntitySyncItem(c, null, c, null, null, null, null, 1, null, null, null, new SyncVersionRef(AT, 1L))).toList();
@@ -481,7 +510,7 @@ class AutoGrantMaterializationPgIT {
 
     private void grantTo(Fixture f, String resourceCode, String operationCode, ApplyGrantPlanReq.InlineConditionDef inlineCondition) {
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
-        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(),
+        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, f.roleTypeCode(), f.roleExternal(),
             new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                 new ApplyGrantPlanReq.GrantRecordKey(f.code(), resourceCode, "default", operationCode,
                     ScopeMode.INSTANCE, null, inlineCondition, null), null, null)), null, null)));
@@ -489,8 +518,16 @@ class AutoGrantMaterializationPgIT {
 
     private void revoke(Fixture f, long permissionId) {
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
-        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(),
+        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, f.roleTypeCode(), f.roleExternal(),
             new ApplyGrantPlanReq.GrantPlan(null, null, List.of(permissionId))));
+    }
+
+    /** 测试内建的自定义角色类型（is_system=false）；类型值取 70000 起的独立号段，避开预置值与资源类型号段。 */
+    private String insertCustomRoleType() {
+        String typeCode = "AG_ROLE_" + nextType;
+        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name) VALUES(1,'role_type',?,?,'autogrant role')",
+                typeCode, 70000 + nextRoleType++);
+        return typeCode;
     }
 
     private long resourceId(Fixture f, String code) {

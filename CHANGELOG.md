@@ -76,6 +76,7 @@
 - **资源同步父边收紧为同类型（T-PERM-068，破坏性收紧）**：`resource-entity/sync`/`full-sync` 显式异类型 `parentResourceTypeCode` 由放行改为 item 级拒绝（`NON_RETRYABLE`/`PARENT_TYPE_MISMATCH`）；`parentResourceTypeCode` 缺省回填 item/scope 自身类型（只传 `parentResourceCode` 也按同类型解析挂父——原实现半传被静默解挂）；父字段组仅 UPSERT 生效（DISABLE/DELETE 忽略父字段）；单条 DELETE 存在有效子资源时拒绝（`DEPENDENCY_MISSING`/`CHILDREN_EXIST`，先删子再重发自愈）。管理面 `resource-entity/create`/`batch-create` 对齐 move：跨类型父 20053、裸 `parentId` 补存在性（20004）与类型校验。
 - **资源 full-sync 引入发布代次（T-PERM-071，破坏性收紧）**：`resource-entity/full-sync` 必填 `publicationGeneration`（发布源确定、按 scope 原子拒旧——旧代次零副作用拒绝，不得以当前时间或 git revision 冒充；重试沿用原代次与完整快照）；完整空清单 `items=[]` 通过身份/所有权/代次校验后仅清本同步范围；纯增量 scope 维持现役协议。
 - **菜单聚合读取失败改为请求失败（T-ADMIN-038）**：`/api/access/auth/user-menu`、`/api/access/user/user-menus`、`/api/access/role/my-info` 在角色、权限码、有效资源访问、类型与资源解析、组织关系读取失败时返回 HTTP 500、`code=99999`「系统异常」，不再返回空角色、空权限码或只含纯展示菜单的成功响应。管理台前端沿用既有的「菜单加载失败」提示与重试，无需升级；直接调用这些端点的工具应把该响应当作读取故障重试，不得把空集合当作无权限。不新增字段与错误码。
+- **角色同步只接受自定义角色类型（T-PERM-124，破坏性收紧）**：`abstract-role/sync`/`full-sync` 的 `roleTypeCode` 为预置类型（`BASIC_ROLE`、`PERSONAL`；`GROUP_ROLE`、`ORG`、`POSITION` 此前已拒绝）时在入口拒绝（`ROLE_TYPE_MISMATCH(20022)`），先于服务-类型白名单——`syncTypes.roleTypeCodes` 里声明预置类型不再生效，外部服务因此不能按业务键改写同名已有角色行（含管理台创建的功能角色）。成员关系同步（`user-role/sync`/`full-sync`）对 `BASIC_ROLE` 目标维持「白名单声明后可绑定」，对 `PERSONAL` 目标拒绝（20022）。接入方同步角色须使用自有 role_type；各类型支持面见契约总册 §10.6。
 
 ### Removed
 
