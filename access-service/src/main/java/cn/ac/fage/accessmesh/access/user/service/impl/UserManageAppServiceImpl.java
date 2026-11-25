@@ -139,8 +139,8 @@ public class UserManageAppServiceImpl implements UserManageAppService {
     /**
      * 角色互斥授予校验（T-PERM-063；候选口径 T-PERM-075 U002 扩展）：命中即整批原子拒绝 20062。
      * <p>
-     * 候选 = 未过期原始持有窗口（含未来 valid_from、含禁用持有与禁用组子树，组展开继承
-     * 绑定行窗口）∪ 本批未过期新增（含禁用目标）；按区间交判定（闭区间、null=无限期、
+     * 候选 = 未过期原始持有窗口（含未来 valid_from、含禁用持有）
+     * ∪ 本批未过期新增（含禁用目标）；按区间交判定（闭区间、null=无限期、
      * 首尾相接同刻算重叠），窗口真正不相交放行，已过期新增不计。
      * 规则 DB 直查，新建规则即刻生效；并发双开两笔授予与「禁用绑定 vs 启用」竞态窗口
      * 接受（运行时双删兜底，fail-closed 无安全回退）。
@@ -172,7 +172,7 @@ public class UserManageAppServiceImpl implements UserManageAppService {
             return;
         }
 
-        // 持有侧=原始持有窗口（未过期原始行 ∪ 组展开含禁用子树并继承绑定行窗口，DB 新鲜读不经缓存）——
+        // 持有侧=原始持有窗口（未过期原始行，DB 新鲜读不经缓存）——
         // 写时冲突守卫必须看原始候选，不能先做运行时过滤（启用/互斥）再断言无冲突
         Map<Long, Set<SubjectDomainService.RawHolding>> rawHoldingsByUser =
             subjectDomainService.batchResolveRawHoldings(tenantId, newHoldingsByUser.keySet());
@@ -225,14 +225,14 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         for (String code : roleTypeCodes) {
             if (PermConstants.TargetType.GROUP_ROLE.equals(code)) {
                 throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                    "不支持绑定 GROUP_ROLE 分组角色（首期功能角色仅 BASIC_ROLE）");
+                    "GROUP_ROLE 分组角色已冻结，不支持绑定（存量绑定可撤销）");
             }
         }
         Map<String, Integer> typeValues = typeResolutionService.batchResolveTypeValues(tenantId, "role_type", roleTypeCodes);
         for (Integer value : typeValues.values()) {
             if (value != null && value == RoleType.GROUP_ROLE.getValue()) {
                 throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                    "不支持绑定 GROUP_ROLE 分组角色（首期功能角色仅 BASIC_ROLE）");
+                    "GROUP_ROLE 分组角色已冻结，不支持绑定（存量绑定可撤销）");
             }
         }
     }

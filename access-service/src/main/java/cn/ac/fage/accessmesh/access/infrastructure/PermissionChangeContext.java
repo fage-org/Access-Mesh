@@ -66,9 +66,9 @@ public final class PermissionChangeContext {
     // ===== mark API（业务侧登记影响范围）=====
 
     /**
-     * 登记受影响角色（角色权限授予/撤销/组角色变更 → 失效 EFFECTIVE_ROLES + 广播）。
+     * 登记受影响角色（角色权限授予/撤销/角色变更 → 失效 EFFECTIVE_ROLES + 广播）。
      * <p>
-     * 注意：roleId 维度失效会经 {@code SubjectDomainService.invalidateRoleCacheByRole} 反查受影响用户，
+     * 注意：roleId 维度失效会经 {@code SubjectDomainService.invalidateRoleCacheByRoles} 反查受影响用户，
      * 因此 markRoles 与 markUsers 可叠加（角色删除场景同时影响角色快照与用户）。
      * </p>
      */
@@ -129,7 +129,7 @@ public final class PermissionChangeContext {
     /**
      * 登记需直清角色权限快照的角色（角色删除 → 失效 ROLE_PERM_SNAPSHOT）。
      * <p>
-     * 角色删除场景角色本身不再有效，无法经 invalidateRoleCacheByRole 反查，需直清快照。
+     * 角色删除场景角色本身不再有效；用户有效角色缓存的反查失效不覆盖角色权限快照，需直清快照。
      * </p>
      */
     public static void markRoleSnapshots(Long tenantId, Set<Long> roleIds) {

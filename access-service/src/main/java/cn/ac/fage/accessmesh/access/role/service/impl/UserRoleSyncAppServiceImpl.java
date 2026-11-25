@@ -237,7 +237,7 @@ public class UserRoleSyncAppServiceImpl implements UserRoleSyncAppService {
         // grok 复评 P1 修复（T-PERM-075 窗口化）+ 外评 R2 修正（2026-09-22）：请求级批内
         // 工作状态（多重集）＝循环前原始持有候选预载，随批内成功应用增删补偿——新增/改期
         // 补入新窗口、被替换绑定移除旧窗口一份提供方（旧实现只增不减，改期后的旧窗口残留
-        // 候选使后续合法改期被 ROLE_MUTEX_CONFLICT 误拒；同值窗口可由多绑定/组展开重复提供，
+        // 候选使后续合法改期被 ROLE_MUTEX_CONFLICT 误拒；同值窗口可由多绑定重复提供，
         // 多重集按提供方扣减才不误删仍生效的同值窗口）。守卫逐 item 消费，无循环单查 N+1
         Map<Long, List<SubjectDomainService.RawHolding>> workingHoldingsByUser = new HashMap<>();
         if (!candidateUserIds.isEmpty()) {

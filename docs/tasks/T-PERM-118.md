@@ -40,10 +40,10 @@ last_updated: 2026-11-25
 核查完成（2026-11-25）。当前口径：
 
 1. 角色类型在各入口的支持面以[契约总册 §10.6](../../docs/design/access-service-api-contract.md#contract-section-10-6) 的矩阵为准。管理台角色页只维护 `BASIC_ROLE`，「新增角色」与表单类型选项只有它。
-2. `GROUP_ROLE`：写入入口全部拒绝，存量行可读、可清理；运行时展开退役由 [T-PERM-123](T-PERM-123.md) 实施。没有在用的环境存在存量行，不提供数据订正。
+2. `GROUP_ROLE`：写入入口全部拒绝，存量行可读、可清理；运行时展开退役已由 [T-PERM-123](T-PERM-123.md) 实施。没有在用的环境存在存量行，不提供数据订正。
 3. 角色同步只接受自定义类型；成员关系同步对 `BASIC_ROLE` 须声明后放行、对 `PERSONAL` 拒绝。两者已由 [T-PERM-124](T-PERM-124.md) 实施。
 4. `PERSONAL`：维持现状——通用接口可创建、授权与分配，没有生命周期，管理台没有维护页与授权入口。个人角色随用户创建的生命周期转入独立[计划](../plans/personal-role-lifecycle-plan.md)，由 [T-ACCESS-162](T-ACCESS-162.md) 定稿，只建卡未启动。
-5. 拒绝提示的说明文字与表结构注释的订正随 T-PERM-123、T-PERM-124 落地，以契约总册 §10.6 为准。
+5. 拒绝提示的说明文字与表结构注释已随 T-PERM-123、T-PERM-124 订正，以契约总册 §10.6 为准。
 
 权威回写位置：契约总册（§10.1、§10.6、§19.4、§19.9）、[角色管理页设计](../../docs/design/frontend/role-manage.md)、[授权页设计](../../docs/design/frontend/permission-grant.md)、[引擎概览](../../docs/design/engine/overview.md)、[核心流程](../../docs/design/engine/core-flows.md)、[引擎实现](../../docs/design/engine/implementation.md)、[组织与用户生命周期](../../docs/design/default-org-tree-user-lifecycle.md)。本卡只做只读核查，不修改生产代码与测试。
 

@@ -57,8 +57,8 @@ import java.util.stream.Collectors;
  * <p>
  * 提供角色的CRUD操作、树结构查询、角色移动等功能。
  * 角色是权限系统的核心概念，用于组织用户并配置权限。
- * T-PERM-043：create/update 显式拒绝 GROUP_ROLE（首期功能角色仅 BASIC_ROLE），
- * delete/move 保持可用作为存量 GROUP_ROLE 行的清理通道。
+ * T-PERM-043：create/update 显式拒绝 GROUP_ROLE（分组角色已冻结，运行时展开亦已退役，T-PERM-123），
+ * delete/move 保持可用作为存量 GROUP_ROLE 行的清理通道。各角色类型在各入口的支持面见契约总册 §10.6。
  * 所有操作均进行权限校验，确保操作者有相应权限。
  * </p>
  */
@@ -126,8 +126,8 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
      * 创建角色
      * <p>
      * 创建新的角色实体。T-PERM-043 后 ORG/POSITION 被 rejectReservedRoleType 拒（20045）、
-     * GROUP_ROLE 显式拒（20022）；首期功能角色仅 BASIC_ROLE（PERSONAL 类型保留但无同步
-     * 自动生命周期——创建 abstract_user 时不自动创建个人角色，通用 API 面可用；
+     * GROUP_ROLE 显式拒（20022）；BASIC_ROLE 与 PERSONAL 走通用创建路径（PERSONAL 类型保留但无
+     * 生命周期机制——创建 abstract_user 时不自动创建个人角色，通用 API 面可用；
      * 2026-10-06 口径修正，旧「由用户同步连带生成」叙事废止）。
      * 可指定父角色实现角色的层级关系。需要ROLE_CREATE权限。
      * </p>
@@ -153,11 +153,11 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         }
         localProjectionGuard.rejectReservedRoleType(req.roleTypeCode());
 
-        // T-PERM-043：GROUP_ROLE 写入口收口——create 显式拒绝（20022 类型不匹配语义），
-        // 首期功能角色仅 BASIC_ROLE；delete/move 保持可用，作为存量 GROUP_ROLE 行的清理通道
+        // T-PERM-043：GROUP_ROLE 写入口收口——create 显式拒绝（20022 类型不匹配语义）；
+        // delete/move 保持可用，作为存量 GROUP_ROLE 行的清理通道
         if (PermConstants.TargetType.GROUP_ROLE.equals(req.roleTypeCode())) {
             throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "不支持创建 GROUP_ROLE 分组角色（首期功能角色仅 BASIC_ROLE）");
+                "GROUP_ROLE 分组角色已冻结，不支持创建");
         }
 
         Integer roleType = typeResolutionService.resolveTypeValue(tenantId, "role_type", req.roleTypeCode());
@@ -168,7 +168,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         // 理论绕过面（现实被 type_definition 唯一约束封死，此处防御纵深）
         if (roleType == RoleType.GROUP_ROLE.getValue()) {
             throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "不支持创建 GROUP_ROLE 分组角色（首期功能角色仅 BASIC_ROLE）");
+                "GROUP_ROLE 分组角色已冻结，不支持创建");
         }
         Long roleId = subjectDomainService.createRole(
             tenantId, req.parentId(), roleType,
@@ -229,7 +229,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         // 请求体无 roleTypeCode，按目标角色现行类型判定）
         if (role.getRoleType() != null && role.getRoleType() == RoleType.GROUP_ROLE.getValue()) {
             throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "不支持更新 GROUP_ROLE 分组角色（首期功能角色仅 BASIC_ROLE）");
+                "GROUP_ROLE 分组角色已冻结，不支持更新（存量行可经删除清理）");
         }
 
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE)) {
@@ -433,7 +433,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         //（判定集=含级联子孙的最终删除集，级联路径同样回收 AUTHORITY_ROOT 种子），命中整批回滚
         rejectIfGrantOriginOwner(tenantId, allIdsToDelete);
 
-        // 受影响用户须在软删前反查（提交后已删角色不可作组展开递归起点）
+        // 受影响用户按直接绑定反查（存量组绑定行不参与反查）；放在软删前，失效不依赖提交后的角色行
         Set<Long> affectedUserIds = subjectDomainService.findUserIdsByEffectiveRoles(tenantId, allIdsToDelete);
         subjectDomainService.softDeleteRoleBatch(tenantId, new java.util.HashSet<>(allIdsToDelete));
         // T-ACCESS-019：ROLE 资源投影同事务软删（含级联子孙角色），实例授权目标随之不可解析（fail-closed）

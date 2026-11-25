@@ -3,7 +3,7 @@ doc_type: design
 title: IAM 核心正确性与用户任务闭环方案
 status: draft
 domain: cross-service
-last_reviewed: 2026-10-18
+last_reviewed: 2026-11-25
 ---
 
 # IAM 核心正确性与用户任务闭环方案
@@ -65,7 +65,7 @@ A的scope=read、audience=aud-a，B的scope=other、audience=aud-b：A的合法�
 
 **实施口径**：全部运行时判定经 `PermissionConflictDomainService.resolveJudgementRoleIds`（=有效角色解析 + 互斥双删）消费同一角色集——引擎 User 主体内部解析、QueryGate 判定面入口、菜单/权限串 `buildEffectiveView`、接口快照（快照专有两步过滤消除）。显式 roleIds 分支不过滤（调用方语义=按指定角色判定，写校验面模拟角色视角）。`EFFECTIVE_ROLES` 缓存语义维持「过滤前集合」：互斥过滤判定时叠加（规则经 ROLE_MUTEX_RULE 缓存），规则变更沿既有 10s TTL 收敛，零缓存迁移；写守卫（DB 直查）不受缓存窗口影响。空规则集也回填缓存防判定路径打 DB。取代 2026-09-09「ROLE_MUTEX 不归引擎」定案（取代关系登记 [历史定案原文](../archive/2026-09-26/decision-registry-before.md) superseded 表）。
 
-写守卫看**原始持有候选**（`SubjectDomainService.batchResolveRawHoldings`：未过期原始行 ∪ 组展开含禁用子树，不缓存 DB 新鲜读），不做运行时过滤——不能先过滤再断言无冲突；full-sync 批内一次预载消 N+1（批内写入由 appliedThisBatch 补偿）。
+写守卫看**原始持有候选**（`SubjectDomainService.batchResolveRawHoldings`：未过期原始行，不缓存 DB 新鲜读；存量组绑定行被忽略，T-PERM-123），不做运行时过滤——不能先过滤再断言无冲突；full-sync 批内一次预载消 N+1（批内写入由 appliedThisBatch 补偿）。
 
 **U002，已拍板（2026-09-22，AskUserQuestion 两问）**：
 - **U002-1 未来重叠=写时拒绝**——候选扩展到未过期（含未来 valid_from 窗口），闭区间口径（null=无限期、首尾相接当天算重叠，与运行时 SQL 谓词同系），区间交非空即 20062/ROLE_MUTEX_CONFLICT；已过期行不计；运行时保留双删兜底并发窄竞态。理由：与 20062/20063/11013 拒绝式先例一致，静默双删失权（连原有端一起失去）最难排查，写时判定纯区间交可完全确定且无需到点调度。

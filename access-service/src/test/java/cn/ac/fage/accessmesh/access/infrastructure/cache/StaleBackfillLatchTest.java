@@ -1,7 +1,5 @@
 package cn.ac.fage.accessmesh.access.infrastructure.cache;
 
-import tools.jackson.databind.json.JsonMapper;
-
 import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.access.role.entity.UserRole;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
@@ -138,7 +136,7 @@ class StaleBackfillLatchTest {
         AbstractUserMapper abstractUserMapper = mock(AbstractUserMapper.class);
         subjectDomainService = new SubjectDomainServiceImpl(abstractUserMapper, abstractRoleMapper,
             userRoleMapper, mock(cn.ac.fage.accessmesh.access.role.mapper.UserRoleQueryMapper.class),
-            cacheService, JsonMapper.builder().configureForJackson2().build());
+            cacheService);
     }
 
     private void advanceMs(long millis) {

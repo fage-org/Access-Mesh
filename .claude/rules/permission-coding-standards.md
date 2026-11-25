@@ -252,7 +252,7 @@ public List<RolePermissionItemResp> applyGrantPlan(Long tenantId, ApplyGrantPlan
 // ❌ 禁止 — 业务侧手写同步（违反 P1-B，已由 @PermissionChange AOP 取代）
 if (TransactionSynchronizationManager.isSynchronizationActive()) {
     TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-        @Override public void afterCommit() { subjectDomainService.invalidateRoleCacheByRole(...); }
+        @Override public void afterCommit() { subjectDomainService.invalidateRoleCacheByRoles(...); }
     });
 }
 

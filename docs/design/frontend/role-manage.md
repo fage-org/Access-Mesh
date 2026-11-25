@@ -106,7 +106,7 @@ C2 后无"类型虚拟根"概念，父角色在**同类型真实角色**中选�
 
 ### 4.2 分组角色额外基本角色（T-PERM-043 已退役；死码 2026-09-14 删除）
 
-后端 `extra-roles/list|add|remove` 三接口已删除（写入口 `add` 自实现起写 `user_role.abstract_user_id=null` 违反 NOT NULL 从未成功，`list` 恒空；管理侧 user_role 关系与运行时 `abstract_role.extra.basicRoleIds` 双事实源遗留登记见仓库 README「技术债遗留登记」段）。未来按 `role_inclusion(group_role_id, included_role_id)` 单事实源另行立项后恢复。
+后端 `extra-roles/list|add|remove` 三接口已删除（写入口 `add` 自实现起写 `user_role.abstract_user_id=null` 违反 NOT NULL 从未成功，`list` 恒空）。运行时的组绑定展开已退役（T-PERM-123）：存量组绑定行被忽略、不产生持有，原「管理侧 user_role 关系与运行时 `abstract_role.extra.basicRoleIds` 双事实源」遗留随之消解。角色包含关系如需恢复，按 `role_inclusion(group_role_id, included_role_id)` 单事实源另行立项后恢复。
 
 前端处置（2026-09-14 轻量清扫批次终态）：**死码全删**——原 T-PERM-043 处置为「代码保留不删」（`index.vue` 面板、`hook.ts` 三函数、`api/role-manage.ts` extra-roles 封装与 `ROLE:ASSIGN/REVOKE` perm 串），因 GROUP_ROLE 节点不进树（`MANAGEABLE_ROLE_TYPES` 收窄 `[BASIC_ROLE]`）全部不可达；2026-09-14 用户拍板轻量清扫，上述面（含授权页 GROUP_ROLE 展开虚拟容器机制，见 permission-grant.md §1.1）全部删除，恢复时从 git 历史找回。
 

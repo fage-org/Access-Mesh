@@ -63,7 +63,7 @@ last_updated: 2026-11-25
 
 不引入角色类型级所有权声明（资源侧的形态）。两个服务声明同一个自定义 role_type 时，后同步者仍可改写前者写入的同名角色行；这一边界不处理（2026-11-25 用户确认）。
 
-管理接口（`abstract-role/create`、`update`、`user-role/assign`、`batch-assign`）对 GROUP_ROLE 的拒绝提示仍带「首期功能角色仅 BASIC_ROLE」的括注，随 T-PERM-123 订正。
+管理接口（`abstract-role/create`、`update`、`user-role/assign`、`batch-assign`）对 GROUP_ROLE 的拒绝提示括注已随 T-PERM-123 订正。
 
 不自动启动本计划外暂缓事项。新发现缺陷或范围变化须先核实；有现有任务/问题载体则回链，无载体且暂不可执行才按治理登记。
 

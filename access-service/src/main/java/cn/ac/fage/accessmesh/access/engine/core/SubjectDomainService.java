@@ -199,7 +199,7 @@ public interface SubjectDomainService {
      * 解析用户的原始持有候选（单用户便捷版，T-PERM-075 写守卫专用）。
      * <p>
      * 语义同 {@link #batchResolveRawHoldings}——未过期原始行闭包（含未来窗口、
-     * 含禁用持有与禁用组子树，保留有效期窗口），不缓存、不做运行时过滤。
+     * 含禁用持有，保留有效期窗口），不缓存、不做运行时过滤。
      * </p>
      *
      * @param tenantId 租户ID
@@ -226,9 +226,8 @@ public interface SubjectDomainService {
      * <ul>
      *   <li>有效期：仅 valid_to 未过期（含尚未生效的未来 valid_from 窗口）；
      *       已过期行永不生效（改期通道在改写时重查），不计入；</li>
-     *   <li>组角色展开：含禁用组与禁用子树（不剪枝）——禁用是可逆状态，
-     *       启用后持有即参与判定（U002-2 绑定写时堵死）；经组展开的间接持有
-     *       继承该 GROUP_ROLE 绑定行的窗口（用户侧唯一时间约束，保守方向）；</li>
+     *   <li>存量组绑定行：{@code target_type='GROUP_ROLE'} 的历史绑定行被忽略，不产生持有
+     *       （GROUP_ROLE 运行时展开已退役，T-PERM-123）；</li>
      *   <li>不做角色启用过滤、不做用户禁用置空、不做互斥过滤——
      *       写时冲突守卫必须看原始候选，不能先过滤再断言无冲突。</li>
      * </ul>
@@ -246,9 +245,9 @@ public interface SubjectDomainService {
     /**
      * 批量解析多个用户的原始持有候选——**多重集形态**（同语义，保留绑定多重性）。
      * <p>
-     * 语义与 {@link #batchResolveRawHoldings} 完全一致（未过期原始行闭包 + 组展开继承窗口，
+     * 语义与 {@link #batchResolveRawHoldings} 完全一致（未过期原始行闭包，
      * 不缓存不过滤），唯一差别是同用户下完全相同的窗口（roleId + 两端均同）按提供方
-     * 各保留一份——同角色经多条绑定（不同 relation）或直接持有 + 组展开可产出相同窗口值，
+     * 各保留一份——同角色经多条绑定（不同 relation）可产出相同窗口值，
      * 集合形态会折叠成一份。消费方=full-sync 批内工作状态维护：绑定被替换/删除时按
      * 「一份提供方」粒度移除旧窗口，折叠形态会误删仍由其他绑定提供的同值窗口
      * （外评 R2，2026-09-22）。
@@ -265,7 +264,6 @@ public interface SubjectDomainService {
      * <p>
      * 互斥写守卫按「窗口区间交」判定冲突——两个互斥角色的持有窗口真正不相交时放行
      * （U002-1 拍板：写时阻止可确定的重叠，不是按角色集合粗暴互斥）。
-     * 经组展开的间接持有窗口继承 GROUP_ROLE 绑定行窗口。
      * </p>
      */
     record RawHolding(Long roleId, LocalDateTime validFrom, LocalDateTime validTo) {}
@@ -279,18 +277,10 @@ public interface SubjectDomainService {
     void invalidateRoleCacheBatch(Long tenantId, Set<Long> userIds);
 
     /**
-     * 失效角色关联的所有用户缓存
-     *
-     * @param tenantId 租户ID
-     * @param roleId   角色ID
-     */
-    void invalidateRoleCacheByRole(Long tenantId, Long roleId);
-
-    /**
      * 批量失效多个角色关联的所有用户缓存（T-PERM-018 P2：消除按角色循环 N+1）。
      * <p>
-     * 与 {@link #invalidateRoleCacheByRole} 语义一致，但一次查询多个角色的直接用户与祖先组角色用户，
-     * 固定 ≤4 SQL + 1 次 evictBatch，避免 afterCommit 阶段 O(R) SQL（资源批量删除等场景）。
+     * 按直接持有一次查询多个角色的关联用户，固定 1 次 SQL + 1 次 evictBatch，
+     * 避免 afterCommit 阶段 O(R) SQL（资源批量删除等场景）。存量组绑定行不参与反查（T-PERM-123）。
      * </p>
      *
      * @param tenantId 租户ID
@@ -299,7 +289,7 @@ public interface SubjectDomainService {
     void invalidateRoleCacheByRoles(Long tenantId, Set<Long> roleIds);
 
     /**
-     * 反查有效角色包含任一给定角色的用户 ID（直接绑定 + 经组角色展开）。
+     * 反查有效角色包含任一给定角色的用户 ID（直接绑定；存量组绑定行不参与反查，T-PERM-123）。
      * <p>
      * 按**当前**角色树解析——移动/删除角色场景须在树变更**前**调用，
      * 提交后旧树关系不可再发现（受影响用户在事务内

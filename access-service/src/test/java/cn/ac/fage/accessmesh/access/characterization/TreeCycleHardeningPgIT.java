@@ -53,7 +53,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 本 PgIT 用 JDBC 直接制造 2-环脏数据，锁定：
  * </p>
  * <ul>
- *   <li>四棵树的子孙/祖先递归 CTE 在 2-环上返回且结果确定（不挂死连接）</li>
+     *   <li>四棵树的子孙递归 CTE 在 2-环上返回且结果确定（不挂死连接）</li>
  *   <li>组织/菜单祖先链内存上溯在环上返回截断链（JVM 不死循环）</li>
  *   <li>树写锁真实互斥且经事务 afterCompletion 释放（解锁不先于提交）</li>
  *   <li>双线程同瞬交叉移动同一对节点：恰好一成一败，环无法落库</li>
@@ -167,24 +167,22 @@ class TreeCycleHardeningPgIT {
     }
 
     @Test
-    @DisplayName("SQL 侧：四树 2-环下子孙/祖先递归 CTE 返回且结果确定（UNION 去重自终止）")
+    @DisplayName("SQL 侧：四树 2-环下子孙递归 CTE 返回且结果确定（UNION 去重自终止）")
     void recursiveCtesTerminateOnTwoNodeCycles() {
-        // —— abstract_role（role_type=5 供祖先 GROUP_ROLE 过滤命中）——
+        // —— abstract_role ——
         jdbcTemplate.update(
             "INSERT INTO abstract_role (tenant_id, role_type, external_id, name, status, parent_id, delete_flag)"
-                + " VALUES (?, 5, 'cyc-a', 'A', 1, NULL, 0)", TENANT);
+                + " VALUES (?, 6, 'cyc-a', 'A', 1, NULL, 0)", TENANT);
         Long roleA = jdbcTemplate.queryForObject(
             "SELECT id FROM abstract_role WHERE tenant_id = ? AND external_id = 'cyc-a'", Long.class, TENANT);
         jdbcTemplate.update(
             "INSERT INTO abstract_role (tenant_id, role_type, external_id, name, status, parent_id, delete_flag)"
-                + " VALUES (?, 5, 'cyc-b', 'B', 1, ?, 0)", TENANT, roleA);
+                + " VALUES (?, 6, 'cyc-b', 'B', 1, ?, 0)", TENANT, roleA);
         Long roleB = jdbcTemplate.queryForObject(
             "SELECT id FROM abstract_role WHERE tenant_id = ? AND external_id = 'cyc-b'", Long.class, TENANT);
         jdbcTemplate.update("UPDATE abstract_role SET parent_id = ? WHERE id = ?", roleB, roleA);
 
         assertThat(abstractRoleMapper.selectDescendantIdsBatch(TENANT, Set.of(roleA)))
-            .containsExactly(roleB);
-        assertThat(abstractRoleMapper.selectAncestorGroupRoleIdsBatch(TENANT, Set.of(roleA)))
             .containsExactly(roleB);
 
         // —— sys_org ——

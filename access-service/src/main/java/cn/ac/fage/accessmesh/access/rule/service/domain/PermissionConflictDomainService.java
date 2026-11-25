@@ -56,7 +56,7 @@ public interface PermissionConflictDomainService {
     /**
      * 解析参与运行时判定的有效角色集（T-PERM-075 共同判定语义唯一入口）。
      * <p>
-     * = {@code SubjectDomainService.resolveEffectiveRoles}（有效期窗口 + 启用态 + 组展开）
+     * = {@code SubjectDomainService.resolveEffectiveRoles}（有效期窗口 + 启用态）
      * 叠加 {@link #filterRoleMutex} 互斥双删。check / batch-check / 管理门禁 validate / scope /
      * 接口快照 / 菜单与权限串视图全部经本方法消费——同一主体/时刻的互斥语义跨入口一致。
      * </p>
@@ -117,9 +117,9 @@ public interface PermissionConflictDomainService {
      * 存量双持查询（T-PERM-063 规则写路径守卫；T-PERM-075 口径扩展）
      * <p>
      * 候选超集经 {@link SubjectDomainService#findUserIdsByEffectiveRoles} 按角色反查用户
-     * （ROLE 直授 + GROUP_ROLE 直绑 + 祖先组展开三路——组角色间接持有同入候选），
+     * （ROLE 直绑；存量组绑定行不参与反查——GROUP_ROLE 运行时展开已退役，T-PERM-123），
      * 再经 {@link SubjectDomainService#batchResolveRawHoldings} 收敛到原始持有窗口做
-     * 区间交判定——未过期（含未来窗口）、含禁用持有、含禁用组子树，且两个互斥角色的
+     * 区间交判定——未过期（含未来窗口）、含禁用持有，且两个互斥角色的
      * 持有窗口真正重叠才计双持：与全部用户-角色写守卫同口径（U002 写时堵死），
      * 避免「绑定时拒、立规时放」的同冲突双通道不一致。
      * </p>

@@ -209,9 +209,14 @@ class RoleMutexGuardPgIT {
         assertThat(miss.conflictedUserIds()).isEmpty();
     }
 
+    /**
+     * T-PERM-123：GROUP_ROLE 运行时展开退役——存量组绑定行不计入互斥候选。用户经 GROUP_ROLE 绑定 G
+     * （组内挂基础角色 H）并直授 I：组绑定被忽略，实际只持有 I，不构成 (H, I) 双持，立规照常成功。
+     * 旧实现经组展开把 H 计入持有而拒绝立规（20063，本用例在旧实现下失败）。
+     */
     @Test
-    @DisplayName("存量守卫覆盖组角色间接持有：经 GROUP_ROLE 展开持有对端角色同样计双持（评审 P1-1，直授行候选的旧实现必红）")
-    void createRuleShouldRejectWhenHolderViaGroupRoleExpansion() {
+    @DisplayName("存量组绑定不计入互斥候选：经 GROUP_ROLE 绑定的用户不视为持有组内角色，立规照常成功")
+    void createRuleShouldNotCountLegacyGroupBindingAsHolding() {
         Long operator = insertSubject("t063-op-group");
         Long operatorRole = insertBasicRole("t063-holder-group");
         insertUserRole(operator, operatorRole);
@@ -220,27 +225,24 @@ class RoleMutexGuardPgIT {
 
         Long roleH = insertBasicRole("t063-role-h");
         Long roleI = insertBasicRole("t063-role-i");
-        // 组角色 G（写入口已随 T-PERM-043 删除，读模型冻结保留）挂组内基础角色 H
+        // 存量组角色行（T-PERM-043 后无写入入口，JDBC 直插模拟历史数据）挂组内基础角色 H
         Long groupId = jdbc.queryForObject(
             "INSERT INTO abstract_role (tenant_id, role_type, external_id, name, status, parent_id, extra) "
                 + "VALUES (?, ?, ?, ?, 1, NULL, '{}') RETURNING id",
             Long.class, TENANT, 5, "t063-group", "组角色");
         jdbc.update("UPDATE abstract_role SET parent_id = ? WHERE id = ? AND tenant_id = ?", groupId, roleH, TENANT);
 
-        // 用户经 GROUP_ROLE 绑定 G（展开得 H）+ 直授 I：有效角色集 = {H, I}，无 (H,I) 直授行
+        // 用户经 GROUP_ROLE 绑定 G + 直授 I：组绑定被忽略，有效持有只有 I
         Long holder = insertSubject("t063-u-group");
         jdbc.update(
             "INSERT INTO user_role (tenant_id, abstract_user_id, target_type, target_id) VALUES (?, ?, 'GROUP_ROLE', ?)",
             TENANT, holder, groupId);
         insertUserRole(holder, roleI);
 
-        // 对 (H, I) 立规 → 20063：候选必须经按角色反查（含组路径）才会包含该用户
-        assertThatThrownBy(() -> conflictRuleAppService.createConflictRule(
-                TENANT, new ConflictRuleReq("ROLE_MUTEX", null, null, null, roleH, roleI, null), operator))
-            .isInstanceOf(BizException.class)
-            .extracting(ex -> ((BizException) ex).getErrorCode())
-            .isEqualTo(AccessErrorCode.ROLE_MUTEX_EXISTING_HOLDERS.getCode());
-        assertThat(countRule(roleH, roleI)).isZero();
+        // 对 (H, I) 立规：没有存量双持用户，规则落库
+        conflictRuleAppService.createConflictRule(
+            TENANT, new ConflictRuleReq("ROLE_MUTEX", null, null, null, roleH, roleI, null), operator);
+        assertThat(countRule(roleH, roleI)).isEqualTo(1);
     }
 
     @Test

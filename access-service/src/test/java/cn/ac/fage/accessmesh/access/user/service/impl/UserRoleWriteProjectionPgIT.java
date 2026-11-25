@@ -368,9 +368,14 @@ class UserRoleWriteProjectionPgIT {
         assertThat(disabledRow.get("name")).isEqualTo("t019-ext-disabled");
     }
 
+    /**
+     * T-PERM-123：GROUP_ROLE 运行时展开退役——存量组绑定行不产生权限，组内基础角色上的授权不随组绑定生效；
+     * 删除组角色保持可用并级联子孙（存量行的清理通道）。旧实现经组展开让组成员获得组内基础角色的权限
+     * （本用例在旧实现下失败）。
+     */
     @Test
-    @DisplayName("组角色生命周期：禁用组角色整体失权并失效预热缓存；删除覆盖 GROUP_ROLE 直绑成员")
-    void groupRoleLifecycleShouldStopGrantingAndInvalidateWarmCache() {
+    @DisplayName("存量组绑定不产生权限；删除组角色保持可用并级联子孙")
+    void legacyGroupBindingShouldNotGrantWhileGroupDeleteStaysAvailable() {
         Long creator = insertSubject("t019-op-group", "组角色操作者");
         Long creatorRole = insertBasicRole("t019-holder-group", "组角色操作者角色");
         insertUserRole(creator, creatorRole);
@@ -378,45 +383,23 @@ class UserRoleWriteProjectionPgIT {
         insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
         bindOperator(creator);
 
-        // T-PERM-043：createRole 已拒绝 GROUP_ROLE，组角色改 JDBC 直插事实（读模型保留冻结）；
-        // 基础角色仍经生产写路径创建（BASIC_ROLE CRUD 不受影响）；BASIC 挂 GROUP 经 moveRole
+        // 存量组角色行与组绑定行经 JDBC 直插模拟历史数据（写入口已全部拒绝）；
+        // 基础角色仍经生产写路径创建
         Long groupId = insertGroupRole("t019-ext-group", "组角色");
         RoleResp basic = roleManageAppService.createRole(
             TENANT, new RoleCreateReq(null, "BASIC_ROLE", "t019-ext-group-basic", "组内基础角色", null, null), creator);
         attachGroupChild(basic.id(), groupId, "组内基础角色");
 
-        // 组成员（GROUP_ROLE 直绑）与组内基础角色上的授权，先于成员首次引擎调用装配
         Long member = insertSubject("t019-member", "组成员");
         insertGroupBinding(member, groupId);
         insertScopeAllRolePerm(basic.id(), RESOURCE_TYPE_ROLE, CREATE_BIT);
 
-        // 预热成员 EFFECTIVE_ROLES：经组展开获得基础角色 → 放行
-        assertThat(queryGate.hasPermissionByCode(
-            TENANT, member, "ROLE", null, "CREATE")).isTrue();
-
-        // 禁用组角色：updateRole 已拒绝 GROUP_ROLE，JDBC 直改 status 后按生产同款入口
-        // （PermissionChangeAspect 提交后调 invalidateRoleCacheByRoles）失效缓存——
-        // 仅复刻 flush 的 EFFECTIVE_ROLES 腿（status 翻转不改 role_perm 事实，ROLE_PERM_SNAPSHOT/
-        // ORG_VISIBILITY/广播腿省略无影响；updateRole 完整 afterCommit 链由本类
-        // roleWritePathShouldProjectAndCloseInstanceGate 经生产路径覆盖）。
-        // 反查须覆盖 GROUP_ROLE 直绑成员（含预热缓存失效），禁用组展开为空 → 整体失权
-        setRoleStatus(groupId, 0);
-        subjectDomainService.invalidateRoleCacheByRoles(TENANT, java.util.Set.of(groupId));
+        // 组绑定被忽略：组内基础角色上的授权不产生权限
         assertThat(queryGate.hasPermissionByCode(
             TENANT, member, "ROLE", null, "CREATE")).isFalse();
 
-        // 重新启用恢复授权；非启用值（如 2）fail-closed 视为禁用
-        setRoleStatus(groupId, 1);
-        subjectDomainService.invalidateRoleCacheByRoles(TENANT, java.util.Set.of(groupId));
-        assertThat(queryGate.hasPermissionByCode(
-            TENANT, member, "ROLE", null, "CREATE")).isTrue();
-        setRoleStatus(groupId, 2);
-        subjectDomainService.invalidateRoleCacheByRoles(TENANT, java.util.Set.of(groupId));
-        assertThat(queryGate.hasPermissionByCode(
-            TENANT, member, "ROLE", null, "CREATE")).isFalse();
-
-        // 删除组角色（delete 保持可用，级联子孙基础角色）：预计算反查覆盖直绑成员，
-        // 角色事实与两投影（组=装配补建、BASIC=生产产出）均软删
+        // 删除组角色（delete 保持可用，级联子孙基础角色）：角色事实与两投影
+        // （组=装配补建、BASIC=生产产出）均软删
         roleManageAppService.deleteRoles(TENANT, List.of(groupId), creator);
         assertThat(((Number) jdbc.queryForMap(
             "SELECT delete_flag FROM abstract_role WHERE id = ?", groupId)
@@ -425,46 +408,6 @@ class UserRoleWriteProjectionPgIT {
             .get("delete_flag")).longValue()).isNotZero();
         assertThat(((Number) resourceRow(RESOURCE_TYPE_ROLE, String.valueOf(basic.id()))
             .get("delete_flag")).longValue()).isNotZero();
-    }
-
-    @Test
-    @DisplayName("嵌套组剪枝：外层组启用 + 内层组停用 → 内层整棵子树不参与展开，重新启用恢复")
-    void nestedGroupPruningShouldExcludeDisabledSubtree() {
-        Long creator = insertSubject("t019-op-nested", "嵌套组操作者");
-        Long creatorRole = insertBasicRole("t019-holder-nested", "嵌套组操作者角色");
-        insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
-        bindOperator(creator);
-
-        // T-PERM-043：组角色 JDBC 直插（createRole 已拒绝）；move 保持可用完成树装配
-        Long outerId = insertGroupRole("t019-ext-nested-outer", "外层组");
-        Long innerId = insertGroupRole("t019-ext-nested-inner", "内层组");
-        RoleResp leaf = roleManageAppService.createRole(
-            TENANT, new RoleCreateReq(null, "BASIC_ROLE", "t019-ext-nested-leaf", "内层组基础角色", null, null), creator);
-        roleManageAppService.moveRole(TENANT, innerId, outerId, creator);
-        attachGroupChild(leaf.id(), innerId, "内层组基础角色");
-
-        Long member = insertSubject("t019-nested-member", "嵌套组成员");
-        insertGroupBinding(member, outerId);
-        insertScopeAllRolePerm(leaf.id(), RESOURCE_TYPE_ROLE, CREATE_BIT);
-
-        // 外层→内层→基础角色全启用：展开包含叶子角色 → 放行
-        assertThat(queryGate.hasPermissionByCode(
-            TENANT, member, "ROLE", null, "CREATE")).isTrue();
-
-        // 停用内层组（外层仍启用，updateRole 已拒绝 GROUP_ROLE 改 JDBC 直改）：
-        // 内层整棵子树剪枝 + 祖先反查失效外层组成员缓存 → 拒绝
-        setRoleStatus(innerId, 0);
-        subjectDomainService.invalidateRoleCacheByRoles(TENANT, java.util.Set.of(innerId));
-        assertThat(queryGate.hasPermissionByCode(
-            TENANT, member, "ROLE", null, "CREATE")).isFalse();
-
-        // 重新启用内层组：子树恢复参与展开 → 放行
-        setRoleStatus(innerId, 1);
-        subjectDomainService.invalidateRoleCacheByRoles(TENANT, java.util.Set.of(innerId));
-        assertThat(queryGate.hasPermissionByCode(
-            TENANT, member, "ROLE", null, "CREATE")).isTrue();
     }
 
     @Test
@@ -548,7 +491,7 @@ class UserRoleWriteProjectionPgIT {
     }
 
     /**
-     * T-PERM-043：createRole 已拒绝 GROUP_ROLE，组角色事实经 JDBC 直插装配（读模型用例）；
+     * 存量组角色行经 JDBC 直插模拟历史数据（createRole 已拒绝 GROUP_ROLE，T-PERM-043）；
      * 同步补建 ROLE 投影（对齐原 createRole 生产副作用），否则 moveRole 挂子角色时
      * upsertRoleResource 因父投影缺失 fail-closed。
      */
@@ -562,19 +505,14 @@ class UserRoleWriteProjectionPgIT {
     }
 
     /**
-     * T-PERM-022：moveRole 已拒绝跨类型（BASIC 挂 GROUP），组树装配改 JDBC 直改
-     * parent_id + 投影镜像（与 moveRole 生产副作用等价的数据态；组展开读模型用例，
+     * T-PERM-022：moveRole 已拒绝跨类型（BASIC 挂 GROUP），存量组树装配改 JDBC 直改
+     * parent_id + 投影镜像（与 moveRole 生产副作用等价的数据态；模拟历史数据的夹具，
      * 装配先于任何引擎调用，无需缓存失效）。
      */
     private void attachGroupChild(Long roleId, Long parentId, String name) {
         jdbc.update("UPDATE abstract_role SET parent_id = ? WHERE id = ? AND tenant_id = ?",
             parentId, roleId, TENANT);
         localProjectionDomainService.upsertRoleResource(TENANT, roleId, name, 1, parentId);
-    }
-
-    /** T-PERM-043：updateRole 已拒绝 GROUP_ROLE，status 经 JDBC 直改（role_type 种子 GROUP_ROLE=5）。 */
-    private void setRoleStatus(Long roleId, int status) {
-        jdbc.update("UPDATE abstract_role SET status = ? WHERE id = ?", status, roleId);
     }
 
     private void insertUserRole(Long abstractUserId, Long targetRoleId) {

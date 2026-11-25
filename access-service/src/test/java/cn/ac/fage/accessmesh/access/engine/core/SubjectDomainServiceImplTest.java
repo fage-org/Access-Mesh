@@ -1,13 +1,10 @@
 package cn.ac.fage.accessmesh.access.engine.core;
 
-import tools.jackson.databind.json.JsonMapper;
-
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.access.role.entity.UserRole;
-import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
 import cn.ac.fage.accessmesh.access.user.mapper.AbstractUserMapper;
 import cn.ac.fage.accessmesh.access.role.mapper.UserRoleMapper;
@@ -15,8 +12,6 @@ import cn.ac.fage.accessmesh.common.exception.BizException;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -55,8 +50,7 @@ class SubjectDomainServiceImplTest {
             abstractRoleMapper,
             userRoleMapper,
             userRoleQueryMapper,
-            cacheService,
-            JsonMapper.builder().configureForJackson2().build()
+            cacheService
         );
         // T-ACCESS-008：beginRead 委托真实实现——mock 默认返回 null 令牌会导致
         // putBatch(token) 断言失真
@@ -88,43 +82,34 @@ class SubjectDomainServiceImplTest {
         assertEquals(AccessCacheCatalog.EFFECTIVE_ROLES, tokenCaptor.getValue().catalog());
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {0, 1, 2})
-    void rawHoldingsKeepDisabledSubtreeWhileEffectiveHoldingsPruneIt(int nestedStatus) {
-        UserRole binding = new UserRole();
-        binding.setAbstractUserId(1L);
-        binding.setTargetType(PermConstants.TargetType.GROUP_ROLE);
-        binding.setTargetId(10L);
-        LocalDateTime validTo = LocalDateTime.of(2030, 1, 1, 0, 0);
-        binding.setValidTo(validTo);
+    /**
+     * T-PERM-123：GROUP_ROLE 运行时展开退役——user_role 中 target_type='GROUP_ROLE' 的存量绑定行
+     * 被忽略：有效角色与原始持有候选都只含直接持有，角色表只读一次启用状态，不再查询组角色树。
+     * 旧实现经组树展开把组内基础角色计入持有（本用例在旧实现下失败）。
+     */
+    @Test
+    void legacyGroupBindingShouldBeIgnoredByEffectiveRolesAndRawHoldings() {
+        UserRole direct = new UserRole();
+        direct.setAbstractUserId(1L);
+        direct.setTargetType(PermConstants.TargetType.ROLE);
+        direct.setTargetId(30L);
+        UserRole legacyGroupBinding = new UserRole();
+        legacyGroupBinding.setAbstractUserId(1L);
+        legacyGroupBinding.setTargetType(PermConstants.TargetType.GROUP_ROLE);
+        legacyGroupBinding.setTargetId(10L);
+        when(userRoleMapper.selectValidByUserIdsWithValidity(eq(1L), eq(Set.of(1L)), any(LocalDateTime.class)))
+            .thenReturn(List.of(direct, legacyGroupBinding));
         when(userRoleMapper.selectValidByUserIdsUnexpired(eq(1L), eq(Set.of(1L)), any()))
-            .thenReturn(List.of(binding));
-        when(userRoleMapper.selectValidByUserIdsWithValidity(eq(1L), eq(Set.of(1L)), any()))
-            .thenReturn(List.of(binding));
-        AbstractRole outer = expansionRole(10L, null, 5, 1, "{\"basicRoleIds\":[20,40,999]}");
-        AbstractRole inner = expansionRole(20L, 10L, 5, nestedStatus, "{\"basicRoleIds\":[10]}");
-        AbstractRole nestedLeaf = expansionRole(30L, 20L, 1, 1, null);
-        AbstractRole directLeaf = expansionRole(40L, null, 1, 1, null);
-        when(abstractRoleMapper.selectRoleTreeByGroupIds(Set.of(10L), 1L))
-            .thenReturn(List.of(outer, inner, nestedLeaf, directLeaf));
+            .thenReturn(List.of(direct, legacyGroupBinding));
         when(abstractRoleMapper.selectEnabledIdsByIds(eq(1L), any()))
             .thenAnswer(inv -> List.copyOf(inv.<Set<Long>>getArgument(1)));
 
-        assertEquals(Set.of(new SubjectDomainService.RawHolding(30L, null, validTo),
-            new SubjectDomainService.RawHolding(40L, null, validTo)),
+        assertEquals(Set.of(30L), service.batchResolveEffectiveRoles(1L, Set.of(1L)).get(1L));
+        assertEquals(Set.of(new SubjectDomainService.RawHolding(30L, null, null)),
             service.batchResolveRawHoldings(1L, Set.of(1L)).get(1L));
-        assertEquals(nestedStatus == 1 ? Set.of(30L, 40L) : Set.of(40L),
-            service.batchResolveEffectiveRoles(1L, Set.of(1L)).get(1L));
-    }
-
-    private static AbstractRole expansionRole(long id, Long parent, int type, int status, String extra) {
-        AbstractRole role = new AbstractRole();
-        role.setId(id);
-        role.setParentId(parent);
-        role.setRoleType(type);
-        role.setStatus(status);
-        role.setExtra(extra);
-        return role;
+        // 角色表只在有效角色解析时读一次启用状态：原始持有候选装载不触碰角色表（无组树查询）
+        verify(abstractRoleMapper).selectEnabledIdsByIds(eq(1L), any());
+        org.mockito.Mockito.verifyNoMoreInteractions(abstractRoleMapper);
     }
 
     /**
@@ -160,48 +145,38 @@ class SubjectDomainServiceImplTest {
     }
 
     /**
-     * T-PERM-018 P2：批量失效多角色关联用户缓存，固定 ≤4 SQL（直接用户 + 组直绑用户 + 祖先组角色 + 组角色用户），
-     * 一次 evictBatch，消除按角色循环 N+1。
-     * 直接 GROUP_ROLE 绑定（被变更角色本身为组角色时的组成员）也纳入反查。
+     * T-PERM-018：批量失效多角色关联用户缓存，按直接持有一次反查、一次 evictBatch（消除按角色循环 N+1）。
+     * T-PERM-123：存量组绑定与祖先组不再参与反查。
      */
     @Test
-    void invalidateRoleCacheByRolesShouldBatchLoadUsersAndAncestorGroupRoles() {
+    void invalidateRoleCacheByRolesShouldBatchLoadDirectUsersOnly() {
         Set<Long> roleIds = Set.of(20L, 21L);
 
         UserRole directRel = new UserRole();
         directRel.setAbstractUserId(1L);
-        UserRole groupBoundRel = new UserRole();
-        groupBoundRel.setAbstractUserId(3L);
-        UserRole ancestorRel = new UserRole();
-        ancestorRel.setAbstractUserId(2L);
-
         when(userRoleMapper.selectValidByTargetIdsAndType(1L, roleIds, PermConstants.TargetType.ROLE))
             .thenReturn(List.of(directRel));
-        when(userRoleMapper.selectValidByTargetIdsAndType(1L, roleIds, PermConstants.TargetType.GROUP_ROLE))
-            .thenReturn(List.of(groupBoundRel));
-        when(abstractRoleMapper.selectAncestorGroupRoleIdsBatch(1L, roleIds)).thenReturn(List.of(50L));
-        when(userRoleMapper.selectValidByTargetIdsAndType(eq(1L), eq(Set.of(50L)), eq(PermConstants.TargetType.GROUP_ROLE)))
-            .thenReturn(List.of(ancestorRel));
 
         service.invalidateRoleCacheByRoles(1L, roleIds);
 
-        // 合并直接用户 + 组直绑用户 + 组角色用户，一次 evictBatch
-        verify(cacheService).evictBatch(eq(AccessCacheCatalog.EFFECTIVE_ROLES), eq(1L), eq(Set.of(1L, 2L, 3L)));
+        verify(cacheService).evictBatch(eq(AccessCacheCatalog.EFFECTIVE_ROLES), eq(1L), eq(Set.of(1L)));
+        // 只按 ROLE 直绑反查一次：不查组绑定、不查祖先组
+        verify(userRoleMapper).selectValidByTargetIdsAndType(1L, roleIds, PermConstants.TargetType.ROLE);
+        org.mockito.Mockito.verifyNoMoreInteractions(userRoleMapper);
+        org.mockito.Mockito.verifyNoInteractions(abstractRoleMapper);
     }
 
     @Test
-    void invalidateRoleCacheByRolesShouldSkipEvictWhenNoUsersOrAncestors() {
+    void invalidateRoleCacheByRolesShouldSkipEvictWhenNoDirectUsers() {
         Set<Long> roleIds = Set.of(20L);
 
         when(userRoleMapper.selectValidByTargetIdsAndType(1L, roleIds, PermConstants.TargetType.ROLE))
             .thenReturn(List.of());
-        when(userRoleMapper.selectValidByTargetIdsAndType(1L, roleIds, PermConstants.TargetType.GROUP_ROLE))
-            .thenReturn(List.of());
-        when(abstractRoleMapper.selectAncestorGroupRoleIdsBatch(1L, roleIds)).thenReturn(List.of());
 
         service.invalidateRoleCacheByRoles(1L, roleIds);
 
         verify(cacheService, never()).evictBatch(any(), anyLong(), any());
+        org.mockito.Mockito.verifyNoInteractions(abstractRoleMapper);
     }
 
     @Test

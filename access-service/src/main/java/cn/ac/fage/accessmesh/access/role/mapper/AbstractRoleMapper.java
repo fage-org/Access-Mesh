@@ -20,19 +20,6 @@ import java.util.Set;
 public interface AbstractRoleMapper extends BaseMapper<AbstractRole> {
 
     /**
-     * 使用PostgreSQL递归CTE查询所有后代角色
-     * <p>
-     * 从指定的分组角色ID开始，递归查询所有子孙角色。
-     * 用于角色树查询和权限继承计算。
-     * </p>
-     *
-     * @param groupRoleIds 起始分组角色ID集合
-     * @param tenantId     租户ID
-     * @return 所有后代角色列表（包含起始角色）
-     */
-    List<AbstractRole> selectRoleTreeByGroupIds(@Param("groupRoleIds") Set<Long> groupRoleIds, @Param("tenantId") Long tenantId);
-
-    /**
      * 批量软删除抽象角色
      * <p>
      * 将指定角色的delete_flag设置为id，deleted_at设置为当前时间。
@@ -60,20 +47,6 @@ public interface AbstractRoleMapper extends BaseMapper<AbstractRole> {
      * @return 所有后代角色ID列表（不含起始角色）
      */
     List<Long> selectDescendantIdsBatch(@Param("tenantId") Long tenantId, @Param("roleIds") Set<Long> roleIds);
-    List<Long> selectAncestorGroupRoleIds(@Param("tenantId") Long tenantId, @Param("roleId") Long roleId);
-
-    /**
-     * 批量递归 CTE 查询多个角色的所有祖先 GROUP_ROLE ID（T-PERM-018 P2：消除按角色循环 N+1）。
-     * <p>
-     * 与 {@link #selectAncestorGroupRoleIds} 语义一致，起点改为多角色集合，
-     * 供 {@code invalidateRoleCacheByRoles} 一次查询多个角色关联的祖先组角色。
-     * </p>
-     *
-     * @param tenantId 租户ID
-     * @param roleIds  起始角色ID集合
-     * @return 所有祖先 GROUP_ROLE ID列表（不含起始角色）
-     */
-    List<Long> selectAncestorGroupRoleIdsBatch(@Param("tenantId") Long tenantId, @Param("roleIds") Set<Long> roleIds);
 
     /**
      * 根据ID和租户ID查询有效角色

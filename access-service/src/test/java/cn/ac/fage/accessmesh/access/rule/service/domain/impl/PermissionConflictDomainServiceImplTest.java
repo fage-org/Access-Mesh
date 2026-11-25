@@ -225,20 +225,6 @@ class PermissionConflictDomainServiceImplTest {
             assertTrue(holders.contains(20L) && holders.contains(22L) && !holders.contains(21L));
         }
 
-        /** 组角色间接持有入候选（评审 P1-1）：经组展开持有对端同样计双持——
-         *  直授行候选的旧实现在此用例下漏判必红 */
-        @Test
-        void shouldFindHolderViaGroupRoleExpansion() {
-            // 用户 30 无 (100,200) 直授行：100 经 GROUP_ROLE 展开获得、200 直授——
-            // 候选必须来自按角色反查（含组路径）才会包含 30
-            when(subjectDomainService.findUserIdsByEffectiveRoles(TENANT, Set.of(100L, 200L)))
-                .thenReturn(Set.of(30L));
-            when(subjectDomainService.batchResolveRawHoldings(TENANT, Set.of(30L)))
-                .thenReturn(Map.of(30L, Set.of(holding(100L, null, null), holding(200L, null, null))));
-
-            assertEquals(List.of(30L), service.findUsersHoldingBothRoles(TENANT, 100L, 200L));
-        }
-
         /** 候选为空：短路不触原始持有解析 */
         @Test
         void shouldReturnEmptyWhenNoCandidates() {

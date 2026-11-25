@@ -33,7 +33,7 @@ import java.util.List;
  * 租户ID通过TenantContextHolder从X-Tenant-Id请求头获取。
  * </p><p>
  * T-PERM-043：GROUP_ROLE 专用写入口（/extra-roles/add|remove|list）已删除，
- * 通用 create/update 入口显式拒绝 GROUP_ROLE（首期功能角色仅 BASIC_ROLE）。
+ * 通用 create/update 入口显式拒绝 GROUP_ROLE（分组角色已冻结；各类型支持面见契约总册 §10.6）。
  * </p>
  */
 @RestController

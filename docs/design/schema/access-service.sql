@@ -729,7 +729,7 @@ COMMENT ON COLUMN abstract_user.delete_flag IS '逻辑删除：0=未删除，删
 --       ORG(1) 组织：树形，同步自 sys_org
 --       POSITION(2) 职位：平铺（不可有子级），分配给用户时 user_role.relation_id 记录所属组织 abstract_role.id
 --       PERSONAL(3) 个人：平铺，每用户1个，独立
---       GROUP_ROLE(5) 分组角色：树形，不直接配置权限，通过 extra.basicRoleIds 额外关联基本角色
+--       GROUP_ROLE(5) 分组角色：已冻结——写入入口全部拒绝，运行时不展开存量组绑定（T-PERM-043、T-PERM-123），仅保留存量行的读取与清理
 --       BASIC_ROLE(6) 基本角色：平铺（不可有子级），承载实际权限配置
 --     owner_service_code 语义同 abstract_user
 -- -----------------------------------------------------------------------------
@@ -766,7 +766,7 @@ COMMENT ON COLUMN abstract_role.external_id IS '外部业务标识；对外接�
 COMMENT ON COLUMN abstract_role.name IS '名称';
 COMMENT ON COLUMN abstract_role.status IS '状态：0=停用 1=启用，预留扩展空间';
 COMMENT ON COLUMN abstract_role.sort_order IS '排序序号，功能角色管理面使用；ORG/POSITION 容器行投影停写（零读取方，T-ACCESS-035），列本体保留';
-COMMENT ON COLUMN abstract_role.extra IS '扩展属性(JSON)，GROUP_ROLE basicRoleIds 等读取（键名与表注释一致，该键零写入方为 T-PERM-043 登记的历史事实）；容器行 orgType 键已消亡（语义由 role_type 承载，T-ACCESS-035）';
+COMMENT ON COLUMN abstract_role.extra IS '扩展属性(JSON)；容器行 orgType 键已消亡（语义由 role_type 承载，T-ACCESS-035）；历史 GROUP_ROLE 的 basicRoleIds 键已无写入方与读取方（运行时展开退役，T-PERM-123）';
 COMMENT ON COLUMN abstract_role.owner_service_code IS '所有权标识：access-service=管理事实派生的本地投影（禁止权限管理 API 直接修改）；NULL=人工维护或外部同步';
 COMMENT ON COLUMN abstract_role.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
@@ -1035,7 +1035,7 @@ CREATE INDEX idx_user_role_user ON user_role (tenant_id, abstract_user_id) WHERE
 CREATE INDEX idx_user_role_target ON user_role (tenant_id, target_type, target_id) WHERE delete_flag = 0;
 
 COMMENT ON TABLE user_role IS '用户关联表：target=abstract_role.id；POSITION 类型时 relation_id 记录所属组织 abstract_role.id，决定数据权限范围。外部系统的组织-用户关系变更须稳定映射为本表事实';
-COMMENT ON COLUMN user_role.target_type IS '关联角色类型：ROLE=常规角色/ORG=组织/POSITION=职位/PERSONAL=个人/GROUP_ROLE=分组角色，与 abstract_role.role_type 对应';
+COMMENT ON COLUMN user_role.target_type IS '关联角色类型：写路径固定为 ROLE（组织/岗位成员绑定同样写 ROLE，目标角色的类型以 abstract_role.role_type 为准）；GROUP_ROLE 仅为历史组绑定行，运行时忽略、不产生持有（T-PERM-123）';
 COMMENT ON COLUMN user_role.target_id IS '关联角色ID（abstract_role.id）';
 COMMENT ON COLUMN user_role.relation_id IS '关联ID，POSITION 类型时记录所属组织 abstract_role.id（由 relationKey=ORG:{orgExternalId} 解析，决定数据权限范围），其他类型时为 NULL';
 COMMENT ON COLUMN user_role.valid_from IS '生效开始时间，NULL 不限制';

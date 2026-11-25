@@ -15,9 +15,6 @@ import cn.ac.fage.accessmesh.access.role.dto.projection.UserRoleProjection;
 import cn.ac.fage.accessmesh.common.cache.CacheReadToken;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
-import cn.ac.fage.accessmesh.access.infrastructure.util.StringUtils;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -42,7 +39,8 @@ import java.util.stream.Collectors;
  * 合并 AbstractUserDomainServiceImpl、AbstractRoleDomainServiceImpl、UserRoleDomainServiceImpl 三个旧实现。
  * 提供用户、角色、用户角色关系的基础数据访问和解析功能。
  * 用户角色解析支持双层缓存（L1本地缓存 + L2 Redis缓存）。
- * 组角色展开使用PostgreSQL递归CTE一次性查询所有子孙角色，在内存中展开。
+ * GROUP_ROLE 运行时展开已退役（T-PERM-123）：user_role 中 target_type='GROUP_ROLE' 的存量绑定行被忽略，
+ * 有效角色与原始持有候选只含直接持有。
  * </p>
  */
 @Service
@@ -74,7 +72,6 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
     private final UserRoleMapper userRoleMapper;
     private final UserRoleQueryMapper userRoleQueryMapper;
     private final CacheService cacheService;
-    private final ObjectMapper objectMapper;
 
     /**
      * 构造函数注入依赖
@@ -83,20 +80,17 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
      * @param abstractRoleMapper  抽象角色数据访问层
      * @param userRoleMapper      用户角色数据访问层
      * @param cacheService        统一缓存服务
-     * @param objectMapper        JSON解析器
      */
     public SubjectDomainServiceImpl(AbstractUserMapper abstractUserMapper,
                                     AbstractRoleMapper abstractRoleMapper,
                                     UserRoleMapper userRoleMapper,
                                     UserRoleQueryMapper userRoleQueryMapper,
-                                    CacheService cacheService,
-                                    ObjectMapper objectMapper) {
+                                    CacheService cacheService) {
         this.abstractUserMapper = abstractUserMapper;
         this.abstractRoleMapper = abstractRoleMapper;
         this.userRoleMapper = userRoleMapper;
         this.userRoleQueryMapper = userRoleQueryMapper;
         this.cacheService = cacheService;
-        this.objectMapper = objectMapper;
     }
 
     // ===== AbstractUser =====
@@ -398,55 +392,27 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
         LocalDateTime now = LocalDateTime.now();
         List<UserRole> allUserRoles = userRoleMapper.selectValidByUserIdsWithValidity(tenantId, uncachedUserIds, now);
 
-        // 3. 按userId分组，收集所有涉及的roleId和groupId
+        // 3. 按userId分组直接持有的角色。T-PERM-123：GROUP_ROLE 运行时展开已退役，
+        //    存量 target_type='GROUP_ROLE' 绑定行被忽略，不产生任何持有
         Map<Long, Set<Long>> userToRoleIds = new HashMap<>();
-        Set<Long> groupRoleIds = new HashSet<>();
-
-        for (UserRole ur : allUserRoles) {
-            Long userId = ur.getAbstractUserId();
-            userToRoleIds.computeIfAbsent(userId, k -> new HashSet<>());
-
-            if (PermConstants.TargetType.GROUP_ROLE.equals(ur.getTargetType())) {
-                groupRoleIds.add(ur.getTargetId());
-            } else {
-                userToRoleIds.get(userId).add(ur.getTargetId());
-            }
-        }
-
-        // 4. 批量展开GROUP_ROLE（递归收集所有基础角色）
-        Set<Long> allRoleIds = new HashSet<>();
-        for (Set<Long> roleIds : userToRoleIds.values()) {
-            allRoleIds.addAll(roleIds);
-        }
-        allRoleIds.addAll(groupRoleIds);
-
-        // 批量解析组角色
-        Map<Long, Set<Long>> groupRoleExpandCache = resolveGroupRolesBatch(tenantId, groupRoleIds, true);
-
-        // 将展开后的角色添加到用户角色集合
-        for (UserRole ur : allUserRoles) {
-            if (PermConstants.TargetType.GROUP_ROLE.equals(ur.getTargetType())) {
-                Set<Long> expandedRoles = groupRoleExpandCache.get(ur.getTargetId());
-                if (expandedRoles != null) {
-                    userToRoleIds.get(ur.getAbstractUserId()).addAll(expandedRoles);
-                }
-            }
-        }
-
-        // 5. 收集所有需要过滤的角色ID
         Set<Long> allCandidateRoleIds = new HashSet<>();
-        for (Set<Long> roleIds : userToRoleIds.values()) {
-            allCandidateRoleIds.addAll(roleIds);
+        for (UserRole ur : allUserRoles) {
+            if (PermConstants.TargetType.GROUP_ROLE.equals(ur.getTargetType())) {
+                continue;
+            }
+            userToRoleIds.computeIfAbsent(ur.getAbstractUserId(), k -> new HashSet<>())
+                .add(ur.getTargetId());
+            allCandidateRoleIds.add(ur.getTargetId());
         }
 
-        // 6. 批量查询所有AbstractRole并过滤状态
+        // 4. 批量查询所有AbstractRole并过滤状态
         Set<Long> enabledRoleIds = new HashSet<>();
         if (!allCandidateRoleIds.isEmpty()) {
             List<Long> enabledIdList = abstractRoleMapper.selectEnabledIdsByIds(tenantId, allCandidateRoleIds);
             enabledRoleIds = new HashSet<>(enabledIdList);
         }
 
-        // 7. 在内存中为每个userId组装有效角色列表，并批量回填缓存（含禁用主体空集）
+        // 5. 在内存中为每个userId组装有效角色列表，并批量回填缓存（含禁用主体空集）
         Map<Long, Set<Long>> uncachedResults = new HashMap<>(disabledEmpty);
         for (Long userId : uncachedUserIds) {
             Set<Long> userRoleIds = userToRoleIds.getOrDefault(userId, Collections.emptySet());
@@ -496,8 +462,8 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
      * 保留有效期窗口供互斥「区间交」判定——两个互斥角色的持有窗口真正不相交时放行。
      * 与 {@link #resolveEffectiveRolesBatch} 共享数据装载形态（未过期谓词差一个 valid_from 条件）
      * 但刻意不走缓存、不做启用/禁用/互斥过滤——写时守卫看原始候选，DB 新鲜读。
-     * 直接持有保留行窗口；组绑定行的窗口在展开时继承给全部子树成员（每绑定一份，
-     * 多重集不折叠同值窗口）。
+     * 直接持有保留行窗口（每绑定一份，多重集不折叠同值窗口）；存量组绑定行被忽略
+     * （T-PERM-123：GROUP_ROLE 运行时展开已退役）。
      * </p>
      */
     private Map<Long, List<SubjectDomainService.RawHolding>> buildRawHoldingsMultiset(
@@ -508,36 +474,16 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
         LocalDateTime now = LocalDateTime.now();
         List<UserRole> allUserRoles = userRoleMapper.selectValidByUserIdsUnexpired(tenantId, userIds, now);
 
-        // 直接持有：保留行窗口；组绑定行：窗口在展开时继承给全部子树成员
+        // 直接持有保留行窗口。T-PERM-123：存量 target_type='GROUP_ROLE' 绑定行被忽略
+        //（运行时展开已退役），原始持有候选只含直接持有行
         Map<Long, List<SubjectDomainService.RawHolding>> userToHoldings = new HashMap<>();
-        Map<Long, List<UserRole>> groupBindingsByUser = new HashMap<>();
         for (UserRole ur : allUserRoles) {
-            userToHoldings.computeIfAbsent(ur.getAbstractUserId(), k -> new ArrayList<>());
             if (PermConstants.TargetType.GROUP_ROLE.equals(ur.getTargetType())) {
-                groupBindingsByUser.computeIfAbsent(ur.getAbstractUserId(), k -> new ArrayList<>()).add(ur);
-            } else {
-                userToHoldings.get(ur.getAbstractUserId()).add(new SubjectDomainService.RawHolding(
+                continue;
+            }
+            userToHoldings.computeIfAbsent(ur.getAbstractUserId(), k -> new ArrayList<>())
+                .add(new SubjectDomainService.RawHolding(
                     ur.getTargetId(), ur.getValidFrom(), ur.getValidTo()));
-            }
-        }
-
-        Set<Long> groupRoleIds = new HashSet<>();
-        for (List<UserRole> bindings : groupBindingsByUser.values()) {
-            for (UserRole ur : bindings) {
-                groupRoleIds.add(ur.getTargetId());
-            }
-        }
-        Map<Long, Set<Long>> groupRoleExpandCache = resolveGroupRolesBatch(tenantId, groupRoleIds, false);
-        for (Map.Entry<Long, List<UserRole>> entry : groupBindingsByUser.entrySet()) {
-            List<SubjectDomainService.RawHolding> holdings = userToHoldings.get(entry.getKey());
-            for (UserRole binding : entry.getValue()) {
-                Set<Long> expandedRoles = groupRoleExpandCache.getOrDefault(binding.getTargetId(), Set.of());
-                for (Long roleId : expandedRoles) {
-                    // 间接持有继承 GROUP_ROLE 绑定行窗口（用户侧唯一时间约束，保守方向）
-                    holdings.add(new SubjectDomainService.RawHolding(
-                        roleId, binding.getValidFrom(), binding.getValidTo()));
-                }
-            }
         }
 
         Map<Long, List<SubjectDomainService.RawHolding>> result = new HashMap<>();
@@ -545,119 +491,6 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
             result.put(userId, userToHoldings.getOrDefault(userId, Collections.emptyList()));
         }
         return result;
-    }
-
-    /**
-     * 批量解析组角色；装载和遍历共用，按调用语义决定是否剪掉禁用组。
-     * <p>
-     * 使用PostgreSQL递归CTE一次性查询所有子孙角色，然后在内存中展开。
-     * 运行时仅 status=1 的组角色参与展开（fail-closed：写入口未限定 status 取值，
-     * 非 0/1 值不得视为启用；与基础角色 selectEnabledIdsByIds 的 status=1 口径对齐）：
-     * 根组角色非启用 → 展开为空；递归遇非启用嵌套组 → 剪枝其整棵子树。
-     * 写入守卫传 false，保留禁用组的完整子树与原绑定有效期窗口。
-     * </p>
-     */
-    private Map<Long, Set<Long>> resolveGroupRolesBatch(Long tenantId, Set<Long> groupRoleIds,
-                                                          boolean pruneDisabledGroups) {
-        Map<Long, Set<Long>> result = new HashMap<>();
-        if (groupRoleIds == null || groupRoleIds.isEmpty()) {
-            return result;
-        }
-
-        List<AbstractRole> allRoles = abstractRoleMapper.selectRoleTreeByGroupIds(groupRoleIds, tenantId);
-
-        Map<Long, List<AbstractRole>> parentToChildren = allRoles.stream()
-            .filter(r -> r.getParentId() != null)
-            .collect(Collectors.groupingBy(AbstractRole::getParentId));
-
-        Map<Long, AbstractRole> roleMap = allRoles.stream()
-            .collect(Collectors.toMap(AbstractRole::getId, r -> r));
-
-        Set<Long> disabledRoleIds = pruneDisabledGroups ? allRoles.stream()
-            .filter(r -> r.getStatus() == null || r.getStatus() != 1)
-            .map(AbstractRole::getId)
-            .collect(Collectors.toSet()) : Set.of();
-
-        for (Long groupRoleId : groupRoleIds) {
-            if (disabledRoleIds.contains(groupRoleId)) {
-                result.put(groupRoleId, Set.of());
-                continue;
-            }
-            Set<Long> expanded = expandInMemory(groupRoleId, parentToChildren, roleMap,
-                disabledRoleIds, new HashSet<>());
-            result.put(groupRoleId, expanded);
-        }
-
-        return result;
-    }
-
-    /**
-     * 共用内存遍历；按调用方给出的禁用集合剪枝，空集合表示保留全子树。
-     */
-    private Set<Long> expandInMemory(Long roleId, Map<Long, List<AbstractRole>> parentToChildren,
-                                     Map<Long, AbstractRole> roleMap,
-                                     Set<Long> disabledRoleIds, Set<Long> visited) {
-        if (roleId == null || visited.contains(roleId)) {
-            return Set.of();
-        }
-        visited.add(roleId);
-
-        Set<Long> result = new HashSet<>();
-        AbstractRole role = roleMap.get(roleId);
-
-        if (role != null) {
-            Set<Long> basicIds = parseBasicRoleIds(role.getExtra());
-            for (Long basicId : basicIds) {
-                AbstractRole basicRole = roleMap.get(basicId);
-                if (basicRole != null && basicRole.getRoleType() != null
-                    && basicRole.getRoleType() == RoleType.GROUP_ROLE.getValue()) {
-                    if (!disabledRoleIds.contains(basicId)) {
-                        result.addAll(expandInMemory(basicId, parentToChildren, roleMap,
-                            disabledRoleIds, visited));
-                    }
-                } else if (basicRole != null) {
-                    result.add(basicId);
-                }
-            }
-        }
-
-        List<AbstractRole> children = parentToChildren.getOrDefault(roleId, List.of());
-        for (AbstractRole child : children) {
-            if (child.getRoleType() != null && child.getRoleType() == RoleType.GROUP_ROLE.getValue()) {
-                if (!disabledRoleIds.contains(child.getId())) {
-                    result.addAll(expandInMemory(child.getId(), parentToChildren, roleMap,
-                        disabledRoleIds, visited));
-                }
-            } else {
-                result.add(child.getId());
-            }
-        }
-
-        return result;
-    }
-
-    /**
-     * 解析extra字段中的basicRoleIds
-     */
-    private Set<Long> parseBasicRoleIds(String extra) {
-        Set<Long> basicRoleIds = new HashSet<>();
-        if (StringUtils.isNotEmpty(extra)) {
-            try {
-                JsonNode extraNode = objectMapper.readTree(extra);
-                JsonNode basicRoleIdsNode = extraNode.get("basicRoleIds");
-                if (basicRoleIdsNode != null && basicRoleIdsNode.isArray()) {
-                    for (JsonNode idNode : basicRoleIdsNode) {
-                        Long basicRoleId = idNode.asLong();
-                        if (basicRoleId != null && basicRoleId > 0) {
-                            basicRoleIds.add(basicRoleId);
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("Failed to parse extra.basicRoleIds: {}", e.getMessage());
-            }
-        }
-        return basicRoleIds;
     }
 
     /**
@@ -672,33 +505,10 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
     }
 
     /**
-     * 失效角色关联的所有用户缓存
-     */
-    @Override
-    public void invalidateRoleCacheByRole(Long tenantId, Long roleId) {
-        Set<Long> userIds = userRoleMapper.selectValidByTargetIdAndType(tenantId, roleId, PermConstants.TargetType.ROLE)
-            .stream().map(UserRole::getAbstractUserId).collect(Collectors.toSet());
-
-        List<Long> ancestorGroupRoleIds = abstractRoleMapper.selectAncestorGroupRoleIds(tenantId, roleId);
-        if (!ancestorGroupRoleIds.isEmpty()) {
-            userIds.addAll(userRoleMapper.selectValidByTargetIdsAndType(
-                tenantId, new HashSet<>(ancestorGroupRoleIds), PermConstants.TargetType.GROUP_ROLE)
-            .stream().map(UserRole::getAbstractUserId).collect(Collectors.toSet()));
-        }
-
-        if (userIds.isEmpty()) {
-            return;
-        }
-
-        cacheService.evictBatch(AccessCacheCatalog.EFFECTIVE_ROLES, tenantId, userIds);
-    }
-
-    /**
      * 批量失效多个角色关联的所有用户缓存（T-PERM-018 P2：消除按角色循环 N+1）。
      * <p>
-     * 固定 ≤4 SQL：① 批量查多角色直接用户（ROLE）；② 批量查多角色直接组绑定用户（GROUP_ROLE，
-     * 被变更角色本身为组角色时的组成员）；③ 批量递归查祖先 GROUP_ROLE；
-     * ④ 批量查组角色用户（GROUP_ROLE）。一次 evictBatch(EFFECTIVE_ROLES)。
+     * 一次查询多角色的直接持有用户（存量组绑定行不参与反查，T-PERM-123），
+     * 一次 evictBatch(EFFECTIVE_ROLES)。
      * </p>
      */
     @Override
@@ -719,22 +529,8 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
             return Collections.emptySet();
         }
 
-        Set<Long> userIds = new HashSet<>(userRoleMapper.selectValidByTargetIdsAndType(
+        return new HashSet<>(userRoleMapper.selectValidByTargetIdsAndType(
                 tenantId, roleIds, PermConstants.TargetType.ROLE)
             .stream().map(UserRole::getAbstractUserId).filter(Objects::nonNull).collect(Collectors.toSet()));
-
-        // 直接 GROUP_ROLE 绑定（被变更角色本身为组角色时的组成员；祖先查询显式排除起点 id，
-        // 该类成员须单独覆盖）
-        userIds.addAll(userRoleMapper.selectValidByTargetIdsAndType(
-                tenantId, roleIds, PermConstants.TargetType.GROUP_ROLE)
-            .stream().map(UserRole::getAbstractUserId).filter(Objects::nonNull).collect(Collectors.toSet()));
-
-        List<Long> ancestorGroupRoleIds = abstractRoleMapper.selectAncestorGroupRoleIdsBatch(tenantId, roleIds);
-        if (!ancestorGroupRoleIds.isEmpty()) {
-            userIds.addAll(userRoleMapper.selectValidByTargetIdsAndType(
-                tenantId, new HashSet<>(ancestorGroupRoleIds), PermConstants.TargetType.GROUP_ROLE)
-            .stream().map(UserRole::getAbstractUserId).filter(Objects::nonNull).collect(Collectors.toSet()));
-        }
-        return userIds;
     }
 }

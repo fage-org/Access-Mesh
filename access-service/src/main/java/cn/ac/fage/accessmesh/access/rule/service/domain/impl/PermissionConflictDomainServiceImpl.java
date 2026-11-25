@@ -315,8 +315,8 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
     /**
      * 存量双持查询（T-PERM-063 规则写路径守卫；T-PERM-075 口径扩展）。
      * <p>
-     * 候选超集按角色三路反查（含组角色间接持有），收敛到原始持有窗口做区间交判定
-     * （未过期含未来窗口、含禁用持有与禁用组子树，继承组绑定行窗口）——与全部
+     * 候选超集按角色直接绑定反查用户（存量组绑定行不参与反查，T-PERM-123），
+     * 收敛到原始持有窗口做区间交判定（未过期含未来窗口、含禁用持有）——与全部
      * 用户-角色写守卫同口径（U002 写时堵死），消除「绑定时拒、立规时放」双通道不一致；
      * 窗口真正不相交的双持不计。
      * </p>
@@ -328,7 +328,7 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
         if (candidates.isEmpty()) {
             return List.of();
         }
-        // T-PERM-075：收敛到原始持有窗口（未过期含未来窗口、含禁用持有与禁用组子树），
+        // T-PERM-075：收敛到原始持有窗口（未过期含未来窗口、含禁用持有），
         // 按区间交判定双持——与用户-角色全部写守卫同口径，消除「绑定时拒、立规时放」的双通道不一致
         Map<Long, Set<SubjectDomainService.RawHolding>> rawHoldings =
             subjectDomainService.batchResolveRawHoldings(tenantId, candidates);

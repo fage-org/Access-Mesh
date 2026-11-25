@@ -107,20 +107,28 @@ class PermissionCharacterizationPgIT {
         assertThat(subjectDomainService.resolveEffectiveRoles(TENANT, user)).isEmpty();
     }
 
+    /**
+     * T-PERM-123：GROUP_ROLE 运行时展开退役——存量 {@code target_type='GROUP_ROLE'} 绑定行被忽略，
+     * 有效角色只含直接持有；直接持有的停用角色仍被过滤。旧实现把组内基础角色展开进有效角色（本用例在旧实现下失败）。
+     */
     @Test
-    @DisplayName("有效角色：GROUP_ROLE 按角色树展开为基本角色，停用角色被过滤")
-    void resolveEffectiveRolesShouldExpandGroupRoleTreeAndFilterDisabled() {
+    @DisplayName("有效角色：存量 GROUP_ROLE 绑定行被忽略，直接持有的停用角色被过滤")
+    void resolveEffectiveRolesShouldIgnoreLegacyGroupBindingAndFilterDisabled() {
         Long user = insertAbstractUser("911002", "特征测试-组角色用户");
-        Long enabledBasic = insertAbstractRole(ROLE_TYPE_BASIC, "911201", "特征测试-启用基本角色", 1, null);
-        Long disabledBasic = insertAbstractRole(ROLE_TYPE_BASIC, "911202", "特征测试-停用基本角色", 0, null);
+        Long directEnabled = insertAbstractRole(ROLE_TYPE_BASIC, "911201", "特征测试-启用基本角色", 1, null);
+        Long directDisabled = insertAbstractRole(ROLE_TYPE_BASIC, "911202", "特征测试-停用基本角色", 0, null);
+        Long groupChild = insertAbstractRole(ROLE_TYPE_BASIC, "911204", "特征测试-组内基本角色", 1, null);
         Long group = insertAbstractRole(ROLE_TYPE_GROUP, "911203", "特征测试-分组角色", 1, null);
-        // 组角色的树形子节点承载基本角色（parent_id 挂载）
-        jdbc.update("UPDATE abstract_role SET parent_id = ? WHERE id IN (?, ?)", group, enabledBasic, disabledBasic);
+        // 存量组角色行的树形子节点承载基础角色（parent_id 挂载）；组角色与组绑定的写入口已全部拒绝，
+        // 这里经 JDBC 直插模拟历史数据
+        jdbc.update("UPDATE abstract_role SET parent_id = ? WHERE id = ?", group, groupChild);
+        insertUserRole(user, "ROLE", directEnabled);
+        insertUserRole(user, "ROLE", directDisabled);
         insertUserRole(user, "GROUP_ROLE", group);
 
         assertThat(subjectDomainService.resolveEffectiveRoles(TENANT, user))
-            .containsExactlyInAnyOrder(enabledBasic)
-            .doesNotContain(disabledBasic);
+            .containsExactlyInAnyOrder(directEnabled)
+            .doesNotContain(directDisabled, groupChild);
     }
 
     // ===== 链路 4：scopeAll 类型级放行 =====
