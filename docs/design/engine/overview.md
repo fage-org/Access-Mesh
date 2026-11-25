@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 概念模型
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-09（T-ACCESS-153 现役口径订正：设计原则补 resource_association 复合外键例外；有效角色改 L2_ONLY 现役链路；同路径多资源 OR 旧语义改完整路由匹配/歧义拒绝/唯一要求终态；退役 SnapshotAssembler 叙事改 T-ACCESS-062 终态；广播兜底 TTL 修正 ≤15s/30s 总预算；审计节补判定证据专属提交）；此前 2026-09-28（T-ACCESS-062 退役口径：复杂查询面表/对外接口/缓存节改操作准入终态——checkInterface 行改 OPERATION_ADMISSION、端点清单换 interface-admission 族、API.ACCESS 判定句改写）；此前 2026-09-27（T-PERM-092 旧执行体删除：鉴权与查询入口节改 QueryGate/execute 终态口径；引擎组件口径更新）；此前 2026-09-15 domain 改 access-service；同批修正分层架构节 TableDef 表述与仓库规则相反的存量错误）；此前 2026-09-13（T-ACCESS-039：缓存目录册引用改挂合一后 AccessCacheCatalog）；此前 2026-09-13（T-ACCESS-034：操作码常量类引用改挂合一后 OperationCode）；此前 2026-09-13（T-ACCESS-040 迁位 docs/design/engine/，内容原样；api-contract 引用重挂总册）；此前 2026-09-10   # 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
+last_reviewed: 2026-11-25（T-PERM-118 核查收口：角色模型节的 PERSONAL 与 GROUP_ROLE 表述改为当前事实）；此前 2026-11-09（T-ACCESS-153 现役口径订正：设计原则补 resource_association 复合外键例外；有效角色改 L2_ONLY 现役链路；同路径多资源 OR 旧语义改完整路由匹配/歧义拒绝/唯一要求终态；退役 SnapshotAssembler 叙事改 T-ACCESS-062 终态；广播兜底 TTL 修正 ≤15s/30s 总预算；审计节补判定证据专属提交）；此前 2026-09-28（T-ACCESS-062 退役口径：复杂查询面表/对外接口/缓存节改操作准入终态——checkInterface 行改 OPERATION_ADMISSION、端点清单换 interface-admission 族、API.ACCESS 判定句改写）；此前 2026-09-27（T-PERM-092 旧执行体删除：鉴权与查询入口节改 QueryGate/execute 终态口径；引擎组件口径更新）；此前 2026-09-15 domain 改 access-service；同批修正分层架构节 TableDef 表述与仓库规则相反的存量错误）；此前 2026-09-13（T-ACCESS-039：缓存目录册引用改挂合一后 AccessCacheCatalog）；此前 2026-09-13（T-ACCESS-034：操作码常量类引用改挂合一后 OperationCode）；此前 2026-09-13（T-ACCESS-040 迁位 docs/design/engine/，内容原样；api-contract 引用重挂总册）；此前 2026-09-10   # 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
 ---
 
 # Permission Center 概念模型
@@ -54,8 +54,8 @@ Controller ──► AppService（调度层） ──► DomainService（领域�
 
 - `ORG`：组织角色，支持树形结构，可参与授权。
 - `POSITION`：职位角色，分配给用户时可通过 `user_role.relation_id` 绑定所属组织。
-- `PERSONAL`：个人角色，每个用户最多一个，用于用户级特殊授权。
-- `GROUP_ROLE`：分组角色，用于组织角色集合，不直接配置权限。首期通过 `extra.basicRoleIds` 简化关联，缓存构建阶段展开。
+- `PERSONAL`：个人角色类型，当前只保留类型码与类型种子，没有生命周期——创建主体不自动创建个人角色，也没有每用户一个的约束；后端通用接口可创建、授权与分配，管理台没有维护页与授权入口。随用户创建的个人角色生命周期由[个人角色计划](../../plans/personal-role-lifecycle-plan.md)定稿。
+- `GROUP_ROLE`：分组角色，写入入口全部拒绝，只保留存量行的读取与清理通道；运行时展开的目标口径为退役（T-PERM-123）。各角色类型在各入口的支持面以[契约总册 §10.6](../access-service-api-contract.md#contract-section-10-6)为准。
 - `BASIC_ROLE`：基础角色，承载可复用权限配置。
 
 在 AccessMesh 管理端语义中，组织既是业务树节点，也是角色容器。管理面主维护组织树和 `user-org` 关系；权限面保存由组织与岗位规则映射出的 ORG/POSITION 角色及最终 `user_role` 权限事实。

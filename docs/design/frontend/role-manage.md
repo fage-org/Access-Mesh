@@ -3,7 +3,7 @@ doc_type: design
 title: 2.2 角色管理页 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-09-24   # T-ACCESS-052 回写补齐：§7 B1 口径注读接口门禁由类型级改实例准入（052 收口时漏写，收官核验外评处置）；此前 2026-09-20   # T-FE-056 收口：「路由可达性」口径清扫为 menus 派生路由门禁（机制与回归锁见 login.md §路由级 UX 门禁）；此前 2026-09-20 # T-FE-055 收口：§1 配权入口行与 §4.3 补入口文案二分口径（另持 ROLE:MANAGE「权限授予」/仅 ROLE:VIEW「查看权限」，grant-entry.ts 三入口单源）；此前 2026-09-19   # T-FE-052 收口：§4.1 拖拽跨层级二次确认+禁用确认（定案④）；此前 2026-09-15   # 2026-09-04 §8 T-PERM-044 收口句终态化（Redisson 口径）；此前 2026-09-01   # 2026-09-01 T-FE-016 联调收口：§5 表后补联调注记（Gateway 注册/detail 编辑回显接线/extraClear 清空协议/mock 退役）、§9 mock 树句终态化；2026-08-31 T-PERM-037 收口：§7 降级首行「路由不可达」订正为菜单可见/路由可达/403 兜底口径（menus 接线归 Phase 3 T-FE-015）；2026-08-28 T-PERM-022 收口：§4.1/§5/§8 终态化（detail 业务键/move 类型一致+环路 20050/tree 全量+enabledOnly）；此前：2026-07-26
+last_reviewed: 2026-11-25   # T-PERM-118 核查收口：§1 补类型支持面指针，订正 ORG/POSITION 来源表述与 PERSONAL 去向；此前 2026-09-24   # T-ACCESS-052 回写补齐：§7 B1 口径注读接口门禁由类型级改实例准入（052 收口时漏写，收官核验外评处置）；此前 2026-09-20   # T-FE-056 收口：「路由可达性」口径清扫为 menus 派生路由门禁（机制与回归锁见 login.md §路由级 UX 门禁）；此前 2026-09-20 # T-FE-055 收口：§1 配权入口行与 §4.3 补入口文案二分口径（另持 ROLE:MANAGE「权限授予」/仅 ROLE:VIEW「查看权限」，grant-entry.ts 三入口单源）；此前 2026-09-19   # T-FE-052 收口：§4.1 拖拽跨层级二次确认+禁用确认（定案④）；此前 2026-09-15   # 2026-09-04 §8 T-PERM-044 收口句终态化（Redisson 口径）；此前 2026-09-01   # 2026-09-01 T-FE-016 联调收口：§5 表后补联调注记（Gateway 注册/detail 编辑回显接线/extraClear 清空协议/mock 退役）、§9 mock 树句终态化；2026-08-31 T-PERM-037 收口：§7 降级首行「路由不可达」订正为菜单可见/路由可达/403 兜底口径（menus 接线归 Phase 3 T-FE-015）；2026-08-28 T-PERM-022 收口：§4.1/§5/§8 终态化（detail 业务键/move 类型一致+环路 20050/tree 全量+enabledOnly）；此前：2026-07-26
 ---
 
 # 2.2 角色管理页 前端设计
@@ -22,13 +22,14 @@ last_reviewed: 2026-09-24   # T-ACCESS-052 回写补齐：§7 B1 口径注读接
 | 类型 | 来源 | 权限分配归属 |
 |---|---|---|
 | `ORG` / `POSITION` | 组织投影自动生成（`access.application` 同事务维护，`default-org-tree-user-lifecycle.md:167`） | 权限授予页（v3 已重建，T-FE-036；组织入口已联调 T-FE-037，2026-09-04） |
-| `PERSONAL` | 无同步连带生命周期——创建 `abstract_user` 时**不**自动创建个人角色（schema `abstract_user` 表注释的反面陈述即此意，2026-10-06 逐任务评审修正本表曾反引该注释；是否恢复连带创建属产品范围决策，另立任务时再评估） | 权限授予页（v3 已重建；个人入口首期移除——个人角色功能未立项，恢复属产品范围决策）+ 2.1 用户详情页弹窗 |
+| `PERSONAL` | 无同步连带生命周期——创建 `abstract_user` 时**不**自动创建个人角色（schema `abstract_user` 表注释的反面陈述即此意，2026-10-06 逐任务评审修正本表曾反引该注释；随用户创建的个人角色生命周期由[个人角色计划](../../plans/personal-role-lifecycle-plan.md)定稿，实施前维持现状） | 权限授予页（v3 已重建；个人入口首期移除——实施个人角色计划后恢复）+ 2.1 用户详情页弹窗 |
 
 **设计依据**：ORG/POSITION/PERSONAL 被抽象成角色，只是为了让它们能"像角色一样被分配权限"——它们本身不是"被管理的角色"。角色管理页的职责是**管理角色**（创建/编辑/删除功能角色），不是**分配和管理权限**。权限分配是权限授予页的职责（v3 已重建，T-FE-036）（`default-org-tree-user-lifecycle.md:72`：功能角色分配走 `ROLE:MANAGE`，不归 `ORG`/`USER` 资源类型）。
 
 - **本页可 CRUD**：BASIC_ROLE（`MANAGEABLE_ROLE_TYPES`，T-PERM-043 后仅此一项）。
 - **配权入口已恢复（T-FE-036，2026-08-02）**：角色信息卡片提供「权限授予」按钮（`ROLE:VIEW` 门控），跳转 `/perm/grant?subjectType=ROLE`；BASIC_ROLE 携带 `roleExternalId` 预选。本页不内嵌配权矩阵。**按钮文案按 ROLE:MANAGE 二分（T-FE-055，2026-09-20）**：另持 `ROLE:MANAGE` 显示「权限授予」、仅 `ROLE:VIEW` 显示「查看权限」（进授予页为只读矩阵，文案不承诺授予；`grant-entry.ts` 三入口单源）。
 - **树结构（C2）**：后端 `getRoleTree` 返回**扁平森林**——根 = `parentId=null` 的真实角色，`TreeBuilder` 按 parentId 组装，**无任何"类型虚拟根"节点**。前端 hook `filterVisibleTree` 裁剪为仅 BASIC_ROLE 展示（跳过 mock ROOT 容器、按类型过滤；GROUP_ROLE 节点整棵裁掉）。
+- **类型支持面**：各角色类型在管理台、通用接口、同步与读取入口的支持面以[契约总册 §10.6](../access-service-api-contract.md#contract-section-10-6)为准；后端通用接口对 PERSONAL 与自定义类型开放，本页不提供入口。
 
 ## 2. 布局结构
 
@@ -222,8 +223,8 @@ Phase 1 不改后端，🔧❌ 项登记为 Phase 2 后端任务 T-PERM-022。**
 ### 备注
 
 - **RoleResp 缺 `roleTypeName` 友好字段**：后端已返回 `roleTypeName`，但前端统一用 `ROLE_TYPE_LABEL` 映射更稳（防类型码扩展时后端未同步）。非缺口。
-- **本页范围限定**：角色管理页仅管理 BASIC_ROLE（T-PERM-043 后唯一可手工创建的功能角色）。ORG/POSITION 由外部同步生成、PERSONAL 类型保留但无同步自动生命周期（2026-10-06 口径修正：旧「PERSONAL 由同步生成」叙事废止），不在本页展示——它们被抽象成角色仅为"像角色一样被分配权限"，权限分配归权限授予页（v3 已重建，T-FE-036；组织入口已联调 T-FE-037、个人入口首期移除）与 2.1 用户详情弹窗（评审确认 B 选项 3）。GROUP_ROLE 写入口已删除、选项隐藏（存量节点不展示，delete/move 后端仍可用作清理）。非缺口，是设计意图。
-- **PERSONAL 权限分配入口**（原 T-FE-014 设计要点，v3 首期移除个人入口，permission-grant.md §1.2）：① 权限授予页选角色时能选到 PERSONAL（个人角色功能未立项，恢复属产品范围决策）；② 2.1 用户详情页弹额外窗口配置该用户 PERSONAL 角色的权限（弹窗形式避免页面杂乱）。
+- **本页范围限定**：角色管理页仅管理 BASIC_ROLE（T-PERM-043 后唯一可手工创建的功能角色）。ORG/POSITION 由能力写编排层随组织事实同事务维护、PERSONAL 类型保留但无生命周期机制（2026-10-06 口径修正：旧「PERSONAL 由同步生成」叙事废止），不在本页展示——它们被抽象成角色仅为"像角色一样被分配权限"，权限分配归权限授予页（v3 已重建，T-FE-036；组织入口已联调 T-FE-037、个人入口首期移除）与 2.1 用户详情弹窗（评审确认 B 选项 3）。GROUP_ROLE 写入口已删除、选项隐藏（存量节点不展示，delete/move 后端仍可用作清理）。非缺口，是设计意图。
+- **PERSONAL 权限分配入口**（原 T-FE-014 设计要点，v3 首期移除个人入口，permission-grant.md §1.2）：① 权限授予页选角色时能选到 PERSONAL（个人角色随用户创建的生命周期由[个人角色计划](../../plans/personal-role-lifecycle-plan.md)定稿，实施后恢复）；② 2.1 用户详情页弹额外窗口配置该用户 PERSONAL 角色的权限（弹窗形式避免页面杂乱）。
 
 ## 9. 已知限制（Phase 1）
 

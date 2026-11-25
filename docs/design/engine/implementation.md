@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-09
+last_reviewed: 2026-11-25
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -23,8 +23,7 @@ last_reviewed: 2026-11-09
 3. [鉴权查询模块（统一执行引擎 QueryExecutionEngine）](#3-鉴权查询模块统一执行引擎-queryexecutionengine)
 4. [权限授权管理模块](#4-权限授权管理模块)
 5. [缓存设计](#5-缓存设计)
-6. [操作日志 AOP 机制](#6-操作日志-aop-机制)
-7. [DTO 与内部模型边界](#7-dto-与内部模型边界)
+6. [DTO 与内部模型边界](#6-dto-与内部模型边界)
 
 ---
 
@@ -881,6 +880,8 @@ GROUP_ROLE 树结构变更（moveRole 调整 parent_id；extra.basicRoleIds 无�
   → afterCommit 批量失效 ROLE_PERM_SNAPSHOT + 关联用户 EFFECTIVE_ROLES + 广播
   （T-PERM-043：create/update 已拒绝 GROUP_ROLE(20022)，move/remove 保留为存量行清理通道；
   extra.basicRoleIds 双事实源遗留登记见仓库 README「技术债遗留登记」段与 T-PERM-043 任务卡）
+  （运行时展开的目标口径为退役，由 T-PERM-123 实施；实施完成前本段不变。
+  角色类型在各入口的支持面见[契约总册 §10.6](../access-service-api-contract.md#contract-section-10-6)）
 
 条件规则变更（permission_condition）
   → PermissionChangeContext.markConditions(conditionIds)

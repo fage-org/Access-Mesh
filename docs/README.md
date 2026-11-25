@@ -109,6 +109,8 @@ docs/
 
 [example 内存报表路由族证据迁出计划](plans/example-report-probe-migration-plan.md)已建卡，状态 proposed，尚未启动；来源与迁出范围见 [T-ACCESS-156](tasks/T-ACCESS-156.md)。
 
+[个人角色随用户创建的生命周期计划](plans/personal-role-lifecycle-plan.md)已建卡，状态 proposed，尚未启动；来源与待定项见 [T-ACCESS-162](tasks/T-ACCESS-162.md)。
+
 [专属资源归属与通用资源引用](archive/2026-10-22/resource-association-plan.md)已完成并归档，后端、原管理页面及 example 联合验收通过；现行规则见[资源关系设计](design/resource-association.md)，证据见[联合验收](archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)。
 
 [example 持久化权限演示计划](archive/2026-10-20/example-permission-demo-plan.md)已完成归档，覆盖真实 SQL 行列权限、CSV、快照、内部任务和同一用户联合验收；[使用指南](../example-service/examples/permission-demo.md)提供可执行脚本与请求样例。[候选独立部署与首次接入验收](archive/2026-10-18/candidate-deployment-acceptance-plan.md)的冻结版本与历史边界保持。

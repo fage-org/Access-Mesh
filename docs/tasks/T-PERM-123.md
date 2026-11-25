@@ -1,0 +1,60 @@
+---
+doc_type: task
+id: T-PERM-123
+title: GROUP_ROLE 运行时展开退役
+status: proposed
+plan: docs/plans/architecture-boundary-remediation-plan.md
+domain: access-service
+design_refs:
+  - docs/design/access-service-api-contract.md
+  - docs/design/engine/implementation.md
+  - docs/design/engine/core-flows.md
+  - docs/design/engine/overview.md
+  - docs/design/schema/access-service.sql
+depends_on:
+  - T-PERM-118
+acceptance:
+  - "有效角色解析、原始持有候选装载与缓存失效反查不再展开或反查 GROUP_ROLE 绑定；user_role 中 target_type='GROUP_ROLE' 的行被忽略，不产生权限，不提供数据订正。"
+  - "GROUP_ROLE 的类型码、类型种子、create/update 与同步和绑定入口的拒绝、tree/list 与 /user-role/view 的读取、move/remove 与 user-role/revoke 的清理通道保持不变。"
+  - "专用于展开的 Mapper 语句、extra.basicRoleIds 解析及其测试夹具随实现删除；互斥写守卫、缓存失效与角色树行为的既有语义各有测试锁定，并有在旧实现下失败的用例证明展开不再生效。"
+  - "管理接口各拒绝点的提示说明文字与实际支持面一致；契约总册 §10.5、§10.6，引擎实现、核心流程、概览与 schema 注释中关于 GROUP_ROLE 运行时展开的表述改为已退役，CHANGELOG 记录行为变更。"
+  - "access-service 单测轨道通过；涉及展开语义的容器测试通过。"
+design_writeback:
+  required: true
+  status: pending
+last_updated: 2026-11-25
+---
+
+## 背景
+
+来源：[T-PERM-118](T-PERM-118.md) 的核查结论。`GROUP_ROLE` 的写入入口全部拒绝（[契约总册 §10.5](../../docs/design/access-service-api-contract.md#contract-section-10-5)），`extra.basicRoleIds` 没有写入方。引擎仍在解析有效角色与原始持有候选时展开存量组绑定（`SubjectDomainServiceImpl.resolveEffectiveRolesBatch`、原始持有候选装载与组角色内存展开）；缓存失效反查保留组绑定与祖先组分支（`invalidateRoleCacheByRole`、`findUserIdsByEffectiveRoles`）；`AbstractRoleMapper` 保留组树与祖先组的递归查询。
+
+场景：新租户没有 GROUP_ROLE 角色行，也没有组绑定行，这些分支在新建环境中不会被执行。锁定展开语义的测试靠直接插库构造组树。
+
+## 范围
+
+删除引擎的组角色展开与 `extra.basicRoleIds` 解析、缓存失效反查中的组绑定与祖先组分支，以及对应的 Mapper 方法与 XML 语句。改写或删除只服务于展开的测试与夹具：`SubjectDomainServiceImplTest`、`UserRoleWriteProjectionPgIT`、`RoleMutexGuardPgIT`、`PermissionCharacterizationPgIT`、`PermissionConflictDomainServiceImplTest`、`TreeCycleHardeningPgIT` 中的相关用例。更新受影响的 Javadoc 与注释。管理接口各拒绝点的提示说明文字随本卡订正。契约、设计文档与 schema 注释回写。
+
+## 当前口径
+
+运行时展开退役，`target_type='GROUP_ROLE'` 的绑定行被忽略。没有在用的环境存在 GROUP_ROLE 存量行，不提供数据订正语句（2026-11-25 用户确认）。
+
+保留不动：`RoleType.GROUP_ROLE` 与 role_type 种子；`create`、`update`、`abstract-role` 同步、`assign`、`batch-assign` 与成员关系同步对 GROUP_ROLE 的拒绝；`tree`、`list`、`/user-role/view` 对存量行的读取；`move`、`remove`、`user-role/revoke` 清理通道；互斥规则页的角色选项。
+
+拒绝提示的说明文字以[契约总册 §10.6](../../docs/design/access-service-api-contract.md#contract-section-10-6) 为准，不再使用「首期」「仅 BASIC_ROLE」的说法；错误码不变。
+
+权威回写位置：契约总册 §10.5 与 §10.6、[引擎实现](../../docs/design/engine/implementation.md)（缓存失效段）、[核心流程](../../docs/design/engine/core-flows.md)、[概览](../../docs/design/engine/overview.md)、[schema](../../docs/design/schema/access-service.sql)（`abstract_role` 表、`abstract_role.extra` 与 `user_role.target_type` 注释）。
+
+## 验收对照
+
+- [ ] 有效角色解析、原始持有候选装载与缓存失效反查不再展开或反查 GROUP_ROLE 绑定；user_role 中 target_type='GROUP_ROLE' 的行被忽略，不产生权限，不提供数据订正。
+- [ ] GROUP_ROLE 的类型码、类型种子、create/update 与同步和绑定入口的拒绝、tree/list 与 /user-role/view 的读取、move/remove 与 user-role/revoke 的清理通道保持不变。
+- [ ] 专用于展开的 Mapper 语句、extra.basicRoleIds 解析及其测试夹具随实现删除；互斥写守卫、缓存失效与角色树行为的既有语义各有测试锁定，并有在旧实现下失败的用例证明展开不再生效。
+- [ ] 管理接口各拒绝点的提示说明文字与实际支持面一致；契约总册 §10.5、§10.6，引擎实现、核心流程、概览与 schema 注释中关于 GROUP_ROLE 运行时展开的表述改为已退役，CHANGELOG 记录行为变更。
+- [ ] access-service 单测轨道通过；涉及展开语义的容器测试通过。
+
+## 非目标 / 遗留
+
+不删除 GROUP_ROLE 的类型码、种子、拒绝与清理通道；不恢复分组角色功能（角色包含关系按 role_inclusion 单事实源另行立项）。不改前端，互斥规则页的角色选项仍含 GROUP_ROLE，用于存量行。
+
+不自动启动本计划外暂缓事项。新发现缺陷或范围变化须先核实；有现有任务/问题载体则回链，无载体且暂不可执行才按治理登记。

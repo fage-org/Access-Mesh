@@ -6,7 +6,7 @@ domain: cross-service
 supersedes:
   - docs/design/permission-center/api-contract.md
   - docs/design/services/admin-service-api-contract.md
-last_reviewed: 2026-11-24
+last_reviewed: 2026-11-25
 ---
 
 # access-service API 契约总册
@@ -1239,7 +1239,7 @@ orgName 最长 128、code 最长 64；orgName=null 保持不更新，空串或�
 <a id="contract-section-10-1"></a>
 ### 10.1 管理面用户-角色读聚合（/user-role/view）
 > **核心决策（T-ACCESS-006 修订，T-ADMIN-024 删除收口）**: 合并后角色管理由权限面直接提供（`/api/access/user-role/*`），管理面不再维护角色代理。`/api/access/user-role/view` 保留为读接口（T-ACCESS-042 子路径由 list 改名 view——统一命名空间后与权限轨持有角色 `/list`（§10.4，业务键入参；SDK 方法已随 T-PERM-122 移除）撞路径，管理轨改名对应 USER:VIEW 门禁语义；经 `role.service` 的 `UserRoleQueryAppService`（T-ACCESS-033 迁移改名） 聚合，POSITION 补所属组织名）；原 `/api/access/user-role/assign`、`/api/access/user-role/revoke` 写代理已删除（无存量调用方，不留兼容层，无映射 404），角色分配/回收走 `/api/access/user-role/assign|revoke`（门禁 `ROLE:MANAGE` 由权限面 enforce）。注：已删端点在 access-service 无任何 Handler 映射（注册表证据见 HttpApiPathSnapshotTest 负向断言与 RetiredRoleApiContractTest）；运行时观察值按入口区分——匿名直连管理面路径族先被 RequestContextInterceptor 拒为 401（不泄露路径存在性），通过拦截后无映射即 404，经 Gateway 的未注册路径先被接口快照按未注册接口固定拒绝规则拦为 403（fail-closed）。
-> 接口使用业务键 `(roleTypeCode, roleExternalId)` 标识角色。仅服务功能角色 (BASIC_ROLE/GROUP_ROLE/PERSONAL); 排除 ORG/POSITION (后者走 /user-org/*)。
+> 接口使用业务键 `(roleTypeCode, roleExternalId)` 标识角色。`/user-role/view` 返回组织、岗位与功能角色全集（ORG/POSITION 只在此展示，其分配走 `/user-org/*`）；`user-role/assign|revoke` 拒绝保留类型与 `GROUP_ROLE`（后者的存量绑定行仍可回收，§10.5）。各角色类型在各入口的支持面见 §10.6。
 
 <a id="contract-section-10-1-1"></a>
 #### 10.1.1 `POST /api/access/user-role/view` 🔧
@@ -1434,7 +1434,26 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用；
 - `user-role/revoke` 对存量 GROUP_ROLE 行仍可用（撤销/清理通道，不受收紧影响）。
 - `move`/`remove` 不拒绝 GROUP_ROLE：保留为存量行的清理通道（move 的同类型校验不排斥组树内部同类型移动与解挂，见 §10 角色管理契约要点）。
 - 运行时读模型冻结：存量 `target_type='GROUP_ROLE'` 行的直绑展开、有效角色解析不受上述写入口收紧影响（该形态行现行无写入方，T-PERM-043「双事实源」技术债——未来按 role_inclusion 单事实源另行立项）。
-- GROUP_ROLE 枚举、role_type 种子与读模型（tree/list 过滤值、有效角色树展开）保留且冻结。
+- GROUP_ROLE 枚举、role_type 种子与读模型（tree/list 过滤值、有效角色树展开）保留且冻结。运行时展开的目标口径为退役，见 §10.6 与 T-PERM-123；实施完成前本节不变。
+
+<a id="contract-section-10-6"></a>
+### 10.6 角色类型支持矩阵
+
+预置角色类型与自定义类型（`type-definition` 中 `type_key=role_type`、`is_system=false`）在各入口的支持面如下。「当前实现」是源码行为；带任务号的目标口径实施前以当前实现为准。
+
+| 类型 | 管理台角色页 | `abstract-role` 创建、更新 | `abstract-role` 同步 | `user-role` 分配 | `user-role` 同步 | 读取 | 存量行清理 |
+|---|---|---|---|---|---|---|---|
+| `BASIC_ROLE` | 增改删 | 可 | 声明即可；目标口径拒绝（T-PERM-124） | 可 | 须声明 | 可 | — |
+| `PERSONAL` | 不展示 | 可 | 声明即可；目标口径拒绝（T-PERM-124） | 用户详情与接口均可 | 须声明；目标口径拒绝（T-PERM-124） | 可 | — |
+| 自定义类型 | 不展示 | 可 | 须声明 | 接口可，用户详情候选不含 | 须声明 | 可 | — |
+| `GROUP_ROLE` | 不展示 | 拒 `20022` | 拒 `20022` | 拒 `20022` | 拒 `20022` | 可 | `move`、`remove`、`user-role/revoke` 可用 |
+| `ORG`、`POSITION` | 不展示 | 拒 `20045` | 拒 `20045` | 拒 `20045`（经组织成员关系写入） | 拒 `20045` | 可 | 随组织变更 |
+
+- 管理台角色页的「新增角色」与表单类型选项只有 `BASIC_ROLE`。`ORG`、`POSITION` 由能力写编排层随组织事实同事务维护（本地投影，`owner_service_code=access-service`），通用接口对投影行的更新、移动、删除按 §5 的本地投影保护拒绝。
+- 同步白名单（§19.9）的 `roleTypeCodes` 在服务登记时配置，保存只校验结构。`abstract-role/sync|full-sync` 的目标口径是只接受自定义类型；`user-role/sync|full-sync` 的目标口径是 `BASIC_ROLE` 须声明后放行、`PERSONAL` 拒绝（T-PERM-124）。当前实现对声明了 `BASIC_ROLE` 或 `PERSONAL` 的服务两条通道都放行，且 `abstract-role/sync` 按业务键改写同名已有角色行，不区分该行的创建来源。
+- `PERSONAL` 当前没有生命周期：创建主体不自动创建个人角色，没有每用户一个的约束，授权页没有个人入口。个人角色随用户创建的生命周期由[个人角色计划](../plans/personal-role-lifecycle-plan.md)定稿（T-ACCESS-162），实施前本表「当前实现」不变。
+- `GROUP_ROLE` 的运行时展开目标口径为退役：引擎不再展开存量 `target_type='GROUP_ROLE'` 绑定，该形态行被忽略，不提供数据订正；类型码、类型种子、各入口的拒绝与清理通道保留（T-PERM-123）。
+- 拒绝提示的说明文字以本表为准，不使用「首期」「仅 BASIC_ROLE」这类与接口实际支持面不符的说法。
 
 <a id="contract-section-11"></a>
 ## 11. grant 能力（授权关系）
@@ -2824,7 +2843,7 @@ FULL 缺失/null/空白 `publicationGeneration`、缺失/null `items` 在 HTTP D
 <a id="contract-section-19-4"></a>
 ### 19.4 主体、角色、用户角色同步接口
 
-外部业务服务的主体/角色/成员关系同步使用专用 sync/full-sync 接口，不通过 `resource-entity/sync`，也不复用角色授权管理接口表达同步语义。请求中的 `subjectTypeCode`/`roleTypeCode`/`sourceType` 均为调用方自有类型，禁止使用 AccessMesh 内部保留键（`LOCAL_USER`/`ORG|POSITION`/`SYS_USER_ORG`，20045 拒绝；subject 侧原 `ADMIN_USER` 已随 T-ACCESS-016 更名 `LOCAL_USER`，旧名经类型解析失败直接拒绝）——内部管理事实由 user/org/menu 能力写编排同事务维护本地投影，不经过 sync 链路。
+外部业务服务的主体/角色/成员关系同步使用专用 sync/full-sync 接口，不通过 `resource-entity/sync`，也不复用角色授权管理接口表达同步语义。请求中的 `subjectTypeCode`/`roleTypeCode`/`sourceType` 均为调用方自有类型，禁止使用 AccessMesh 内部保留键（`LOCAL_USER`/`ORG|POSITION`/`SYS_USER_ORG`，20045 拒绝；subject 侧原 `ADMIN_USER` 已随 T-ACCESS-016 更名 `LOCAL_USER`，旧名经类型解析失败直接拒绝）——内部管理事实由 user/org/menu 能力写编排同事务维护本地投影，不经过 sync 链路。角色类型的支持面与目标口径见 §10.6：`abstract-role` 同步只接受自定义类型，成员关系同步拒绝 `PERSONAL`（T-PERM-124）；实施完成前，声明了 `BASIC_ROLE` 或 `PERSONAL` 的服务仍被放行。
 
 | 接口 | 用途 | scopeKey / businessKey |
 |------|------|------------|
@@ -2837,7 +2856,7 @@ FULL 缺失/null/空白 `publicationGeneration`、缺失/null `items` 在 HTTP D
 
 约束：
 
-- 成员关系 sync/full-sync 仅接受调用方自有 `sourceType` 与 `roleTypeCode` 组合（服务身份 + 类型白名单校验）；`SYS_USER_ORG`/`ORG`/`POSITION` 为 AccessMesh 内部保留键，20045 拒绝。功能角色分配走正式用户角色管理接口和 `ROLE:MANAGE` 门禁。BIND 目标 `roleTypeCode=GROUP_ROLE` 抛 `ROLE_TYPE_MISMATCH(20022)`（T-PERM-097 绑定面收紧：single=请求级、full-sync=scope 级，先于服务-类型白名单，白名单声明亦不生效；组角色生命周期冻结见 §10.5）。
+- 成员关系 sync/full-sync 仅接受调用方自有 `sourceType` 与 `roleTypeCode` 组合（服务身份 + 类型白名单校验）；`SYS_USER_ORG`/`ORG`/`POSITION` 为 AccessMesh 内部保留键，20045 拒绝。目标角色类型 `BASIC_ROLE` 须声明后放行，`PERSONAL` 的目标口径为拒绝（T-PERM-124；实施完成前声明即放行，见 §10.6）。功能角色分配走正式用户角色管理接口和 `ROLE:MANAGE` 门禁。BIND 目标 `roleTypeCode=GROUP_ROLE` 抛 `ROLE_TYPE_MISMATCH(20022)`（T-PERM-097 绑定面收紧：single=请求级、full-sync=scope 级，先于服务-类型白名单，白名单声明亦不生效；组角色生命周期冻结见 §10.5）。
 - `relationKey` 为成员关系的关联角色业务键。写入 `businessKey` 时必须按 §19.7 编码。permission-center 按调用方声明的角色类型 + 外部 ID 解析关联 `abstract_role.id`，写入 `user_role.relation_id`。`relation_id` 表示关联角色 ID，不对外暴露为 API 入参。
 - 单次 sync 接口的 `operation` 使用混合严格语义：禁用为 `DISABLE`，删除为 `DELETE`，成员移除为 `UNBIND`。
 - **角色删除类型所有者引用守卫（T-PERM-099 拍板扩面，2026-10-03）**：`abstract-role/sync` 的 `DELETE` 目标、`abstract-role/full-sync` 差异校准漂移删除集命中类型所有者引用（判定同 §10.3/§13.1：显式指针或无指针缺省 `BASIC_ROLE/bootstrap-admin`）时拒绝——单条 `DELETE` 抛 **20073**（先于版本推进，拒绝不消耗同步版本，对齐环路判定先例）；full-sync 校准**整单 `NON_RETRYABLE`**（对齐 Unknown roleTypeCode 整单拒绝通道，已应用 items 随事务正常提交、校准未执行）——校准改两段式（先收集后守卫），拒绝时零 `markStatus`/零软删，不产生「元数据标 DELETED 但角色未删」漂移；上游迁移所有者（`type-definition/update`，§13.1 恢复路径）后重新发起。
@@ -3150,6 +3169,7 @@ full-sync 接口在顶层成功响应壳的基础上，额外在 `data.detail` �
 - **资源维度已退役（T-PERM-052，2026-09-05 定案）**：原 `resourceTypeCodes` 字段删除——resource-entity 同步通道改由**类型级所有权声明**判定（`type-definition` 的 `extra.managedMode=SYNC` + `extra.syncSourceService`，见 §19.1），服务侧不再声明资源类型；保存含 `resourceTypeCodes` 字段直接拒绝（防旧结构配置误导）。
 - **三条链路的最小映射**：主体同步校验 `subjectTypeCode`；角色同步校验 `roleTypeCode`；用户角色同步校验写入事实使用的 `subjectTypeCode` + `roleTypeCode` + `sourceType`（`relationKey` 角色类型为引用，不要求声明）；资源同步走类型级所有权门禁（不经本白名单）。
 - **GROUP_ROLE 例外（T-PERM-043）**：角色同步在白名单之外恒拒 `GROUP_ROLE`（`ROLE_TYPE_MISMATCH(20022)`，先于白名单判定）——即使服务声明了 `roleTypeCodes: ["GROUP_ROLE"]` 也不生效。
+- **预置类型（目标口径，T-PERM-124）**：`abstract-role` 同步只接受自定义 `role_type`，声明 `BASIC_ROLE`、`PERSONAL` 不生效；成员关系同步声明 `BASIC_ROLE` 后可绑定，声明 `PERSONAL` 不生效。实施完成前两者声明即放行，见 §10.6。
 - **服务状态**：`status != 1`（禁用）/未注册/已软删时该服务全部 sync/full-sync 拒绝——subject/role/user_role 三通道由本白名单校验，resource-entity 通道由类型所有权门禁校验（来源服务注册+启用，§19.1；评审批次补强后两轨语义一致）。
 - **校验顺序**：使用经过认证的服务身份（凭证行派生的 serviceCode）查询配置，不信任请求体；未通过统一返回 `SECURITY_DENIED`（`SERVICE_TYPE_NOT_ALLOWED`），内部日志记录真实原因，不向调用方返回白名单明细。
 - **保留键纵深**：即使白名单错误声明 `LOCAL_USER`/`ORG`/`POSITION`/`SYS_USER_ORG` 等 AccessMesh 保留键，入口仍以 20045 拒绝。

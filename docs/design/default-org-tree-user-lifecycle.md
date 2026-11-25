@@ -3,7 +3,7 @@ doc_type: design
 title: 默认组织树与用户生命周期设计
 status: adopted
 domain: org-user
-last_reviewed: 2026-10-04
+last_reviewed: 2026-11-25
 ---
 
 # 默认组织树与用户生命周期设计
@@ -69,7 +69,7 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 
 ### 3.3 功能角色权限
 
-用户详情中分配 BASIC_ROLE、GROUP_ROLE、PERSONAL 等功能角色，仍使用 `ROLE:MANAGE`。这类操作不归 `ORG` 或 `USER` 资源类型。
+用户详情中分配 BASIC_ROLE、PERSONAL 等功能角色，仍使用 `ROLE:MANAGE`。这类操作不归 `ORG` 或 `USER` 资源类型；`GROUP_ROLE` 为绑定拒绝类型，存量绑定行只可撤销（[契约总册 §10.5](access-service-api-contract.md#contract-section-10-5)）。
 
 ---
 
@@ -151,7 +151,7 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 - 岗位成员 relation 指向所属组织角色（POSITION 绑定/解绑须传入所属组织上下文）。
 - 分配/回收后必须失效用户有效角色缓存（事务提交后经 `@PermissionChange` 广播）。
 
-组织/岗位成员关系由 `access.application` 在同一事务内投影为 `user_role`（`LocalProjectionDomainService.bindUserOrg/unbindUserOrg`）。外部 sync 不得再提交 `sourceType=SYS_USER_ORG`。功能角色分配（BASIC_ROLE/GROUP_ROLE/PERSONAL）走正式用户角色管理接口和 `ROLE:MANAGE` 门禁。
+组织/岗位成员关系由 `access.application` 在同一事务内投影为 `user_role`（`LocalProjectionDomainService.bindUserOrg/unbindUserOrg`）。外部 sync 不得再提交 `sourceType=SYS_USER_ORG`。功能角色分配（BASIC_ROLE/PERSONAL）走正式用户角色管理接口和 `ROLE:MANAGE` 门禁。
 
 非默认组织树的成员关系变更不得触发用户禁用、删除或 `abstract_user` 删除。
 
