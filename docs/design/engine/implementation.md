@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-25
+last_reviewed: 2026-11-26
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -691,7 +691,7 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 
 ### 4.1 接口定义（收窄重写）
 
-授权页面写链路收敛为 **list + apply-grant-plan** 两个端点（另加只读契约 `sub-perm-allowed-types`，§6.5.2）。`save/revoke/children/add-child/remove-child` **已随 T-PERM-034 端点退役删除（2026-08-27 端点退役收口：仓库内外无存量调用方、项目未上线，不留兼容层，Controller 无映射 404；SDK 面 perm-common RoleGrantReq/BatchRevokeReq 与 perm-client PermissionFeignClient.batchGrant/batchRevoke 同步移除）**；`update-child/children-save/rebuild` 不实现。角色权限写入的唯一约束并发兜底优先按 PostgreSQL SQLState `23505` 分类，约束名消息仅作驱动包装兼容兜底。
+授权页面写链路收敛为 **list + apply-grant-plan** 两个端点（另加只读契约 `sub-perm-allowed-types`，契约 §11.5）。`save/revoke/children/add-child/remove-child` **已随 T-PERM-034 端点退役删除（2026-08-27 端点退役收口：仓库内外无存量调用方、项目未上线，不留兼容层，Controller 无映射 404；SDK 面 perm-common RoleGrantReq/BatchRevokeReq 与 perm-client PermissionFeignClient.batchGrant/batchRevoke 同步移除）**；`update-child/children-save/rebuild` 不实现。角色权限写入的唯一约束并发兜底优先按 PostgreSQL SQLState `23505` 分类，约束名消息仅作驱动包装兼容兜底。
 
 **SUB_PERM 共享策略对象（复审实现建议采纳，复审补公开入口）**：从 `assertSubPermissionAllowed` 抽取不可变策略对象 `SubPermissionPolicy { mode, reason, allowedTypeCodes, allows(childTypeCode) }`，**唯一公开解析入口 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy(tenantId, parentResourceTypeCode)`**——读接口（`sub-perm-allowed-types`）由 AppService 映射其结果直接序列化；写链路 `prevalidate` 内部复用同一解析器（`policy.allows(childTypeCode)`），**禁止在 AppService/Controller 另行编写 SUB_PERM 判断（读写同源）**；顶层通配、全量结构校验（任一 allowed 项非法 -> CONFIG_INVALID）、并集去重、大小写不敏感与错误原因均在策略内统一组装，读写不再各自编排判断（顶层通配当前经真实 jsonb 链路暂不可达——已知缺陷登记见总册 §11.5 判定步骤 1，2026-09-02；ALLOW_ALL 以嵌套通配替代）。**校验顺序**：先按主/子记录分类（子权限 create 非 null/false -> 20043、子权限 update -> 20043），主权限再评估 20041（条件不可转授）→ 20042（条件启用状态）→ 20033 → 其他。
 
@@ -701,7 +701,7 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 | ------------ | ---------------------------------------------------------------- | ------------------------------------------------ |
 | 查询角色权限 | `POST /api/access/role-resource-permission/list`                   | 查询角色已有权限列表（含子权限展开）             |
 | 聚合授权提交 | `POST /api/access/role-resource-permission/apply-grant-plan`       | **授权页面唯一写入口**：记录级 `plan{creates/updates/removes}` + 单事务原子 + 受影响行数断言 |
-| 子权限类型查询 | `POST /api/access/role-resource-permission/sub-perm-allowed-types` | **授权页只读契约（§6.5.2）**：按父资源类型返回 SUB_PERM 允许策略（mode/reason/allowedChildResourceTypeCodes），AppService 直接映射 `resolveSubPermissionPolicy` 结果 |
+| 子权限类型查询 | `POST /api/access/role-resource-permission/sub-perm-allowed-types` | **授权页只读契约（契约 §11.5）**：按父资源类型返回 SUB_PERM 允许策略（mode/reason/allowedChildResourceTypeCodes），AppService 直接映射 `resolveSubPermissionPolicy` 结果 |
 
 > wire 契约（请求/响应/错误码）以 `access-service-api-contract.md §11.2/§11.3/§11.4/§11.5` 为唯一权威；本文不重复完整字段定义。**砍**：expectedRevision CAS / grant_revision 列 / 幂等表 grant_plan_idempotency / clientRequestId / @Idempotent / 20037/20039 / `docs/contracts/perm-grant.schema.json`。
 
@@ -734,98 +734,50 @@ public record ApplyGrantPlanResp(
 ) {}
 ```
 
-#### 执行链路时序图
+#### 执行链路
 
-```mermaid
-sequenceDiagram
-    participant C as PermissionGrantController
-    participant PS as PermissionGrantAppService
-    participant TR as TypeResolutionService
-    participant ENG as QueryGate/QueryExecutionEngine
-    participant PGD as PermissionGrantPlanDomainService
-    participant Mapper as RoleResourcePermissionMapper
-    participant PUB as RedisPublisher (perm:invalidate)
+保存入口 `PermissionGrantAppServiceImpl.applyGrantPlan`，单事务：
 
-    C->>PS: applyGrantPlan(ApplyGrantPlanReq)
+1. 解析目标角色，解析不到返回 20001。
+2. 门禁：操作者对目标角色持有 `ROLE:MANAGE`，不满足抛 `SecurityException`。门禁读的不是自动授权的推导输入，放在取锁之前。
+3. 取 `RESOURCE_ENTITY` 树写锁，与 manifest 编译、资源、类型、操作、角色删除的写路径共用同一把锁；锁内读取角色有效性，角色不存在或已停用返回 20001、20003。
+4. 唯一预检 `prevalidate`：`prepare` 加内联条件物化。
+5. `apply`：软删 `removes` 并级联软删子权限，更新属性，插入 `creates` 及其子权限，回收引用归零的内联条件。受影响行数与计划不符返回 20036，唯一约束冲突返回 20033。
+6. 同事务重算该角色的 `AUTO_DEP`，与现有行做差异后落库。
+7. 登记缓存失效范围，写一条聚合变更日志（`diff_snapshot` 的业务键在预检期装配）。
+8. 重新查询角色权限行并组装响应。事务提交后由 `@PermissionChange` 统一失效缓存并广播。
 
-    Note over PS: ① 鉴权（先于一切分支；hasPermission 返回 boolean，必须显式判断）
-    PS->>TR: resolveRoleId(roleTypeCode, roleExternalId)
-    TR-->>PS: roleId
-    PS->>ENG: hasPermission(ROLE, roleId, MANAGE)
-    Note over PS: 返回 false -> throw SecurityException
+预览入口 `previewGrantPlan` 使用相同的门禁与角色有效性检查，在只读事务（`REPEATABLE_READ`）内调用 `AutoGrantInsightDomainService.previewGrantPlan`：`prepare` 加三次共享推导，不取写锁、不写数据（契约 §11.4.1）。
 
-    Note over PS: ② 唯一预检 prevalidate（八项不变量；Java 方法名 prevalidate，prevalidateGrantPlan 为流程名）
-    PS->>PGD: prevalidate(plan)
-    PGD->>Mapper: 批量查询（角色/父归属/操作定义/条件/SUB_PERM 配置一次加载，不按类型循环）
+#### 预检阶段顺序
 
-    Note over PS: ③ 单事务内执行 + 受影响行数断言
-    PS->>PGD: applyPlan(plan) -> creates(children 建树)/updates/removes 写库
-    Note over PS: updates/removes 实际影响行数 ≠ 预期 -> 20036 整体回滚
-    Note over PS: 任一失败整体回滚（单事务原子，无部分成功）
+`prepare` 由保存与预览共用。下表自上而下执行，任一阶段拒绝即返回该阶段的错误码，后续阶段不再执行；错误码与规则原文见契约 §11.4。
 
-    Note over PS: ④ 事务提交后
-    PS->>PUB: afterCommit -> publish(PermInvalidateEvent{tenantId, roleIds})
+| 阶段 | 内容 | 主要错误码 |
+| --- | --- | --- |
+| 1 计划形状 | `creates` 的 API 类型拒绝；空计划；`updates`、`removes` 各自不得重复；同一 id 不得同时出现在 `updates` 与 `removes` | 20044、20002、20027 |
+| 2 既有行与引用 | 装载角色现有授权行；被触达的 API 类型行拒绝；被引用的权限 id 必须存在；墓碑孪生行、`AUTO_DEP`、授权根、平台种子行只读；子权限不可更新 | 20044、20009、20036、20075、20034、20061、20074、20043 |
+| 3 新建项的键 | 挂父的子权限不得再带子权限；父权限必须是主权限且不在本次删除中；子权限不带条件与再授予；键的形状 | 20027、20009、20010、20043、20012、20006 |
+| 4 身份解析 | 资源类型值、资源实例、操作定义、条件码（引用轨只接受管理页条件）、内联条件规则；装载被更新行与被删除行的现绑定条件 | 20007、20004、20005、20006、20060 |
+| 5 构建新建行 | 属性不变量（条件不可转授、条件必须启用）；收集委托键、审计键与待物化的内联条件 | 20041、20042 |
+| 6 唯一性与子权限 | 直接授权唯一性，按本请求 `removes` 生效后的状态查重；子权限类型策略；资源关联绑定 | 20033、20011 |
+| 7 删除相关 | 装载级联子权限；解析被更新行、被删除行与级联子权限的类型码、资源实例与操作位 | — |
+| 8 构建更新行 | 至少改一项；条件二选一；属性不变量；操作定义或资源已不存在时拒绝 | 20027、20041、20042、20036 |
+| 9 删除审计 | 被删除行与级联子权限的审计键，悬挂引用降级为空字段；内联回收候选 | — |
+| 10 委托校验 | `creates` 与 `updates` 的委托键同批校验 | 20040 |
 
-    PS-->>C: ApplyGrantPlanResp
-```
+`creates` 的校验先于 `updates`，委托校验最后。契约只规定了 20041 → 20042 → 20033 的先后和子权限规则的优先，`creates` 与 `updates` 之间的先后由本表决定。
 
-#### `PermissionGrantAppService` 调度逻辑（伪代码）
+行级属性不变量、直接授权唯一性与委托校验在 `PermissionGrantDomainService`，条件的读写、校验与回收在 `PermissionConditionDomainService`，子权限类型策略的唯一公开解析入口是 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy`。`prepare` 保持单方法（2026-11-26 用户确认，拆分评估见 [Q-065](../../pending-problems.md#q-065)）；需要拆分时按上表阶段拆为类内步骤方法，调用顺序即上表顺序。
 
-```java
-@Service
-public class PermissionGrantAppServiceImpl implements PermissionGrantAppService {
+#### 操作定义读取
 
-    @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "APPLY_GRANT_PLAN", targetType = "abstract_role",
-        targetId = "#req.roleExternalId", summary = "apply grant plan")
-    @PermissionChange
-    public ApplyGrantPlanResp applyGrantPlan(Long tenantId, ApplyGrantPlanReq req) {
-
-        Long operatorId = OperatorContext.getOperatorId();
-
-        // ① 鉴权（先于一切分支；hasPermissionByCode 返回 boolean，必须显式判断 false 并抛异常）
-        Long roleId = typeResolutionService.resolveRoleId(tenantId, req.roleTypeCode(), ...);
-        if (!engine.hasPermissionByCode(tenantId, operatorSubjectId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE)) {
-            throw new SecurityException("Permission denied: MANAGE on ROLE:" + roleId);
-        }
-
-        // ② 唯一预检：记录存在及角色/父归属、段间互斥、AUTO_DEP 只读、
-        //    canGrant 授权传递（批量收口）、SUB_PERM fail-closed、
-        //    MANUAL 单直接授权唯一性、scopeMode/资源/单操作兼容
-        PreparedGrantPlan prepared = permissionGrantPlanDomainService.prevalidate(
-            tenantId, operatorId, roleId, req.domainCode(), req.plan());
-
-        // ③ 单事务内执行 plan + 受影响行数断言
-        //    creates（children 嵌套建树）/updates/removes；
-        //    updates/removes 实际影响行数 ≠ 预期（记录被并发删除/修改）-> 20036 抛出整体回滚
-        permissionGrantPlanDomainService.apply(prepared);
-
-        // ④ 变更审计：同事务内写一条聚合 permission_change_log（总册 §16.4 diff_snapshot 规范形状——T-PERM-034 落地：
-        //    eventType=ROLE_PERMISSION_CHANGE + items[]{changeType, permission 6 字段业务键, role 摘要}，
-        //    业务键快照由 prevalidate 期 AuditPermissionKey 装配，removes 悬挂引用降级 null 键字段）
-        //    回滚随事务消失，不写日志
-        String requestId = null; // 当前无统一 RequestIdContext，与现有审计调用一致
-        auditDomainService.recordChangeLog(new AuditDomainService.ChangeLogContext(
-            tenantId, operatorId, requestId, PermConstants.MaintainSource.MANUAL, "apply-grant-plan"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "role_resource_permission", roleId, "APPLY_GRANT_PLAN", null, null,
-                buildDiffSnapshot(req, role, prepared),  // §5.8 diff_snapshot 规范聚合形状（旧「记录 ID 列表」形状已废弃）
-                new Long[0],               // affectedUserIds
-                new Long[]{roleId})));      // affectedRoleIds
-
-        // ⑤ 业务侧登记影响范围；@PermissionChange AOP afterCommit 统一 flush：发布广播 + evict
-        // （禁止业务侧手写 TransactionSynchronizationManager；markRoles 未绑定时 no-op，故必须标注 @PermissionChange）
-        PermissionChangeContext.markRoles(tenantId, roleId);
-
-        return buildResp(toItemRespList(rolePermMapper.selectValidByRoleId(tenantId, roleId)));
-    }
-}
-```
+T-PERM-119 定向，[T-PERM-125](../../tasks/T-PERM-125.md) 实施，2026-11-26 用户确认。目标口径：授权计划预检、角色权限列表与保存后的响应组装、来源解释的目标解析都按资源类型集合读取操作定义；预检的类型集合同时覆盖新建项、被更新行、被删除行与级联子权限；操作码在该类型下不存在时返回 20005，不再区分它是否存在于其他资源类型，20008 退役。当前实现（T-PERM-125 完成前）：上述入口各一次装载全租户操作定义，预检与来源解释用其中的全部操作码区分 20005 与 20008。
 
 - **写入口五项清单（定案，写入口必须齐全）**：① `@Transactional(rollbackFor=Exception.class)` 单事务原子 ② `@OperationLog` 入口级操作日志 ③ `@PermissionChange` 缓存失效 AOP（afterCommit flush markRoles -> 广播 + evict）④ `auditDomainService.recordChangeLog` 同事务聚合 permission_change_log ⑤ `PermissionChangeContext.markRoles` 登记影响范围。缺任一项会导致审计缺失或缓存失效遗漏（markRoles 未绑上下文时 no-op）。
 - **无 CAS / 无幂等表 / 无 clientRequestId**（收窄）：前端 saving 期间按钮 disabled 防重复点击；超时提示刷新确认；后端靠单事务原子 + uk 约束 + 受影响行数断言保证不重复/不部分成功。
 - **受影响行数断言（问题 5 修复）**：`updates`/`removes` 执行后核对实际影响行数，少于预期（并发删除/修改）-> 20036 整体回滚；plan 至少含一项变更，update 至少改 canGrant/conditionCode，拒绝重复 ID 与 update/remove 交叉 ID。
-- **hasPermissionByCode 显式判断（问题 1 修复；T-PERM-042 更名）**：`engine.hasPermissionByCode()` 返回 boolean 不自动抛异常（引擎纯查询），必须 `if(!...) throw SecurityException`，否则 ROLE:MANAGE 门禁失效。
+- **hasPermissionByCode 显式判断**：`queryGate.hasPermissionByCode()` 返回 boolean 不自动抛异常（判定面纯查询），必须 `if(!...) throw SecurityException`，否则 ROLE:MANAGE 门禁失效。
 
 ## 5. 缓存设计
 

@@ -1192,7 +1192,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
     }
 
-    // ========== SubPermissionPolicy 判定优先级（§6.5.2 读写同源） ==========
+    // ========== SubPermissionPolicy 判定优先级（契约 §11.5 读写同源） ==========
 
     @Nested
     class SubPermissionPolicyResolution {

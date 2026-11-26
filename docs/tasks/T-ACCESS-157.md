@@ -18,7 +18,7 @@ acceptance:
 design_writeback:
   required: true
   status: pending
-last_updated: 2026-11-01
+last_updated: 2026-11-26
 ---
 
 ## 背景
@@ -29,7 +29,7 @@ last_updated: 2026-11-01
 
 ## 范围
 
-核对本地投影门面委托、初始化/启动校验/存量升级边界、横向服务凭证生命周期及公共能力真实复用，定位重复表达或跨边界业务决策。
+核对本地投影门面委托、初始化/启动校验/存量升级边界、横向服务凭证生命周期及公共能力真实复用，定位重复表达或跨边界业务决策。核查跨边界业务决策时含授权计划内的墓碑孪生行守卫（`PermissionGrantPlanDomainServiceImpl.assertNotTombstonedSeedIdentity` 引用 bootstrap 包常量；T-PERM-119 核查转出）。
 
 ## 当前口径
 

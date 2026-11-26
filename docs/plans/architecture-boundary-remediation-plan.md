@@ -40,8 +40,9 @@ tasks:
   - T-ADMIN-038
   - T-PERM-123
   - T-PERM-124
+  - T-PERM-125
 acceptance: "原报告全部建议有明确去向；确认方案完成适用实施与验证，未决项经用户逐项确定，设计回写、联合验收及索引一致后归档。"
-last_updated: 2026-11-25
+last_updated: 2026-11-26
 ---
 
 # 架构边界修复与维护复杂度收敛计划
@@ -85,7 +86,7 @@ last_updated: 2026-11-25
 | [T-ADMIN-036](../tasks/T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ✅ | — |
 | [T-ADMIN-038](../tasks/T-ADMIN-038.md) | 菜单聚合读取失败改为请求失败 | ✅ | T-ADMIN-036 |
 | [T-PERM-118](../tasks/T-PERM-118.md) | 角色类型支持面与管理提示核查 | ✅ | — |
-| [T-PERM-119](../tasks/T-PERM-119.md) | 授权计划处理阶段与目录装载核查 | ⚙️ | — |
+| [T-PERM-119](../tasks/T-PERM-119.md) | 授权计划处理阶段与目录装载核查 | ✅ | — |
 | [T-PERM-120](../tasks/T-PERM-120.md) | 资源类型配置与生命周期职责核查 | ⚙️ | — |
 | [T-PERM-121](../tasks/T-PERM-121.md) | 业务域分类与条件互斥解释边界核查 | ⚙️ | — |
 | [T-ACCESS-157](../tasks/T-ACCESS-157.md) | 投影初始化与公共设施职责核查 | ⚙️ | — |
@@ -93,12 +94,13 @@ last_updated: 2026-11-25
 | [T-FE-084](../tasks/T-FE-084.md) | 授权交互状态与局部类型边界核查 | ⚙️ | — |
 | [T-FE-085](../tasks/T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
 | [T-ACCESS-158](../tasks/T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
-| [T-ACCESS-159](../tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124 |
+| [T-ACCESS-159](../tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124、T-PERM-125 |
 | [T-ACCESS-160](../tasks/T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](../tasks/T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
 | [T-PERM-122](../tasks/T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ✅ | — |
 | [T-PERM-123](../tasks/T-PERM-123.md) | GROUP_ROLE 运行时展开退役 | ✅ | T-PERM-118 |
 | [T-PERM-124](../tasks/T-PERM-124.md) | 角色同步与成员关系同步的角色类型收口 | ✅ | T-PERM-118 |
+| [T-PERM-125](../tasks/T-PERM-125.md) | 授权链操作定义按类型读取与 20008 退役 | ⚙️ | T-PERM-119 |
 
 ## 归档条件
 
@@ -129,4 +131,6 @@ T-PERM-118 已于 2026-11-25 完成（只读核查：原报告对角色类型支
 T-PERM-124 已于 2026-11-25 完成（角色同步 `abstract-role/sync|full-sync` 只接受自定义角色类型，预置类型在入口拒绝并先于服务-类型白名单，白名单声明不生效；成员关系同步对 BASIC_ROLE 须声明后绑定、对 PERSONAL 拒绝。角色同步的父角色类型须与角色自身类型一致，跨类型父边按 `PARENT_TYPE_MISMATCH` 拒绝且不推进版本；成员关系全量同步对保留键 scope 的拒绝与逐条同步同口径（20045）。预置类型与 PERSONAL 的拒绝沿用 20022，不新增错误码。同步路径上的最后管理员守卫与类型所有者守卫保留为纵深防御。旧实现下的失败用例在单测与容器测试两层取得实证，契约总册、接入指南、核心流程、schema 注释与 CHANGELOG 同步回写；证据见[任务卡](../tasks/T-PERM-124.md)）。
 
 T-PERM-123 已于 2026-11-25 完成（GROUP_ROLE 运行时展开退役：有效角色与原始持有候选忽略存量组绑定行，缓存失效反查与互斥存量查询只按直接绑定；组角色树与祖先组递归查询及无调用方的单角色缓存失效方法删除。类型码、类型种子、各入口拒绝、读取与清理通道保留，无存量行不提供数据订正。管理接口对 GROUP_ROLE 的拒绝提示订正；旧实现下的失败用例在单测与容器测试两层取得实证；证据见[任务卡](../tasks/T-PERM-123.md)）。
+
+T-PERM-119 已于 2026-11-26 完成（只读核查：授权计划的预检 `prepare` 保持单方法，保存入口的步骤与预检阶段顺序写入引擎实现 §4.2，拆分评估归 Q-065；操作定义读取经用户确认改为按资源类型集合读取，并取消 20005 与 20008 的区分，转出实现卡 [T-PERM-125](../tasks/T-PERM-125.md)，只建卡未启动，已加入本计划与 T-ACCESS-159 依赖。生产代码与测试只改了注释里的契约章节编号；详情见[任务卡](../tasks/T-PERM-119.md)）。
 

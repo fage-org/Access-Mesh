@@ -258,7 +258,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         for (Long id : updateIds) {
             assertMutable(existingById.get(id));
             RoleResourcePermission permission = existingById.get(id);
-            // 子权限 update 一律 20043（§6.5.1 错误优先级②：先于空变更/父被删等其余拒绝路径）
+            // 子权限 update 一律 20043（契约 §11.4 错误优先级②：先于空变更/父被删等其余拒绝路径）
             if (permission.getDependOn() != null) {
                 throw biz(AccessErrorCode.SUB_PERMISSION_ATTRIBUTE_NOT_ALLOWED,
                     "Cannot update a child permission: " + id);
@@ -817,7 +817,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
 
     private void assertSubPermissionAllowed(DomainConfig config, String parentTypeCode,
                                             String childTypeCode) {
-        // 写链路复用读接口同一策略解析器（读写同源，§6.5.2 实现约束）
+        // 写链路复用读接口同一策略解析器（读写同源，契约 §11.5 实现约束）
         SubPermissionPolicy policy = parseSubPermissionPolicy(config, parentTypeCode);
         if (!policy.allows(childTypeCode)) {
             throw biz(AccessErrorCode.SUB_PERMISSION_RESOURCE_TYPE_NOT_ALLOWED,
@@ -829,7 +829,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
     /**
      * SUB_PERM 策略唯一解析入口（读接口直接序列化，写链路 prevalidate 复用 allows()）。
      * <p>
-     * 判定优先级固定（§6.5.2）：0 配置存在性（CONFIG_MISSING/CONFIG_EMPTY）→
+     * 判定优先级固定（契约 §11.5）：0 配置存在性（CONFIG_MISSING/CONFIG_EMPTY）→
      * 1 顶层通配 "*" → ALLOW_ALL；2 全量结构校验（JSON 失败或任一 allowed 项
      * parent_type 非非空字符串 / child_types 非数组 → CONFIG_INVALID）→
      * 3 无匹配 parent_type → PARENT_NOT_CONFIGURED；4 匹配项 child_types 含 "*" →
@@ -863,7 +863,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             .findFirst().orElse(null);
     }
 
-    /** 从单条 SUB_PERM 配置解析策略（§6.5.2 优先级 0-6；读写同源；包内可见供同包单测直测判定表） */
+    /** 从单条 SUB_PERM 配置解析策略（契约 §11.5 优先级 0-6；读写同源；包内可见供同包单测直测判定表） */
     SubPermissionPolicy parseSubPermissionPolicy(DomainConfig config, String parentTypeCode) {
         if (config == null) {
             return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_NONE,
@@ -887,7 +887,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             for (JsonNode item : allowed) {
                 // 全量结构校验：非匹配项不容错（无法证明属于其他父类型，属全局结构错误）；
                 // parent_type 必须为非空字符串、child_types 必须为字符串数组（数字/布尔等
-                // 非字符串标量按 §6.5.2 优先级 2 落 CONFIG_INVALID，不 asText 容错收编）
+                // 非字符串标量按契约 §11.5 优先级 2 落 CONFIG_INVALID，不 asText 容错收编）
                 JsonNode parentNode = item.path("parent_type");
                 JsonNode childTypes = item.get("child_types");
                 if (!parentNode.isTextual() || parentNode.asText().isBlank()

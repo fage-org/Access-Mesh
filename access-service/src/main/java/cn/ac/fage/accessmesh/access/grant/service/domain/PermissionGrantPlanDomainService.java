@@ -64,7 +64,7 @@ public interface PermissionGrantPlanDomainService {
     void seedGrants(Long tenantId, Long roleId, List<RoleResourcePermission> grants);
 
     /**
-     * SUB_PERM 策略唯一公开解析入口（§6.5.2）：读接口（sub-perm-allowed-types）
+     * SUB_PERM 策略唯一公开解析入口（契约 §11.5）：读接口（sub-perm-allowed-types）
      * 直接序列化策略结果，写链路 prevalidate 复用同一解析器——读写同源，
      * 禁止在 AppService/Controller 另行编写 SUB_PERM 判断。
      *
@@ -75,7 +75,7 @@ public interface PermissionGrantPlanDomainService {
      */
     SubPermissionPolicy resolveSubPermissionPolicy(Long tenantId, String parentResourceTypeCode);
 
-    /** SUB_PERM 不可变策略对象（mode/reason/允许集），判定优先级见实现与 §6.5.2 */
+    /** SUB_PERM 不可变策略对象（mode/reason/允许集），判定优先级见实现与契约 §11.5 */
     record SubPermissionPolicy(Mode mode, String reason, List<String> allowedTypeCodes) {
 
         public enum Mode { ALLOW_ALL, ALLOW_LIST, ALLOW_NONE }

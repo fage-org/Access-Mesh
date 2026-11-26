@@ -56,7 +56,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * T-PERM-034 AppService 层收口用例：sub-perm-allowed-types 门禁与策略映射（§6.5.2——
+ * T-PERM-034 AppService 层收口用例：sub-perm-allowed-types 门禁与策略映射（契约 §11.5——
  * 角色定位失败 20001、无 ROLE:VIEW 抛 SecurityException、策略结果直接序列化）、
  * apply-grant-plan 变更日志 §5.8 diff_snapshot 规范聚合（原 §6.8）形状（eventType/items[].permission 6 字段业务键/role 摘要）。
  */
@@ -98,7 +98,7 @@ class PermissionGrantAppServiceImplTest {
         return new SubPermAllowedTypesReq(null, "BASIC_ROLE", "role_report_editor", "MENU");
     }
 
-    // ========== sub-perm-allowed-types（§6.5.2） ==========
+    // ========== sub-perm-allowed-types（契约 §11.5） ==========
 
     @Test
     void shouldRejectSubPermQueryWhenRoleMissing() {

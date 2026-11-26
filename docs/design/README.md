@@ -42,7 +42,7 @@
 
 ## 待实施方案
 
-[架构边界修复与维护复杂度收敛计划](../plans/architecture-boundary-remediation-plan.md)跟踪[操作目录统一](access-service-architecture.md#operation-catalog-consistency)、[查询规模与时间观测](access-service-architecture.md#query-observation-boundary)、[判定证据专属提交](access-service-architecture.md#query-evidence-submission)的已采纳目标；实现尚未交付，其余结构建议仍待逐项确认。
+[架构边界修复与维护复杂度收敛计划](../plans/architecture-boundary-remediation-plan.md)跟踪[操作目录统一](access-service-architecture.md#operation-catalog-consistency)、[查询规模与时间观测](access-service-architecture.md#query-observation-boundary)、[判定证据专属提交](access-service-architecture.md#query-evidence-submission)的已采纳目标，上述目标已随已确认批交付；核查批与派生实现卡按卡推进，结构建议逐项经用户确认，进度见计划「当前进度」。
 
 | 文档 | 状态 | 关联计划 |
 |---|---|---|
