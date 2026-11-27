@@ -3,7 +3,7 @@ doc_type: design
 title: 4.1 权限授予 前端设计（v3）
 status: adopted # v3.1 已实现；角色/组织两入口均已完成真实接口联调（T-FE-018 2026-09-02 / T-FE-037 2026-09-04）
 domain: frontend
-last_reviewed: 2026-11-25
+last_reviewed: 2026-11-28
 ---
 
 # 4.1 权限授予 前端设计（v3）
@@ -486,7 +486,7 @@ interface MatrixContext {
   6. 操作继承只使用当前类型的 `inheritMask`（跨类型同码位定义不参与计算）。
   7. 操作列隐藏配置按 `resourceTypeCode` 隔离（`permission-grant:hidden-columns:{resourceTypeCode}`；类型 A 隐藏列不影响类型 B；操作定义删除后清理残留操作码）。
   8. 并发切换类型时不会显示旧请求结果（快速连续切换 A→B→C，最终矩阵 = C 数据，A/B 迟到响应被丢弃）。
-  9. 写入其他类型不支持的操作时后端返回 **20008** `RESOURCE_TYPE_OPERATION_MISMATCH`，前端提示不崩溃（弹窗/保存流程可用）。
+  9. 写入当前类型没有定义的操作时后端返回 **20005** `OPERATION_NOT_FOUND`，前端提示不崩溃（弹窗/保存流程可用）。T-PERM-125 起不再区分该操作码是否存在于其他类型，原 20008 `RESOURCE_TYPE_OPERATION_MISMATCH` 退役，前端常量与「操作权限与资源类型不匹配」提示同步删除。
 - **S9 类型切换加载体验（✅ 已实现，2026-08-07）**：切换时显示统一骨架屏；存在未保存变更时先确认放弃（取消则留在原类型）；切换完成后三类数据齐备才渲染。
 - **S10 图标正交模型（🔧 T-FE-039，2026-08-08）**：**形态**表达来源/属性（直接=实色无箭头、资源继承=淡色+上箭头、操作继承=淡色+右箭头、双重继承=淡色+组合箭头、全部来源有条件=条纹、任一 canGrant=粗黑边框）；**颜色**表达状态（绿=有效/新增、黄=待更新、红=待撤销），三态使用同一形态聚合规则；**子权限**独立使用蓝色“子权限 + 数量”标识，只统计直接主记录、继承格不复制；范围/多来源并入悬浮详情不占格。**（✅ T-FE-039 已实现，2026-08-08）**
 - **S11 首次授权与条件转授（T-FE-038 done/🔧 T-PERM-041；后端已随 T-PERM-041 落地 2026-08-30）**：目标主体完全无权限时类型下拉仍可选（候选=资源类型定义全集）、可完成首次授权（✅ 矩阵部分，2026-08-07；条件部分随 T-PERM-041 已落地）；授权弹窗选择条件后 canGrant 开关自动关闭并清除（✅ T-FE-039 前端行为已实现，2026-08-07；后端 20041/20042 门禁随 T-PERM-041 已落地）；带条件记录详情展示无"可再授予"标记。
@@ -508,7 +508,7 @@ interface MatrixContext {
 11. ~~新增 rebuild~~（已移除）：跨键替换 = apply-grant-plan 内 removes 旧 + creates 新（同事务原子，子权限不迁移）；原子性由单事务保证，不使用 clientRequestId 或幂等表。
 12. ~~checkCanGrant 匹配键扩展 condition 维度~~：被 T-PERM-041“条件权限不可转授”取代。可转授来源必为无条件记录，`GrantCheckKey` 无需纳入 conditionCode；直接授权的 conditionCode 由 update 修改而非新增并行分支。
 13. **授权页面唯一写入口 `apply-grant-plan`**：记录级 plan = creates（主权限可带 children 一次性建树/子权限 parentPermissionId 挂父）+ updates（现有记录微变更）+ removes（主权限级联删子/子权限单条删），单事务原子执行（任一失败整体回滚）；不使用 clientRequestId/@Idempotent、`expectedRevision` CAS、`grant_revision` 列、幂等表 `grant_plan_idempotency` 或 20037/20039；返回完整持久化结果（契约见 api-contract §6.5.1）。
-14. **单类型矩阵后端支持（已随 T-PERM-040 落地 2026-08-31 收口；终态口径）**：① `operation-permission/list` 携带可选 `resourceTypeCode` 类型过滤（指定但类型不存在 → 空列表 fail-closed；原 includeGlobalFallback 合并参数已随全局操作概念退役删除——操作定义按类型隔离后无合并领域规则，2026-08-30；原 domainCode 死参数已删除——从未实现过滤、零调用方，契约见 api-contract §5.3）；② **`role-resource-permission/list` 携带 `resourceTypeCode`**（矩阵调用必填，按类型过滤主权限——过滤下沉专用 Mapper 查询避免 N+1；`includeChildren=true` 返回该类型主权限及其全部子权限，子权限跨类型按 `depend_on` 挂父返回（双重约束 SQL 层满足），契约见 api-contract §6.4）；③ `apply-grant-plan` creates 逐项校验必填 `operationCode` 适用于记录的资源类型（**覆盖 recordKey 主权限、`children[]` 嵌套子权限、`parentPermissionId` 挂父三种形态**），判定基于有效定义的类型专属匹配——码存在于其他类型但本类型无专属定义 -> **20008** `RESOURCE_TYPE_OPERATION_MISMATCH`、任何类型都不存在 -> 20005（区分锁定）。MANUAL 新授权必须是单 operationCode，不接受 `operationCode=null` 或组合位。
+14. **单类型矩阵后端支持（已随 T-PERM-040 落地 2026-08-31 收口；终态口径）**：① `operation-permission/list` 携带可选 `resourceTypeCode` 类型过滤（指定但类型不存在 → 空列表 fail-closed；原 includeGlobalFallback 合并参数已随全局操作概念退役删除——操作定义按类型隔离后无合并领域规则，2026-08-30；原 domainCode 死参数已删除——从未实现过滤、零调用方，契约见 api-contract §5.3）；② **`role-resource-permission/list` 携带 `resourceTypeCode`**（矩阵调用必填，按类型过滤主权限——过滤下沉专用 Mapper 查询避免 N+1；`includeChildren=true` 返回该类型主权限及其全部子权限，子权限跨类型按 `depend_on` 挂父返回（双重约束 SQL 层满足），契约见 api-contract §6.4）；③ `apply-grant-plan` creates 逐项校验必填 `operationCode` 适用于记录的资源类型（**覆盖 recordKey 主权限、`children[]` 嵌套子权限、`parentPermissionId` 挂父三种形态**），判定基于有效定义的类型专属匹配，只读取计划涉及类型的定义——该类型下没有同码定义 -> **20005**（T-PERM-125 起不区分操作码是否存在于其他类型，20008 退役）。MANUAL 新授权必须是单 operationCode，不接受 `operationCode=null` 或组合位。
 15. **条件权限不可转授（🔧 T-PERM-041，2026-08-05 确认；仅主权限；后端 20041 预检最终态判定先行存在、20042 条件启用校验随 T-PERM-041 落地（2026-08-30 收口），主权限 DDL CHECK 兜底）**：**主权限** `conditionCode != null` 时 `canGrant` 必须为 `false`——creates 主权限 + updates 结果态统一校验，违反 -> **20041** `CONDITIONAL_PERMISSION_CANNOT_DELEGATE`；**子权限不适用**（子权限不承载条件/再授予 -> 20043，见决策 17）；schema 增加 `CHECK (condition_id IS NULL OR can_grant = false)`（契约见 api-contract §6.5.1，DDL 见 access-service.sql）；本页授权弹窗选择条件后自动关闭并清除 canGrant（§4）。
 16. **子权限类型只读契约（🔧 v3.1，D5；后端已随 T-PERM-034 落地 2026-08-30）**：新增 `role-resource-permission/sub-perm-allowed-types` 只读接口（契约见 api-contract §6.5.2），按父资源类型返回 SUB_PERM 允许的子资源类型，授权弹窗子权限配置器的资源类型选择器按允许集过滤（ALLOW_ALL / ALLOW_LIST / ALLOW_NONE）；判定口径与 `PermissionGrantPlanDomainService.prevalidate` 的 SUB_PERM fail-closed 校验一致（`resolveSubPermissionPolicy` 唯一解析入口，读写同源），前端不硬编码允许集。
 17. **子权限属性系统不变量（🔧 v3.1，2026-08-08 产品确认；后端已随 T-PERM-034 落地 2026-08-30——20043 预检先于 20041，DDL CHECK 兜底）**：子权限不承载条件与再授予是**系统不变量而非 UI 限制**——两种子权限 create 形态（`creates[].children[]` 嵌套与 `parentPermissionId` 挂父）的 `conditionCode` 必须为 null、`canGrant` 必须为 false（违反 -> **20043** `SUB_PERMISSION_ATTRIBUTE_NOT_ALLOWED`）；`updates[]` 目标为子权限一律拒绝（20043，仅可删除）；历史异常记录只兼容读取与删除，不允许继续属性编辑；20041/20042 仅校验主权限（错误优先级见 api-contract §6.5.1）。
@@ -578,7 +578,7 @@ interface MatrixContext {
 | 类型切换管线     | 确认放弃 → store `switchMatrixType`（立即清空 baseline/草稿）→ 并行三类查询 → `matrixToken` 序号守卫 → 齐备渲染；骨架屏 `el-skeleton`；失败不回滚（空态 + 可重试） |
 | 单类型行模型     | ALL 虚拟行 + 当前类型实例树（无类型分组行）；实例树默认收起至第一层                                                                                                |
 | 子权限全量依赖   | `allResourceForest` / `allOperationDefs`（授权弹窗子权限配置器与详情层消费）                                                                                       |
-| 20008 演练       | mock `apply-grant-plan` creates（主权限 + children 嵌套）按合并规则校验 operationCode 适用性 → 20008（存在但不适用）/ 20005（不存在）区分                          |
+| 操作码不适用演练（历史） | T-FE-018 联调期的 mock `apply-grant-plan` 演练曾按 20008（存在但不适用）/ 20005（不存在）区分；T-PERM-125 起后端统一返回 20005，该 mock 已退役，前端 20008 常量与提示删除 |
 | mock list 过滤   | `resourceTypeCode` 过滤主权限（dependOn==null 且类型匹配）；includeChildren=true 时子权限按 depend_on 挂父返回（子权限跨类型不过滤）                               |
 
 **验证证据**：

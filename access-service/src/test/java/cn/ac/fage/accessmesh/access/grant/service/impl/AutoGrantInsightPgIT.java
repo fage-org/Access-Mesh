@@ -236,6 +236,11 @@ class AutoGrantInsightPgIT {
         assertThatThrownBy(() -> explain(f, target(f, "a", "NOPE", null)))
             .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
             .extracting("errorCode").isEqualTo(20005);
+        // 操作码存在于其他类型、目标类型下没有同码定义 → 20005
+        //（CREATE 在预置类型上有定义，夹具类型只定义了 VIEW/READ；T-PERM-125 起不再区分，旧实现返回 20008）
+        assertThatThrownBy(() -> explain(f, target(f, "a", "CREATE", null)))
+            .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
+            .extracting("errorCode").isEqualTo(20005);
         // 资源不存在 → 20004
         assertThatThrownBy(() -> explain(f, target(f, "missing", "VIEW", null)))
             .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)

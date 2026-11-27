@@ -44,9 +44,13 @@ class ErrorCodeContractTest {
      * 僵尸端点退役删除（T-ACCESS-037：前端/e2e/gateway 主代码零消费，
      * system_config 管理单入口 /api/access/system-config，写面错误语义
      * 20047 CONFIG_KEY_NAMESPACE_INVALID 不受影响）。
+     * RESOURCE_TYPE_OPERATION_MISMATCH(20008)（权限段归并前码）随授权链操作定义改为
+     * 按类型读取退役：操作码在目标资源类型下不存在一律返回 20005，不再区分它是否
+     * 存在于其他资源类型（T-PERM-125）。
      */
-    private static final java.util.Set<String> RETIRED_ADMIN_NAMES =
-        java.util.Set.of("MENU_PERM_CODE_EXISTS", "CONFIG_NOT_FOUND", "CONFIG_SYSTEM_IMMUTABLE");
+    private static final java.util.Set<String> RETIRED_ADMIN_NAMES = java.util.Set.of(
+        "MENU_PERM_CODE_EXISTS", "CONFIG_NOT_FOUND", "CONFIG_SYSTEM_IMMUTABLE",
+        "RESOURCE_TYPE_OPERATION_MISMATCH");
 
     /**
      * 归并后新增码的退役登记（枚举名已从当前合并册移除，退役码值不得被复用）：

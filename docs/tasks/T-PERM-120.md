@@ -19,7 +19,7 @@ acceptance:
 design_writeback:
   required: true
   status: pending
-last_updated: 2026-11-26
+last_updated: 2026-11-28
 ---
 
 ## 背景
@@ -30,7 +30,7 @@ parent_id、depend_on、专属归属/通用引用、维护来源具有不同语�
 
 ## 范围
 
-核对关联读取/生命周期清理/依赖重算的职责、真实批量成本与现有解析器；走查 JSON 编辑时已知配置键的保存/保留规则及错误反馈。来源解释目标解析（`DependencyAppServiceImpl.resolveExplainTarget`）的操作定义全租户读取与 20005/20008 判定由 [T-PERM-125](T-PERM-125.md) 处理（T-PERM-119 转出），本卡不重复定方案。
+核对关联读取/生命周期清理/依赖重算的职责、真实批量成本与现有解析器；走查 JSON 编辑时已知配置键的保存/保留规则及错误反馈。来源解释目标解析（`DependencyAppServiceImpl.resolveExplainTarget`）的操作定义读取与 20005 判定已由 [T-PERM-125](T-PERM-125.md) 处理（T-PERM-119 转出），本卡不重复定方案。
 
 ## 当前口径
 

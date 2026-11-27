@@ -186,8 +186,8 @@ public class DependencyAppServiceImpl implements DependencyAppService {
     /**
      * 角色自动授权来源解释（T-PERM-073，契约 §12.3.1）。
      * <p>类型级 DEPENDENCY:VIEW 门禁 + 角色业务键解析（失败 20001 明确抛出，不以空结果
-     * 掩盖）。target 非空时逐项解析业务键：类型 20007 / 资源 20004 / 操作 20005（任何类型
-     * 都不存在）与 20008（存在于其他类型）/ 条件 20006——与写入口业务键解析同口径。
+     * 掩盖）。target 非空时逐项解析业务键：类型 20007 / 资源 20004 / 操作 20005（目标类型下
+     * 没有同码定义，不区分是否存在于其他类型）/ 条件 20006——与写入口业务键解析同口径。
      * REPEATABLE_READ 只读事务提供单次一致视图（设计 §11），不取写锁、不写数据。</p>
      */
     @Override
@@ -212,7 +212,7 @@ public class DependencyAppServiceImpl implements DependencyAppService {
                 req.resolvedMaxDepth(), req.resolvedMaxNodes(), req.resolvedMaxEdges()));
     }
 
-    /** explain 目标事实解析：资源业务键 + 操作码（20005/20008 区分）+ 条件身份（20006）。 */
+    /** explain 目标事实解析：资源业务键 + 操作码（只读目标类型的操作定义，无同码定义 20005）+ 条件身份（20006）。 */
     private AutoGrantInsightDomainService.ExplainTargetFact resolveExplainTarget(
             Long tenantId, AutoGrantExplainReq.Target target) {
         Integer typeValue = typeResolutionService.resolveTypeValue(
@@ -229,20 +229,12 @@ public class DependencyAppServiceImpl implements DependencyAppService {
             throw new BizException(AccessErrorCode.RESOURCE_NOT_FOUND.getCode(),
                 "target resource not found: " + target.resourceTypeCode() + "/" + target.resourceCode());
         }
-        List<OperationPermission> allOperations = operationPermissionDomainService
-            .selectAllOperationsByTenant(tenantId);
-        OperationPermission operation = allOperations.stream()
-            .filter(op -> Objects.equals(op.getResourceType(), typeValue))
+        OperationPermission operation = operationPermissionDomainService
+            .selectByTenantAndResourceTypes(tenantId, Set.of(typeValue)).stream()
             .filter(op -> target.operationCode().equals(op.getCode()))
-            .findFirst().orElse(null);
-        if (operation == null) {
-            boolean knownCode = allOperations.stream()
-                .anyMatch(op -> target.operationCode().equals(op.getCode()));
-            throw new BizException(knownCode
-                ? AccessErrorCode.RESOURCE_TYPE_OPERATION_MISMATCH.getCode()
-                : AccessErrorCode.OPERATION_NOT_FOUND.getCode(),
-                "target operationCode does not resolve: " + target.operationCode());
-        }
+            .findFirst()
+            .orElseThrow(() -> new BizException(AccessErrorCode.OPERATION_NOT_FOUND.getCode(),
+                "target operationCode does not resolve: " + target.operationCode()));
         Long conditionId = target.conditionId();
         var conditionRef = GrantPlanPreviewResp.ConditionRef.none();
         if (conditionId != null) {

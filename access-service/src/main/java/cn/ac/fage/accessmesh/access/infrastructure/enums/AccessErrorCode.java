@@ -438,11 +438,6 @@ public enum AccessErrorCode {
     RESOURCE_TYPE_NOT_FOUND(20007, "资源类型不存在"),
 
     /**
-     * 资源类型与操作权限不匹配
-     */
-    RESOURCE_TYPE_OPERATION_MISMATCH(20008, "资源类型与操作权限不匹配"),
-
-    /**
      * 父权限不存在
      */
     PARENT_PERMISSION_NOT_FOUND(20009, "父权限不存在"),

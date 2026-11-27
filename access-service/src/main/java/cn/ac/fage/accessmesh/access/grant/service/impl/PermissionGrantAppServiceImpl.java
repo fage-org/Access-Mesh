@@ -332,22 +332,17 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
     }
 
     /**
-     * 一次加载租户操作定义，并按类型+位建立索引（操作位空间按类型完全隔离，
-     * 全局操作概念已退役——2026-08-30 设计定案）。
+     * 按资源类型值集合加载操作定义，并按类型+位建立索引（操作位空间按类型完全隔离，
+     * 全局操作概念已退役——2026-08-30 设计定案；只读取权限行涉及的类型，T-PERM-125）。
      */
     private Map<String, OperationPermission> buildOperationIndex(Long tenantId, Set<Integer> resourceTypes) {
         if (resourceTypes == null || resourceTypes.isEmpty()) {
             return Map.of();
         }
-        List<OperationPermission> allOperations = operationPermissionDomainService
-            .selectAllOperationsByTenant(tenantId);
         Map<String, OperationPermission> result = new LinkedHashMap<>();
-        for (Integer resourceType : resourceTypes) {
-            for (OperationPermission operation : allOperations.stream()
-                    .filter(op -> Objects.equals(op.getResourceType(), resourceType))
-                    .toList()) {
-                result.put(BusinessKeyUtil.operationBitKey(resourceType, operation.getBinaryBit()), operation);
-            }
+        for (OperationPermission operation : operationPermissionDomainService
+                .selectByTenantAndResourceTypes(tenantId, resourceTypes)) {
+            result.put(BusinessKeyUtil.operationBitKey(operation.getResourceType(), operation.getBinaryBit()), operation);
         }
         return result;
     }

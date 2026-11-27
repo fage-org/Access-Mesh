@@ -12,27 +12,14 @@ import java.util.Set;
  * 硬契约：仅依赖本包 mapper（不注入任何他能力包 bean，Spring 无环）；全部方法
  * <b>无缓存直读</b>（操作定义长 TTL 缓存目录已随 T-PERM-113 退役，判定面同口径每请求库读）：
  * 写校验面（PermissionGrantDomainServiceImpl 的 canGrant 刻意绕快照求新鲜防权限提升）
- * 与授权链路 knownOperationCodes 全租户口径（20008/20005 契约区分）都依赖活库读；
- * 不声明独立事务（REQUIRED 跟随调用方）。
+ * 与授权链路的按类型读取都依赖活库读；不声明独立事务（REQUIRED 跟随调用方）。
  * </p>
  */
 public interface OperationPermissionDomainService {
 
     /**
-     * 查询租户内全部操作定义（= mapper {@code selectByTenantAndResourceType(tenantId, null)} 全租户口径）。
-     * <p>
-     * <b>口径红线</b>：消费方（grant App/Plan 的 knownOperationCodes）依赖「租户内全部操作码」
-     * 区分 20008 RESOURCE_TYPE_OPERATION_MISMATCH（码存在于他类型）与 20005 OPERATION_NOT_FOUND
-     * （T-PERM-040 契约区分锁定）——不得收窄为按请求类型过滤。
-     * </p>
-     *
-     * @param tenantId 租户ID
-     * @return 操作定义列表
-     */
-    List<OperationPermission> selectAllOperationsByTenant(Long tenantId);
-
-    /**
      * 按资源类型值集合批量查询操作定义（IN 形态；空集短路返回空列表，禁产生 {@code IN ()}）。
+     * 授权计划预检、角色权限列表的响应组装与来源解释的目标解析经此按类型读取（T-PERM-125）。
      *
      * @param tenantId      租户ID
      * @param resourceTypes 资源类型值集合

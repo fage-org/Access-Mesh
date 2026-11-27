@@ -305,7 +305,8 @@ class PermissionGrantAppServiceImplTest {
             .thenReturn(List.of(perm(2L, 9, 1L, 4L)));
         when(typeResolutionService.batchResolveTypeCodes(eq(TENANT), eq("resource_type"), anySet()))
             .thenReturn(java.util.Map.of(7, "ORG", 9, "BUTTON"));
-        when(operationPermissionMapper.selectAllOperationsByTenant(TENANT))
+        // T-PERM-125：操作定义按权限行的类型值集合读取（主权限 ORG(7) + 跨类型子权限 BUTTON(9)）
+        when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, Set.of(7, 9)))
             .thenReturn(List.of(typeOp(7, "VIEW", 2L), typeOp(9, "EDIT", 4L)));
 
         try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
@@ -358,7 +359,8 @@ class PermissionGrantAppServiceImplTest {
             .thenReturn(List.of(perm(2L, 9, 1L, 4L), perm(3L, 9, 1L, 8L)));
         when(typeResolutionService.batchResolveTypeCodes(eq(TENANT), eq("resource_type"), anySet()))
             .thenReturn(java.util.Map.of(7, "ORG"));
-        when(operationPermissionMapper.selectAllOperationsByTenant(TENANT))
+        // includeChildren=false：响应只含主权限，操作定义只读主权限的类型 ORG(7)
+        when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, Set.of(7)))
             .thenReturn(List.of(typeOp(7, "VIEW", 2L)));
 
         try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
@@ -404,7 +406,7 @@ class PermissionGrantAppServiceImplTest {
             perm(2L, 9, 1L, 4L)));
         when(typeResolutionService.batchResolveTypeCodes(eq(TENANT), eq("resource_type"), anySet()))
             .thenReturn(java.util.Map.of(7, "ORG", 9, "BUTTON"));
-        when(operationPermissionMapper.selectAllOperationsByTenant(TENANT))
+        when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, Set.of(7, 9)))
             .thenReturn(List.of(typeOp(7, "VIEW", 2L), typeOp(9, "EDIT", 4L)));
 
         try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {

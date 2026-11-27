@@ -18,7 +18,7 @@ acceptance:
 design_writeback:
   required: true
   status: done
-last_updated: 2026-11-26
+last_updated: 2026-11-28
 ---
 
 ## 背景
@@ -36,7 +36,7 @@ PermissionGrantPlanDomainServiceImpl 汇集身份/条件/转授/子权限/级联
 核查完成（2026-11-26）。当前口径：
 
 1. 授权计划的结构保持现状：`PermissionGrantPlanDomainServiceImpl.prepare` 不拆分，保存与预览共用；保存入口的步骤与预检阶段顺序以[引擎实现 §4.2](../../docs/design/engine/implementation.md) 为准。拆分的候选形态是按预检阶段拆为类内步骤方法，是否拆分后续再评估，归 [Q-065](../pending-problems.md#q-065)（2026-11-26 用户确认）。
-2. 操作定义读取：授权计划预检、角色权限列表与保存后的响应组装、来源解释的目标解析都按资源类型集合读取；操作码在该资源类型下不存在时返回 20005，不再区分它是否存在于其他资源类型，20008 退役（2026-11-26 用户确认）。由 [T-PERM-125](T-PERM-125.md) 实施，只建卡未启动；实施前的当前实现见引擎实现 §4.2「操作定义读取」与契约总册 §11.4。
+2. 操作定义读取：授权计划预检、角色权限列表与保存后的响应组装、来源解释的目标解析都按资源类型集合读取；操作码在该资源类型下不存在时返回 20005，不再区分它是否存在于其他资源类型，20008 退役（2026-11-26 用户确认）。已由 [T-PERM-125](T-PERM-125.md) 实施；读取范围与顺序见引擎实现 §4.2「操作定义读取」与契约总册 §11.4。
 3. 行级规则不在预检内重复实现：属性不变量、直接授权唯一性与委托校验在 `PermissionGrantDomainService`，条件的读写、校验与回收在 `PermissionConditionDomainService`，子权限类型策略的唯一公开解析入口是 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy`，资源关联绑定在 `ResourceAssociationDomainService`。
 
 权威回写位置：[引擎实现](../../docs/design/engine/implementation.md)（§4.1 的契约章节编号订正；§4.2 的时序图与伪代码改写为保存入口步骤、预检阶段顺序与操作定义读取）、[契约总册](../../docs/design/access-service-api-contract.md)（§11.4 新增目标口径注记）、[自动授权设计](../../docs/design/dependency-auto-grant.md)（预览与保存的表述核对无误，未改）。生产代码与测试的逻辑没有改动，只订正了注释里的契约章节编号。
@@ -51,7 +51,7 @@ PermissionGrantPlanDomainServiceImpl 汇集身份/条件/转授/子权限/级联
 ## 非目标 / 遗留
 
 - 授权页设计 `docs/design/frontend/permission-grant.md` 对契约总册的章节引用仍是两册合并前的旧编号，由 [T-FE-084](T-FE-084.md) 统一订正；计划索引中已归档行的历史叙述与已废弃的旧契约册不改。
-- `PermissionGrantAppServiceImpl.buildOperationIndex` 与 `DependencyAppServiceImpl.resolveExplainTarget` 的全租户读取随 T-PERM-125 处理；后者所在的 resource 能力包由 [T-PERM-120](T-PERM-120.md) 核查，已回链。
+- `PermissionGrantAppServiceImpl.buildOperationIndex` 与 `DependencyAppServiceImpl.resolveExplainTarget` 的全租户读取已随 [T-PERM-125](T-PERM-125.md) 改为按类型读取；后者所在的 resource 能力包由 [T-PERM-120](T-PERM-120.md) 核查，已回链。
 - 墓碑孪生行守卫（`PermissionGrantPlanDomainServiceImpl.assertNotTombstonedSeedIdentity`）位于授权计划领域服务并引用 bootstrap 包的常量，是否属于跨能力包的业务规则由 [T-ACCESS-157](T-ACCESS-157.md) 核查，已回链。
 - 引擎实现 §7.7 的授权安全校验示意代码没有逐行核对与现状的差异；本次只确认其中「委托校验按类型批量装载」的表述与代码一致。
 

@@ -320,11 +320,37 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         Map<ResourceResolveKey, Long> resourceIds = typeResolutionService
             .batchResolveResourceIds(tenantId, resourceRequests);
 
-        List<OperationPermission> allOperations = operationPermissionDomainService
-            .selectAllOperationsByTenant(tenantId);
-        Set<String> knownOperationCodes = allOperations.stream()
-            .map(OperationPermission::getCode).filter(Objects::nonNull)
-            .collect(Collectors.toSet());
+        // 级联删除的子权限：apply 随主权限一并软删 depend_on 命中的行（租户口径，
+        // 与 cascadeSoftDeleteChildren 一致），预检期快照其业务键；显式删除项去重。
+        // 装载先于操作定义读取：级联子权限的类型进入读取的类型集合（该查询只读，
+        // 提前不改变任何返回结果，T-PERM-125）
+        List<RoleResourcePermission> cascadedChildren = removeIdSet.isEmpty() ? List.of()
+            : rolePermissionMapper.selectValidByDependOns(tenantId, removeIdSet).stream()
+                .filter(child -> !removeIdSet.contains(child.getId()))
+                .toList();
+
+        // 被更新行、被删除行与级联子权限的类型值
+        Set<Integer> updateTypeValues = updateItems.stream()
+            .map(item -> existingById.get(item.id()).getResourceType())
+            .filter(Objects::nonNull).collect(Collectors.toSet());
+        for (Long removeId : removeIdSet) {
+            Integer removeType = existingById.get(removeId).getResourceType();
+            if (removeType != null) {
+                updateTypeValues.add(removeType);
+            }
+        }
+        for (RoleResourcePermission child : cascadedChildren) {
+            Integer childType = child.getResourceType();
+            if (childType != null) {
+                updateTypeValues.add(childType);
+            }
+        }
+        // 操作定义按类型集合读取（T-PERM-125）：新建项解析出的类型值加上述类型值。新建项的
+        // 适用性判定、被更新行按操作位反查操作码、删除审计键共用这一份结果；集合为空时不产生 SQL
+        Set<Integer> operationTypeValues = new LinkedHashSet<>(typeValues.values());
+        operationTypeValues.addAll(updateTypeValues);
+        List<OperationPermission> operations = operationPermissionDomainService
+            .selectByTenantAndResourceTypes(tenantId, operationTypeValues);
 
         Set<String> conditionCodes = new LinkedHashSet<>();
         // 空白串按非空收集：仅精确空串表示清除（契约三态），空白串走 20006 存在性预检
@@ -407,10 +433,10 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             ApplyGrantPlanReq.CreateItem create = createItems.get(index);
             RoleResourcePermission permission = toPermission(tenantId, roleId, domainCode,
                 create.key(), create.parentPermissionId(), typeValues, resourceIds,
-                allOperations, knownOperationCodes, conditionsByCode, conditionIdByCreateKey, now);
+                operations, conditionsByCode, conditionIdByCreateKey, now);
             List<RoleResourcePermission> children = create.childItems().stream()
                 .map(key -> toPermission(tenantId, roleId, domainCode, key, null,
-                    typeValues, resourceIds, allOperations, knownOperationCodes,
+                    typeValues, resourceIds, operations,
                     conditionsByCode, conditionIdByCreateKey, now))
                 .toList();
             preparedCreates.add(new PreparedCreate(permission, children));
@@ -437,27 +463,6 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
 
         validateSubPermissions(tenantId, preparedCreates, existingById, typeValues);
 
-        // 级联删除的子权限：apply 随主权限一并软删 depend_on 命中的行（租户口径，
-        // 与 cascadeSoftDeleteChildren 一致），预检期快照其业务键；显式删除项去重
-        List<RoleResourcePermission> cascadedChildren = removeIdSet.isEmpty() ? List.of()
-            : rolePermissionMapper.selectValidByDependOns(tenantId, removeIdSet).stream()
-                .filter(child -> !removeIdSet.contains(child.getId()))
-                .toList();
-
-        Set<Integer> updateTypeValues = updateItems.stream()
-            .map(item -> existingById.get(item.id()).getResourceType())
-            .filter(Objects::nonNull).collect(Collectors.toSet());
-        for (Long removeId : removeIdSet) {
-            Integer removeType = existingById.get(removeId).getResourceType();
-            if (removeType != null) {
-                updateTypeValues.add(removeType);
-            }
-        }
-        for (RoleResourcePermission child : cascadedChildren) {
-            if (child.getResourceType() != null) {
-                updateTypeValues.add(child.getResourceType());
-            }
-        }
         Map<Integer, String> updateTypeCodes = typeResolutionService.batchResolveTypeCodes(
             tenantId, "resource_type", updateTypeValues);
         Set<Long> updateResourceIds = updateItems.stream()
@@ -548,7 +553,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             ResourceEntity resource = permission.getResourceEntityId() == null ? null
                 : updateResources.get(permission.getResourceEntityId());
             OperationPermission operation = resolveOperationByBit(
-                allOperations, permission.getResourceType(), permission.getGrantedBits());
+                operations, permission.getResourceType(), permission.getGrantedBits());
             String resourceTypeCode = updateTypeCodes.get(permission.getResourceType());
             if (resourceTypeCode == null || operation == null
                 || (!Boolean.TRUE.equals(permission.getScopeAll()) && resource == null)) {
@@ -573,7 +578,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         // 死引用阻塞（清理死引用正是删除的合法场景），update 路径维持既有严格判定
         for (Long removeId : removeIds) {
             auditKeys.add(buildRemoveAuditKey(
-                existingById.get(removeId), updateResources, updateTypeCodes, allOperations));
+                existingById.get(removeId), updateResources, updateTypeCodes, operations));
             // 内联回收候选（T-PERM-048）：被删行的原绑定条件失去引用 → 记候选
             Long removedConditionId = existingById.get(removeId).getConditionId();
             if (removedConditionId != null) {
@@ -582,7 +587,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         }
         // 级联删除的子权限同记 REMOVE（实际被删除的行都要能按业务键检索到本次变更）
         for (RoleResourcePermission child : cascadedChildren) {
-            auditKeys.add(buildRemoveAuditKey(child, updateResources, updateTypeCodes, allOperations));
+            auditKeys.add(buildRemoveAuditKey(child, updateResources, updateTypeCodes, operations));
         }
 
         verifyDelegation(tenantId, subjectId, domainCode, delegationKeys);
@@ -677,13 +682,11 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             Map<String, Integer> typeValues,
             Map<ResourceResolveKey, Long> resourceIds,
             List<OperationPermission> operations,
-            Set<String> knownOperationCodes,
             Map<String, PermissionCondition> conditionsByCode,
             Map<ApplyGrantPlanReq.GrantRecordKey, Long> conditionIdByCreateKey,
             LocalDateTime now) {
         Integer resourceType = typeValues.get(key.resourceTypeCode());
-        OperationPermission operation = resolveOperation(
-            operations, resourceType, key.operationCode(), knownOperationCodes);
+        OperationPermission operation = resolveOperation(operations, resourceType, key.operationCode());
         boolean scopeAll = isScopeAll(key);
         Long resourceId = null;
         if (!scopeAll) {
@@ -958,25 +961,19 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         }
     }
 
+    /** 新建项的操作定义解析：只匹配目标类型的同码定义，该类型下没有同码定义返回 20005
+     *  （不区分操作码是否存在于其他资源类型，T-PERM-125） */
     private OperationPermission resolveOperation(List<OperationPermission> operations,
                                                  Integer resourceType,
-                                                 String operationCode,
-                                                 Set<String> knownOperationCodes) {
+                                                 String operationCode) {
         // 操作位空间按类型完全隔离（全局操作概念已退役）：仅匹配目标类型的专属定义
         // （入参与 DB 码均 raw 比对——大写由 DTO @Pattern 与定义侧锁保证，T-PERM-066）
-        OperationPermission resolved = operations.stream()
+        return operations.stream()
             .filter(operation -> Objects.equals(operation.getResourceType(), resourceType))
             .filter(operation -> operationCode.equals(operation.getCode()))
-            .findFirst().orElse(null);
-        if (resolved != null) {
-            return resolved;
-        }
-        if (knownOperationCodes.contains(operationCode)) {
-            throw biz(AccessErrorCode.RESOURCE_TYPE_OPERATION_MISMATCH,
-                "operationCode does not apply to resourceTypeCode: " + operationCode);
-        }
-        throw biz(AccessErrorCode.OPERATION_NOT_FOUND,
-            "operationCode not found: " + operationCode);
+            .findFirst()
+            .orElseThrow(() -> biz(AccessErrorCode.OPERATION_NOT_FOUND,
+                "operationCode not found: " + operationCode));
     }
 
     private OperationPermission resolveOperationByBit(List<OperationPermission> operations,
@@ -1001,11 +998,11 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             RoleResourcePermission permission,
             Map<Long, ResourceEntity> updateResources,
             Map<Integer, String> updateTypeCodes,
-            List<OperationPermission> allOperations) {
+            List<OperationPermission> operations) {
         ResourceEntity resource = permission.getResourceEntityId() == null ? null
             : updateResources.get(permission.getResourceEntityId());
         OperationPermission operation = resolveOperationByBit(
-            allOperations, permission.getResourceType(), permission.getGrantedBits());
+            operations, permission.getResourceType(), permission.getGrantedBits());
         String resourceTypeCode = updateTypeCodes.get(permission.getResourceType());
         return new PermissionGrantPlanDomainService.AuditPermissionKey("REMOVE",
             resourceTypeCode, resource == null ? null : resource.getCode(),
