@@ -3,7 +3,7 @@ doc_type: design
 title: 专属资源归属与通用资源引用
 status: adopted
 domain: cross-service
-last_reviewed: 2026-11-09（T-ACCESS-153：§6「ALL 与实例选择」状态标记由「目标待实施」订正为已随 T-ACCESS-148~150 交付）
+last_reviewed: 2026-11-29（T-PERM-120 核查：§2 补关联领域服务不拆分的结论）   # 此前 2026-11-09（T-ACCESS-153：§6「ALL 与实例选择」状态标记由「目标待实施」订正为已随 T-ACCESS-148~150 交付）
 ---
 
 # 专属资源归属与通用资源引用
@@ -25,6 +25,8 @@ last_reviewed: 2026-11-09（T-ACCESS-153：§6「ALL 与实例选择」状态标
 ## 2. 当前实现
 
 资源能力包维护归属与整类引用，其他能力包经领域入口批量消费；关系不替代授权。实现与验收由 T-ACCESS-145～150、T-FE-080 完成。
+
+关联读取、关联清理、同步发布、管理面展示、授权守卫与类型声明守卫由 `ResourceAssociationDomainService` 承接；除每个请求对固定的主资源各查一次外，读取按集合批量执行，运行时只在带父资源时读关系表。该服务暂不拆分，拆分评估归 [Q-065](../pending-problems.md#q-065)（[T-PERM-120](../tasks/T-PERM-120.md) 核查，2026-11-29 用户确认）。
 
 | 能力 | 当前实现及证据 |
 |---|---|

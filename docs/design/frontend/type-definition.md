@@ -3,7 +3,7 @@ doc_type: design
 title: 6.1 类型定义页 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-09-24（T-API-004：§4.3 编辑补显式清空三态——descriptionClear 清空/extra 不可清提交前拦截、API 表更新行）2026-09-20   # T-FE-056 收口：「路由可达性」口径清扫为 menus 派生路由门禁（机制与回归锁见 login.md §路由级 UX 门禁）；此前 2026-09-15 # 2026-09-07 T-PERM-019：create 生成码措辞订正；此前 2026-09-03   # 2026-09-03 T-FE-022 联调收口（mock 退役/api 切 Gateway /perm 前缀/浏览器冒烟全过）——写路径三端点 Gateway 注册+TYPE_DEFINITION:CREATE/MANAGE 补授；2026-08-31   # 2026-08-31 T-PERM-037 收口：§7 降级首行「路由不可达」订正（403 兜底 + menus 接线归 T-FE-015）、§4.1 切服务端分页终态化、§8 消费方计数三处→四处；2026-08-29 §8 第 4 项收口（T-PERM-028：resource_type 创建联动预置已实现）；2026-08-28 T-PERM-023 收口：§5/§8/§9 终态化（typeValue 自动分配、typeCode 生成查重、list 服务端过滤分页、isSystem 移除；预置操作位改归属 T-PERM-028）
+last_reviewed: 2026-11-29（T-PERM-120 核查：§4.3 补类型表单现状与目标口径注记）   # 此前 2026-09-24（T-API-004：§4.3 编辑补显式清空三态——descriptionClear 清空/extra 不可清提交前拦截、API 表更新行）2026-09-20   # T-FE-056 收口：「路由可达性」口径清扫为 menus 派生路由门禁（机制与回归锁见 login.md §路由级 UX 门禁）；此前 2026-09-15 # 2026-09-07 T-PERM-019：create 生成码措辞订正；此前 2026-09-03   # 2026-09-03 T-FE-022 联调收口（mock 退役/api 切 Gateway /perm 前缀/浏览器冒烟全过）——写路径三端点 Gateway 注册+TYPE_DEFINITION:CREATE/MANAGE 补授；2026-08-31   # 2026-08-31 T-PERM-037 收口：§7 降级首行「路由不可达」订正（403 兜底 + menus 接线归 T-FE-015）、§4.1 切服务端分页终态化、§8 消费方计数三处→四处；2026-08-29 §8 第 4 项收口（T-PERM-028：resource_type 创建联动预置已实现）；2026-08-28 T-PERM-023 收口：§5/§8/§9 终态化（typeValue 自动分配、typeCode 生成查重、list 服务端过滤分页、isSystem 移除；预置操作位改归属 T-PERM-028）
 ---
 
 # 6.1 类型定义页 前端设计
@@ -96,6 +96,8 @@ PureTableBar 表格列表范式（遵循 `frontend-layout-patterns`），非左�
 - 编辑态：typeKey/typeCode 只读（稳定），name（系统预置项只读，自定义项可改）、description/sortOrder/extra 可改。
 - 提交 → `updateTypeDef`（仅可改字段，不含 typeKey/typeCode/typeValue）→ mock 对系统预置项拒绝改名（返回 403）→ 成功 `loadTable`。
 - **显式清空三态（T-API-004，U006 拍板 2026-09-24）**：description 清空走 `descriptionClear: true`（公式=原值非 null 且表单清空，role/resource 页 extraClear 同构）；**extra 不支持清空**——原 extra 非空且表单清空时提交前拦截提示（「类型扩展属性不支持清空（含服务端管理键）；如需移除业务键请编辑 JSON 后提交」，warning 不发请求），后端对 `extraClear` 任何非 null 值 20044 拒绝（managedMode/syncSourceService/grantOriginRole 无清除语义）。
+
+> **表单现状与目标（T-PERM-120 核查，2026-11-29）**：本文此前只描述扩展属性文本框，此前的两次表单改动没有写入。一是所有者角色选择器（T-PERM-062）：新建经请求字段 `ownerRoleTypeCode`、`ownerRoleExternalId` 提交，编辑态合并进 `extra.grantOriginRole`。二是自定义资源类型的资源维护方、来源服务、关系性质、允许主类型四个明确字段（T-FE-080，见[资源与操作页设计](resource-operation.md) §2）。表单的数据源仍是一个 `extra` 字符串，文本框与明确字段改的是同一份数据。目标口径：值合法的系统设置不出现在文本框，只能经明确字段修改，提交时合并为一个字符串，接口格式不变（[T-FE-087](../../tasks/T-FE-087.md) 实施，实施后改写本节）。
 
 ### 4.4 删除
 

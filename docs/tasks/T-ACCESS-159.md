@@ -42,6 +42,8 @@ depends_on:
   - T-PERM-123
   - T-PERM-124
   - T-PERM-125
+  - T-PERM-126
+  - T-FE-087
 acceptance:
   - "原报告快照及覆盖映射均有去向；未决方案为零，新增实现卡全部加入 tasks 数组与依赖。"
   - "缓存/分页/查询观测/审计饱和及获准结构改动有适用证据，保留的输入/快照/权限/会话边界有效。"
@@ -50,7 +52,7 @@ acceptance:
 design_writeback:
   required: true
   status: pending
-last_updated: 2026-11-26
+last_updated: 2026-11-29
 ---
 
 ## 背景

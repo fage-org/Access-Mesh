@@ -2,7 +2,7 @@
 doc_type: problems
 title: 待解决问题清单
 counter: Q-090           # 已分配最大问题号；分配后冻结，不复用不重排
-last_updated: 2026-11-23
+last_updated: 2026-11-29
 ---
 
 # 待解决问题清单（pending problems）
@@ -69,9 +69,9 @@ last_updated: 2026-11-23
 - **状态**：open
 - **登记**：2026-10-06
 - **来源**：[T-ACCESS-089](archive/2026-10-06/tasks/T-ACCESS-089.md) 已定范围：本次只评估，实际拆分进入路线图
-- **关联**：[工程基线](ops/engineering-baseline.md)
+- **关联**：[工程基线](ops/engineering-baseline.md)；同类结论的任务：[T-PERM-119](tasks/T-PERM-119.md)（授权计划预检）、[T-PERM-120](tasks/T-PERM-120.md)（资源归属与引用的领域服务）
 
-**现象与证据**：资源管理、授权计划、用户管理和 OAuth2 服务聚合多个相关入口和校验步骤，改动定位与测试准备成本较高。职责盘点见[工程基线](ops/engineering-baseline.md)，不以文件行数直接推导拆分必要性。
+**现象与证据**：资源管理、授权计划、用户管理和 OAuth2 服务聚合多个相关入口和校验步骤，改动定位与测试准备成本较高。职责盘点见[工程基线](ops/engineering-baseline.md)，不以文件行数直接推导拆分必要性。资源归属与引用的领域服务、授权计划的预检方法按同一口径评估（T-PERM-119、T-PERM-120）。
 
 **影响与边界**：现有功能有回归覆盖；尚无证据表明仅按行数拆分能改善事务边界或复用。不能为缩短文件把同一事务拆成分散编排。
 
