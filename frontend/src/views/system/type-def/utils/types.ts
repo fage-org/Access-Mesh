@@ -15,7 +15,10 @@ export interface TypeDefFormData {
   isSystem: boolean;
   /** 排序顺序 */
   sortOrder: number;
-  /** 扩展属性 JSON（可空） */
+  /**
+   * 扩展属性 JSON（可空）。提交值是合并后的完整 extra：类型表单内部这个字段只保存
+   * 值合法的系统设置，其余键在「扩展属性」文本框，getFormData() 合并两段
+   */
   extra: string;
   /**
    * 类型所有者角色 externalId（T-PERM-062，仅 typeKey=resource_type 表单项可见）；

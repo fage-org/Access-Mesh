@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { loadAllTypeDefs } from "@/api/type-def-options";
 import {
+  applyRelationMode,
   resourceDeclaration,
-  updateResourceDeclaration
+  updateResourceDeclaration,
+  type AssociationMode
 } from "@/utils/resource-association";
 import { message } from "@/utils/message";
 import { ENUM_PAGE_SIZE } from "@/constants/access";
@@ -13,6 +15,12 @@ import { TYPE_KEY_LABEL, type TypeDefResp, type TypeKey } from "@/api/type-def";
 import { getRoleList, type RoleResp } from "@/api/role-manage";
 import type { TypeDefFormData } from "../utils/types";
 import { TYPE_KEY_OPTIONS, isSystemPreset } from "../utils/types";
+import {
+  applyOwnerPointer,
+  parseOwnerPointer,
+  typeSystemSettings,
+  type OwnerPointer
+} from "../utils/system-settings";
 
 defineOptions({
   name: "TypeForm"
@@ -97,57 +105,21 @@ watch(ownerSelectorVisible, visible => visible && loadOwnerRoles(), {
   immediate: true
 });
 
-/** extra JSON 内既有所有者指针（编辑态初值；解析失败按无指针处理，后端 20044 兜底） */
-let originalOwnerPointer: {
-  roleTypeCode: string;
-  roleExternalId: string;
-} | null = null;
-
-function parseOwnerPointer(extra: string | null | undefined) {
-  if (!extra) return null;
-  try {
-    const pointer = JSON.parse(extra)?.grantOriginRole;
-    if (
-      pointer &&
-      typeof pointer.roleTypeCode === "string" &&
-      typeof pointer.roleExternalId === "string"
-    ) {
-      return {
-        roleTypeCode: pointer.roleTypeCode,
-        roleExternalId: pointer.roleExternalId
-      };
-    }
-  } catch {
-    /* extra 坏 JSON：选择器按未指定处理，提交由后端校验拒绝 */
-  }
-  return null;
-}
+/** extra 内既有所有者指针（编辑态初值）；没有指针或结构不合法为 null */
+let originalOwnerPointer: OwnerPointer | null = null;
 
 /**
- * 编辑态把选择器值同步进 extra JSON（后端按 extra.grantOriginRole 判定所有者变更并同事务
- * 迁移种子）；清空选择 = 不变更（指针无清除语义，回写原值）。
- * externalId 未变（含表单初始化触发）时回写原指针整体——保留原 roleTypeCode，
- * 防止非 BASIC_ROLE 所有者被静默改写（值域仅 BASIC_ROLE，但保留原指针整体回写防漂移）。
+ * 编辑态把「所有者角色」选择器的值合并进明确字段一侧的 extra（后端按
+ * extra.grantOriginRole 判定所有者变更并同事务迁移种子）。清空选择表示不变更所有者：
+ * 有原指针时回写原指针，没有原指针时不保留指针键。合并规则见 applyOwnerPointer。
  */
 function syncOwnerPointerIntoExtra(externalId: string) {
   if (!isEdit.value) return;
-  const pointer = externalId
-    ? externalId === originalOwnerPointer?.roleExternalId
-      ? originalOwnerPointer
-      : { roleTypeCode: "BASIC_ROLE", roleExternalId: externalId }
-    : originalOwnerPointer;
-  if (!pointer) return;
-  let root: Record<string, unknown> = {};
-  if (formData.extra.trim()) {
-    try {
-      const parsed = JSON.parse(formData.extra);
-      if (parsed && typeof parsed === "object") root = parsed;
-    } catch {
-      return; // extra 坏 JSON 不强写，提交由后端校验拒绝
-    }
-  }
-  root.grantOriginRole = pointer;
-  formData.extra = JSON.stringify(root);
+  formData.extra = applyOwnerPointer(
+    formData.extra,
+    originalOwnerPointer,
+    externalId
+  );
 }
 
 watch(
@@ -188,6 +160,16 @@ const eligibleParents = computed(() =>
     );
   })
 );
+/**
+ * 「扩展属性」文本框的内容：其余键与值不合法的系统设置。
+ * `formData.extra` 只保存值合法的系统设置（明确字段一侧的读写沿用既有逻辑），
+ * 两段在提交时合并成一个字符串，接口格式不变。
+ */
+const extraText = ref("");
+
+/** 关系性质的可选值（不含无法识别） */
+type RelationMode = Exclude<AssociationMode, "UNKNOWN">;
+
 function setDeclaration(key: string, value: unknown) {
   try {
     formData.extra = updateResourceDeclaration(formData.extra, key, value);
@@ -195,17 +177,21 @@ function setDeclaration(key: string, value: unknown) {
     message("请先将扩展属性修正为有效 JSON 对象", { type: "warning" });
   }
 }
-function setRelationMode(mode: string) {
-  setDeclaration("associationMode", mode);
-  if (mode === "NONE") setDeclaration("associationParentTypeCodes", []);
+function setRelationMode(mode: RelationMode) {
+  try {
+    formData.extra = applyRelationMode(formData.extra, mode);
+  } catch {
+    message("请先将扩展属性修正为有效 JSON 对象", { type: "warning" });
+  }
 }
 function setManagedMode(mode: string) {
   setDeclaration("managedMode", mode);
   if (mode === "MANAGED") setDeclaration("syncSourceService", undefined);
 }
+// 明确字段一侧只保存值合法的系统设置，值不合法的声明留在扩展属性文本框并由服务端拒绝，
+// 所以这里只有跨键的组合提示
 const declarationError = computed(() => {
   const value = declaration.value;
-  if (value.mode === "UNKNOWN") return "关系声明无法识别，请检查扩展属性";
   if (value.mode === "EXCLUSIVE" && value.managedMode !== "SYNC")
     return "专属资源必须选择业务服务维护";
   if (value.mode === "SHARED" && value.managedMode !== "MANAGED")
@@ -238,29 +224,65 @@ const rules = computed<FormRules>(() => ({
   sortOrder: [{ required: true, message: "请输入排序号", trigger: "blur" }]
 }));
 
+/** 系统设置在表单上的字段名称，用于提示 */
+function settingLabels(keys: string[]): string {
+  return keys
+    .map(key => typeSystemSettings.labels[typeSystemSettings.keys.indexOf(key)])
+    .join("、");
+}
+
+/** 文本框里残留的值不合法的系统设置：不隐藏，也不在前端拦截，保存时由服务端校验 */
+const invalidSettings = computed(() =>
+  ownerSelectorVisible.value
+    ? typeSystemSettings.findInvalidInText(extraText.value, formData.extra)
+    : []
+);
+const invalidSettingsTitle = computed(() =>
+  invalidSettings.value.length
+    ? `扩展属性中有值不合法的系统设置：${settingLabels(invalidSettings.value)}。请修正或删除，或用上方的字段重新设置；保存时由服务端校验`
+    : ""
+);
+const extraPlaceholder = computed(() =>
+  ownerSelectorVisible.value
+    ? "可空，JSON 格式的其他扩展设置；资源维护方、来源服务等请使用上方字段"
+    : "可空，JSON 格式扩展属性"
+);
+
 /** 初始化表单数据 */
 function initFormData() {
   if (props.mode === "edit" && props.initialData) {
-    originalOwnerPointer = parseOwnerPointer(props.initialData.extra);
+    const row = props.initialData;
+    const source = row.extra ?? "";
+    originalOwnerPointer = parseOwnerPointer(source);
+    // 明确字段可见（自定义资源类型）时才分离；其他分组与系统预置类型的文本框不变
+    const separated =
+      row.typeKey === "resource_type" && !isSystemPreset(row)
+        ? typeSystemSettings.split(source)
+        : { settings: "", rest: source };
+    extraText.value = separated.rest;
     Object.assign(formData, {
-      typeKey: props.initialData.typeKey as TypeKey,
-      typeCode: props.initialData.typeCode,
-      name: props.initialData.name,
-      description: props.initialData.description ?? "",
-      isSystem: props.initialData.isSystem,
-      sortOrder: props.initialData.sortOrder,
-      extra: props.initialData.extra ?? "",
+      typeKey: row.typeKey as TypeKey,
+      typeCode: row.typeCode,
+      name: row.name,
+      description: row.description ?? "",
+      isSystem: row.isSystem,
+      sortOrder: row.sortOrder,
+      extra: separated.settings,
       ownerRoleExternalId: originalOwnerPointer?.roleExternalId ?? ""
     });
   } else {
     originalOwnerPointer = null;
+    extraText.value = "";
     Object.assign(formData, defaultFormData());
   }
 }
 
-/** 获取表单数据 */
+/** 获取表单数据：extra 是明确字段与文本框合并后的字符串 */
 function getFormData(): TypeDefFormData {
-  return { ...formData };
+  return {
+    ...formData,
+    extra: typeSystemSettings.merge(formData.extra, extraText.value)
+  };
 }
 
 /** 表单校验 */
@@ -268,21 +290,47 @@ async function validate(): Promise<boolean> {
   if (!formRef.value) return false;
   try {
     await formRef.value.validate();
-    if (ownerSelectorVisible.value && declarationError.value) {
-      message(declarationError.value, { type: "warning" });
-      return false;
-    }
-    return true;
   } catch {
     return false;
   }
+  if (!ownerSelectorVisible.value) return true;
+  // 文本框改不了系统设置：手输或粘贴进来的值合法的系统设置在提交前拦截，键留在文本框直到删除
+  const pasted = typeSystemSettings.findInText(extraText.value);
+  if (pasted.length) {
+    message(
+      `扩展属性里不能填写系统设置：${settingLabels(pasted)}。请从文本框删除，改用表单中的对应字段设置`,
+      { type: "warning" }
+    );
+    return false;
+  }
+  if (declarationError.value) {
+    message(declarationError.value, { type: "warning" });
+    return false;
+  }
+  return true;
 }
 
 /** 重置表单 */
 function resetForm() {
   Object.assign(formData, defaultFormData());
+  extraText.value = "";
   formRef.value?.resetFields();
 }
+
+// 新建态可以切换类型分组：离开资源类型时把系统设置并回文本框（其他分组的文本框照旧编辑
+// 全部键），回到资源类型时重新分离
+watch(ownerSelectorVisible, visible => {
+  if (isEdit.value) return;
+  if (visible) {
+    const { settings, rest } = typeSystemSettings.split(extraText.value);
+    extraText.value = rest;
+    formData.extra = settings;
+  } else {
+    extraText.value = typeSystemSettings.merge(formData.extra, extraText.value);
+    formData.extra = "";
+    formData.ownerRoleExternalId = "";
+  }
+});
 
 // 监听 initialData 变化（编辑时）
 watch(
@@ -465,42 +513,44 @@ defineExpose({
           维护，业务服务只发布整类引用。已使用的类型不能直接改用途，保存时由服务端检查。</span
         >
       </el-form-item>
+      <!-- T-PERM-062 类型所有者（仅 resource_type 可见；创建即向所有者落首授基座，
+           编辑变更所有者=同事务迁移授权根种子） -->
+      <el-form-item label="所有者角色" prop="ownerRoleExternalId">
+        <el-select
+          v-model="formData.ownerRoleExternalId"
+          :loading="ownerRoleLoading"
+          placeholder="缺省引导角色（bootstrap-admin）"
+          clearable
+          filterable
+          class="w-full!"
+        >
+          <el-option
+            v-for="role in ownerRoleOptions"
+            :key="role.id"
+            :label="`${role.name}（${role.externalId ?? role.id}）`"
+            :value="role.externalId!"
+          />
+        </el-select>
+        <div v-if="isEdit" class="owner-role-hint">
+          变更所有者将同事务迁移该类型的授权根种子（旧所有者行清理、新所有者补齐全部操作位）
+        </div>
+      </el-form-item>
     </template>
-    <el-form-item label="扩展属性" prop="extra">
+    <!-- 其余键与值不合法的系统设置；资源维护方等系统设置只经上方字段修改（T-FE-087） -->
+    <el-form-item label="扩展属性">
       <el-input
-        v-model="formData.extra"
+        v-model="extraText"
         type="textarea"
         :rows="2"
-        placeholder="可空，JSON 格式扩展属性"
+        :placeholder="extraPlaceholder"
       />
     </el-form-item>
-
-    <!-- T-PERM-062 类型所有者（仅 resource_type 可见；创建即向所有者落首授基座，
-         编辑变更所有者=同事务迁移授权根种子） -->
-    <el-form-item
-      v-if="ownerSelectorVisible"
-      label="所有者角色"
-      prop="ownerRoleExternalId"
-    >
-      <el-select
-        v-model="formData.ownerRoleExternalId"
-        :loading="ownerRoleLoading"
-        placeholder="缺省引导角色（bootstrap-admin）"
-        clearable
-        filterable
-        class="w-full!"
-      >
-        <el-option
-          v-for="role in ownerRoleOptions"
-          :key="role.id"
-          :label="`${role.name}（${role.externalId ?? role.id}）`"
-          :value="role.externalId!"
-        />
-      </el-select>
-      <div v-if="isEdit" class="owner-role-hint">
-        变更所有者将同事务迁移该类型的授权根种子（旧所有者行清理、新所有者补齐全部操作位）
-      </div>
-    </el-form-item>
+    <el-alert
+      v-if="invalidSettings.length"
+      :title="invalidSettingsTitle"
+      type="warning"
+      :closable="false"
+    />
   </el-form>
 </template>
 

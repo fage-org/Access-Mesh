@@ -55,3 +55,18 @@ export function updateResourceDeclaration(
     throw new Error("扩展属性必须是 JSON 对象");
   return JSON.stringify({ ...root, [key]: value });
 }
+
+/** 选择关系性质。普通资源不携带允许主类型键：服务端对普通资源携带该键拒绝保存。 */
+export function applyRelationMode(
+  extra: string,
+  mode: "NONE" | "EXCLUSIVE" | "SHARED"
+): string {
+  const withMode = updateResourceDeclaration(extra, "associationMode", mode);
+  return mode === "NONE"
+    ? updateResourceDeclaration(
+        withMode,
+        "associationParentTypeCodes",
+        undefined
+      )
+    : withMode;
+}
