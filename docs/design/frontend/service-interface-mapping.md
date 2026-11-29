@@ -3,7 +3,7 @@ doc_type: design
 title: 5.2 服务与接口映射页 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-10-17
+last_reviewed: 2026-11-29
 ---
 
 # 5.2 服务与接口映射页 前端设计
@@ -51,6 +51,10 @@ last_reviewed: 2026-10-17
 - 首次加载并行请求服务列表和全部映射列表：后者仅用于计算每张服务卡片的“有效 / 总接口数”，避免逐服务请求。
 - 选中服务的明细统一调用 `service-config/apis`；按编码、名称、基础路径在前端快速过滤服务卡片。
 - 新建、编辑走 `service-config/save` 幂等保存；编辑态锁定 `serviceCode`，因为它是服务稳定业务键。
+- **可同步的类型（T-FE-087，2026-11-29）**：服务表单以三个输入项维护 `extra.syncTypes`（契约 §19.9）。主体类型、角色类型是多选，候选来自类型定义的 `user_type`、`role_type` 分组，并允许手输类型编码；来源类型是调用方自有类型，只手输编码。打开表单时结构合法的 `syncTypes` 交给输入项，不出现在「扩展属性」文本框；提交时合并回 `extra`，接口格式与显式清空标志的判定不变。结构不合法的 `syncTypes` 留在文本框，输入项填了值就在提交时覆盖它。
+  - 没有修改的分类原样回写（不 trim、不排序）；修改后清空的分类删除对应的键；三个分类都清空且文本框为空时提交的 `extra` 为空，显式清空标志按现有公式发出，语义仍是撤销同步白名单。
+  - 文本框改不了 `syncTypes`：文本框里出现结构合法的 `syncTypes`（手输或粘贴）时提交前拦截并提示改用上方的输入项，不发请求。文本框的提示文字改为「可选 JSON，其他扩展设置」，不再引导整段覆盖。
+  - 输入项下方固定说明契约 §19.9 的限制：角色同步只接受自定义角色类型，`GROUP_ROLE` 声明不生效；成员关系同步声明 `BASIC_ROLE` 后可绑定。前端不拦截这些值。候选加载失败时仍可手输，不阻止保存。
 - 删除先二次确认，再提交 `{ids:[serviceConfigId]}`；后端级联清理已随 T-PERM-027 落地（见 §7.2）：同事务软删该服务全部映射与 SERVICE_SYNC 孤立资源，并广播 Gateway 快照失效。
 
 ### 3.2 FULL 接口同步
@@ -98,7 +102,8 @@ views/system/service-interface/
 └── utils/
     ├── hook.ts                   # useServiceInterface（目录、明细、CRUD、同步）
     ├── perms.ts                  # SERVICE_INTERFACE_PERMS（SSOT）
-    └── types.ts                  # 表单模型、HTTP 方法、JSON/同步清单校验
+    ├── types.ts                  # 表单模型、HTTP 方法、JSON/同步清单校验
+    └── sync-types.ts             # syncTypes 的结构合法性与三个输入项的回写；分离、合并、识别用 @/utils/extra-system-settings
 ```
 
 | 权限串 | 服务端门禁 | 前端控制 |

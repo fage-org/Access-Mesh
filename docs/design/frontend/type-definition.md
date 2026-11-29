@@ -3,7 +3,7 @@ doc_type: design
 title: 6.1 类型定义页 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-11-29（T-PERM-120 核查：§4.3 补类型表单现状与目标口径注记）   # 此前 2026-09-24（T-API-004：§4.3 编辑补显式清空三态——descriptionClear 清空/extra 不可清提交前拦截、API 表更新行）2026-09-20   # T-FE-056 收口：「路由可达性」口径清扫为 menus 派生路由门禁（机制与回归锁见 login.md §路由级 UX 门禁）；此前 2026-09-15 # 2026-09-07 T-PERM-019：create 生成码措辞订正；此前 2026-09-03   # 2026-09-03 T-FE-022 联调收口（mock 退役/api 切 Gateway /perm 前缀/浏览器冒烟全过）——写路径三端点 Gateway 注册+TYPE_DEFINITION:CREATE/MANAGE 补授；2026-08-31   # 2026-08-31 T-PERM-037 收口：§7 降级首行「路由不可达」订正（403 兜底 + menus 接线归 T-FE-015）、§4.1 切服务端分页终态化、§8 消费方计数三处→四处；2026-08-29 §8 第 4 项收口（T-PERM-028：resource_type 创建联动预置已实现）；2026-08-28 T-PERM-023 收口：§5/§8/§9 终态化（typeValue 自动分配、typeCode 生成查重、list 服务端过滤分页、isSystem 移除；预置操作位改归属 T-PERM-028）
+last_reviewed: 2026-11-29（T-FE-088：§4.3 所有者角色补清空选择的语义）   # 同日 T-FE-087：§3.2、§4.2、§4.3、§6 改写为系统设置经明确字段修改、扩展属性文本框只放其余键的口径   # 同日 T-PERM-120 核查：§4.3 补类型表单现状与目标口径注记   # 此前 2026-09-24（T-API-004：§4.3 编辑补显式清空三态——descriptionClear 清空/extra 不可清提交前拦截、API 表更新行）2026-09-20   # T-FE-056 收口：「路由可达性」口径清扫为 menus 派生路由门禁（机制与回归锁见 login.md §路由级 UX 门禁）；此前 2026-09-15 # 2026-09-07 T-PERM-019：create 生成码措辞订正；此前 2026-09-03   # 2026-09-03 T-FE-022 联调收口（mock 退役/api 切 Gateway /perm 前缀/浏览器冒烟全过）——写路径三端点 Gateway 注册+TYPE_DEFINITION:CREATE/MANAGE 补授；2026-08-31   # 2026-08-31 T-PERM-037 收口：§7 降级首行「路由不可达」订正（403 兜底 + menus 接线归 T-FE-015）、§4.1 切服务端分页终态化、§8 消费方计数三处→四处；2026-08-29 §8 第 4 项收口（T-PERM-028：resource_type 创建联动预置已实现）；2026-08-28 T-PERM-023 收口：§5/§8/§9 终态化（typeValue 自动分配、typeCode 生成查重、list 服务端过滤分页、isSystem 移除；预置操作位改归属 T-PERM-028）
 ---
 
 # 6.1 类型定义页 前端设计
@@ -72,7 +72,7 @@ PureTableBar 表格列表范式（遵循 `frontend-layout-patterns`），非左�
 | description | 可空 | 描述 |
 | isSystem | — | 仅编辑态只读展示；**新建不暴露开关**——前端创建固定 isSystem=false（租户自定义），系统预置走初始化种子（schema:47 语义，见 §8 备注） |
 | sortOrder | 必填，0-9999 | 排序号 |
-| extra | 可空 | 扩展属性 JSON |
+| extra | 可空 | 自定义资源类型的系统设置（资源维护方、来源服务、关系性质、允许主类型、所有者角色）经各自的明确字段修改，值合法时不出现在「扩展属性」文本框；文本框只放其余键与值不合法的系统设置。提交时两段合并为一个 JSON 字符串，接口格式不变（§4.3） |
 
 > **无 typeValue 字段**（已确认决策）：服务端自动分配（D1），表单不收集，列表只读展示。
 
@@ -88,6 +88,7 @@ PureTableBar 表格列表范式（遵循 `frontend-layout-patterns`），非左�
 
 - 顶部「新增」按钮（门禁 `TYPE_DEFINITION:CREATE`）→ 表单弹窗。
 - 表单：typeKey 下拉（默认取搜索下拉当前值）、typeCode 可填或留空、name、description、sortOrder、extra。**无 typeValue**（服务端自动分配）、**无 isSystem 开关**（前端创建固定 isSystem=false=租户自定义，系统预置走初始化种子，见 §8 备注）。
+- 类型分组选 `resource_type` 时，排序号与「扩展属性」之间给出系统设置字段，自上而下：资源维护方（IAM 管理员 / 业务服务）、来源服务（业务服务时显示）、关系性质（普通资源 / 专属资源 / 通用资源）、允许主类型（专属或通用时显示；候选是普通资源且由业务服务维护的资源类型，可手输类型编码）、所有者角色（T-PERM-062，缺省引导角色）。这些字段的保存口径见 §4.3。
 - 提交 → `createTypeDef`（不含 typeValue/isSystem）→ mock 校验 typeKey+typeCode 唯一（排除已软删行，违反返回 409）、自动分配 typeValue（含已软删行的 max+1，软删不复用 D1）+ typeCode（若留空按 `${typeKey}_${name}` 规则生成）→ 成功 `loadTable`。
 
 ### 4.3 编辑
@@ -97,7 +98,14 @@ PureTableBar 表格列表范式（遵循 `frontend-layout-patterns`），非左�
 - 提交 → `updateTypeDef`（仅可改字段，不含 typeKey/typeCode/typeValue）→ mock 对系统预置项拒绝改名（返回 403）→ 成功 `loadTable`。
 - **显式清空三态（T-API-004，U006 拍板 2026-09-24）**：description 清空走 `descriptionClear: true`（公式=原值非 null 且表单清空，role/resource 页 extraClear 同构）；**extra 不支持清空**——原 extra 非空且表单清空时提交前拦截提示（「类型扩展属性不支持清空（含服务端管理键）；如需移除业务键请编辑 JSON 后提交」，warning 不发请求），后端对 `extraClear` 任何非 null 值 20044 拒绝（managedMode/syncSourceService/grantOriginRole 无清除语义）。
 
-> **表单现状与目标（T-PERM-120 核查，2026-11-29）**：本文此前只描述扩展属性文本框，此前的两次表单改动没有写入。一是所有者角色选择器（T-PERM-062）：新建经请求字段 `ownerRoleTypeCode`、`ownerRoleExternalId` 提交，编辑态合并进 `extra.grantOriginRole`。二是自定义资源类型的资源维护方、来源服务、关系性质、允许主类型四个明确字段（T-FE-080，见[资源与操作页设计](resource-operation.md) §2）。表单的数据源仍是一个 `extra` 字符串，文本框与明确字段改的是同一份数据。目标口径：值合法的系统设置不出现在文本框，只能经明确字段修改，提交时合并为一个字符串，接口格式不变（[T-FE-087](../../tasks/T-FE-087.md) 实施，实施后改写本节）。
+- **系统设置与扩展属性分别保存（T-FE-087，2026-11-29）**：自定义资源类型的系统设置是 `extra` 里由服务端解释的五个键——资源维护方 `managedMode`、来源服务 `syncSourceService`、关系性质 `associationMode`、允许主类型 `associationParentTypeCodes`、所有者角色 `grantOriginRole`。打开表单时，值合法的系统设置交给各自的明确字段，其余键与值不合法的系统设置留在「扩展属性」文本框；提交时合并为一个 JSON 字符串，接口格式不变，保存后重新打开的显示与提交一致。
+  - 值合法性按服务端保存规则只看单个键的结构（契约 §13.1、§12.6）。来源服务是否注册、主类型是否存在、所有者角色是否启用仍由保存时的服务端拒绝。跨键的组合（专属资源必须由业务服务维护、通用资源必须由 IAM 维护、业务服务维护须填写来源服务、声明关系性质须选择允许主类型）沿用表单提示，提交前拦截。
+  - 文本框改不了系统设置。文本框里出现值合法的系统设置（手输或粘贴）时提交前拦截并提示改用对应字段，不发请求，键留在文本框直到删除。例如把 `{"max_depth":3,"managedMode":"MANAGED"}` 粘进文本框，提示「扩展属性里不能填写系统设置：资源维护方」。
+  - 值不合法的系统设置留在文本框，不隐藏，文本框下方给出提示；用上方的字段设置一个值会覆盖它，在文本框删掉它则清除它。可以修正的范围以更新接口能保存的形态为限：类型下已有有效资源行时，不合法的维护方声明只能改为 IAM 维护；存量关联声明不合法时服务端拒绝保存。
+  - 其余键只做文本切分，不解析后重新序列化：超出安全整数范围的数字、`1.230` 这类数字写法在保存时保持原样。原扩展属性是 `{}` 时文本框显示 `{}`，保存不触发「不支持清空」的守卫。
+  - 关系性质从专属或通用改回普通资源时删除 `associationParentTypeCodes` 键。此前表单写入空数组，服务端对普通资源携带允许主类型拒绝，改回普通后无法保存。
+  - 所有者角色：新建沿请求字段 `ownerRoleTypeCode`、`ownerRoleExternalId` 提交；编辑态把选择器的值合并进明确字段一侧的 `grantOriginRole`，与 T-PERM-062 一致。清空选择表示不变更所有者（T-FE-088）：有原指针时回写原指针；没有原指针时不保留 `grantOriginRole` 键，服务端保留现值。此前没有原指针时直接返回，选择角色时写入的指针留在表单里并随保存提交，服务端据此把授权根迁移到这个已被清空的角色。存量指针结构不合法时留在文本框，选择器显示为空，重新选择即覆盖。
+  - `user_type`、`role_type`、`group_type` 的类型没有系统设置，文本框不变。新建态切换类型分组时，离开资源类型把系统设置并回文本框，回到资源类型时重新分离。
 
 ### 4.4 删除
 
@@ -125,7 +133,8 @@ views/system/type-def/
 └── utils/
     ├── hook.ts                # useTypeDef（分页表格加载 + CRUD）
     ├── perms.ts               # TYPE_DEF_PERMS（SSOT）
-    └── types.ts               # TypeDefFormData + TYPE_KEY 常量 + isSystemPreset
+    ├── types.ts               # TypeDefFormData + TYPE_KEY 常量 + isSystemPreset
+    └── system-settings.ts     # 系统设置的值合法性（按服务端保存规则）与所有者指针解析；分离、合并、识别用 @/utils/extra-system-settings
 ```
 
 ### Step 1.5 组件识别（登记 T-FE-001 组件池）
