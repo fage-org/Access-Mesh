@@ -77,15 +77,13 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         this.audit = audit;
     }
 
-    @Override
-    public List<ResourceAssociation> findByPrimaryIds(Long tenantId, Collection<Long> primaryIds) {
+    private List<ResourceAssociation> findByPrimaryIds(Long tenantId, Collection<Long> primaryIds) {
         List<ResourceAssociation> result = new ArrayList<>();
         SqlBatches.forEach(new ArrayList<>(primaryIds), ids -> result.addAll(relations.selectByPrimaryIds(tenantId, ids)));
         return result;
     }
 
-    @Override
-    public List<ResourceAssociation> findByExclusiveIds(Long tenantId, Collection<Long> exclusiveIds) {
+    private List<ResourceAssociation> findByExclusiveIds(Long tenantId, Collection<Long> exclusiveIds) {
         List<ResourceAssociation> result = new ArrayList<>();
         SqlBatches.forEach(new ArrayList<>(exclusiveIds), ids -> result.addAll(relations.selectByExclusiveIds(tenantId, ids)));
         return result;

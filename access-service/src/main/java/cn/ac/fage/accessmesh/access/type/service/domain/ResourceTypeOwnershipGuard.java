@@ -57,6 +57,11 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomain
  * 读取侧按 MANAGED 处理：对外部同步 fail-closed（拒绝）、对管理面 fail-open（可写=可恢复
  * 方向，管理员可清理损坏声明后重新声明，WARN 日志定位）。
  * </p>
+ * <p>
+ * 结构规则只有一份实现：保存边界与读取侧共用 {@link #parseDeclaration}，各自决定不合法时的处理
+ * （保存侧拒绝，调用方转为 20044；读取侧回退 MANAGED）。两侧曾各写一份，读取侧漏掉「来源不超过
+ * 128 字符」后把超长来源读成合法 SYNC，类型变得无人可写（T-PERM-126）。
+ * </p>
  */
 @Component
 public class ResourceTypeOwnershipGuard {
@@ -99,74 +104,134 @@ public class ResourceTypeOwnershipGuard {
             return MODE_SYNC.equals(managedMode)
                     && syncSourceService != null && syncSourceService.equals(sourceService);
         }
+
+        /** 提示文本用的可读描述：MANAGED=IAM 管理员维护，SYNC=业务服务维护（来源）。 */
+        public String describe() {
+            return MODE_SYNC.equals(managedMode) && syncSourceService != null
+                    ? "业务服务维护（" + syncSourceService + "）"
+                    : "IAM 管理员维护";
+        }
     }
 
     /**
-     * 解析 extra 中的所有权声明。键缺失/extra 为空 = MANAGED；结构损坏（非法 JSON、已知键
-     * 显式 null、仅来源无 mode、mode 非文本或值域外、SYNC 缺失/非文本/空白/含首尾空白/超长
-     * 来源、MANAGED 携带来源）一律 WARN 后按 MANAGED 处理（codex 四/五轮复评 P1/P2：读取侧
-     * 执行与保存边界同构的结构校验——仅校验 JSON 合法性与 mode 文本性时，{@code SYNC+非文本
-     * 来源}或超长来源会解析成无人可满足的 SYNC：外部同步被拒、管理面 20055，而 20056 行数
-     * 守卫又阻止修复，存量类型被锁成零 writer。回退 MANAGED = fail-closed + 可恢复方向，
-     * 与类注释/契约承诺一致）。
+     * 解析 extra 中的所有权声明。键缺失/extra 为空 = MANAGED；结构不合法（{@link #parseDeclaration}
+     * 列出的各条）一律 WARN 后按 MANAGED 处理，WARN 带不合法原因。回退而不是拒绝的原因（codex 四/五轮
+     * 复评 P1/P2）：只校验 JSON 合法性与 mode 文本性时，{@code SYNC+非文本来源}或超长来源会解析成
+     * 无人可满足的 SYNC：外部同步被拒、管理面 20055，而 20056 行数守卫又阻止修复，存量类型被锁成
+     * 零 writer。回退 MANAGED = fail-closed + 可恢复方向，与类注释/契约承诺一致。
      */
     public Ownership parseOwnership(String extraJson) {
         if (extraJson == null || extraJson.isBlank()) {
             return Ownership.MANAGED;
         }
+        ParsedDeclaration parsed;
         try {
-            JsonNode root = objectMapper.readTree(extraJson);
-            JsonNode mode = root.get(EXTRA_KEY_MANAGED_MODE);
-            JsonNode source = root.get(EXTRA_KEY_SYNC_SOURCE_SERVICE);
-            // codex 五轮复评 P2：与保存侧同构——已知键显式 null 是保存侧拒绝形态，读取侧记 WARN 回退
-            if ((mode != null && mode.isNull()) || (source != null && source.isNull())) {
-                log.warn("resource type ownership: explicit null on known keys, fallback MANAGED: {}", extraJson);
-                return Ownership.MANAGED;
-            }
-            if (mode == null) {
-                // 仅携带来源无 mode：保存侧拒绝（来源仅随 SYNC 声明），读取侧记 WARN 回退
-                if (source != null) {
-                    log.warn("resource type ownership: {} carried without {}, fallback MANAGED: {}",
-                            EXTRA_KEY_SYNC_SOURCE_SERVICE, EXTRA_KEY_MANAGED_MODE, extraJson);
-                }
-                return Ownership.MANAGED;
-            }
-            if (!mode.isTextual()) {
-                log.warn("resource type ownership: {} is not textual, fallback MANAGED: {}",
-                        EXTRA_KEY_MANAGED_MODE, extraJson);
-                return Ownership.MANAGED;
-            }
-            String modeText = mode.asText();
-            if (!MODE_MANAGED.equals(modeText) && !MODE_SYNC.equals(modeText)) {
-                log.warn("resource type ownership: invalid {} value, fallback MANAGED: {}",
-                        EXTRA_KEY_MANAGED_MODE, extraJson);
-                return Ownership.MANAGED;
-            }
-            if (MODE_MANAGED.equals(modeText)) {
-                if (source != null) {
-                    log.warn("resource type ownership: MANAGED declaration carries {}, fallback MANAGED: {}",
-                            EXTRA_KEY_SYNC_SOURCE_SERVICE, extraJson);
-                }
-                return Ownership.MANAGED;
-            }
-            String sourceText = source != null && source.isTextual() ? source.asText() : null;
-            if (sourceText == null || sourceText.isBlank() || !sourceText.equals(sourceText.trim())) {
-                log.warn("resource type ownership: SYNC declaration missing/blank/padded source, "
-                        + "fallback MANAGED: {}", extraJson);
-                return Ownership.MANAGED;
-            }
-            if (sourceText.length() > SOURCE_SERVICE_MAX_LENGTH) {
-                // codex 五轮复评 P1：超长来源不可能匹配任何注册服务（service_code 列宽 128）——
-                // 视为有效 SYNC 会重现「同步拒+管理面 20055+20056 阻修复」零 writer 锁死
-                log.warn("resource type ownership: SYNC source exceeds {} chars, fallback MANAGED: {}",
-                        SOURCE_SERVICE_MAX_LENGTH, extraJson);
-                return Ownership.MANAGED;
-            }
-            return new Ownership(modeText, sourceText);
+            parsed = parseDeclaration(objectMapper.readTree(extraJson));
         } catch (Exception e) {
             log.warn("resource type ownership: invalid extra json, fallback MANAGED: {}", extraJson, e);
             return Ownership.MANAGED;
         }
+        if (!parsed.isValid()) {
+            log.warn("resource type ownership: {}, fallback MANAGED: {}", parsed.invalidReason(), extraJson);
+            return Ownership.MANAGED;
+        }
+        return parsed.ownership();
+    }
+
+    /**
+     * 所有权声明的结构解析结果，三态之一：未出现声明键、合法、不合法。
+     *
+     * @param declared      extra 是否出现声明键
+     * @param ownership     合法时的声明值（未声明为缺省 MANAGED）；不合法时为 {@code null}
+     * @param invalidReason 不合法原因；合法时为 {@code null}
+     * @param explicitNull  不合法原因是否为「已知键显式 null」。保存侧把它排在类型种类限定之前报出、
+     *                      其余结构原因排在其后，报出顺序才与两段规则合并前一致
+     */
+    private record ParsedDeclaration(boolean declared, Ownership ownership, String invalidReason, boolean explicitNull) {
+
+        private static final ParsedDeclaration UNDECLARED =
+                new ParsedDeclaration(false, Ownership.MANAGED, null, false);
+
+        private static ParsedDeclaration valid(Ownership value) {
+            return new ParsedDeclaration(true, value, null, false);
+        }
+
+        private static ParsedDeclaration invalid(String reason) {
+            return new ParsedDeclaration(true, null, reason, false);
+        }
+
+        private static ParsedDeclaration invalidExplicitNull() {
+            return new ParsedDeclaration(true, null, EXTRA_KEY_MANAGED_MODE + "/" + EXTRA_KEY_SYNC_SOURCE_SERVICE
+                    + " 不接受显式 null（清除声明请删除键）", true);
+        }
+
+        private boolean isValid() {
+            return invalidReason == null;
+        }
+    }
+
+    /**
+     * 所有权声明的结构解析，保存边界与读取侧共用。规则按保存侧既有报出顺序排列：已知键显式 null →
+     * 维护方须为字符串且取值 {MANAGED, SYNC} → 来源须为字符串、非空白、不含首尾空白、不超过 128 字符 →
+     * 来源仅随 SYNC 声明 → SYNC 必须携带来源。「声明键仅适用于 type_key=resource_type」需要类型种类，
+     * 由保存侧在显式 null 之后、其余结构原因之前校验（{@link #validateExtraDeclaration}）。
+     */
+    private ParsedDeclaration parseDeclaration(JsonNode root) {
+        JsonNode mode = root.get(EXTRA_KEY_MANAGED_MODE);
+        JsonNode source = root.get(EXTRA_KEY_SYNC_SOURCE_SERVICE);
+        if (mode == null && source == null) {
+            return ParsedDeclaration.UNDECLARED;
+        }
+        // 已知键显式 null 与「清除声明=删除键」语义歧义（落库后运行时按缺省 MANAGED 判定）：
+        // 保存边界 fail-closed 拒绝（codex 二轮复评定案 2026-09-05），读取侧记 WARN 回退
+        if ((mode != null && mode.isNull()) || (source != null && source.isNull())) {
+            return ParsedDeclaration.invalidExplicitNull();
+        }
+        String modeText = null;
+        if (mode != null) {
+            if (!mode.isTextual()) {
+                return ParsedDeclaration.invalid("extra." + EXTRA_KEY_MANAGED_MODE + " 必须为字符串");
+            }
+            modeText = mode.asText();
+            if (!MODE_MANAGED.equals(modeText) && !MODE_SYNC.equals(modeText)) {
+                return ParsedDeclaration.invalid("extra." + EXTRA_KEY_MANAGED_MODE
+                        + " 仅允许 " + MODE_MANAGED + "/" + MODE_SYNC + ": " + modeText);
+            }
+        }
+        String sourceText = null;
+        if (source != null) {
+            if (!source.isTextual()) {
+                return ParsedDeclaration.invalid("extra." + EXTRA_KEY_SYNC_SOURCE_SERVICE + " 必须为字符串");
+            }
+            String raw = source.asText();
+            sourceText = raw.trim();
+            if (sourceText.isEmpty()) {
+                return ParsedDeclaration.invalid(EXTRA_KEY_SYNC_SOURCE_SERVICE + " 不能为空白");
+            }
+            if (!sourceText.equals(raw)) {
+                return ParsedDeclaration.invalid(EXTRA_KEY_SYNC_SOURCE_SERVICE
+                        + " 不能含首尾空白（校验按 trim 值、运行时按原值精确匹配，会造出无人可同步的类型）");
+            }
+            // 长度对齐 service_config.service_code / sync_metadata.source_service 的 128 列宽：
+            // 65~128 字符的合法注册服务不应被拒绝（codex 复评 P2）；超长来源不可能匹配任何注册服务，
+            // 读取侧若当成有效 SYNC 会重现「同步拒+管理面 20055+20056 阻修复」零 writer 锁死（codex 五轮复评 P1）
+            if (sourceText.length() > SOURCE_SERVICE_MAX_LENGTH) {
+                return ParsedDeclaration.invalid("extra." + EXTRA_KEY_SYNC_SOURCE_SERVICE
+                        + " 长度超过 " + SOURCE_SERVICE_MAX_LENGTH);
+            }
+        }
+        if (sourceText != null && !MODE_SYNC.equals(modeText)) {
+            return ParsedDeclaration.invalid(EXTRA_KEY_SYNC_SOURCE_SERVICE
+                    + " 仅在 " + EXTRA_KEY_MANAGED_MODE + "=" + MODE_SYNC + " 时允许携带");
+        }
+        if (MODE_SYNC.equals(modeText)) {
+            if (sourceText == null) {
+                return ParsedDeclaration.invalid(EXTRA_KEY_MANAGED_MODE + "=" + MODE_SYNC
+                        + " 必须携带 " + EXTRA_KEY_SYNC_SOURCE_SERVICE);
+            }
+            return ParsedDeclaration.valid(new Ownership(modeText, sourceText));
+        }
+        return ParsedDeclaration.valid(Ownership.MANAGED);
     }
 
     /**
@@ -224,6 +289,8 @@ public class ResourceTypeOwnershipGuard {
      * 语义对齐 USER 系统类型「同声明重复提交放行」先例，有效变更仍由 20056 钉死；携带其他
      * 来源的 SYNC 声明一律在保存边界拒绝，防止绕过种子口径造出第二声明——T-PERM-069 外评
      * 处置 2026-09-18）。已知键显式 null 拒绝（清除声明=删除键）。
+     * 结构规则与读取侧 {@link #parseOwnership} 共用 {@link #parseDeclaration}；本方法先做关联声明
+     * 校验，再按解析结果追加类型种类限定与来源引用校验。
      *
      * @param typeCode     目标类型编码（API 类型拒绝非种子来源的 SYNC 声明用）
      * @param isSystemType 目标类型是否系统预置（create 恒 false——is_system 不可由 API 创建）
@@ -242,63 +309,25 @@ public class ResourceTypeOwnershipGuard {
             throw new IllegalArgumentException("extra 不是合法 JSON", e);
         }
         validateAssociationDeclaration(tenantId, typeKey, typeCode, extraJson, root, isSystemType);
-        JsonNode mode = root.get(EXTRA_KEY_MANAGED_MODE);
-        JsonNode source = root.get(EXTRA_KEY_SYNC_SOURCE_SERVICE);
-        if (mode == null && source == null) {
+        ParsedDeclaration parsed = parseDeclaration(root);
+        if (!parsed.declared()) {
             return;
         }
-        // codex 二轮复评定案（2026-09-05）：已知键显式 null 拒绝——null 与「清除声明=删除键」
-        // 语义歧义（落库后运行时按缺省 MANAGED 判定），fail-closed 在保存边界拦下
-        if ((mode != null && mode.isNull()) || (source != null && source.isNull())) {
-            throw new IllegalArgumentException(EXTRA_KEY_MANAGED_MODE + "/" + EXTRA_KEY_SYNC_SOURCE_SERVICE
-                    + " 不接受显式 null（清除声明请删除键）");
+        // 报出顺序与两段规则合并前一致：显式 null 先于类型种类限定，其余结构原因后于类型种类限定
+        if (parsed.explicitNull()) {
+            throw new IllegalArgumentException(parsed.invalidReason());
         }
         if (!TYPE_KEY_RESOURCE.equals(typeKey)) {
             throw new IllegalArgumentException(
                     EXTRA_KEY_MANAGED_MODE + "/" + EXTRA_KEY_SYNC_SOURCE_SERVICE
                             + " 仅适用于 type_key=resource_type 的类型");
         }
-        String modeText = null;
-        if (mode != null && !mode.isNull()) {
-            if (!mode.isTextual()) {
-                throw new IllegalArgumentException("extra." + EXTRA_KEY_MANAGED_MODE + " 必须为字符串");
-            }
-            modeText = mode.asText();
-            if (!MODE_MANAGED.equals(modeText) && !MODE_SYNC.equals(modeText)) {
-                throw new IllegalArgumentException("extra." + EXTRA_KEY_MANAGED_MODE
-                        + " 仅允许 " + MODE_MANAGED + "/" + MODE_SYNC + ": " + modeText);
-            }
+        if (!parsed.isValid()) {
+            throw new IllegalArgumentException(parsed.invalidReason());
         }
-        String sourceText = null;
-        if (source != null && !source.isNull()) {
-            if (!source.isTextual()) {
-                throw new IllegalArgumentException("extra." + EXTRA_KEY_SYNC_SOURCE_SERVICE + " 必须为字符串");
-            }
-            String raw = source.asText();
-            sourceText = raw.trim();
-            if (sourceText.isEmpty()) {
-                throw new IllegalArgumentException(EXTRA_KEY_SYNC_SOURCE_SERVICE + " 不能为空白");
-            }
-            if (!sourceText.equals(raw)) {
-                throw new IllegalArgumentException(EXTRA_KEY_SYNC_SOURCE_SERVICE
-                        + " 不能含首尾空白（校验按 trim 值、运行时按原值精确匹配，会造出无人可同步的类型）");
-            }
-            // 长度对齐 service_config.service_code / sync_metadata.source_service 的 128 列宽
-            // （codex 复评 P2：65~128 字符的合法注册服务不应被声明校验拒绝）
-            if (sourceText.length() > SOURCE_SERVICE_MAX_LENGTH) {
-                throw new IllegalArgumentException("extra." + EXTRA_KEY_SYNC_SOURCE_SERVICE
-                        + " 长度超过 " + SOURCE_SERVICE_MAX_LENGTH);
-            }
-        }
-        if (sourceText != null && !MODE_SYNC.equals(modeText)) {
-            throw new IllegalArgumentException(EXTRA_KEY_SYNC_SOURCE_SERVICE
-                    + " 仅在 " + EXTRA_KEY_MANAGED_MODE + "=" + MODE_SYNC + " 时允许携带");
-        }
-        if (MODE_SYNC.equals(modeText)) {
-            if (sourceText == null) {
-                throw new IllegalArgumentException(EXTRA_KEY_MANAGED_MODE + "=" + MODE_SYNC
-                        + " 必须携带 " + EXTRA_KEY_SYNC_SOURCE_SERVICE);
-            }
+        Ownership ownership = parsed.ownership();
+        if (MODE_SYNC.equals(ownership.managedMode())) {
+            String sourceText = ownership.syncSourceService();
             // T-PERM-069 外评处置（2026-09-18，grok P3）：API 硬拒收窄为「非种子同款来源」——
             // 种子等值回写（SYNC+access-service）落入下方内部来源豁免（对齐 USER 系统类型
             // 同声明回写放行先例，有效变更由 rejectIfDeclarationChangeBlocked 20056 钉死），
@@ -390,14 +419,14 @@ public class ResourceTypeOwnershipGuard {
         if (Boolean.TRUE.equals(existingType.getIsSystem())) {
             throw new BizException(AccessErrorCode.TYPE_OWNERSHIP_CHANGE_CONFLICT.getCode(),
                     "系统预置类型所有权声明不可变更: " + existingType.getTypeCode()
-                            + " " + oldDeclaration + " -> " + newDeclaration);
+                            + "，" + oldDeclaration.describe() + "→ " + newDeclaration.describe());
         }
         if (resourceEntityDomainService.hasValidRowsOfType(tenantId, existingType.getTypeValue())) {
             if (associationChanged) throw new BizException(AccessErrorCode.RESOURCE_ASSOCIATION_CONFLICT.getCode(),
                 "类型已有有效资源，不允许改变关系用途: " + existingType.getTypeCode());
             throw new BizException(AccessErrorCode.TYPE_OWNERSHIP_CHANGE_CONFLICT.getCode(),
                     "类型所有权声明不可变更（类型下存在有效资源行）: " + existingType.getTypeCode()
-                            + " " + oldDeclaration + " -> " + newDeclaration);
+                            + "，" + oldDeclaration.describe() + "→ " + newDeclaration.describe());
         }
     }
 

@@ -13,9 +13,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -23,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -460,5 +465,159 @@ class ResourceTypeOwnershipGuardTest {
                 .isNotNull();
         assertThatThrownBy(() -> guard.rejectIfSyncManagedType(TENANT, "USER"))
                 .hasMessageContaining("系统事实链路维护");
+    }
+
+    // ---- 所有权声明结构规则（T-PERM-126：保存边界与读取侧共用同一解析） ----
+
+    /**
+     * 结构样本与期望：读取侧期望声明（结构不合法时为回退值 MANAGED）、保存侧期望拒绝原因（null=结构通过）。
+     * 保存侧以 resource_type、系统预置类型、来源服务已注册启用为前提，只看结构规则；同时违反多条规则时，
+     * 保存侧报出的是既有报出顺序下的首条原因（维护方先于来源，来源形态先于「来源仅随 SYNC」）。
+     */
+    static Stream<Arguments> declarationStructureSamples() {
+        String explicitNull = "managedMode/syncSourceService 不接受显式 null（清除声明请删除键）";
+        String sourceOnlyWithSync = "syncSourceService 仅在 managedMode=SYNC 时允许携带";
+        String padded = "syncSourceService 不能含首尾空白（校验按 trim 值、运行时按原值精确匹配，会造出无人可同步的类型）";
+        String oversized = "hr-" + "x".repeat(127);
+        ResourceTypeOwnershipGuard.Ownership managed = ResourceTypeOwnershipGuard.Ownership.MANAGED;
+        return Stream.of(
+                // 合法：读取侧解析出声明值，保存侧通过
+                Arguments.of("无声明键", "{}", managed, null),
+                Arguments.of("仅未知键", "{\"k\":1}", managed, null),
+                Arguments.of("MANAGED", "{\"managedMode\":\"MANAGED\"}", managed, null),
+                Arguments.of("SYNC 带来源", "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"hr-service\"}",
+                        syncOwnership("hr-service"), null),
+                Arguments.of("SYNC 带种子同款内部来源",
+                        "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"access-service\"}",
+                        syncOwnership("access-service"), null),
+                Arguments.of("来源恰为 128 字符",
+                        "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + "h".repeat(128) + "\"}",
+                        syncOwnership("h".repeat(128)), null),
+                // 不合法：保存侧拒绝，读取侧回退 MANAGED
+                Arguments.of("维护方显式 null", "{\"managedMode\":null}", managed, explicitNull),
+                Arguments.of("来源显式 null", "{\"managedMode\":\"SYNC\",\"syncSourceService\":null}", managed, explicitNull),
+                Arguments.of("仅有来源没有维护方", "{\"syncSourceService\":\"hr-service\"}", managed, sourceOnlyWithSync),
+                Arguments.of("维护方不是字符串", "{\"managedMode\":1}", managed, "extra.managedMode 必须为字符串"),
+                Arguments.of("维护方取值超出范围", "{\"managedMode\":\"AUTO\"}", managed,
+                        "extra.managedMode 仅允许 MANAGED/SYNC: AUTO"),
+                Arguments.of("MANAGED 带来源", "{\"managedMode\":\"MANAGED\",\"syncSourceService\":\"hr-service\"}",
+                        managed, sourceOnlyWithSync),
+                Arguments.of("SYNC 缺来源", "{\"managedMode\":\"SYNC\"}", managed,
+                        "managedMode=SYNC 必须携带 syncSourceService"),
+                Arguments.of("来源为空白", "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"  \"}", managed,
+                        "syncSourceService 不能为空白"),
+                Arguments.of("来源含首尾空白", "{\"managedMode\":\"SYNC\",\"syncSourceService\":\" hr-service \"}",
+                        managed, padded),
+                Arguments.of("来源超过 128 个字符",
+                        "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + oversized + "\"}", managed,
+                        "extra.syncSourceService 长度超过 128"),
+                Arguments.of("来源不是字符串", "{\"managedMode\":\"SYNC\",\"syncSourceService\":123}", managed,
+                        "extra.syncSourceService 必须为字符串"),
+                // 同时违反多条：保存侧报出既有顺序下的首条原因
+                Arguments.of("维护方与来源都不是字符串", "{\"managedMode\":1,\"syncSourceService\":123}", managed,
+                        "extra.managedMode 必须为字符串"),
+                Arguments.of("维护方超出范围且来源不是字符串", "{\"managedMode\":\"AUTO\",\"syncSourceService\":123}",
+                        managed, "extra.managedMode 仅允许 MANAGED/SYNC: AUTO"),
+                Arguments.of("无维护方且来源不是字符串", "{\"syncSourceService\":123}", managed,
+                        "extra.syncSourceService 必须为字符串"),
+                Arguments.of("无维护方且来源为空白", "{\"syncSourceService\":\"  \"}", managed,
+                        "syncSourceService 不能为空白"),
+                Arguments.of("MANAGED 带空白来源", "{\"managedMode\":\"MANAGED\",\"syncSourceService\":\"  \"}",
+                        managed, "syncSourceService 不能为空白"),
+                Arguments.of("MANAGED 带含首尾空白的来源",
+                        "{\"managedMode\":\"MANAGED\",\"syncSourceService\":\" hr-service \"}", managed, padded),
+                Arguments.of("MANAGED 带超长来源",
+                        "{\"managedMode\":\"MANAGED\",\"syncSourceService\":\"" + oversized + "\"}", managed,
+                        "extra.syncSourceService 长度超过 128"));
+    }
+
+    private static ResourceTypeOwnershipGuard.Ownership syncOwnership(String sourceService) {
+        return new ResourceTypeOwnershipGuard.Ownership(ResourceTypeOwnershipGuard.MODE_SYNC, sourceService);
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("declarationStructureSamples")
+    void declarationStructure_shouldAgreeBetweenSaveAndRead(String sample, String extra,
+                                                            ResourceTypeOwnershipGuard.Ownership expectedRead,
+                                                            String expectedSaveReason) {
+        // 合法 SYNC 声明的保存侧引用校验要查来源服务注册状态；其余样本不查
+        lenient().when(serviceConfigMapper.selectByTenantAndServiceCode(anyLong(), anyString()))
+                .thenReturn(serviceConfig(1, 0L));
+
+        if (expectedSaveReason == null) {
+            assertThatCode(() -> guard.validateExtraDeclaration(TENANT, "resource_type", "HR_ORG", extra, true))
+                    .doesNotThrowAnyException();
+        } else {
+            assertThatThrownBy(() -> guard.validateExtraDeclaration(TENANT, "resource_type", "HR_ORG", extra, true))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage(expectedSaveReason);
+        }
+        assertThat(guard.parseOwnership(extra)).isEqualTo(expectedRead);
+        if (expectedSaveReason == null && ResourceTypeOwnershipGuard.MODE_SYNC.equals(expectedRead.managedMode())
+                && !"access-service".equals(expectedRead.syncSourceService())) {
+            // 保存侧拿去核对注册状态的来源，就是读取侧解析出的来源
+            verify(serviceConfigMapper).selectByTenantAndServiceCode(TENANT, expectedRead.syncSourceService());
+        }
+    }
+
+    @Test
+    @DisplayName("保存侧报出顺序：关联声明 → 显式 null → 类型种类限定 → 其余结构原因；未携带声明键不涉及类型种类限定")
+    void validateExtraDeclaration_shouldKeepRejectionOrderAroundTypeKind() {
+        String typeKindOnly = "managedMode/syncSourceService 仅适用于 type_key=resource_type 的类型";
+        // 非 resource_type 携带结构合法的声明 → 类型种类限定
+        assertThatThrownBy(() -> guard.validateExtraDeclaration(TENANT, "role_type", "CUSTOM",
+                "{\"managedMode\":\"MANAGED\"}", false))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage(typeKindOnly);
+        // 同时显式 null → 显式 null 先于类型种类限定
+        assertThatThrownBy(() -> guard.validateExtraDeclaration(TENANT, "role_type", "CUSTOM",
+                "{\"managedMode\":null}", false))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("不接受显式 null");
+        // 同时违反其余结构规则 → 类型种类限定先于结构原因
+        assertThatThrownBy(() -> guard.validateExtraDeclaration(TENANT, "role_type", "CUSTOM",
+                "{\"managedMode\":1}", false))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage(typeKindOnly);
+        // 未携带声明键 → 不涉及类型种类限定
+        assertThatCode(() -> guard.validateExtraDeclaration(TENANT, "role_type", "CUSTOM", "{\"k\":1}", false))
+                .doesNotThrowAnyException();
+        // 同时违反关联声明 → 关联声明校验先于所有权结构校验
+        assertThatThrownBy(() -> guard.validateExtraDeclaration(TENANT, "resource_type", "HR_ORG",
+                "{\"associationMode\":\"UNKNOWN\",\"managedMode\":null}", false))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("未知 associationMode");
+    }
+
+    @Test
+    @DisplayName("20056 提示为可读文本：含类型编码与变更前后的维护方、来源，不含记录默认文本")
+    void rejectIfDeclarationChangeBlocked_shouldDescribeChangeInReadableText() {
+        TypeDefinition api = resourceType(1L, "API", 10,
+                "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"access-service\"}");
+        api.setIsSystem(true);
+        when(resourceEntityDomainService.hasValidRowsOfType(TENANT, 7)).thenReturn(true);
+        TypeDefinition syncedField = resourceType(2L, "DEMO_FIELD", 7,
+                "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"example-service\"}");
+        TypeDefinition managedField = resourceType(3L, "HR_FIELD", 7, "{\"managedMode\":\"MANAGED\"}");
+
+        // 系统预置类型：业务服务维护 → IAM 管理员维护
+        assertThatThrownBy(() -> guard.rejectIfDeclarationChangeBlocked(TENANT, api, "{\"managedMode\":\"MANAGED\"}"))
+                .isInstanceOf(BizException.class)
+                .hasMessageNotContaining("Ownership[")
+                .hasMessageContaining("API")
+                .hasMessageContaining("业务服务维护（access-service）→ IAM 管理员维护")
+                .extracting("errorCode").isEqualTo(20056);
+        // 自定义类型且类型下有有效资源行：业务服务维护 → IAM 管理员维护
+        assertThatThrownBy(() -> guard.rejectIfDeclarationChangeBlocked(TENANT, syncedField,
+                "{\"managedMode\":\"MANAGED\"}"))
+                .isInstanceOf(BizException.class)
+                .hasMessageNotContaining("Ownership[")
+                .hasMessageContaining("DEMO_FIELD")
+                .hasMessageContaining("业务服务维护（example-service）→ IAM 管理员维护")
+                .extracting("errorCode").isEqualTo(20056);
+        // 反向：IAM 管理员维护 → 业务服务维护
+        assertThatThrownBy(() -> guard.rejectIfDeclarationChangeBlocked(TENANT, managedField,
+                "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"example-service\"}"))
+                .isInstanceOf(BizException.class)
+                .hasMessageNotContaining("Ownership[")
+                .hasMessageContaining("HR_FIELD，IAM 管理员维护")
+                .hasMessageContaining("业务服务维护（example-service）")
+                .extracting("errorCode").isEqualTo(20056);
     }
 }
