@@ -3,7 +3,7 @@ doc_type: design
 title: 默认组织树与用户生命周期设计
 status: adopted
 domain: org-user
-last_reviewed: 2026-11-25
+last_reviewed: 2026-11-30
 ---
 
 # 默认组织树与用户生命周期设计
@@ -85,6 +85,8 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 | `sys_user_org` | 用户与组织节点关系。默认树关系表达用户目录归属；非默认树关系表达业务组织成员关系。 |
 
 `sys_user_org` 当前未保存 `tree_config_id`，树归属由 `org_id` 落在哪棵 `sys_org_tree_config.root_org_id` 子树下推导。实现时必须保证组织树根不重叠，否则成员关系的树归属会产生歧义。若后续需要数据库级约束或大规模查询优化，可在独立迁移中增加 `tree_config_id`。
+
+`sys_org.org_type` 的口径（2026-11-30 用户确认，T-PERM-117）：接口线格式为 Integer 1/2（T-API-011）。库内只写 `"1"`（组织）与 `"2"`（岗位），写入点只有开通初始化的根组织与管理接口，编辑不能改类型。读取兼容限定为现有集合：`null`、空串、`"ORG"` 按组织，`"POSITION"` 按岗位，其他数值串原样解析，未知值按组织处理；不再新增兼容形态，其他取值只可能来自直接改库。列的存储类型保持 `VARCHAR(32)`，表结构注释随 T-PERM-128 订正为与上述行为一致。
 
 ### 4.2 permission-center
 

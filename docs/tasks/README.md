@@ -11,7 +11,7 @@
 | 领域 | 前缀 | 下一编号 |
 |---|---|---|
 | access-service 归并（跨服务） | `T-ACCESS` | 163 |
-| permission-center | `T-PERM` | 127 |
+| permission-center | `T-PERM` | 129 |
 | admin-service | `T-ADMIN` | 039 |
 | gateway | `T-GW` | 015 |
 | 组织/用户（跨 admin+perm） | `T-ORG` | 006 |
@@ -51,7 +51,7 @@
 | [T-ACCESS-155](T-ACCESS-155.md) | 租户运营结果与运行时门禁表达核查 | ✅ | — |
 | [T-PERM-116](T-PERM-116.md) | SDK 协议与客户端职责边界核查 | ✅ | — |
 | [T-ACCESS-156](T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ✅ | — |
-| [T-PERM-117](T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ⚙️ | — |
+| [T-PERM-117](T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ✅ | — |
 | [T-ADMIN-036](T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ✅ | — |
 | [T-ADMIN-038](T-ADMIN-038.md) | 菜单聚合读取失败改为请求失败 | ✅ | T-ADMIN-036 |
 | [T-PERM-118](T-PERM-118.md) | 角色类型支持面与管理提示核查 | ✅ | — |
@@ -63,7 +63,7 @@
 | [T-FE-084](T-FE-084.md) | 授权交互状态与局部类型边界核查 | ⚙️ | — |
 | [T-FE-085](T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
 | [T-ACCESS-158](T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
-| [T-ACCESS-159](T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124、T-PERM-125、T-PERM-126、T-FE-087、T-FE-088 |
+| [T-ACCESS-159](T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124、T-PERM-125、T-PERM-126、T-FE-087、T-FE-088、T-PERM-127、T-PERM-128 |
 | [T-ACCESS-160](T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
 | [T-PERM-122](T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ✅ | — |
@@ -73,6 +73,8 @@
 | [T-PERM-126](T-PERM-126.md) | 类型所有权声明解析合并、提示订正与关联服务接口收窄 | ✅ | — |
 | [T-FE-087](T-FE-087.md) | 类型表单与服务表单的系统设置移出扩展属性文本框 | ✅ | — |
 | [T-FE-088](T-FE-088.md) | 类型表单清空所有者角色后的指针残留 | ✅ | T-FE-087 |
+| [T-PERM-127](T-PERM-127.md) | 锁等待与持锁时长的观测日志 | ⚙️ | — |
+| [T-PERM-128](T-PERM-128.md) | org_type 表结构注释订正与等价判定合并 | ⚙️ | — |
 
 ### example 内存报表路由族证据迁出
 

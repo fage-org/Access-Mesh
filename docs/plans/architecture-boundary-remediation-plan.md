@@ -44,6 +44,8 @@ tasks:
   - T-PERM-126
   - T-FE-087
   - T-FE-088
+  - T-PERM-127
+  - T-PERM-128
 acceptance: "原报告全部建议有明确去向；确认方案完成适用实施与验证，未决项经用户逐项确定，设计回写、联合验收及索引一致后归档。"
 last_updated: 2026-11-30
 ---
@@ -85,7 +87,7 @@ last_updated: 2026-11-30
 | [T-ACCESS-155](../tasks/T-ACCESS-155.md) | 租户运营结果与运行时门禁表达核查 | ✅ | — |
 | [T-PERM-116](../tasks/T-PERM-116.md) | SDK 协议与客户端职责边界核查 | ✅ | — |
 | [T-ACCESS-156](../tasks/T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ✅ | — |
-| [T-PERM-117](../tasks/T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ⚙️ | — |
+| [T-PERM-117](../tasks/T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ✅ | — |
 | [T-ADMIN-036](../tasks/T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ✅ | — |
 | [T-ADMIN-038](../tasks/T-ADMIN-038.md) | 菜单聚合读取失败改为请求失败 | ✅ | T-ADMIN-036 |
 | [T-PERM-118](../tasks/T-PERM-118.md) | 角色类型支持面与管理提示核查 | ✅ | — |
@@ -97,7 +99,7 @@ last_updated: 2026-11-30
 | [T-FE-084](../tasks/T-FE-084.md) | 授权交互状态与局部类型边界核查 | ⚙️ | — |
 | [T-FE-085](../tasks/T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
 | [T-ACCESS-158](../tasks/T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
-| [T-ACCESS-159](../tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124、T-PERM-125、T-PERM-126、T-FE-087、T-FE-088 |
+| [T-ACCESS-159](../tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124、T-PERM-125、T-PERM-126、T-FE-087、T-FE-088、T-PERM-127、T-PERM-128 |
 | [T-ACCESS-160](../tasks/T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](../tasks/T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
 | [T-PERM-122](../tasks/T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ✅ | — |
@@ -107,6 +109,8 @@ last_updated: 2026-11-30
 | [T-PERM-126](../tasks/T-PERM-126.md) | 类型所有权声明解析合并、提示订正与关联服务接口收窄 | ✅ | — |
 | [T-FE-087](../tasks/T-FE-087.md) | 类型表单与服务表单的系统设置移出扩展属性文本框 | ✅ | — |
 | [T-FE-088](../tasks/T-FE-088.md) | 类型表单清空所有者角色后的指针残留 | ✅ | T-FE-087 |
+| [T-PERM-127](../tasks/T-PERM-127.md) | 锁等待与持锁时长的观测日志 | ⚙️ | — |
+| [T-PERM-128](../tasks/T-PERM-128.md) | org_type 表结构注释订正与等价判定合并 | ⚙️ | — |
 
 ## 归档条件
 
@@ -149,4 +153,4 @@ T-FE-087 已于 2026-11-29 完成（类型表单与服务表单的系统设置�
 T-FE-088 由 [T-FE-087](../tasks/T-FE-087.md) 实施中的发现转出，已于 2026-11-29 完成（类型表单清空所有者角色后的指针残留：编辑态把所有者角色的选择合并进明确字段一侧 `extra` 的逻辑抽为 `applyOwnerPointer`，没有原指针且清空选择时不保留 `grantOriginRole` 键，授权根不再随保存迁移到已被清空的角色；单测修复锁加浏览器验证与对照，类型定义页设计 §4.3 同步回写；证据见[任务卡](../tasks/T-FE-088.md)）。
 
 T-PERM-126 已于 2026-11-30 完成（`ResourceTypeOwnershipGuard` 的保存边界校验与读取解析共用同一个私有的结构解析 `parseDeclaration`：结构不合法时保存侧仍按既有消息文本拒绝（20044），读取侧记 WARN 并按 MANAGED 处理；「声明键仅适用于 resource_type」留在保存侧，报出顺序不变。20056 的两条提示改为可读文本，形如「类型所有权声明不可变更（类型下存在有效资源行）: DEMO_FIELD，业务服务维护（example-service）→ IAM 管理员维护」。`ResourceAssociationDomainService` 接口不再暴露 `findByPrimaryIds` 与 `findByExclusiveIds`。提示文本用例在旧实现下失败；access-service 单测轨道 2044 项 0 失败，受影响的定向容器用例通过；无契约、DTO、schema 改动，CHANGELOG 记录提示文本变化。读取侧空白判定的边界观察记入任务卡「非目标 / 遗留」，处理方式待定。证据见[任务卡](../tasks/T-PERM-126.md)）。
-
+T-PERM-117 已于 2026-11-30 完成（只读核查：同租户主体写入串行与全量同步持锁是锁规范已记载的已知边界，组织联动与 org_type 新增写入已覆盖，全量同步的重试要求已覆盖，现存取锁点没有反向获取；新发现主体、角色、成员三个通道的全量同步单次请求存在未记载的条目数硬上限，已写入手册。四项拍板：主体锁与树锁都记录等待与持锁时长、全量类入口的操作日志摘要带条目数，转出实现卡 [T-PERM-127](../tasks/T-PERM-127.md)；上限与排队写入运维手册、代码不动；维持租户级主体锁；org_type 存储类型不动、订正表结构注释并合并等价判定，转出实现卡 [T-PERM-128](../tasks/T-PERM-128.md)。两张实现卡已加入本计划与 T-ACCESS-159 依赖，待用户审阅卡内细节后启动。证据见[任务卡](../tasks/T-PERM-117.md)）。

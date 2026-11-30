@@ -6,7 +6,7 @@ domain: cross-service
 supersedes:
   - docs/design/permission-center/api-contract.md
   - docs/design/services/admin-service-api-contract.md
-last_reviewed: 2026-11-29
+last_reviewed: 2026-11-30
 ---
 
 # access-service API 契约总册
@@ -2665,7 +2665,7 @@ POST + JSON，门禁为 OPERATION_LOG:VIEW 类型级，租户仅取可信上下�
 
 <a id="contract-section-19"></a>
 ## 19. sync 同步通道（/api/access/**/sync 与 full-sync）
-**同步接入纪律（T-PERM-108）**：FULL items 完整快照豁免维持；同 scope 不允许拆片 FULL，规模验证与独立 scope 分批见 [同步手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)。主体 DELETE 不级联成员关系，角色授权不随单个用户离职删除；成员清理由所属来源的 UNBIND/full-sync 校准，详见 [§1.2](../ops/runbook-full-sync.md#12-离职与删除后的校准)。所有权门禁保持统一拒绝词表，具体状态不外泄；请求级错误与 SyncResult 的排障顺序见 [§4.1 拒绝码语义表](../ops/runbook-full-sync.md#41-类型所有权与身份拒绝定位)。
+**同步接入纪律（T-PERM-108）**：FULL items 完整快照豁免维持；同 scope 不允许拆片 FULL，规模验证、独立 scope 分批、单次条目数上限与执行期间的排队见 [同步手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)。主体 DELETE 不级联成员关系，角色授权不随单个用户离职删除；成员清理由所属来源的 UNBIND/full-sync 校准，详见 [§1.2](../ops/runbook-full-sync.md#12-离职与删除后的校准)。所有权门禁保持统一拒绝词表，具体状态不外泄；请求级错误与 SyncResult 的排障顺序见 [§4.1 拒绝码语义表](../ops/runbook-full-sync.md#41-类型所有权与身份拒绝定位)。
 
 <a id="contract-section-19-1"></a>
 ### 19.1 资源实体专用同步 resource-entity/sync
