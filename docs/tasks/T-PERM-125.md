@@ -81,7 +81,7 @@ last_updated: 2026-11-28
 
 - 不拆分 `PermissionGrantPlanDomainServiceImpl.prepare`：T-PERM-119 核查后用户确认先不拆，后续再考虑（[Q-065](../pending-problems.md#q-065)）。
 - 委托校验（`PermissionGrantDomainServiceImpl.checkCanGrant`）与自动授权物化已经按类型读取，不改。
-- 授权页设计对契约总册的旧章节编号由 [T-FE-084](T-FE-084.md) 统一订正；本卡只改 20008 相关表述。
+- 授权页设计对契约总册的旧章节编号由 [T-FE-084](T-FE-084.md) 统一订正；本卡只改 20008 相关表述。T-FE-084 已于 2026-12-03 取消，订正转登记 [Q-091](../pending-problems.md#q-091)。
 - `AccessErrorCode` 中 20013、20014 等历史常量的去留不在本卡范围。
 
 不自动启动本计划外暂缓事项。新发现缺陷或范围变化须先核实；有现有任务/问题载体则回链，无载体且暂不可执行才按治理登记。需要增加实现卡时从看板计数器取未占用编号，同步计划与 T-ACCESS-159 的依赖；不以本卡结论自动授权其他实施。

@@ -1,7 +1,7 @@
 ---
 doc_type: plan
 title: 架构边界修复与维护复杂度收敛
-status: active
+status: blocked
 domain: cross-service
 design_refs:
   - docs/design/access-service-architecture.md
@@ -47,7 +47,7 @@ tasks:
   - T-PERM-127
   - T-PERM-128
 acceptance: "原报告全部建议有明确去向；确认方案完成适用实施与验证，未决项经用户逐项确定，设计回写、联合验收及索引一致后归档。"
-last_updated: 2026-11-30
+last_updated: 2026-12-03
 ---
 
 # 架构边界修复与维护复杂度收敛计划
@@ -93,12 +93,12 @@ last_updated: 2026-11-30
 | [T-PERM-118](../tasks/T-PERM-118.md) | 角色类型支持面与管理提示核查 | ✅ | — |
 | [T-PERM-119](../tasks/T-PERM-119.md) | 授权计划处理阶段与目录装载核查 | ✅ | — |
 | [T-PERM-120](../tasks/T-PERM-120.md) | 资源类型配置与生命周期职责核查 | ✅ | — |
-| [T-PERM-121](../tasks/T-PERM-121.md) | 业务域分类与条件互斥解释边界核查 | ⚙️ | — |
-| [T-ACCESS-157](../tasks/T-ACCESS-157.md) | 投影初始化与公共设施职责核查 | ⚙️ | — |
-| [T-ADMIN-037](../tasks/T-ADMIN-037.md) | 平台公告与文件容量边界核查 | ⚙️ | — |
-| [T-FE-084](../tasks/T-FE-084.md) | 授权交互状态与局部类型边界核查 | ⚙️ | — |
-| [T-FE-085](../tasks/T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
-| [T-ACCESS-158](../tasks/T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
+| [T-PERM-121](../tasks/T-PERM-121.md) | 业务域分类与条件互斥解释边界核查 | ❌ | — |
+| [T-ACCESS-157](../tasks/T-ACCESS-157.md) | 投影初始化与公共设施职责核查 | ❌ | — |
+| [T-ADMIN-037](../tasks/T-ADMIN-037.md) | 平台公告与文件容量边界核查 | ❌ | — |
+| [T-FE-084](../tasks/T-FE-084.md) | 授权交互状态与局部类型边界核查 | ❌ | — |
+| [T-FE-085](../tasks/T-FE-085.md) | 管理导航与身份交互一致性核查 | ❌ | — |
+| [T-ACCESS-158](../tasks/T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ❌ | — |
 | [T-ACCESS-159](../tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124、T-PERM-125、T-PERM-126、T-FE-087、T-FE-088、T-PERM-127、T-PERM-128 |
 | [T-ACCESS-160](../tasks/T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](../tasks/T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
@@ -118,7 +118,7 @@ last_updated: 2026-11-30
 
 ## 当前进度
 
-2026-11-02 用户确认计划启动，首批执行已确认批源卡（T-PERM-113、T-PERM-114、T-FE-081、T-ACCESS-151、T-ACCESS-153、T-FE-082、T-FE-083），下游 T-PERM-115、T-ACCESS-152 随各自上游完成后解锁。已确认批当前进度：T-PERM-113/114/115、T-FE-081、T-ACCESS-151/152、T-ACCESS-153 已 done（2026-11-02~09）；T-FE-082、T-FE-083 已于 2026-11-16 完成（实施+冒烟+双轨评审零缺陷，完成记录见任务卡），已确认批任务全部收口。核查批随之可启动，结构建议按核查先行安排逐项讨论。已确认目标见所属权威设计。
+2026-11-02 用户确认计划启动，首批执行已确认批源卡（T-PERM-113、T-PERM-114、T-FE-081、T-ACCESS-151、T-ACCESS-153、T-FE-082、T-FE-083），下游 T-PERM-115、T-ACCESS-152 随各自上游完成后解锁。已确认批当前进度：T-PERM-113/114/115、T-FE-081、T-ACCESS-151/152、T-ACCESS-153 已 done（2026-11-02~09）；T-FE-082、T-FE-083 已于 2026-11-16 完成（实施+冒烟+双轨评审零缺陷，完成记录见任务卡），已确认批任务全部收口。核查批随之可启动（2026-12-03 用户暂停，核查卡已取消，见本节末段），结构建议按核查先行安排逐项讨论。已确认目标见所属权威设计。
 
 核查批进度：T-ACCESS-154 已于 2026-11-17 完成（五项结论+三项拍板：认证通道维持现状并在 gateway.md 增补认证通道汇总矩阵、Redis 往返/回源占比不立测量任务（观测面已具备）、OAuth2 用户活跃判定两份拷贝收敛转出实现卡 T-ACCESS-160——已加入本计划与 T-ACCESS-159 依赖）。
 
@@ -154,3 +154,7 @@ T-FE-088 由 [T-FE-087](../tasks/T-FE-087.md) 实施中的发现转出，已于 
 
 T-PERM-126 已于 2026-11-30 完成（`ResourceTypeOwnershipGuard` 的保存边界校验与读取解析共用同一个私有的结构解析 `parseDeclaration`：结构不合法时保存侧仍按既有消息文本拒绝（20044），读取侧记 WARN 并按 MANAGED 处理；「声明键仅适用于 resource_type」留在保存侧，报出顺序不变。20056 的两条提示改为可读文本，形如「类型所有权声明不可变更（类型下存在有效资源行）: DEMO_FIELD，业务服务维护（example-service）→ IAM 管理员维护」。`ResourceAssociationDomainService` 接口不再暴露 `findByPrimaryIds` 与 `findByExclusiveIds`。提示文本用例在旧实现下失败；access-service 单测轨道 2044 项 0 失败，受影响的定向容器用例通过；无契约、DTO、schema 改动，CHANGELOG 记录提示文本变化。读取侧空白判定的边界观察记入任务卡「非目标 / 遗留」，处理方式待定。证据见[任务卡](../tasks/T-PERM-126.md)）。
 T-PERM-117 已于 2026-11-30 完成（只读核查：原报告建议逐条判定，主体写入串行与全量持锁属已知边界，新发现主体、角色、成员三个全量通道的单次请求存在未记载的条目数技术边界并已写入手册；四项拍板转出实现卡 [T-PERM-127](../tasks/T-PERM-127.md)（锁等待与持锁时长的观测日志）与 [T-PERM-128](../tasks/T-PERM-128.md)（org_type 表结构注释订正与岗位判定合并），两张卡已加入本计划与 T-ACCESS-159 依赖，待用户审阅后启动。证据见[任务卡](../tasks/T-PERM-117.md)）。
+
+2026-12-03 用户暂停本计划：项目计划与演进方向将依据新的审计报告重新制定，重订前不启动、不推进任何未完成任务，恢复或取消由用户在重订计划时决定。T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158 取消，未执行核查，计划状态置 blocked；T-PERM-127、T-PERM-128、T-ACCESS-159 保持 proposed 暂停。
+
+取消后的去向：[范围映射](../tasks/evidence/architecture-boundary-remediation/scope-map.md)中由已取消核查卡承载的原报告条目在重订计划前没有责任任务。已完成卡转入已取消核查卡的事项随卡取消不再有载体：T-PERM-116 转入 T-FE-085 的前端接入旅程导航核查，T-PERM-119 转入 T-ACCESS-157 的墓碑孪生行守卫核查，T-PERM-120 与 T-FE-087 转入 T-PERM-121 的业务域配置 `extra` 核查，T-PERM-120 指向 T-ACCESS-158 的 schema 面核查；T-PERM-119 转入 T-FE-084 的授权页设计章节编号订正改登记为 [Q-091](../pending-problems.md#q-091)。T-ACCESS-159 对已取消卡的依赖登记在看板「依赖告警」，重订计划时决定重连或取消。已完成卡推迟到 T-ACCESS-159 联合验收的验证在暂停期间不执行，包括 T-FE-086 的浏览器冒烟，T-PERM-122、T-PERM-123、T-PERM-124、T-PERM-125 的测试轨与 E2E。

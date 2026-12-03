@@ -10,7 +10,7 @@ design_refs:
 tasks:
   - T-ACCESS-161
 acceptance: "内存报表路由族的独有证据各有已通过的替代载体，引用改指新载体后删除该路由族；hello 与持久化演示行为不受影响，SDK 方法保留。"
-last_updated: 2026-11-24
+last_updated: 2026-12-03
 ---
 
 # example 内存报表路由族证据迁出计划
@@ -45,3 +45,5 @@ last_updated: 2026-11-24
 ## 当前进度
 
 2026-11-24 建卡，未启动。来源为 T-ACCESS-156 的核查结论；待迁出证据与待定项见[任务卡](../tasks/T-ACCESS-161.md)。
+
+2026-12-03 用户暂停：方案定稿卡 [T-ACCESS-161](../tasks/T-ACCESS-161.md) 保持 proposed，待依据新的审计报告重订项目计划与演进方向后，由用户决定恢复或取消；在此之前不启动。

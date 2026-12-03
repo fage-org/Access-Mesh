@@ -22,11 +22,11 @@
 
 ## 当前待办入口
 
-[架构边界修复与维护复杂度收敛](../plans/architecture-boundary-remediation-plan.md)已启动（2026-11-02 用户确认）；已确认批全部完成，核查批与派生实现卡按卡推进，进度见计划「当前进度」；全部报告范围已登记，未确认方案由任务卡门槛控制。
+2026-12-03 用户决定暂停全部未完成任务：核查卡 T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158 取消（未执行）；T-PERM-127、T-PERM-128、T-ACCESS-159、T-ACCESS-161、T-ACCESS-162 保持 proposed 暂停。项目计划与演进方向将依据新的审计报告重新制定，在此之前不启动、不推进任何未完成任务，恢复或取消由用户在重订计划时决定。
 
-[example 内存报表路由族证据迁出](../plans/example-report-probe-migration-plan.md)已建卡未启动（由 T-ACCESS-156 转出），启动须经用户确认。
+[架构边界修复与维护复杂度收敛](../plans/architecture-boundary-remediation-plan.md)状态 blocked（2026-12-03 暂停）。2026-11-02 启动后的已完成批保持 done；T-ACCESS-159 对已取消核查卡的依赖见「依赖告警」；原报告范围映射中由已取消核查卡承载的条目在重订计划前没有责任任务。进度见计划「当前进度」。
 
-[个人角色随用户创建的生命周期](../plans/personal-role-lifecycle-plan.md)已建卡未启动（由 T-PERM-118 转出），启动须经用户确认。
+[example 内存报表路由族证据迁出](../plans/example-report-probe-migration-plan.md)与[个人角色随用户创建的生命周期](../plans/personal-role-lifecycle-plan.md)的方案定稿卡 T-ACCESS-161、T-ACCESS-162 暂停（保持 proposed），启动仍须经用户确认。
 
 [专属资源归属与通用资源引用计划](../archive/2026-10-22/resource-association-plan.md)全部七项任务已完成并归档，证据见[联合验收](../archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)。[example 持久化权限演示](../archive/2026-10-20/example-permission-demo-plan.md)保持已归档，业务页面任务保持取消，其他暂缓事项不变。
 
@@ -57,12 +57,12 @@
 | [T-PERM-118](T-PERM-118.md) | 角色类型支持面与管理提示核查 | ✅ | — |
 | [T-PERM-119](T-PERM-119.md) | 授权计划处理阶段与目录装载核查 | ✅ | — |
 | [T-PERM-120](T-PERM-120.md) | 资源类型配置与生命周期职责核查 | ✅ | — |
-| [T-PERM-121](T-PERM-121.md) | 业务域分类与条件互斥解释边界核查 | ⚙️ | — |
-| [T-ACCESS-157](T-ACCESS-157.md) | 投影初始化与公共设施职责核查 | ⚙️ | — |
-| [T-ADMIN-037](T-ADMIN-037.md) | 平台公告与文件容量边界核查 | ⚙️ | — |
-| [T-FE-084](T-FE-084.md) | 授权交互状态与局部类型边界核查 | ⚙️ | — |
-| [T-FE-085](T-FE-085.md) | 管理导航与身份交互一致性核查 | ⚙️ | — |
-| [T-ACCESS-158](T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ⚙️ | — |
+| [T-PERM-121](T-PERM-121.md) | 业务域分类与条件互斥解释边界核查 | ❌ | — |
+| [T-ACCESS-157](T-ACCESS-157.md) | 投影初始化与公共设施职责核查 | ❌ | — |
+| [T-ADMIN-037](T-ADMIN-037.md) | 平台公告与文件容量边界核查 | ❌ | — |
+| [T-FE-084](T-FE-084.md) | 授权交互状态与局部类型边界核查 | ❌ | — |
+| [T-FE-085](T-FE-085.md) | 管理导航与身份交互一致性核查 | ❌ | — |
+| [T-ACCESS-158](T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ❌ | — |
 | [T-ACCESS-159](T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124、T-PERM-125、T-PERM-126、T-FE-087、T-FE-088、T-PERM-127、T-PERM-128 |
 | [T-ACCESS-160](T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
 | [T-FE-086](T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
@@ -881,7 +881,7 @@ _（暂无——原登记 EXT-7 已立项 T-PERM-061、EXT-8 已失效，2026-09
 
 > 当被依赖的任务 `cancelled` 或设计被 `superseded` 时，下游任务在此登记，等待重连。
 
-_（暂无）_
+- 2026-12-03：T-ACCESS-159（proposed，暂停）依赖已取消的 T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158，需重连。重订计划时由用户决定移除这些依赖或取消 T-ACCESS-159；在此之前不启动。
 
 ## 设计变更待核对
 

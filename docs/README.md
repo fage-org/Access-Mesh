@@ -105,11 +105,11 @@ docs/
 
 ## 执行计划
 
-[架构边界修复与维护复杂度收敛计划](plans/architecture-boundary-remediation-plan.md)已于 2026-11-02 启动，状态 active；[任务看板](tasks/README.md)为唯一任务清单，[原报告范围映射](tasks/evidence/architecture-boundary-remediation/scope-map.md)提供来源导航。进度见计划「当前进度」。
+[架构边界修复与维护复杂度收敛计划](plans/architecture-boundary-remediation-plan.md)已于 2026-11-02 启动，2026-12-03 起暂停，状态 blocked；[任务看板](tasks/README.md)为唯一任务清单，[原报告范围映射](tasks/evidence/architecture-boundary-remediation/scope-map.md)提供来源导航。进度见计划「当前进度」。
 
-[example 内存报表路由族证据迁出计划](plans/example-report-probe-migration-plan.md)已建卡，状态 proposed，尚未启动；来源与迁出范围见 [T-ACCESS-156](tasks/T-ACCESS-156.md)。
+[example 内存报表路由族证据迁出计划](plans/example-report-probe-migration-plan.md)已建卡，状态 proposed，尚未启动，2026-12-03 起暂停；来源与迁出范围见 [T-ACCESS-156](tasks/T-ACCESS-156.md)。
 
-[个人角色随用户创建的生命周期计划](plans/personal-role-lifecycle-plan.md)已建卡，状态 proposed，尚未启动；来源与待定项见 [T-ACCESS-162](tasks/T-ACCESS-162.md)。
+[个人角色随用户创建的生命周期计划](plans/personal-role-lifecycle-plan.md)已建卡，状态 proposed，尚未启动，2026-12-03 起暂停；来源与待定项见 [T-ACCESS-162](tasks/T-ACCESS-162.md)。
 
 [专属资源归属与通用资源引用](archive/2026-10-22/resource-association-plan.md)已完成并归档，后端、原管理页面及 example 联合验收通过；现行规则见[资源关系设计](design/resource-association.md)，证据见[联合验收](archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)。
 

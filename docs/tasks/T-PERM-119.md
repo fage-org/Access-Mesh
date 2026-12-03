@@ -50,7 +50,7 @@ PermissionGrantPlanDomainServiceImpl 汇集身份/条件/转授/子权限/级联
 
 ## 非目标 / 遗留
 
-- 授权页设计 `docs/design/frontend/permission-grant.md` 对契约总册的章节引用仍是两册合并前的旧编号，由 [T-FE-084](T-FE-084.md) 统一订正；计划索引中已归档行的历史叙述与已废弃的旧契约册不改。
+- 授权页设计 `docs/design/frontend/permission-grant.md` 对契约总册的章节引用仍是两册合并前的旧编号，由 [T-FE-084](T-FE-084.md) 统一订正；计划索引中已归档行的历史叙述与已废弃的旧契约册不改。T-FE-084 已于 2026-12-03 取消，订正转登记 [Q-091](../pending-problems.md#q-091)。
 - `PermissionGrantAppServiceImpl.buildOperationIndex` 与 `DependencyAppServiceImpl.resolveExplainTarget` 的全租户读取已随 [T-PERM-125](T-PERM-125.md) 改为按类型读取；后者所在的 resource 能力包由 [T-PERM-120](T-PERM-120.md) 核查，已回链。
 - 墓碑孪生行守卫（`PermissionGrantPlanDomainServiceImpl.assertNotTombstonedSeedIdentity`）位于授权计划领域服务并引用 bootstrap 包的常量，是否属于跨能力包的业务规则由 [T-ACCESS-157](T-ACCESS-157.md) 核查，已回链。
 - 引擎实现 §7.7 的授权安全校验示意代码没有逐行核对与现状的差异；本次只确认其中「委托校验按类型批量装载」的表述与代码一致。
