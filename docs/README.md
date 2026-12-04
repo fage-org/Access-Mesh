@@ -105,6 +105,8 @@ docs/
 
 ## 执行计划
 
+[AccessMesh 通用 IAM 架构重构分阶段计划](plans/iam-architecture-refactoring-plan.md)状态 active（2026-12-04 定稿），配套[重构目标方案](design/iam-architecture-refactoring-design.md)（adopted）。
+
 [架构边界修复与维护复杂度收敛计划](plans/architecture-boundary-remediation-plan.md)已于 2026-11-02 启动，2026-12-03 起暂停，状态 blocked；[任务看板](tasks/README.md)为唯一任务清单，[原报告范围映射](tasks/evidence/architecture-boundary-remediation/scope-map.md)提供来源导航。进度见计划「当前进度」。
 
 [example 内存报表路由族证据迁出计划](plans/example-report-probe-migration-plan.md)已建卡，状态 proposed，尚未启动，2026-12-03 起暂停；来源与迁出范围见 [T-ACCESS-156](tasks/T-ACCESS-156.md)。

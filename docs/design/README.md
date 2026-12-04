@@ -46,6 +46,7 @@
 
 | 文档 | 状态 | 关联计划 |
 |---|---|---|
+| [AccessMesh 通用 IAM 架构重构方案](iam-architecture-refactoring-design.md) | adopted；已采纳重构目标方案，随阶段落地回写受影响权威文档 | [分阶段计划](../plans/iam-architecture-refactoring-plan.md) |
 | [IAM核心正确性与用户任务闭环](iam-task-closure.md) | draft；非现役契约，取舍随任务启动确定 | [执行计划](../archive/2026-09-24/iam-task-closure-plan.md) |
 
 [历史简化评估](../archive/2026-09-20/auto-grant-assessment.md)仅作追溯，当前实施依据为上方已采纳的自动授权设计。

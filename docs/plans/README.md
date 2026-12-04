@@ -6,6 +6,7 @@
 
 | 计划 | 状态 | 任务入口 |
 |---|---|---|
+| [AccessMesh 通用 IAM 架构重构分阶段计划](iam-architecture-refactoring-plan.md) | active | [任务看板](../tasks/README.md) |
 | [架构边界修复与维护复杂度收敛](architecture-boundary-remediation-plan.md) | blocked | [任务看板](../tasks/README.md) |
 | [example 内存报表路由族证据迁出](example-report-probe-migration-plan.md) | proposed | [任务看板](../tasks/README.md) |
 | [个人角色随用户创建的生命周期](personal-role-lifecycle-plan.md) | proposed | [任务看板](../tasks/README.md) |

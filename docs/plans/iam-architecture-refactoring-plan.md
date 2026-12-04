@@ -1,0 +1,112 @@
+---
+doc_type: plan
+title: AccessMesh 通用 IAM 架构重构分阶段计划
+status: active
+domain: cross-service
+design_refs:
+  - docs/design/iam-architecture-refactoring-design.md
+tasks: []
+acceptance: "阶段一至阶段五（含子里程碑）按序完成设计落地、存留非设计缺陷复核修复、新一代租户审计与权限排障体系落地、全量回归（含容器与 E2E）通过、受影响权威设计回写且索引一致后归档。"
+last_updated: 2026-12-04
+---
+
+# AccessMesh 通用 IAM 架构重构分阶段计划
+
+## 目标
+
+按[通用 IAM 架构重构方案](../design/iam-architecture-refactoring-design.md)分五个阶段（含可独立回归的子里程碑）推进 AccessMesh 架构瘦身、数据模型规范化、三执行器引擎与 OAuth2/OIDC 协议标准化、网关/SDK 升级、前端减负及收口清扫，达成「开源通用 IAM」架构基线。
+
+## 非目标
+
+- 本计划当前处于已定稿待拆卡执行阶段，本次提交不直接修改生产代码、测试或可执行 DDL。
+- 不建设多租户时区体系，不拆分新微服务，不引入外部消息队列，全库不使用物理外键。
+- 不承担历史生产库在线迁移兼容（项目尚未上线；首个正式版本发布前允许重写 Flyway `V1`，暂不建设老租户增量升级版本链）。
+- 不预先建设轻量同步协议、L2 缓存抖动/single-flight、新租约表或无审计承载期的 `AUDIT_ONLY` 空扩展点。
+- 不在本计划正文中展开任务卡细节与逐条缺陷清单；具体原子任务 ID 与明细范围在方案定稿后按阶段从[任务看板](../tasks/README.md)分配并回填至 `tasks:[]`。
+
+## 准入条件
+
+1. [重构目标方案](../design/iam-architecture-refactoring-design.md)已获用户确认定稿（`adopted`，2026-12-04）。
+2. 启动阶段一编码前，明确处置 2026-12-03 暂停的三份既有计划与未完成卡（见「既有暂停计划处置」）。
+3. 每个阶段或子里程碑启动前，按[定案入口](../design/decision-registry.md)与[工程规范](../design/project-rules.md)核对受影响权威文档与架构测试，拆出该阶段原子任务卡并建立 `depends_on` 依赖链。
+
+## 阶段编排与准出标准
+
+各阶段技术契约与取代声明以[重构目标方案](../design/iam-architecture-refactoring-design.md)对应小节为准，本节仅定义执行顺序、依赖关系、可回归里程碑与准出条件。
+
+### 阶段一：减负与基础设施打底
+- **设计锚点**：[§11.1 租户审计移除与平台审计保留](../design/iam-architecture-refactoring-design.md#s11-1-audit-boundary)、[§11.2 缓存瘦身与锁超时](../design/iam-architecture-refactoring-design.md#s11-2-cache-lock)、[§11.3 非 IAM 平台杂项剥离](../design/iam-architecture-refactoring-design.md#s11-3-platform-trim)、[§8.3 Flyway 基线](../design/iam-architecture-refactoring-design.md#s8-3-flyway-template)、[§8.4 租户门禁云原生化](../design/iam-architecture-refactoring-design.md#s8-4-tenant-gate)
+- **编排范围**：
+  - 清理租户侧三张旧审计表及全部租户写侧调用点、CSV 导出、清理任务与旧租户审计前端页，**保留 `platform_audit_log` 与平台失败/PENDING 专用切面**；
+  - 移除 `dict`/`notice`/`file`/`job`/`TaskLease`，同步清理 `AccessBootstrapInitializer`/`BootstrapGraphDefinition` 固定图类型与种子、Gateway 白名单、`SecurityWebMvcConfig` 排除路径、前端独立文件管理页及对应测试/E2E；
+  - 删除 `CombinedL1L2Store` 与 RTopic 广播器；落地 `RedisTransactionLocks.lock` 有界等待与 `LockBusyException` 统一映射；
+  - 落地租户门禁云原生化（`gate_revision` + 严格 `>` Lua + PG 核对刷新 + Gateway 受控内部回源 + 原生会话 `credential_version`）；
+  - 建立 Flyway 唯一 DDL 编辑源 `V1__init_schema.sql`，将 `ItInfra` 与 `AccessServiceSchemaPostgresTest` 切换至 Flyway（首个正式版前允许随阶段二重写 `V1`）。
+- **直接依赖**：无（首阶段）。
+- **阶段准出**：清理模块零残留且无对已删表/路由的引用；Flyway 空库启动、容器基建 `ItInfra`、平台成功/失败审计与无 `INFO` 租户门禁验证全通过。
+
+### 阶段二：核心数据模型、领域层与查询引擎垂直重塑
+
+拆分为三个**前后端与网关端到端可独立构建并回归**的子里程碑：
+
+#### 里程碑 2A：类型/域结构化、去物理外键、组织投影减法、统一删除与授权乐观锁
+- **设计锚点**：[§2.2 类型列结构化](../design/iam-architecture-refactoring-design.md#s2-2-type-columns)、[§2.3 业务域简化](../design/iam-architecture-refactoring-design.md#s2-3-biz-domain)、[§4 主体/组织/角色与锁序](../design/iam-architecture-refactoring-design.md#module-3-subject-org-role)、[§5.1 统一资源删除](../design/iam-architecture-refactoring-design.md#module-4-resource)、[§5.2 去物理外键与类型关系表](../design/iam-architecture-refactoring-design.md#s5-2-type-relation)、[§6 独立版本表与管线拆解](../design/iam-architecture-refactoring-design.md#s6-1-grant-version)
+- **编排说明**：后端数据模型与服务改造同批联动前端类型设置页、业务域页、资源关联工具、角色授权版本字段以及 `tools/`/`e2e` 夹具迁移；同步移除 `resource_association` 既有物理外键并修正 `deleteRoles` 获取 `RESOURCE_ENTITY` 锁时机。
+- **直接依赖**：阶段一完成。
+- **准出**：全库零物理外键；`domain_config`、`sys_org.path`、`GROUP_ROLE`、菜单资源投影清除；`resource_type_relation`（含 `relation_kind`、无 `*` 通配）、`biz_domain_resource_type` + `classification_declared`、`role_grant_version`（全改权入口递增）、`ProjectionCleanupDomainService`、`ResourceDeletionDomainService` 及前端/夹具联调与并发测试通过。
+
+#### 里程碑 2B：去位掩码 + 三执行器引擎重写 + `preview-grant-plan` 与前端操作 ID 端到端切透
+- **设计锚点**：[§2.1 去位掩码与传递覆盖](../design/iam-architecture-refactoring-design.md#s2-1-no-bitmask)、[§3 三执行器引擎](../design/iam-architecture-refactoring-design.md#module-2-engine)、[§5.3 依赖图多目标操作 ID 与迭代判环](../design/iam-architecture-refactoring-design.md#s5-3-dependency)、[§9.2 后端有效操作与来源链预览](../design/iam-architecture-refactoring-design.md#s9-2-frontend-grant)
+- **编排说明**：同批完成去位掩码（含种子边映射、`operation_implication` 读写 API/UI 与并发判环）、`permission_dependency_declaration`/`resource_dependency` 操作 ID 化与删除守卫、共享内核 + 三执行器引擎重写、`BusinessKeyUtil`/SDK DTO 切换、`preview-grant-plan` 有效操作/来源链后端增强（保留预算保护），以及前端直接删除 `source-chain.ts` 与全部 `BigInt` 位运算，实现零二次返工。
+- **直接依赖**：里程碑 2A 完成。
+- **准出**：全仓（含 `access-service`、`gateway`、`perm-sdk`、`example-service`、`frontend`）无 `binaryBit`/`grantedBits`/`inheritMask` 残留；三执行器接管全部调用方，前后端授权、操作覆盖配置与跨服务测试全部通过。
+
+#### 里程碑 2C：Google CEL 条件引擎、授权行内联条件与网关快照条件协议升级
+- **设计锚点**：[§7.1 Google CEL 与部署级条件时区](../design/iam-architecture-refactoring-design.md#s7-1-cel)、[§7.2 授权行内联条件与快照显式条件身份](../design/iam-architecture-refactoring-design.md#s7-2-inline-condition)、[§7.3 互斥即时失效](../design/iam-architecture-refactoring-design.md#module-6-rule)
+- **编排说明**：同批落地 `perm-common` 共享 CEL 运行时与规范化函数、`permission_condition.expression` 与服务端 AST 自动判定 `gateway_evaluable`、授权行 `inline_condition` 五项数据库约束与 `AUTO_DEP` 唯一索引、Gateway 侧 CEL 求值器与快照显式 `conditionKind` 协议（阻断 `conditionId=null` 误放行）、前端最小 CEL 双模式编辑器及互斥规则 `@PermissionChange` 即时失效；移除旧 JSON 解释器。
+- **直接依赖**：里程碑 2B 完成。
+- **准出**：旧 JSON 条件解释器与 `permission_condition.source`/孤儿回收清除；后端、Gateway 与前端 CEL 公共/内联条件全链可运行可回归；Flyway `V1` 核心表结构定型。
+
+### 阶段三：安全协议标准化、网关两层快照与 SDK 解耦
+- **设计锚点**：[§8.1 OAuth2/OIDC 与租户独立 Issuer](../design/iam-architecture-refactoring-design.md#s8-1-oauth2)、[§8.2 网关非对称签名与共享路径规范化](../design/iam-architecture-refactoring-design.md#s8-2-gateway-sign)、[§8.4 认证限流](../design/iam-architecture-refactoring-design.md#s8-4-tenant-gate)、[§10.1 Gateway 两层快照与响应式化](../design/iam-architecture-refactoring-design.md#s10-1-gateway)、[§10.2 SDK 解耦与示例](../design/iam-architecture-refactoring-design.md#s10-2-sdk)
+- **准入前置**：锁定 Spring Boot 4 对应的 Spring Authorization Server 正式兼容版本与依赖坐标。
+- **编排范围**：落地租户路径式 SAS（`/oauth2/{tenantCode}/**` + SPA `/oauth2/consent` + Sa-Token 桥接 + `client_credentials` 主体 + 持久化/撤销/`chain_exp`/活跃态与 `session_epoch`/`credential_version` 校验）；落地非对称网关内部签名（共享 `normalizedPath`）与认证限流；落地 Gateway 共享路由表（`HashMap` + `PathPattern`）+ 单用户候选两层缓存、响应式化与租户分片 `InvalidationMarker`；抽离零 Feign 的 `perm-client-core` 并补充常规 CRUD + `@RequirePermission` 示例。
+- **直接依赖**：里程碑 2C 完成。
+- **阶段准出**：标准 OAuth2/OIDC 端点与 JWKS、非对称网关凭证、两层快照匹配（含矩阵参数 `;` 负测）及跨服务垂直切片 E2E 全部通过。
+
+### 阶段四：菜单可见规则与前端管理台深化重构
+- **设计锚点**：[§9.1 声明式菜单可见规则](../design/iam-architecture-refactoring-design.md#s9-1-menu-rules)、[§9.2 授权页组件拆解](../design/iam-architecture-refactoring-design.md#s9-2-frontend-grant)
+- **编排范围**：落地 `sys_menu.visibility_rules`；拆解 `GrantDialog.vue`、`AbortController` 替代手工序号锁、草稿防抖写入及 CEL 高级编辑交互完善。
+- **直接依赖**：阶段三完成。
+- **阶段准出**：前端构建、Vitest 单测及关键管理路径端到端联调冒烟通过。
+
+### 阶段五：存留非设计缺陷清扫 + 新一代租户审计与权限排障重设计
+- **设计锚点**：[§11.1 租户审计后置边界](../design/iam-architecture-refactoring-design.md#s11-1-audit-boundary)
+- **编排范围**：
+  1. 针对架构重构后仍存留的非设计层安全、门禁、同步、CTE 与前端缺陷逐项拆卡核实、修复并补齐回归锁（详细缺陷条目拆入本阶段任务卡，不堆叠于本计划正文）；
+  2. 独立设计并落地新一代租户审计体系、`ROLE_MUTEX` 可选 `AUDIT_ONLY` 告警模式及管理员只读权限排障面板（[Q-060](../pending-problems.md#q-060)）。
+- **直接依赖**：阶段四完成。
+- **阶段准出**：全量回归 `mvn test -T 1C`（含容器 heavy 组与 E2E）及前端全量验证通过；[重构目标方案 §1.2](../design/iam-architecture-refactoring-design.md#s1-2-affected-docs) 所列全部权威文档、契约、规范与技能回写完毕。
+
+## 既有暂停计划处置
+
+2026-12-03 起处于暂停状态的既有计划（[架构边界修复与维护复杂度收敛](architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](personal-role-lifecycle-plan.md)）在本计划定稿启动前保持原状；待本计划获准启动时由用户统一确认取消或归档处置（其中 `personal-role-lifecycle-plan` 与本方案冻结 `PERSONAL` 方向冲突，启动时应明确取消/归档）。
+
+## 任务清单
+
+唯一权威任务清单与状态见[任务看板](../tasks/README.md)。本计划已定稿激活（`active`），下一步按阶段/子里程碑拆卡登记并回填下表与 frontmatter `tasks:[]`。
+
+| ID | 标题 | 状态 | 直接依赖 |
+|---|---|---|---|
+| — | 待按阶段拆卡登记 | — | — |
+
+## 归档条件
+
+1. 阶段一至阶段五拆出的全部任务均为 `done` 或 `cancelled`，无悬挂依赖。
+2. [重构目标方案](../design/iam-architecture-refactoring-design.md)所涉及的全部现行权威设计、契约总册、工程规范、DDL 与技能文件完成回写或状态切换。
+3. 全量回归与端到端验收证据落盘，四处索引（`docs/README.md`、`docs/design/README.md`、`docs/plans/README.md`、`docs/tasks/README.md`）一致后，随全部任务卡一并归档至 `docs/archive/<日期>/`。
+
+## 当前进度
+
+- **当前状态**：`active`（2026-12-04 目标方案与分阶段计划已定稿）。
+- **下一步**：处置三份既有暂停计划，并拆出阶段一原子任务卡登记至[任务看板](../tasks/README.md)后启动实施。

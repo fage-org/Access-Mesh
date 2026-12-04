@@ -1,0 +1,441 @@
+---
+doc_type: design
+title: AccessMesh 通用 IAM 架构重构方案
+status: adopted
+domain: cross-service
+last_reviewed: 2026-12-04
+---
+
+# AccessMesh 通用 IAM 架构重构方案
+
+## 1. 定位、全局原则与适用边界
+
+本文件为 AccessMesh 面向「开源通用 IAM」定位的整体架构重构目标方案（`status: adopted`，2026-12-04 定稿），对应实施编排见[分阶段计划](../plans/iam-architecture-refactoring-plan.md)。`adopted` 表示已采纳的目标架构，不代表当前代码已交付所述能力；各阶段落地过程中存在目标与现行实现的过渡差异，实际交付完成后须按[文档治理](project-rules.md#decision-governance)逐项回写或取代受影响的权威设计、契约总册、DDL、工程规范与技能文件。
+
+### 1.1 全局原则与明确边界
+
+1. **未上线优先架构洁净**：当前项目无生产存量数据，不背历史兼容包袱；表结构以 Flyway 全新 `V1` 基线重建（首个正式版本发布前允许重写 `V1`），废弃模型与死代码直接清除。
+2. **全库零物理外键**：恢复并严格执行 [project-rules.md §13.3](project-rules.md#133-设计原则) 的零物理外键原则，**移除既有 `resource_association` 表的物理外键**，所有新旧表关联均采用逻辑 ID + 公共树写锁/应用层守卫保障同租户身份一致与级联清理。
+3. **先结构重构、后清扫实现缺陷**：设计层结构改造先行，与架构重构正交的非设计层局部缺陷在架构重构完成后统一复核清扫。
+4. **全链路 UTC + 部署级单一条件时区**：平台应用维持 [project-rules.md §7.4](project-rules.md#74-日期时间类型) 的 JVM 强制 UTC（`UtcTimezoneEnvironmentPostProcessor`）及数据库 UTC 存储，**不建设多租户时区体系**；仅增加一个**部署级单一条件时区配置**（`access.condition.timezone`）用于条件规则中的本地日期/时间/星期换算。
+5. **租户审计后置重设计，平台审计完整保留**：移除租户侧三张旧审计表（`operation_log`、`permission_change_log`、`sys_login_log`）、租户审计写侧调用、CSV 导出、审计保留清理任务及网关 403 同步审计调用，待核心架构稳定后再统一重设计新一代租户审计体系与管理员只读权限排障面板（[Q-060](../pending-problems.md#q-060)）；**完整保留 `platform_audit_log` 单表、平台同事务成功审计与平台失败/PENDING 独立切面**（维持 [tenant-lifecycle.md](tenant-lifecycle.md#platform-audit) §43/§110–112）。
+6. **保持单仓模块化单体主干**：保留 `gateway` + `access-service` + `perm-sdk` + `example-service` + `common` 拓扑，不拆分新微服务，不引入外部消息队列。
+
+<a id="s1-2-affected-docs"></a>
+### 1.2 受影响的现行权威文档、规范与设施（落地时同步回写或取代）
+
+- **DDL 唯一编辑源与测试基建**：`access-service/src/main/resources/db/migration/V1__init_schema.sql` 成为唯一权威 DDL 编辑源；原 [schema/access-service.sql](schema/access-service.sql) 在切换完成后改为指向 Flyway 迁移目录的索引说明（禁止双源手工维护）；同步切换 `ItInfra`、`AccessServiceSchemaPostgresTest`、`docs/ops/*`、`tools/*`、`e2e/*`、`docker-compose.yml`、`.github/workflows/ci.yml`。
+- **架构与工程规范**：[project-rules.md](project-rules.md)（§7.4 63 位大数字符串策略调整、§9.4 锁超时异常、§13.3 恢复零物理外键、RFC 6749 非 POST/JSON 协议例外登记）、[access-service-architecture.md](access-service-architecture.md)、[access-service-capability-structure.md](access-service-capability-structure.md)、[permission-center-v3.5-design.md](permission-center-v3.5-design.md)、[decision-registry.md](decision-registry.md)、[AGENTS.md](../../AGENTS.md)、[dto-field-coverage.md](dto-field-coverage.md)。
+- **契约与引擎**：[access-service-api-contract.md](access-service-api-contract.md)、[example-service-api-contract.md](example-service-api-contract.md)；[engine/implementation.md](engine/implementation.md) 中单入口查询执行器章节由 [§3](#module-2-engine) 显式取代，[engine/overview.md](engine/overview.md) 与 [engine/core-flows.md](engine/core-flows.md) 同步回写三执行器概念与调用链路。
+- **专题与前端设计**：[resource-association.md](resource-association.md)、[dependency-auto-grant.md](dependency-auto-grant.md)（非传递/互覆盖条款由 [§2.1](#s2-1-no-bitmask) 取代）、[default-org-tree-user-lifecycle.md](default-org-tree-user-lifecycle.md)、[tenant-lifecycle.md](tenant-lifecycle.md)（§144–147 单主 `run_id` 门禁由 [§8.4](#s8-4-tenant-gate) 取代）、[service-authentication.md](service-authentication.md)、[redis-transaction-locks.md](redis-transaction-locks.md)、[services/gateway.md](services/gateway.md)、[frontend/README.md](frontend/README.md)、[frontend/permission-grant.md](frontend/permission-grant.md)。
+- **公共代码、规则与技能**：`BusinessKeyUtil`（操作位键迁移）、架构测试（`QueryBoundaryArchitectureTest`、`AppServiceOperationLogCoverageTest` 等）、`.claude/rules/permission-coding-standards.md`、`.agents/skills/` 与 `.claude/skills/` 中的 `dual-layer-cache-framework` / `permission-query-pipeline`。
+
+---
+
+## 2. 核心类型、操作模型与业务域（`type` + `domain`）
+
+<a id="module-1-type-domain"></a>
+
+### 2.1 操作模型去位掩码化与传递覆盖语义
+
+<a id="s2-1-no-bitmask"></a>
+
+- **表结构与约束**：
+  1. `operation_permission` 移除 `binary_bit` 与 `inherit_mask` 列；保留 `(tenant_id, resource_type, code)` 唯一身份与主键 `id`。
+  2. 新增逻辑关系表 `operation_implication(id, tenant_id, resource_type, parent_op_id, implied_op_id, created_at, created_by)`（无物理外键）：
+     - 唯一索引 `(tenant_id, resource_type, parent_op_id, implied_op_id)`，`CHECK (parent_op_id <> implied_op_id)`；
+     - 写入口（增/删操作蕴含边 API 与操作管理 UI）持 `RESOURCE_ENTITY` 锁串行执行：校验 `parent_op_id` 与 `implied_op_id` 属于同租户、同 `resource_type` 且均有效，并加载该类型全部边做迭代式判环，**禁止有向环（含双向互相覆盖）**。
+  3. **种子映射口径**：现有预置操作种子按 `(binary_bit, inherit_mask)` 确定性展开为初始 `operation_implication` 边——所有原 `inherit_mask = 2`（指向 `VIEW`）的写操作（`UPDATE`、`DELETE`、`MANAGE`、`ENABLE`、`RESET_PASSWORD`、`ASSIGN`、`REVOKE`、岗位写操作等）均生成 `(op -> VIEW)` 边；原 `inherit_mask = 0` 的操作（`CREATE`、`VIEW`、`VIEW_POSITION`、`ACCESS`）无初始出边；租户新建自定义操作默认无出边，由管理员在操作管理页显式配置覆盖关系。
+- **传递闭包计算与取代声明**：
+  - 引擎 `OperationCatalog` 按资源类型加载操作定义与 `operation_implication` 边，在内存中一次性计算传递闭包，提供正向覆盖 `covers(opId) -> Set<Long>` 与反向命中 `coveredBy(targetOpId) -> Set<Long>`。
+  - **显式取代声明**：操作覆盖语义调整为「**DAG 传递覆盖、写时禁环**」（如 `MANAGE → UPDATE → VIEW` 时持有 `MANAGE` 自动覆盖 `VIEW`），显式取代 [dependency-auto-grant.md](dependency-auto-grant.md#63-精确去重与互斥) 中非传递与相互覆盖约定，同步更新 `AutoGrantEngineContractPgIT` 对应断言。
+- **授权表与删除守卫**：
+  - `role_resource_permission` 将 `granted_bits` 替换为 `operation_permission_id BIGINT NOT NULL`；查询 SQL 从 `(granted_bits & mask) != 0` 改为 `operation_permission_id IN (...)`（或 `= ANY(...)`），配联合索引恢复操作维度索引下推；同步迁移 `BusinessKeyUtil`、`OperationPermissionResp`、`RolePermissionItemResp` 等公开 DTO。
+  - 删除操作定义前同时校验以下全部引用均为空：`role_resource_permission`（除 `AUTHORITY_ROOT` 种子外）、`resource_api_mapping.required_operation_id`、`operation_implication`（作为 `parent_op_id` 或 `implied_op_id`）、`permission_conflict_rule`（`PERM_MUTEX`）、`permission_dependency_declaration` 与 `resource_dependency`；自定义类型删除操作同事务清理 `AUTHORITY_ROOT` 种子，且**系统类型与自定义类型**删除操作均触发依赖声明重编译与 `AUTO_DEP` 重算。
+
+### 2.2 `type_definition` 强约束字段结构化
+
+<a id="s2-2-type-columns"></a>
+
+- 将原先混存进无 Schema `type_definition.extra` JSONB 的强约束安全元数据升格为正式表列（`extra` 仅保留纯展示或非安全扩展属性）：
+  - `managed_mode VARCHAR(16) NOT NULL DEFAULT 'MANAGED'`，`CHECK (managed_mode IN ('MANAGED', 'SYNC'))`
+  - `sync_source_service VARCHAR(128)`，`CHECK ((managed_mode = 'SYNC' AND sync_source_service IS NOT NULL) OR (managed_mode = 'MANAGED' AND sync_source_service IS NULL))`
+  - `association_mode VARCHAR(16) NOT NULL DEFAULT 'NONE'`，`CHECK (association_mode IN ('NONE', 'EXCLUSIVE', 'SHARED'))`；业务与约束校验：`EXCLUSIVE` 须 `managed_mode = 'SYNC'`，`SHARED` 须 `managed_mode = 'MANAGED'`
+  - `grant_origin_role_id BIGINT`（仅自定义 `resource_type` 可选携带，逻辑引用有效 `BASIC_ROLE`，缺省指向租户引导管理员角色）
+- **类型引用口径约定**：高频事实表（`operation_permission`、`resource_entity`、`role_resource_permission`、`operation_implication`）沿用 `resource_type INT`（`type_value`）；元数据关系表（`resource_type_relation`、`biz_domain_resource_type`）使用 `type_definition.id` 逻辑关联，均在 `RESOURCE_ENTITY` 锁内由应用层守卫校验同租户存在性与软删除状态。
+- 同步迁移前端类型设置页、资源关联工具、API DTO 与 `tools/`/`e2e` 初始化夹具，不再读写旧 `extra` 安全键。
+
+### 2.3 业务域（`biz_domain`）简化
+
+<a id="s2-3-biz-domain"></a>
+
+- 淘汰 `domain_config` 自由 JSON 表（`CLASSIFY` 迁至本节，`SUB_PERM` 迁至 [§5.2](#s5-2-type-relation)）。
+- 在 `biz_domain` 表新增 `classification_declared BOOLEAN NOT NULL DEFAULT false`：
+  - 用于无歧义区分全局域的两种状态：`classification_declared = true` 且关联表无行 = **显式空集**；`classification_declared = false` = **无声明动态补集**（保持既有全局域语义）。
+- 新增逻辑多对多关联表 `biz_domain_resource_type(id, tenant_id, biz_domain_id, resource_type_id, created_at, created_by)`（无物理外键）：
+  - 唯一约束 `(tenant_id, biz_domain_id, resource_type_id)`；
+  - 支持同一资源类型归属多个业务域；查询按 `biz_domain.id ASC` 确定性排序，消除多域重叠认领结果不稳定问题；
+  - 类型码统一全大写标准化；移除 `matchesTypeCode`、`getClassifiedTypeCodes`、`DOMAIN_ONLY` 等零调用代码；运行时鉴权管线继续不感知业务域；同步改造前端业务域管理页。
+
+---
+
+## 3. 权限查询与鉴权引擎（`engine`）
+
+<a id="module-2-engine"></a>
+
+### 3.1 共享内核 + 三执行器拆分
+
+参照 Google Zanzibar 与 AWS Verified Permissions（Cedar）的职责划分，**显式取代** [engine/implementation.md](engine/implementation.md) 中将点查、全量清单与网关准入合装于 `QueryExecutionEngine.execute(QueryRequest)` 的协议壳与混批校验矩阵，重组为「共享内核 + 三个语义专用执行器」：
+
+```text
+               ┌──────────────────────────────────────────────┐
+               │             上层：3 个薄编排执行器             │
+               ├────────────────┬────────────────┬────────────┤
+               │ Decision       │ ScopeAnd       │ Admission  │
+               │ Executor       │ ResourceExec   │ Executor   │
+               └───────┬────────┴────────┬───────┴─────┬──────┘
+                       └─────────────────┼─────────────┘
+                                         ▼
+        ┌───────────────────────────────────────────────────────┐
+        │             共享内核（EngineKernel / RunContext）      │
+        ├───────────────────────────────────────────────────────┤
+        │ 1. SubjectResolver  : 有效角色解析 + 角色互斥过滤       │
+        │ 2. OperationCatalog : 操作定义 + 内存传递闭包（§2.1）   │
+        │ 3. FactStore        : 批量查库 + 缓存读写 + 请求内去重  │
+        │ 4. PolicyEvaluator  : 固定「先条件、后互斥」求值        │
+        │ 5. AssociationFilter: 专属/通用资源关系上下文过滤       │
+        │ 6. ExecutionObserver: 单时钟、耗时/规模观测             │
+        └───────────────────────────────────────────────────────┘
+```
+
+### 3.2 三个执行器边界与出入参契约
+
+1. **`DecisionExecutor`**（服务 `QueryGate`、`auth/check`、`auth/batch-check`）
+   - 入口：`check(DecisionRequest)`（单目标与批量目标同入口，保持批量合并 SQL）。
+   - 入参：`tenantId`、`subject`（`User` 或内部 `Roles`）、`callerContext`、`List<DecisionTarget>`（每项含 `key`、类型与操作要求、`TypeOnly`/`ByCode`/`ByEntityId`、`inheritAncestors`、可选 `parentContext`、可选 `includeExplain`）。
+   - 出参：`DecisionBatchResult(executionId, evaluatedAt, Map<String, DecisionOutcome>)`，含 `allowed`、明确 `DenyReason` 与按需诊断轨迹；类型系统禁止传入清单、准入、跳过评估等非法参数组合。
+   - 执行链：`TYPE_GRANT` 命中即短路 → 未命中再查 `INSTANCE` + 祖先闭包 → 绑定父上下文 → 条件与互斥。
+2. **`ScopeAndResourceExecutor`**（服务 `auth/query-resources`、`auth/query-scopes`、`getEffectivePermissionCodes`、菜单派生与 `checkCanGrant`）
+   - 按语义拆分三个方法：
+     - `listAccessibleResources(ResourceListRequest)`：返回经 `OperationCatalog` 传递闭包展开的有效操作集合、资源标识、`scopeAll`、`canGrant` 与可选树展开结果；
+     - `queryScopes(ScopeRequest)`：返回父资源判定状态（空角色明确返回 `NO_PERMISSION`）与按范围类型分组的 `ScopeGroup`；**父权限校验与范围授权在同一次请求内强制同源读取**（同走 `ROLE_PERM_SNAPSHOT` 或同走 `FRESH_DB`），消除读源分裂；
+     - `listRawFacts(RawFactsRequest)`（内部用）：显式声明 `ReadMode`（如 `checkCanGrant` 强制 `FRESH_DB`）与是否评条件/互斥。
+3. **`AdmissionExecutor`**（服务在线 `interfaceAdmission` 与网关快照构建）
+   - 入口：`checkAdmission(AdmissionCheckRequest)` 与 `collectCandidates(AdmissionCandidatesRequest)`（按去重 `Set<TypeOperation>` 批量收集候选分支）。
+   - 语义：配置完整性校验（20071）优先于 `NO_ROLE`；核验父子结构合法性；仅评估或保留可下推 CEL 条件（显式区分无条件、公共条件与内联条件，见 [§7.2](#s7-2-inline-condition)），跳过互斥与资源树闭包。
+
+### 3.3 缓存与读源统一治理
+
+- 所有查询侧缓存统一收口在共享内核，写路径继续经 `@PermissionChange` 按目录失效：
+  - `EFFECTIVE_ROLES`、`ROLE_MUTEX_RULE` → `SubjectResolver`
+  - `TYPE_VALUE`、`TYPE_CODE` → `TypeResolutionService`（单查与批量解析统一走缓存）
+  - `CONDITION_RULES` → `PolicyEvaluator`
+  - `ROLE_PERM_SNAPSHOT` → `FactStore`（仅 `ScopeAndResourceExecutor` 按 `ReadMode.CACHED_SNAPSHOT` 消费）
+- `DecisionExecutor` 与 `AdmissionExecutor` 授权行直接按 `(roleIds, operationPermissionIds, [resourceIds])` 精确查库；`AssociationFilter` 收口资源关系过滤逻辑。
+
+---
+
+## 4. 主体、组织、角色与本地投影（`user` + `org` + `role` + `projection`）
+
+<a id="module-3-subject-org-role"></a>
+
+### 4.1 本地投影减法与统一级联清理
+
+1. **取消 `resource_entity(MENU)` 逐行投影**：菜单管理与访问控制统一走类型级 `MENU:*` 门禁，不再在 `resource_entity` 表维护菜单树镜像。
+2. **统一投影清理领域服务 `ProjectionCleanupDomainService`**：凡软删 `USER`、`ORG`、`ROLE` 本地投影实体，同事务统一执行：
+   - 软删对应 `resource_entity` 投影行；
+   - 软删指向该 `resource_entity_id` 的目标侧授权行及其 `depend_on` 子权限，递增受影响角色 `role_grant_version`；
+   - 删角色时同事务软删 `user_role` 绑定行与该角色持有的全部 `role_resource_permission` 行；
+   - 登记受影响角色、用户与服务的缓存失效。
+3. **停用/删除租户用户同步吊销原生会话**：`UserWriteAppServiceImpl` 停用与删除事务提交后立即执行 `StpUtil.logout(userId)`，防止已登录会话在 TTL 内继续访问白名单/自服务接口。
+
+### 4.2 组织与角色模型规范化
+
+1. **`sys_user_org` 增加 `tree_config_id BIGINT NOT NULL`**：
+   - `single_assoc` 与 `is_primary` 直接在 `(tenant_id, user_id, tree_config_id)` 维度校验与约束（默认树 `is_primary = true` 唯一部分索引兜底，非默认树禁止写入 `is_primary = true`），不再靠展开整棵默认树反查。
+2. **收紧 `sys_org` 表结构**：
+   - `sys_org.org_type` 改为强约束 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`（`1=组织/部门`，`2=岗位`），淘汰混用 `"1"/"2"/"ORG"/"POSITION"` 的等价判定逻辑。
+   - 删除全仓零写入的死列 `sys_org.path` 及无效索引 `idx_org_path`。
+3. **清理遗留角色类型**：
+   - 彻底移除已退役的 `GROUP_ROLE` 枚举、种子、分支与旧行兼容逻辑。
+   - 冻结未定稿的 `PERSONAL` 手工创建入口（待未来明确定义生命周期时再另行立项）。
+
+### 4.3 跨存储锁序（沿用现行权威规范）
+
+<a id="s4-3-lock-order"></a>
+
+严格沿用 [redis-transaction-locks.md](redis-transaction-locks.md#subject-lifecycle-lock) 已采纳的业务锁序（因取消菜单投影移除 `SYS_MENU`），**不另起新锁序**：
+
+```text
+SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENTITY
+```
+
+- 每个写入口仅获取自身所需子集，且必须严格遵守上述相对顺序；
+- 凡已持有 `RESOURCE_ENTITY` 锁的入口，禁止反向申请更高序锁或更新 `abstract_role`、`sys_org` 等低序表行（授权乐观锁版本迁入独立表 `role_grant_version`，见 [§6.1](#s6-1-grant-version)）；
+- 全部批量 `FOR UPDATE` 查询必须带 `ORDER BY id` 防止同表行锁死锁；
+- 修正 `RoleManageAppServiceImpl.deleteRoles`：将 `RESOURCE_ENTITY` 锁的获取位置移动到 `softDeleteRoleResources` 等一切 `resource_entity` 写操作之前（紧随 `ABSTRACT_ROLE` 锁与主体事务锁之后），消除跨系统死锁环。
+
+---
+
+## 5. 资源管理、资源关系、服务集成与自动授权（`resource`）
+
+<a id="module-4-resource"></a>
+
+### 5.1 统一资源删除入口：`ResourceDeletionDomainService`
+
+合并管理面删除、单条外部同步 `DELETE`、全量同步漂移删除与删除 `ServiceConfig` 四条清理路径，统一经 `ResourceDeletionDomainService.deleteResources(tenantId, targetIds, actorId)` 在持有 `RESOURCE_ENTITY` 锁的事务内执行：
+
+```text
+待删资源 ID 集合
+  ▼
+1. 迭代展开全量波及集：同类型子孙节点 ∪ EXCLUSIVE 专属子资源
+2. 批量软删 resource_entity
+3. 批量软删 resource_association（主资源侧 + 专属子资源侧）
+4. 批量软删关联授权行（MANUAL / AUTO_DEP / BOOTSTRAP_SEED）并级联软删其 depend_on 子权限
+5. 收缩依赖声明与编译图，并同事务重算受影响角色的 AUTO_DEP
+6. 递增受影响角色的 role_grant_version（同属 RESOURCE_ENTITY 锁域）
+7. 统一登记 PermissionChangeContext（受影响角色与服务路由失效）
+```
+
+删除 `ServiceConfig` 时同步清理该服务名下的 `service_manifest_sync`、`permission_dependency_declaration`、`resource_dependency` 并触发受影响角色 `AUTO_DEP` 重算。
+
+### 5.2 移除物理外键与合并类型关系表 `resource_type_relation`
+
+<a id="s5-2-type-relation"></a>
+
+- **移除 `resource_association` 既有物理外键**：按零物理外键原则删除 `resource_association` 对 `resource_entity` 与 `type_definition` 的物理外键约束，全部同租户目标存在性校验与软删级联由 `RESOURCE_ENTITY` 锁内领域服务统一保障。
+- **结构化类型关系表 `resource_type_relation`**（替代 `type_definition.extra.associationParentTypeCodes` 与 `domain_config(SUB_PERM)`）：
+  - **显式取消 `SUB_PERM` 通配 `*`（`ALLOW_ALL`）**：全部父子允许关系必须显式登记，不再支持隐式通配放行。
+  - 列：`(id, tenant_id, parent_type_id, child_type_id, relation_kind, created_at, created_by)`（无物理外键）：
+    - `relation_kind VARCHAR(32) NOT NULL CHECK (relation_kind IN ('ASSOCIATION_PARENT', 'SUB_PERM_CHILD'))`
+    - 唯一约束 `(tenant_id, parent_type_id, child_type_id, relation_kind)`，`CHECK (parent_type_id <> child_type_id)`。
+  - **语义与写守卫**：
+    - 子类型自身归属/引用模式唯一由 `type_definition.association_mode`（`NONE`/`EXCLUSIVE`/`SHARED`）承载；
+    - `ASSOCIATION_PARENT`：登记 `EXCLUSIVE`/`SHARED` 子类型允许归属或引用的主资源类型，写入时严格执行 `ResourceTypeOwnershipGuard` 全部父类型不变量（自定义、父类型 `association_mode = NONE`、`SYNC`、非内部投影、`EXCLUSIVE` 与主类型同来源服务），且运行时自动允许作为该主类型的授权子权限；
+    - `SUB_PERM_CHILD`：登记普通子权限白名单，与 `ASSOCIATION_PARENT` 独立维护，修改子权限白名单不会放宽关联父类型约束；租户内同一对 `(parent, child, relation_kind)` 单一规则，不按业务域分叉。
+
+### 5.3 自动授权依赖图升级与语义收敛
+
+<a id="s5-3-dependency"></a>
+
+- **衔接去位掩码（完整保留多目标操作语义）**：
+  - `permission_dependency_declaration`：移除 `source_operation_bits`/`required_operation_bits`，改为 `source_operation_id BIGINT`（可空表示任意有效操作触发）与 `required_operation_ids JSONB`（非空正整数 ID 数组，保留单条声明指定多个目标操作的能力），同步更新 `ck_dependency_declaration_state` 检查 `compile_status = 'RESOLVED'` 时 `jsonb_array_length(required_operation_ids) > 0`。
+  - `resource_dependency`（编译图展开表）：每条目标操作展开为独立边行，包含 `source_operation_id BIGINT`（可空）与 `required_operation_id BIGINT NOT NULL`；唯一索引更新为 `(tenant_id, resource_entity_id, depends_on_resource_entity_id, COALESCE(source_operation_id, 0), required_operation_id) WHERE delete_flag = 0`，彻底避免同资源对多目标操作唯一键冲突。
+  - 两张表均纳入 [§2.1](#s2-1-no-bitmask) 操作删除引用守卫。
+- **判环算法升级**：替换逐边全图 BFS 与递归 DFS，改为迭代式增量拓扑序判环（避免大图平方级耗时与长链栈溢出）。
+- **边界收敛**：
+  - `AUTO_DEP` 明确界定为「跨资源的打包隐含授权」（独立主授权 `depend_on = NULL`），不得混充父上下文数据范围（后者走 `depend_on` + `resource_association`）。
+  - 资源停用（`status = 0`）时暂停其作为 `AUTO_DEP` 传播节点（启停触发受影响角色重算），与 `resource_association` 语义拉齐。
+  - 维持「仅显式实例 `MANUAL` 作为种子、`scope_all` 与树继承不触发写时物化」的防写放大边界。
+
+---
+
+## 6. 授权管理与转授传递（`grant`）
+
+<a id="module-5-grant"></a>
+
+### 6.1 轻量乐观并发控制（独立版本表，零锁序冲突）
+
+<a id="s6-1-grant-version"></a>
+
+- **保留租户级 `RESOURCE_ENTITY` 排他锁**：`apply-grant-plan` 继续复用现行租户级 `RESOURCE_ENTITY` 锁与 [§4.3](#s4-3-lock-order) 锁序，不拆角色锁、不引入分布式读写锁。
+- **独立版本表 `role_grant_version`（绝不在 `RESOURCE_ENTITY` 锁内更新 `abstract_role` 行）**：
+  - 表结构：`role_grant_version(tenant_id BIGINT NOT NULL, abstract_role_id BIGINT NOT NULL, grant_version BIGINT NOT NULL DEFAULT 0, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (tenant_id, abstract_role_id))`（无物理外键，完全隶属于 `RESOURCE_ENTITY` 锁域）。
+  - 授权页读取角色授权时一并返回当前 `grant_version`（无记录视为 `0`），提交 `apply-grant-plan` 时携带 `expectedGrantVersion`；
+  - `apply-grant-plan` 在 `RESOURCE_ENTITY` 锁内执行条件递增（首次 UPSERT 或 `WHERE grant_version = #{expectedGrantVersion}`），受影响行数为 0 明确拒绝并发冲突，彻底防止页面静默覆写且不触碰 `abstract_role` 行锁；
+  - **全改权入口同步递增**：除 `apply-grant-plan` 外，资源删除级联、外部同步清理、依赖重编译触发的 `AUTO_DEP` 重算、类型/操作级联清理均在同事务内递增受影响角色的 `role_grant_version`。
+
+### 6.2 授权管线拆解与墓碑精度
+
+- 将 `PermissionGrantPlanDomainServiceImpl.prepare` 拆分为结构校验、解析装配、规则守卫、委托校验四个职责单一的内部组件。
+- `TombstoneIdentity` 补全 `operationPermissionId` 维度，防止单操作墓碑误锁同资源其他合法操作。
+
+---
+
+## 7. 条件规则与互斥冲突（`rule`）
+
+<a id="module-6-rule"></a>
+
+### 7.1 Google CEL 条件引擎、存储与静态分层
+
+<a id="s7-1-cel"></a>
+
+- **存储、API 与共享运行时**：
+  - `permission_condition` 表将原 JSON 规则列替换为 `expression TEXT NOT NULL`（存规范化后的 CEL 表达式文本，不再保留旧 `{logic, items[]}` JSON）；移除条件写请求（含 `ApplyGrantPlanReq`）中的客户端 `gatewayEvaluable` 入参，该布尔值一律由服务端编译期 AST 静态分析得出。
+  - 引入 Google CEL（`dev.cel:cel`）至 `perm-common`（供 `access-service` 与 `gateway` 共享同一编译/求值引擎与纯字节级 `cidrMatch(ip, cidrList)` 自定义函数，畸形 `clientIp` 严格 fail-closed）；网关与服务端均配置表达式最大长度（如 4,096 字符）、最大 AST 节点数限制及编译结果本地缓存，防止表达式复杂度 DoS。
+  - **CEL 规范化规则**：保存前经 CEL 解析器校验语法、限制返回类型为 `bool`，并由统一格式化函数对表达式做规范化（去除首尾与多余空白、统一换行与标准字面量形态）后再落库及计算 SHA-256 哈希，确保前后端与网关语义唯一。
+- **评估上下文变量与部署级单一条件时区**：
+  - 请求环境（网关与服务端共有）：`request.ip`（String）、`request.date`（String `YYYY-MM-DD`）、`request.time`（String `HH:mm`）、`request.hour`（int）、`request.dayOfWeek`（int `1..7`）；日期/时间变量按**部署级单一时区配置**（`access.condition.timezone`，不做多租户时区）由 UTC `Instant` 换算得出。
+  - 主体属性（仅服务端）：`subject.userId`、`subject.typeCode`、`subject.externalId`、`subject.attrs`（Map）。
+  - 资源属性（仅服务端）：`resource.typeCode`、`resource.code`、`resource.attrs`（Map）。
+- **编译期静态变量分析自动判定 `gateway_evaluable`**：
+  - 仅引用 `request.*` → 自动置 `gateway_evaluable = true`（可下发 Gateway 本地重评）；
+  - 引用任意 `subject.*` 或 `resource.*` → 自动置 `gateway_evaluable = false`（网关标不可本地求值，走回源/业务最终检查）；
+  - 语法错误、未声明变量、超复杂度上限或返回类型非 `bool` → 写入直接拒绝（400）。
+- **前端双模式编辑**：基础模式保留可视化表单（日期、时间、星期、IP 白/黑名单）自动生成 CEL；高级模式提供带变量提示的表达式输入框与后端实时语法/下推属性校验接口。
+
+### 7.2 内联条件收归授权行与网关快照显式条件身份
+
+<a id="s7-2-inline-condition"></a>
+
+- `permission_condition` 表仅存储可复用的公共条件模板，移除 `source` 列（淘汰 `INLINE` 假模板行、预览期负数合成 ID 及各删除路径的孤儿条件回收代码）。
+- `role_resource_permission` 新增三列：`inline_condition TEXT`、`inline_condition_hash CHAR(64)`（规范化 CEL 文本的 SHA-256）、`inline_gateway_evaluable BOOLEAN`：
+  - **完整数据库不变量约束**：
+    1. 二选一互斥：`CHECK (condition_id IS NULL OR inline_condition IS NULL)`；
+    2. 三列同步联动：`CHECK ((inline_condition IS NULL AND inline_condition_hash IS NULL AND inline_gateway_evaluable IS NULL) OR (inline_condition IS NOT NULL AND inline_condition_hash IS NOT NULL AND inline_gateway_evaluable IS NOT NULL))`；
+    3. 有条件不可转授：`CHECK ((condition_id IS NULL AND inline_condition IS NULL) OR can_grant = false)`；
+    4. 子权限不可带条件：`CHECK (depend_on IS NULL OR (condition_id IS NULL AND inline_condition IS NULL AND can_grant = false))`；
+    5. 扩展 `AUTHORITY_ROOT` 约束：同步要求 `condition_id IS NULL AND inline_condition IS NULL`。
+  - **两张唯一索引语义**：
+    - `uk_role_resource_permission_manual_direct`（`MANUAL` 直接授权）：维持忽略条件列语义（同一角色 + 资源/范围 + 操作 + 父权限至多一条有效 `MANUAL` 行，公共/内联条件为其可变属性）；
+    - `uk_role_resource_permission`（含 `AUTO_DEP`）：纳入 `(..., COALESCE(condition_id, 0), COALESCE(inline_condition_hash, ''))`，公共模板按 `condition_id` 去重，内联条件按规范化 `inline_condition_hash` 直传并去重；授权行软删时内联条件随行消亡。
+- **网关准入快照显式条件身份（阻断 `conditionId=null` 误放行）**：
+  - `InterfaceAdmissionSnapshotResp.OperationCandidateEntry` 增加显式 `conditionKind`（`UNCONDITIONAL` / `MANAGED` / `INLINE` / `CONTEXT_DEFERRED`）、`inlineConditionHash` 与 `conditionExpression`（CEL 文本）；
+  - 组装器对 `fact.hasCondition()`（公共条件或内联条件任一非空）均不得输出 `UNCONDITIONAL`；`InterfaceAdmissionMatcher` 严格按 `conditionKind` 分流，**禁止再用 `conditionId == null` 判定无条件放行**；`MANAGED`/`INLINE` 且 `conditionExpression` 为空（`gatewayEvaluable = false`）时一律走 `FALLBACK` 回源。
+
+### 7.3 互斥冲突即时失效
+
+- 全部互斥规则写入口接入 `@PermissionChange` 实时失效 `ROLE_MUTEX_RULE` 缓存并通知网关。
+- `PERM_MUTEX` 与 `operation_permission_id` 对齐，按 `resource_type` 作用域精确匹配。
+- `ROLE_MUTEX` 维持强阻断 `BLOCK_BOTH` 行为（可选 `AUDIT_ONLY` 模式待新一代租户审计体系一并设计）。
+
+---
+
+## 8. 认证、OAuth2、多租户与自举（`auth` + `tenant` + `bootstrap`）
+
+<a id="module-7-auth-tenant-bootstrap"></a>
+
+### 8.1 OAuth2 / OIDC 标准化（按租户独立 Issuer 路径）
+
+<a id="s8-1-oauth2"></a>
+
+- **两套认证职责边界**：
+  - **Sa-Token + HttpOnly Cookie**：继续承担平台与租户管理台的浏览器双身份会话认证与网关会话校验（保留 [browser-session-authentication.md](browser-session-authentication.md) 隔离模型）。
+  - **Spring Authorization Server（SAS）**：承担标准外部 OAuth2 / OIDC 协议层，按租户提供独立 Issuer 路径（对齐 Keycloak Realm 模式，完整保留现行「租户内 `client_id` 唯一、跨租户可同名」模型）：
+    - 标准端点：`/oauth2/{tenantCode}/.well-known/openid-configuration`、`/oauth2/{tenantCode}/jwks`、`/oauth2/{tenantCode}/authorize`、`/oauth2/{tenantCode}/token`、`/oauth2/{tenantCode}/revoke`、`/oauth2/{tenantCode}/introspect`、`/oauth2/{tenantCode}/userinfo`；
+    - 协议能力：`authorization_code` + PKCE、`client_credentials`、`refresh_token` 验密轮换与撤销、OIDC `id_token`（淘汰不安全的 `password` 授权模式）；
+    - RFC 6749 要求的 `GET` 与 `application/x-www-form-urlencoded` 端点显式登记为 [project-rules.md](project-rules.md)「全 POST+JSON」的协议例外。
+- **路由、SPA 与桥接集成契约**：
+  - **Gateway 与拦截器**：Gateway 新增 `/oauth2/**` 路由转发至 `access-service` 并加入白名单；前端 SPA 授权同意页路由从 `/oauth2/authorize` 迁至 `/oauth2/consent`（消除与标准授权端点的路径冲突），SAS 自定义 `consentPage` 重定向到 `/oauth2/consent`。
+  - **租户上下文与客户端映射**：自定义 `RegisteredClientRepository` 从当前请求路径 `{tenantCode}` 解析 `tenantId` 后按 `(tenant_id, client_id)` 查库；`/api/access/oauth2/client/**` 客户端管理接口保留并维护 `sys_oauth2_client` 全字段到 `RegisteredClient` 的映射。
+  - **Sa-Token 桥接与 `client_credentials` 主体**：SAS 授权码交互与同意页通过轻量 Spring Security `AuthenticationFilter` 桥接当前租户浏览器 Sa-Token HttpOnly 会话（拒绝跨租户会话及未完成强制改密的会话）；`client_credentials` 令牌无终端用户主体，签发 `sub = client_id` + `subject_type = SERVICE` + `tid = tenantId`，对接对应服务主体身份参与鉴权。
+  - **SAS 持久化与生命周期安全语义**：
+    - `OAuth2AuthorizationService` 与 `OAuth2AuthorizationConsentService` 持久化到 PostgreSQL/Redis（保证多实例一致及授权码/刷新令牌原子单次消费）；
+    - JWT 采用 **RS256 / ES256** 非对称签名与 JWKS `kid` 轮换，claims 含 `iss`/`sub`/`aud`/`exp`/`iat`/`jti`/`scope`/`tid`/`se`（`session_epoch`）/`cv`（`credential_version`）；
+    - 保留**访问令牌即时撤销**（Redis `jti` 黑名单 + `/introspect` 联动）、**refresh token 链绝对期限**（自定义 `chain_iat`/`chain_exp` 校验阻止无限续期）、以及资源校验链对**用户活跃态 + 客户端活跃态 + `session_epoch` + `credential_version`** 的全量检查；
+    - 租户 `sys_user` 新增 `credential_version BIGINT NOT NULL DEFAULT 1`（改密/重置密码时递增，替代截取 BCrypt 盐前缀）；原生 Sa-Token 会话同步在 `TenantSessionStamp` 与 `TenantAccessGuard` 增加 `credential_version` 校验。
+  - **框架版本前置**：接入前锁定 Spring Boot 4 对应的 Spring Authorization Server 正式兼容版本与依赖坐标。
+
+### 8.2 网关内部身份签名升级非对称签名
+
+<a id="s8-2-gateway-sign"></a>
+
+- 废弃全网共享的对称 HMAC 密钥 `ACCESSMESH_SIGNATURE_SECRET`。
+- Gateway 独占 **Ed25519（或 ES256）私钥**签发短时内部身份凭证（支持多 `kid` 公钥平滑轮换），下游业务服务与 `access-service` 仅配置对应公钥验签。
+- 签名载荷覆盖：`tenantId | userId | subjectType | targetService | httpMethod | normalizedPath | clientIp | exp`：
+  - **`normalizedPath` 共享规范化函数**：在 `perm-common` 提供唯一路径规范化工具，Gateway 与全部下游服务共用同一实现（统一剥离查询串、剥离路径段矩阵参数 `;...`、折叠重复斜杠、拒绝含 `..` 穿越段、统一尾斜杠与百分号解码归一化规则），杜绝两侧验签误拒或匹配分裂；
+  - **`clientIp`**：取网关可信重建后的客户端 IP（缺失时固定为空串占位参与签名）。
+
+### 8.3 Flyway 基线与新租户标准初始化
+
+<a id="s8-3-flyway-template"></a>
+
+- 引入 **Flyway** 管理 PostgreSQL DDL，以 `access-service/src/main/resources/db/migration/V1__init_schema.sql` 作为唯一权威 DDL 编辑源（首个正式版本发布前允许重写 `V1`，发布后严禁改写已发布迁移文件）；容器测试 `ItInfra` 与 `AccessServiceSchemaPostgresTest` 统一切换为 Flyway 初始化。
+- 新租户初始化保留「标准基线 SQL 函数 + 参数化固定图可重入初始化」；因项目尚未上线且无存量老租户，**本轮不提前建设 `sys_tenant.baseline_version` 与老租户增量升级状态机**，待首个正式版本发布前确有存量租户滚动升级需求时再行立项。
+
+### 8.4 租户门禁云原生化与认证限流
+
+<a id="s8-4-tenant-gate"></a>
+
+- **去掉租户门禁对 `INFO` 与单主非集群的硬依赖（显式取代声明）**：
+  - **显式取代** [tenant-lifecycle.md](tenant-lifecycle.md#redis-gate) §144–147 中基于 `INFO`/`run_id` 的单主进程绑定防线，原生兼容单机、哨兵、Redis Cluster 及禁用 `INFO` 命令的公有云托管 Redis。
+  - **代次列拆分（消除停用/恢复同代次覆盖漏洞）**：`sys_tenant` 保留 `session_epoch`（继续仅在停用 `1→0` 时递增，维持既有会话失效语义），另新增 `gate_revision BIGINT NOT NULL DEFAULT 1`（**每次启停状态变更 `1→0` 与 `0→1` 均递增**）。
+  - Redis 按单租户单 Key 存储 `access:tenant-gate:{tenantId} -> "{status}|{session_epoch}|{gate_revision}"`，带短 TTL（15~30s）。
+  - **读路径与回源协议**：
+    - 正常流量执行单 Key 普通 `GET`（零 Lua、零 `INFO`）；
+    - Gateway 不直连 PG：遇 Key 缺失或 `BLOCKED` 时，调用 `access-service` 受控内部端点 `/internal/tenant-gate/resolve`（走内部服务认证、短超时如 500ms、单租户进程内合并并发请求），由 `access-service` 查 PG 并按 `gate_revision` 条件回填 Redis；回源超时或失败一律 fail-closed 返回 503，绝不误放行；
+    - 写路径在 PG 事务内更新状态并递增 `gate_revision`（停用时同步递增 `session_epoch`），随后用不含 `INFO` 的单 Key Lua 按 **`new_gate_revision > current_gate_revision`**（严格大于）条件写入；
+    - `TenantGateRepairScheduler` 维持纯 `@Scheduled` + PG `FOR UPDATE SKIP LOCKED`，**刷新续期前必须从 PG 重读最新 `status`/`session_epoch`/`gate_revision` 核对一致后再按单 Key 写入**，禁止对未核实 Key 盲目延长 TTL（消除多 Key `READ_BATCH` Lua）。
+  - **防旧快照复活替代边界**：① 部署基线要求承载门禁与会话的 Redis 实例关闭旧 RDB 快照自动恢复（或故障恢复放流量前清空门禁与会话键）；② 原生会话（`TenantSessionStamp`/`TenantAccessGuard`）与 OAuth2 令牌均核对 `session_epoch` 与 `credential_version`；③ 接受极端主从异步复制丢失最近停用写操作时最多一个短 TTL（15~30s）收敛窗口。
+- **认证防爆破限流**：为登录、图形验证码、OAuth2 令牌端点补充 Redis 滑动窗口限流（IP + 账号/客户端双维度），并同步修正登录锁定校验前置（先判锁再执行 BCrypt 验密，触锁刷新完整锁定 TTL）。
+
+---
+
+## 9. 菜单派生与前端管理台（`menu` + `frontend`）
+
+<a id="module-8-menu-frontend"></a>
+
+### 9.1 声明式菜单可见规则
+
+<a id="s9-1-menu-rules"></a>
+
+- 淘汰 `sys_menu` 单对 `(resource_type, resource_code)` + `∃ op` 过宽派生规则，升级为声明式可见规则列 `visibility_rules JSONB`（结构化对象数组）：
+  - 元素形态：`{"resourceType": "ORG", "resourceCode": null, "requiredOps": ["VIEW"]}`（`requiredOps` 默认 `["VIEW"]`，多条规则取 OR，空数组表示登录可见公共页）；
+  - 解决融合页多资源、有写无读进页 403、以及菜单 API 与自举类型级菜单口径不一致问题。
+
+### 9.2 授权页逻辑回迁后端与前端瘦身
+
+<a id="s9-2-frontend-grant"></a>
+
+- **有效权限与来源链收归后端**：增强 `preview-grant-plan` 接口，统一返回草稿提交后的最终有效操作集合（含操作 DAG 传递闭包、资源树继承与 `AUTO_DEP` 推导）及来源链，并**保留现有 `maxItems`/`truncated` 响应预算保护**防止超大载荷；前端彻底删除 `source-chain.ts` 及全部 `BigInt` 位运算复刻代码。
+- **前端组件与交互重构**：拆解 `GrantDialog.vue` 为独立职责子组件；用标准 `AbortController` 替代 `hook.ts` 手工序号锁；草稿写 `sessionStorage` 改为防抖写入（`debounce 300ms`）；条件编辑提供 CEL 基础表单 + 高级表达式双模式；清理独立文件管理页与旧租户审计页面（保留平台审计页面）。
+
+---
+
+## 10. 外部同步、Gateway 网关、SDK 与示例（`sync` + `gateway` + `perm-sdk` + `example-service`）
+
+<a id="module-9-sync-gateway-sdk"></a>
+
+### 10.1 Gateway 两层独立缓存与响应式化
+
+<a id="s10-1-gateway"></a>
+
+1. **快照拆分为两层独立本地缓存**：
+   - **服务路由表缓存**：Key = `(tenantId, serviceCode)`，同服务所有用户共享 1 份；精确路径存 `HashMap` 实现 O(1) 查找，通配路径预编译为 Spring `PathPattern` 列表（配合 [§8.2](#s8-2-gateway-sign) 共享 `normalizedPath` 规范化函数，消除矩阵参数 `;` 绕过与歧义漏检），彻底消除 O(U × R) 内存膨胀与 240 KiB 单快照硬帽风险；保留配置代次构建自一致校验。
+   - **用户准入候选缓存**：Key = `(tenantId, subjectType, userId, serviceCode)`，仅存该用户命中的 `(type, op)` 候选与显式条件身份/可下推 CEL 表达式（见 [§7.2](#s7-2-inline-condition)）。
+2. **全链响应式化与租户分片失效**：
+   - `BrowserSessionFilter` 仅在请求携带浏览器 Cookie 时按需切异步线程（或直接改响应式 Redis 读取 Sa-Token），Bearer / M2M / OAuth2 / 匿名流量全程留在 Netty EventLoop。
+   - `InvalidationMarker` 改为按 `tenantId` 分片（`ConcurrentHashMap<Long, TenantEpochState>` + 无锁 `AtomicLong`），消除全局 `synchronized` 锁与跨租户清空失效标记窗口。
+   - 移除 403 同步调用下游写审计接口的阻塞逻辑（改为网关本地结构化日志）。
+   - 快照有效期统一用 UTC `Instant` 比较。
+
+### 10.2 SDK 解耦与示例补齐
+
+<a id="s10-2-sdk"></a>
+
+- **抽离零框架依赖的 `perm-client-core`**：
+  - 内置统一响应拆包、类型化异常、JDK `HttpClient` / Spring `RestClient` / `WebClient` 传输适配、非对称网关凭证验签过滤（显式高优先级 + 共享 `normalizedPath`）、可选 `@RequirePermission` AOP 注解鉴权，补齐 `service-config/sync-v2` 与主体/角色/成员同步接口；
+  - `perm-client-spring-boot-starter` 退化为薄自动装配层，解除对 OpenFeign 与 Servlet 栈的强绑定。
+- **示例服务补齐**：`example-service` 补充常规 ORM/Mapper CRUD + `@RequirePermission` 注解鉴权最小接入范例（维持单一强顺序同步协议，不额外建设第二套轻量同步协议）。
+
+---
+
+## 11. 审计边界、平台杂项与公共基础设施（`audit` + `platform` + `common` + `infrastructure`）
+
+<a id="module-10-audit-platform-common"></a>
+
+### 11.1 租户审计移除与平台审计完整保留
+
+<a id="s11-1-audit-boundary"></a>
+
+- **移除租户侧旧审计设施**：删除 `operation_log`、`permission_change_log`、`sys_login_log` 三张表、租户侧 `AuditDomainService.recordChangeLog`/`asyncRecordLog` 全部调用点、CSV 导出、审计保留清理任务及网关 403 同步审计调用；新一代租户审计体系、可选 `ROLE_MUTEX` `AUDIT_ONLY` 告警模式与管理员只读权限排障面板（[Q-060](../pending-problems.md#q-060)）在核心架构重构完成后另行设计。
+- **完整保留平台审计**：保留 `platform_audit_log` 单表、平台运营同事务成功审计、**平台专用失败/PENDING 独立切面**（仅移除 `@OperationLog` 切面的租户分支，保留平台异常回滚与 `TenantGateUnavailableException` 的 `FAILURE`/`PENDING` 落库）及平台运营审计查询界面，完整维持 [tenant-lifecycle.md](tenant-lifecycle.md#platform-audit) 契约。
+
+### 11.2 缓存瘦身与 Redis 锁超时保护
+
+<a id="s11-2-cache-lock"></a>
+
+- **删除 `L1_L2` 复合存储层**：彻底删除 `CombinedL1L2Store` 与 `RedissonCacheInvalidationBroadcaster`，全平台收敛为 `access-service(L2_ONLY)` + `gateway(L1_ONLY)`（保持 `L2_ONLY` 简洁实现，不预先引入 TTL 抖动与进程内 single-flight）。
+- **Redis 事务锁有界等待契约**：
+  - `RedisTransactionLocks.lock` 改为基于 `tryLockAsync(waitTime, -1, ...)` 的有界等待（默认 10~15 秒，可配置）；
+  - 超时抛出专用非受检异常 `LockBusyException`（`common.lock` 定义），触发 Spring `@Transactional` 完整回滚，由 `access-service` 全局异常处理器统一映射为并发繁忙业务错误码与 HTTP 409（或 503）友好提示，保留 `tryLock` 立即返回 `false` 的语义；同步覆盖 `TreeWriteLockSupport` 等全部 `lock` 调用方。
+
+### 11.3 非 IAM 平台杂项剥离
+
+<a id="s11-3-platform-trim"></a>
+
+- 从 IAM 主干彻底移除以下非核心后台模板模块及其表、种子、固定图、路由、白名单、测试与前端页面：
+  - `dict`（字典类型/数据）；
+  - `notice`（站内公告，含 Gateway 白名单与 `SecurityWebMvcConfig` 排除路径）；
+  - `file`（单实例本地磁盘文件及前端独立文件管理页）；
+  - `job` 与 `TaskLease`（动态 `sys_job`/`sys_job_log` 调度器、对账器、接管器及 `sys_task_execution` 租约表；`TenantGateRepairScheduler` 维持现有纯 `@Scheduled` + PostgreSQL `FOR UPDATE SKIP LOCKED`，不新建轻量租约表）。
