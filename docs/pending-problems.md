@@ -69,7 +69,7 @@ last_updated: 2026-12-03
 - **状态**：open
 - **登记**：2026-10-06
 - **来源**：[T-ACCESS-089](archive/2026-10-06/tasks/T-ACCESS-089.md) 已定范围：本次只评估，实际拆分进入路线图
-- **关联**：[工程基线](ops/engineering-baseline.md)；同类结论的任务：[T-PERM-119](tasks/T-PERM-119.md)（授权计划预检）、[T-PERM-120](tasks/T-PERM-120.md)（资源归属与引用的领域服务）
+- **关联**：[工程基线](ops/engineering-baseline.md)；同类结论的任务：[T-PERM-119](archive/2026-12-04/tasks/T-PERM-119.md)（授权计划预检）、[T-PERM-120](archive/2026-12-04/tasks/T-PERM-120.md)（资源归属与引用的领域服务）
 
 **现象与证据**：资源管理、授权计划、用户管理和 OAuth2 服务聚合多个相关入口和校验步骤，改动定位与测试准备成本较高。职责盘点见[工程基线](ops/engineering-baseline.md)，不以文件行数直接推导拆分必要性。资源归属与引用的领域服务、授权计划的预检方法按同一口径评估（T-PERM-119、T-PERM-120）。
 
@@ -82,7 +82,7 @@ last_updated: 2026-12-03
 
 - **状态**：open
 - **登记**：2026-11-23
-- **来源**：[T-PERM-116](tasks/T-PERM-116.md) 核查盘点（原报告未列）；处理方式为登记待定，不并入其转出的实现卡 [T-PERM-122](tasks/T-PERM-122.md)
+- **来源**：[T-PERM-116](archive/2026-12-04/tasks/T-PERM-116.md) 核查盘点（原报告未列）；处理方式为登记待定，不并入其转出的实现卡 [T-PERM-122](archive/2026-12-04/tasks/T-PERM-122.md)
 - **关联**：[服务认证 §3.6](design/service-authentication.md#sdk-client-scope)、[扩展指南 §2.3](design/extension-guide.md#23-sdk-接线)
 
 **现象与证据**：服务凭证白名单（`common` 的 `M2mCredentialEndpoints`）中，SDK 客户端只覆盖运行时查询、接口准入、资源同步与依赖清单发布；`/api/access/service-config/sync-v2`、`abstract-user/sync`、`abstract-user/full-sync`、`abstract-role/sync`、`abstract-role/full-sync`、`user-role/sync`、`user-role/full-sync` 没有 SDK 方法。Java 接入方调用这些端点只能自行发送 HTTP 并自造请求体；仓库 e2e 用例（`ExampleProtectedApiE2EIT`）即直接发 HTTP。

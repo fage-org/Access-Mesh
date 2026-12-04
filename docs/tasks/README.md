@@ -10,7 +10,7 @@
 
 | 领域 | 前缀 | 下一编号 |
 |---|---|---|
-| access-service 归并（跨服务） | `T-ACCESS` | 163 |
+| access-service 归并（跨服务） | `T-ACCESS` | 169 |
 | permission-center | `T-PERM` | 129 |
 | admin-service | `T-ADMIN` | 039 |
 | gateway | `T-GW` | 015 |
@@ -22,75 +22,86 @@
 
 ## 当前待办入口
 
-2026-12-03 用户决定暂停全部未完成任务：核查卡 T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158 取消（未执行）；T-PERM-127、T-PERM-128、T-ACCESS-159、T-ACCESS-161、T-ACCESS-162 保持 proposed 暂停。项目计划与演进方向将依据新的审计报告重新制定，在此之前不启动、不推进任何未完成任务，恢复或取消由用户在重订计划时决定。
+当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一 6 张原子任务卡（`T-ACCESS-163` ~ `T-ACCESS-168`）已就绪，可先启动无依赖源卡 `T-ACCESS-163`（Flyway 唯一 DDL 基线）与 `T-ACCESS-166`（缓存瘦身与锁超时/耗时观测）。
 
-[架构边界修复与维护复杂度收敛](../plans/architecture-boundary-remediation-plan.md)状态 blocked（2026-12-03 暂停）。2026-11-02 启动后的已完成批保持 done；T-ACCESS-159 对已取消核查卡的依赖见「依赖告警」；原报告范围映射中由已取消核查卡承载的条目在重订计划前没有责任任务。进度见计划「当前进度」。
-
-[example 内存报表路由族证据迁出](../plans/example-report-probe-migration-plan.md)与[个人角色随用户创建的生命周期](../plans/personal-role-lifecycle-plan.md)的方案定稿卡 T-ACCESS-161、T-ACCESS-162 暂停（保持 proposed），启动仍须经用户确认。
+2026-12-03 起暂停的三份既有计划（[架构边界修复与维护复杂度收敛](../archive/2026-12-04/architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](../archive/2026-12-04/example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](../archive/2026-12-04/personal-role-lifecycle-plan.md)）已于 2026-12-04 经用户确认取消剩余暂停卡并统一归档至[2026-12-04 归档批次](../archive/2026-12-04/README.md)（其中 `T-PERM-127` 纯锁等待/持锁耗时日志并入 `T-ACCESS-166`，`T-ACCESS-161` 过渡内存报表路由族清理并入重构计划阶段三）。
 
 [专属资源归属与通用资源引用计划](../archive/2026-10-22/resource-association-plan.md)全部七项任务已完成并归档，证据见[联合验收](../archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)。[example 持久化权限演示](../archive/2026-10-20/example-permission-demo-plan.md)保持已归档，业务页面任务保持取消，其他暂缓事项不变。
 
 ## 任务总表
 
-### 架构边界修复与维护复杂度收敛
+### AccessMesh 通用 IAM 架构重构（阶段一）
 
-[执行计划](../plans/architecture-boundary-remediation-plan.md) · [范围映射](evidence/architecture-boundary-remediation/scope-map.md)
-
-| ID | 标题 | 状态 | 直接依赖 |
-|---|---|---|---|
-| [T-PERM-113](T-PERM-113.md) | 操作定义读取统一与掩码缓存退役 | ✅ | — |
-| [T-FE-081](T-FE-081.md) | 公共分页失败后的页码与数据一致性 | ✅ | — |
-| [T-PERM-114](T-PERM-114.md) | 查询预算退役范围与日志口径定稿 | ✅ | — |
-| [T-PERM-115](T-PERM-115.md) | 内部计算预算改为执行观测日志 | ✅ | T-PERM-114 |
-| [T-ACCESS-151](T-ACCESS-151.md) | 审计饱和与事务连接占用验证 | ✅ | — |
-| [T-ACCESS-152](T-ACCESS-152.md) | 判定证据提交饱和策略修复 | ✅ | T-ACCESS-151 |
-| [T-ACCESS-153](T-ACCESS-153.md) | 现役架构规则与交付状态订正 | ✅ | — |
-| [T-FE-082](T-FE-082.md) | 零消费存储与打印工具裁剪 | ✅ | — |
-| [T-FE-083](T-FE-083.md) | 依赖图的 ECharts 按需注册精简 | ✅ | — |
-| [T-ACCESS-154](T-ACCESS-154.md) | 认证通道矩阵与 OAuth2 职责核查 | ✅ | — |
-| [T-ACCESS-155](T-ACCESS-155.md) | 租户运营结果与运行时门禁表达核查 | ✅ | — |
-| [T-PERM-116](T-PERM-116.md) | SDK 协议与客户端职责边界核查 | ✅ | — |
-| [T-ACCESS-156](T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ✅ | — |
-| [T-PERM-117](T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ✅ | — |
-| [T-ADMIN-036](T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ✅ | — |
-| [T-ADMIN-038](T-ADMIN-038.md) | 菜单聚合读取失败改为请求失败 | ✅ | T-ADMIN-036 |
-| [T-PERM-118](T-PERM-118.md) | 角色类型支持面与管理提示核查 | ✅ | — |
-| [T-PERM-119](T-PERM-119.md) | 授权计划处理阶段与目录装载核查 | ✅ | — |
-| [T-PERM-120](T-PERM-120.md) | 资源类型配置与生命周期职责核查 | ✅ | — |
-| [T-PERM-121](T-PERM-121.md) | 业务域分类与条件互斥解释边界核查 | ❌ | — |
-| [T-ACCESS-157](T-ACCESS-157.md) | 投影初始化与公共设施职责核查 | ❌ | — |
-| [T-ADMIN-037](T-ADMIN-037.md) | 平台公告与文件容量边界核查 | ❌ | — |
-| [T-FE-084](T-FE-084.md) | 授权交互状态与局部类型边界核查 | ❌ | — |
-| [T-FE-085](T-FE-085.md) | 管理导航与身份交互一致性核查 | ❌ | — |
-| [T-ACCESS-158](T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ❌ | — |
-| [T-ACCESS-159](T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ⚙️ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124、T-PERM-125、T-PERM-126、T-FE-087、T-FE-088、T-PERM-127、T-PERM-128 |
-| [T-ACCESS-160](T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
-| [T-FE-086](T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
-| [T-PERM-122](T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ✅ | — |
-| [T-PERM-123](T-PERM-123.md) | GROUP_ROLE 运行时展开退役 | ✅ | T-PERM-118 |
-| [T-PERM-124](T-PERM-124.md) | 角色同步与成员关系同步的角色类型收口 | ✅ | T-PERM-118 |
-| [T-PERM-125](T-PERM-125.md) | 授权链操作定义按类型读取与 20008 退役 | ✅ | T-PERM-119 |
-| [T-PERM-126](T-PERM-126.md) | 类型所有权声明解析合并、提示订正与关联服务接口收窄 | ✅ | — |
-| [T-FE-087](T-FE-087.md) | 类型表单与服务表单的系统设置移出扩展属性文本框 | ✅ | — |
-| [T-FE-088](T-FE-088.md) | 类型表单清空所有者角色后的指针残留 | ✅ | T-FE-087 |
-| [T-PERM-127](T-PERM-127.md) | 锁等待与持锁时长的观测日志 | ⚙️ | — |
-| [T-PERM-128](T-PERM-128.md) | org_type 表结构注释订正与等价判定合并 | ⚙️ | — |
-
-### example 内存报表路由族证据迁出
-
-[执行计划](../plans/example-report-probe-migration-plan.md)
+[执行计划](../plans/iam-architecture-refactoring-plan.md) · [重构目标方案](../design/iam-architecture-refactoring-design.md)
 
 | ID | 标题 | 状态 | 直接依赖 |
 |---|---|---|---|
-| [T-ACCESS-161](T-ACCESS-161.md) | 内存报表路由族迁出方案定稿 | ⚙️ | — |
+| [T-ACCESS-163](T-ACCESS-163.md) | Flyway 唯一 DDL 基线与测试基建切换 | ⚙️ | — |
+| [T-ACCESS-164](T-ACCESS-164.md) | 移除租户旧审计并保留平台审计与失败切面 | ⚙️ | T-ACCESS-163 |
+| [T-ACCESS-165](T-ACCESS-165.md) | 剥离非 IAM 平台杂项（dict/notice/file/job/TaskLease） | ⚙️ | T-ACCESS-163 |
+| [T-ACCESS-166](T-ACCESS-166.md) | 缓存瘦身（移除 L1_L2/RTopic）与 Redis 事务锁有界等待及耗时观测 | ⚙️ | — |
+| [T-ACCESS-167](T-ACCESS-167.md) | 租户门禁云原生化与原生会话 credential_version | ⚙️ | T-ACCESS-163、T-ACCESS-165 |
+| [T-ACCESS-168](T-ACCESS-168.md) | 阶段一联合回归验收与基线文档回写 | ⚙️ | T-ACCESS-163、T-ACCESS-164、T-ACCESS-165、T-ACCESS-166、T-ACCESS-167 |
 
-### 个人角色随用户创建的生命周期
+### 架构边界修复与维护复杂度收敛（已归档）
 
-[执行计划](../plans/personal-role-lifecycle-plan.md)
+[执行计划](../archive/2026-12-04/architecture-boundary-remediation-plan.md) · [范围映射](../archive/2026-12-04/tasks/evidence/architecture-boundary-remediation/scope-map.md)
 
 | ID | 标题 | 状态 | 直接依赖 |
 |---|---|---|---|
-| [T-ACCESS-162](T-ACCESS-162.md) | 个人角色随用户创建的生命周期方案定稿 | ⚙️ | — |
+| [T-PERM-113](../archive/2026-12-04/tasks/T-PERM-113.md) | 操作定义读取统一与掩码缓存退役 | ✅ | — |
+| [T-FE-081](../archive/2026-12-04/tasks/T-FE-081.md) | 公共分页失败后的页码与数据一致性 | ✅ | — |
+| [T-PERM-114](../archive/2026-12-04/tasks/T-PERM-114.md) | 查询预算退役范围与日志口径定稿 | ✅ | — |
+| [T-PERM-115](../archive/2026-12-04/tasks/T-PERM-115.md) | 内部计算预算改为执行观测日志 | ✅ | T-PERM-114 |
+| [T-ACCESS-151](../archive/2026-12-04/tasks/T-ACCESS-151.md) | 审计饱和与事务连接占用验证 | ✅ | — |
+| [T-ACCESS-152](../archive/2026-12-04/tasks/T-ACCESS-152.md) | 判定证据提交饱和策略修复 | ✅ | T-ACCESS-151 |
+| [T-ACCESS-153](../archive/2026-12-04/tasks/T-ACCESS-153.md) | 现役架构规则与交付状态订正 | ✅ | — |
+| [T-FE-082](../archive/2026-12-04/tasks/T-FE-082.md) | 零消费存储与打印工具裁剪 | ✅ | — |
+| [T-FE-083](../archive/2026-12-04/tasks/T-FE-083.md) | 依赖图的 ECharts 按需注册精简 | ✅ | — |
+| [T-ACCESS-154](../archive/2026-12-04/tasks/T-ACCESS-154.md) | 认证通道矩阵与 OAuth2 职责核查 | ✅ | — |
+| [T-ACCESS-155](../archive/2026-12-04/tasks/T-ACCESS-155.md) | 租户运营结果与运行时门禁表达核查 | ✅ | — |
+| [T-PERM-116](../archive/2026-12-04/tasks/T-PERM-116.md) | SDK 协议与客户端职责边界核查 | ✅ | — |
+| [T-ACCESS-156](../archive/2026-12-04/tasks/T-ACCESS-156.md) | example 最小接入与完整样例分工核查 | ✅ | — |
+| [T-PERM-117](../archive/2026-12-04/tasks/T-PERM-117.md) | 主体组织写入与 FULL 同步规模核查 | ✅ | — |
+| [T-ADMIN-036](../archive/2026-12-04/tasks/T-ADMIN-036.md) | 菜单读取故障与无权限表达核查 | ✅ | — |
+| [T-ADMIN-038](../archive/2026-12-04/tasks/T-ADMIN-038.md) | 菜单聚合读取失败改为请求失败 | ✅ | T-ADMIN-036 |
+| [T-PERM-118](../archive/2026-12-04/tasks/T-PERM-118.md) | 角色类型支持面与管理提示核查 | ✅ | — |
+| [T-PERM-119](../archive/2026-12-04/tasks/T-PERM-119.md) | 授权计划处理阶段与目录装载核查 | ✅ | — |
+| [T-PERM-120](../archive/2026-12-04/tasks/T-PERM-120.md) | 资源类型配置与生命周期职责核查 | ✅ | — |
+| [T-PERM-121](../archive/2026-12-04/tasks/T-PERM-121.md) | 业务域分类与条件互斥解释边界核查 | ❌ | — |
+| [T-ACCESS-157](../archive/2026-12-04/tasks/T-ACCESS-157.md) | 投影初始化与公共设施职责核查 | ❌ | — |
+| [T-ADMIN-037](../archive/2026-12-04/tasks/T-ADMIN-037.md) | 平台公告与文件容量边界核查 | ❌ | — |
+| [T-FE-084](../archive/2026-12-04/tasks/T-FE-084.md) | 授权交互状态与局部类型边界核查 | ❌ | — |
+| [T-FE-085](../archive/2026-12-04/tasks/T-FE-085.md) | 管理导航与身份交互一致性核查 | ❌ | — |
+| [T-ACCESS-158](../archive/2026-12-04/tasks/T-ACCESS-158.md) | 工程验证与发布支持范围核查 | ❌ | — |
+| [T-ACCESS-159](../archive/2026-12-04/tasks/T-ACCESS-159.md) | 边界修复联合验收与计划归档 | ❌ | T-PERM-113、T-FE-081、T-PERM-114、T-PERM-115、T-ACCESS-151、T-ACCESS-152、T-ACCESS-153、T-FE-082、T-FE-083、T-ACCESS-154、T-ACCESS-155、T-PERM-116、T-ACCESS-156、T-PERM-117、T-ADMIN-036、T-PERM-118、T-PERM-119、T-PERM-120、T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158、T-ACCESS-160、T-FE-086、T-PERM-122、T-ADMIN-038、T-PERM-123、T-PERM-124、T-PERM-125、T-PERM-126、T-FE-087、T-FE-088、T-PERM-127、T-PERM-128 |
+| [T-ACCESS-160](../archive/2026-12-04/tasks/T-ACCESS-160.md) | OAuth2 用户活跃判定收敛共享 | ✅ | — |
+| [T-FE-086](../archive/2026-12-04/tasks/T-FE-086.md) | 租户运营页双状态表达补齐 | ✅ | — |
+| [T-PERM-122](../archive/2026-12-04/tasks/T-PERM-122.md) | SDK 凭证通道定位落地（移除管理方法） | ✅ | — |
+| [T-PERM-123](../archive/2026-12-04/tasks/T-PERM-123.md) | GROUP_ROLE 运行时展开退役 | ✅ | T-PERM-118 |
+| [T-PERM-124](../archive/2026-12-04/tasks/T-PERM-124.md) | 角色同步与成员关系同步的角色类型收口 | ✅ | T-PERM-118 |
+| [T-PERM-125](../archive/2026-12-04/tasks/T-PERM-125.md) | 授权链操作定义按类型读取与 20008 退役 | ✅ | T-PERM-119 |
+| [T-PERM-126](../archive/2026-12-04/tasks/T-PERM-126.md) | 类型所有权声明解析合并、提示订正与关联服务接口收窄 | ✅ | — |
+| [T-FE-087](../archive/2026-12-04/tasks/T-FE-087.md) | 类型表单与服务表单的系统设置移出扩展属性文本框 | ✅ | — |
+| [T-FE-088](../archive/2026-12-04/tasks/T-FE-088.md) | 类型表单清空所有者角色后的指针残留 | ✅ | T-FE-087 |
+| [T-PERM-127](../archive/2026-12-04/tasks/T-PERM-127.md) | 锁等待与持锁时长的观测日志 | ❌ | — |
+| [T-PERM-128](../archive/2026-12-04/tasks/T-PERM-128.md) | org_type 表结构注释订正与等价判定合并 | ❌ | — |
+
+### example 内存报表路由族证据迁出（已归档）
+
+[执行计划](../archive/2026-12-04/example-report-probe-migration-plan.md)
+
+| ID | 标题 | 状态 | 直接依赖 |
+|---|---|---|---|
+| [T-ACCESS-161](../archive/2026-12-04/tasks/T-ACCESS-161.md) | 内存报表路由族迁出方案定稿 | ❌ | — |
+
+### 个人角色随用户创建的生命周期（已归档）
+
+[执行计划](../archive/2026-12-04/personal-role-lifecycle-plan.md)
+
+| ID | 标题 | 状态 | 直接依赖 |
+|---|---|---|---|
+| [T-ACCESS-162](../archive/2026-12-04/tasks/T-ACCESS-162.md) | 个人角色随用户创建的生命周期方案定稿 | ❌ | — |
 
 ### 专属资源归属与通用资源引用（已归档）
 
@@ -881,7 +892,7 @@ _（暂无——原登记 EXT-7 已立项 T-PERM-061、EXT-8 已失效，2026-09
 
 > 当被依赖的任务 `cancelled` 或设计被 `superseded` 时，下游任务在此登记，等待重连。
 
-- 2026-12-03：T-ACCESS-159（proposed，暂停）依赖已取消的 T-PERM-121、T-ACCESS-157、T-ADMIN-037、T-FE-084、T-FE-085、T-ACCESS-158，需重连。重订计划时由用户决定移除这些依赖或取消 T-ACCESS-159；在此之前不启动。
+_（当前无未处置的悬挂依赖；原 2026-12-03 登记的 T-ACCESS-159 告警已随该卡于 2026-12-04 取消归档关闭。）_
 
 ## 设计变更待核对
 

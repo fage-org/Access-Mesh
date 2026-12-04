@@ -490,7 +490,7 @@ OAuth2 委托令牌访问业务 API 由显式配置的路径白名单 + 三重�
 | `/api/access/auth/userinfo` | `{}` + Bearer | 既有用户信息响应 |
 | `/api/access/auth/user-menu` | `{}` + Bearer | `{menus,roles,permissions}` |
 
-`/api/access/auth/user-menu` 的读取失败语义（[T-ADMIN-038](../tasks/T-ADMIN-038.md)）：角色、权限码、有效资源访问、类型与资源解析、组织关系任一读取失败时请求失败（按全局异常处理返回，不新增字段与错误码），不返回空角色、空权限码或只含纯展示菜单的成功响应；前端按加载失败处理并提供重试（[登录设计](frontend/login.md#session-permissions)）。同一聚合服务支撑的 `/api/access/user/user-menus` 与 `/api/access/role/my-info` 同口径。
+`/api/access/auth/user-menu` 的读取失败语义（[T-ADMIN-038](../archive/2026-12-04/tasks/T-ADMIN-038.md)）：角色、权限码、有效资源访问、类型与资源解析、组织关系任一读取失败时请求失败（按全局异常处理返回，不新增字段与错误码），不返回空角色、空权限码或只含纯展示菜单的成功响应；前端按加载失败处理并提供重试（[登录设计](frontend/login.md#session-permissions)）。同一聚合服务支撑的 `/api/access/user/user-menus` 与 `/api/access/role/my-info` 同口径。
 
 `tenantCode` 必填，严格匹配 `[a-z][a-z0-9-]{0,63}`，通过注册表解析内部租户 ID；停止接受旧 `tenantId` 登录协议。`clientId` 可选，仅用于登录审计来源标签，不校验 OAuth2 注册、不赋予访问权。登录成功要求用户密码正确、用户启用、未临时锁定、租户共享门禁启用且代次匹配。不存在的租户不构造虚拟 tenant_id 写租户日志。
 
@@ -1452,7 +1452,7 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 - 管理台角色页的「新增角色」与表单类型选项只有 `BASIC_ROLE`。`ORG`、`POSITION` 由能力写编排层随组织事实同事务维护（本地投影，`owner_service_code=access-service`），通用接口对投影行的更新、移动、删除按 §5 的本地投影保护拒绝。
 - 角色同步（`abstract-role/sync|full-sync`，T-PERM-124）只接受自定义类型：预置类型在入口拒绝（`ROLE_TYPE_MISMATCH(20022)`），先于服务-类型白名单，白名单（§19.9）声明 `BASIC_ROLE` 或 `PERSONAL` 不生效；同步自定义类型仍须在白名单声明。外部服务因此不能按业务键改写同名已有角色行。
 - 成员关系同步（`user-role/sync|full-sync`，T-PERM-124）：`BASIC_ROLE` 是普通功能角色，白名单声明后可绑定；`PERSONAL` 拒绝（`20022`，先于白名单）。
-- `PERSONAL` 当前没有生命周期：创建主体不自动创建个人角色，没有每用户一个的约束，授权页没有个人入口。个人角色随用户创建的生命周期由[个人角色计划](../plans/personal-role-lifecycle-plan.md)定稿（T-ACCESS-162），实施前本表不变。
+- `PERSONAL` 当前没有生命周期：创建主体不自动创建个人角色，没有每用户一个的约束，授权页没有个人入口。原[个人角色计划](../archive/2026-12-04/personal-role-lifecycle-plan.md)（T-ACCESS-162）已于 2026-12-04 取消归档；按[重构方案 §4.2](iam-architecture-refactoring-design.md#module-3-subject-org-role)冻结未定稿的 `PERSONAL` 手工创建入口，待未来明确定义生命周期时另行立项。
 - `GROUP_ROLE` 的运行时展开已退役（T-PERM-123）：引擎忽略存量 `target_type='GROUP_ROLE'` 绑定行，该形态行不产生持有，不提供数据订正；类型码、类型种子与各入口的拒绝保留。`user-role/revoke` 按 `target_type='ROLE'` 查关系，查不到该形态的绑定行（返回 `USER_ROLE_RELATION_NOT_FOUND`），这类行不需要清理。
 - 自定义类型的角色只能经角色同步创建。`abstract-role/create` 在领域层按预置枚举校验类型值（`RoleType.fromValue`），自定义类型值不在枚举内，请求以 HTTP 400「参数错误」返回，角色不落库；已存在的行可经 `update`、`move`、`remove` 维护。
 - 角色同步的父角色类型须与角色自身类型一致（同管理接口 `create`、`move` 的规则）：`parentRoleTypeCode` 可省略或传同类型；传其他类型时逐条返回 `NON_RETRYABLE`、full-sync 该项记 `failed`，原因均为 `PARENT_TYPE_MISMATCH`，位于只读版本预判之后、不推进同步版本（与资源同步 §19.1、§19.2 同款）。跨类型父边会让外部角色挂到管理台角色之下，管理面删除父角色时按 `parent_id` 级联软删全部子孙并回收其授权。
@@ -1628,7 +1628,7 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 
 **错误码枚举（apply-grant-plan 链路，精简）**：20001 ROLE_NOT_FOUND / 20003 ROLE_DISABLED / 20004 RESOURCE_NOT_FOUND / 20005 OPERATION_NOT_FOUND / 20006 CONDITION_NOT_FOUND / 20007 RESOURCE_TYPE_NOT_FOUND / 20009 PARENT_PERMISSION_NOT_FOUND / 20010 PARENT_PERMISSION_NOT_TOP_LEVEL / 20011 SUB_PERMISSION_RESOURCE_TYPE_NOT_ALLOWED / 20012 RESOURCE_CODE_REQUIRED（INSTANCE 缺 resourceCode 服务端兜底）/ **20033 DIRECT_PERMISSION_CONFLICT（同角色+资源/范围+操作+父权限的 MANUAL 直接授权已存在）** / 20034 AUTO_DEP_READONLY / 20036 PERMISSION_NOT_FOUND / 20040 GRANT_CANNOT_DELEGATE / **20041 CONDITIONAL_PERMISSION_CANNOT_DELEGATE（条件权限不可转授）** / **20042 CONDITION_DISABLED（🔧 2026-08-08 产品确认：新写入/变更的主权限 conditionCode 必须为启用状态）** / **20043 SUB_PERMISSION_ATTRIBUTE_NOT_ALLOWED（🔧 2026-08-08 定案：子权限不承载条件/再授予——create 非 null/false 或 update 目标为子权限均拒绝，系统不变量）** / **20061 AUTHORITY_ROOT_READONLY（T-PERM-062：授权根种子行只读——updates/removes/向其挂子权限拒绝，随类型生命周期维护，见 §13）** / **20074 BOOTSTRAP_SEED_READONLY（T-PERM-106：平台初始化种子行只读，不可修改或删除；2026-10-06 逐任务评审补录）** / **20075 BOOTSTRAP_TOMBSTONE_TWIN_READONLY（固定图墓碑身份孪生行只读；bootstrap 校验方案 A 写守卫，2026-10-06 拍板）**；**砍 20037/20039**；20013/20014/20035 随旧子权限接口移除；20038 随同键重建语义废弃；20008 随操作定义按类型读取退役（T-PERM-125）。
 
-> **操作定义按类型读取**（T-PERM-119 定向，2026-11-26 用户确认；[T-PERM-125](../tasks/T-PERM-125.md) 实施）：本接口的预检、`role-resource-permission/list` 与保存后的响应组装、§12.3.1 来源解释的目标解析都只读取相关资源类型的操作定义，不再装载全租户操作定义；预检的类型集合覆盖新建项、被更新行、被删除行与级联子权限。按 20008 区分「操作码存在于其他类型」的调用方此后统一收到 20005。
+> **操作定义按类型读取**（T-PERM-119 定向，2026-11-26 用户确认；[T-PERM-125](../archive/2026-12-04/tasks/T-PERM-125.md) 实施）：本接口的预检、`role-resource-permission/list` 与保存后的响应组装、§12.3.1 来源解释的目标解析都只读取相关资源类型的操作定义，不再装载全租户操作定义；预检的类型集合覆盖新建项、被更新行、被删除行与级联子权限。按 20008 区分「操作码存在于其他类型」的调用方此后统一收到 20005。
 
 > **20040 reason 细分（T-PERM-062，2026-09-12）**：拒绝 message 形如 `Cannot delegate <key>; reason=<REASON>`；委托失败（NO_PERMISSION/NO_GRANT_RIGHT）且目标为自定义 resource_type（is_system=false）在租户内零条可转授覆盖行时，reason 为 **TYPE_GRANT_ORIGIN_MISSING**（类型未初始化/种子被直改库清除——前端据此引导到类型定义页确认所有者角色；种子行经产品链路不可销毁，该 reason 正常运维不应出现）。内置类型零可转授行是转授链收窄的设计状态，reason 维持 NO_PERMISSION/NO_GRANT_RIGHT。
 

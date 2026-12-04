@@ -22,7 +22,7 @@ last_reviewed: 2026-11-25   # T-PERM-118 核查收口：§1 补类型支持面�
 | 类型 | 来源 | 权限分配归属 |
 |---|---|---|
 | `ORG` / `POSITION` | 组织投影自动生成（`access.application` 同事务维护，`default-org-tree-user-lifecycle.md:167`） | 权限授予页（v3 已重建，T-FE-036；组织入口已联调 T-FE-037，2026-09-04） |
-| `PERSONAL` | 无同步连带生命周期——创建 `abstract_user` 时**不**自动创建个人角色（schema `abstract_user` 表注释的反面陈述即此意，2026-10-06 逐任务评审修正本表曾反引该注释；随用户创建的个人角色生命周期由[个人角色计划](../../plans/personal-role-lifecycle-plan.md)定稿，实施前维持现状） | 权限授予页（v3 已重建；个人入口首期移除——实施个人角色计划后恢复）+ 2.1 用户详情页弹窗 |
+| `PERSONAL` | 无同步连带生命周期——创建 `abstract_user` 时**不**自动创建个人角色（schema `abstract_user` 表注释的反面陈述即此意，2026-10-06 逐任务评审修正本表曾反引该注释；原[个人角色计划](../../archive/2026-12-04/personal-role-lifecycle-plan.md)已取消归档，按[重构方案 §4.2](../iam-architecture-refactoring-design.md#module-3-subject-org-role)冻结 `PERSONAL` 手工创建入口） | 权限授予页（v3 已重建；个人入口首期移除）+ 2.1 用户详情页弹窗 |
 
 **设计依据**：ORG/POSITION/PERSONAL 被抽象成角色，只是为了让它们能"像角色一样被分配权限"——它们本身不是"被管理的角色"。角色管理页的职责是**管理角色**（创建/编辑/删除功能角色），不是**分配和管理权限**。权限分配是权限授予页的职责（v3 已重建，T-FE-036）（`default-org-tree-user-lifecycle.md:72`：功能角色分配走 `ROLE:MANAGE`，不归 `ORG`/`USER` 资源类型）。
 
@@ -224,7 +224,7 @@ Phase 1 不改后端，🔧❌ 项登记为 Phase 2 后端任务 T-PERM-022。**
 
 - **RoleResp 缺 `roleTypeName` 友好字段**：后端已返回 `roleTypeName`，但前端统一用 `ROLE_TYPE_LABEL` 映射更稳（防类型码扩展时后端未同步）。非缺口。
 - **本页范围限定**：角色管理页仅管理 BASIC_ROLE（T-PERM-043 后唯一可手工创建的功能角色）。ORG/POSITION 由能力写编排层随组织事实同事务维护、PERSONAL 类型保留但无生命周期机制（2026-10-06 口径修正：旧「PERSONAL 由同步生成」叙事废止），不在本页展示——它们被抽象成角色仅为"像角色一样被分配权限"，权限分配归权限授予页（v3 已重建，T-FE-036；组织入口已联调 T-FE-037、个人入口首期移除）与 2.1 用户详情弹窗（评审确认 B 选项 3）。GROUP_ROLE 写入口已删除、选项隐藏（存量节点不展示，delete/move 后端仍可用作清理）。非缺口，是设计意图。
-- **PERSONAL 权限分配入口**（原 T-FE-014 设计要点，v3 首期移除个人入口，permission-grant.md §1.2）：① 权限授予页选角色时能选到 PERSONAL（个人角色随用户创建的生命周期由[个人角色计划](../../plans/personal-role-lifecycle-plan.md)定稿，实施后恢复）；② 2.1 用户详情页弹额外窗口配置该用户 PERSONAL 角色的权限（弹窗形式避免页面杂乱）。
+- **PERSONAL 权限分配入口**（原 T-FE-014 设计要点，v3 首期移除个人入口，permission-grant.md §1.2）：① 权限授予页选角色时能选到 PERSONAL（原[个人角色计划](../../archive/2026-12-04/personal-role-lifecycle-plan.md)已取消归档，按重构方案冻结 `PERSONAL` 手工创建入口）；② 2.1 用户详情页弹额外窗口配置该用户 PERSONAL 角色的权限（弹窗形式避免页面杂乱）。
 
 ## 9. 已知限制（Phase 1）
 

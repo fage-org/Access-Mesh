@@ -54,7 +54,7 @@ Controller ──► AppService（调度层） ──► DomainService（领域�
 
 - `ORG`：组织角色，支持树形结构，可参与授权。
 - `POSITION`：职位角色，分配给用户时可通过 `user_role.relation_id` 绑定所属组织。
-- `PERSONAL`：个人角色类型，当前只保留类型码与类型种子，没有生命周期——创建主体不自动创建个人角色，也没有每用户一个的约束；后端通用接口可创建、授权与分配，管理台没有维护页与授权入口。随用户创建的个人角色生命周期由[个人角色计划](../../plans/personal-role-lifecycle-plan.md)定稿。
+- `PERSONAL`：个人角色类型，当前只保留类型码与类型种子，没有生命周期——创建主体不自动创建个人角色，也没有每用户一个的约束；后端通用接口可创建、授权与分配，管理台没有维护页与授权入口。原[个人角色计划](../../archive/2026-12-04/personal-role-lifecycle-plan.md)已取消归档；按[重构方案 §4.2](../iam-architecture-refactoring-design.md#module-3-subject-org-role)冻结未定稿的 `PERSONAL` 手工创建入口，待未来明确定义生命周期时另行立项。
 - `GROUP_ROLE`：分组角色，写入入口全部拒绝，运行时展开已退役——存量组绑定行被忽略、不产生持有（T-PERM-123）；只保留存量行的读取与清理通道。各角色类型在各入口的支持面以[契约总册 §10.6](../access-service-api-contract.md#contract-section-10-6)为准。
 - `BASIC_ROLE`：基础角色，承载可复用权限配置。
 

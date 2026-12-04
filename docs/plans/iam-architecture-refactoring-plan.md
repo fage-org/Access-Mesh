@@ -5,7 +5,13 @@ status: active
 domain: cross-service
 design_refs:
   - docs/design/iam-architecture-refactoring-design.md
-tasks: []
+tasks:
+  - T-ACCESS-163
+  - T-ACCESS-164
+  - T-ACCESS-165
+  - T-ACCESS-166
+  - T-ACCESS-167
+  - T-ACCESS-168
 acceptance: "阶段一至阶段五（含子里程碑）按序完成设计落地、存留非设计缺陷复核修复、新一代租户审计与权限排障体系落地、全量回归（含容器与 E2E）通过、受影响权威设计回写且索引一致后归档。"
 last_updated: 2026-12-04
 ---
@@ -18,7 +24,7 @@ last_updated: 2026-12-04
 
 ## 非目标
 
-- 本计划当前处于已定稿待拆卡执行阶段，本次提交不直接修改生产代码、测试或可执行 DDL。
+- 本计划当前已进入阶段一拆卡就绪状态，阶段二至阶段五任务卡按阶段推进时拆出并回填至 `tasks:[]`。
 - 不建设多租户时区体系，不拆分新微服务，不引入外部消息队列，全库不使用物理外键。
 - 不承担历史生产库在线迁移兼容（项目尚未上线；首个正式版本发布前允许重写 Flyway `V1`，暂不建设老租户增量升级版本链）。
 - 不预先建设轻量同步协议、L2 缓存抖动/single-flight、新租约表或无审计承载期的 `AUDIT_ONLY` 空扩展点。
@@ -39,7 +45,7 @@ last_updated: 2026-12-04
 - **编排范围**：
   - 清理租户侧三张旧审计表及全部租户写侧调用点、CSV 导出、清理任务与旧租户审计前端页，**保留 `platform_audit_log` 与平台失败/PENDING 专用切面**；
   - 移除 `dict`/`notice`/`file`/`job`/`TaskLease`，同步清理 `AccessBootstrapInitializer`/`BootstrapGraphDefinition` 固定图类型与种子、Gateway 白名单、`SecurityWebMvcConfig` 排除路径、前端独立文件管理页及对应测试/E2E；
-  - 删除 `CombinedL1L2Store` 与 RTopic 广播器；落地 `RedisTransactionLocks.lock` 有界等待与 `LockBusyException` 统一映射；
+  - 删除 `CombinedL1L2Store` 与 RTopic 广播器；落地 `RedisTransactionLocks.lock` 有界等待、`LockBusyException` 统一映射及主体锁/树锁等待与持锁耗时观测日志（承接原已取消 `T-PERM-127` 纯日志需求）；
   - 落地租户门禁云原生化（`gate_revision` + 严格 `>` Lua + PG 核对刷新 + Gateway 受控内部回源 + 原生会话 `credential_version`）；
   - 建立 Flyway 唯一 DDL 编辑源 `V1__init_schema.sql`，将 `ItInfra` 与 `AccessServiceSchemaPostgresTest` 切换至 Flyway（首个正式版前允许随阶段二重写 `V1`）。
 - **直接依赖**：无（首阶段）。
@@ -70,7 +76,7 @@ last_updated: 2026-12-04
 ### 阶段三：安全协议标准化、网关两层快照与 SDK 解耦
 - **设计锚点**：[§8.1 OAuth2/OIDC 与租户独立 Issuer](../design/iam-architecture-refactoring-design.md#s8-1-oauth2)、[§8.2 网关非对称签名与共享路径规范化](../design/iam-architecture-refactoring-design.md#s8-2-gateway-sign)、[§8.4 认证限流](../design/iam-architecture-refactoring-design.md#s8-4-tenant-gate)、[§10.1 Gateway 两层快照与响应式化](../design/iam-architecture-refactoring-design.md#s10-1-gateway)、[§10.2 SDK 解耦与示例](../design/iam-architecture-refactoring-design.md#s10-2-sdk)
 - **准入前置**：锁定 Spring Boot 4 对应的 Spring Authorization Server 正式兼容版本与依赖坐标。
-- **编排范围**：落地租户路径式 SAS（`/oauth2/{tenantCode}/**` + SPA `/oauth2/consent` + Sa-Token 桥接 + `client_credentials` 主体 + 持久化/撤销/`chain_exp`/活跃态与 `session_epoch`/`credential_version` 校验）；落地非对称网关内部签名（共享 `normalizedPath`）与认证限流；落地 Gateway 共享路由表（`HashMap` + `PathPattern`）+ 单用户候选两层缓存、响应式化与租户分片 `InvalidationMarker`；抽离零 Feign 的 `perm-client-core` 并补充常规 CRUD + `@RequirePermission` 示例。
+- **编排范围**：落地租户路径式 SAS（`/oauth2/{tenantCode}/**` + SPA `/oauth2/consent` + Sa-Token 桥接 + `client_credentials` 主体 + 持久化/撤销/`chain_exp`/活跃态与 `session_epoch`/`credential_version` 校验）；落地非对称网关内部签名（共享 `normalizedPath`）与认证限流；落地 Gateway 共享路由表（`HashMap` + `PathPattern`）+ 单用户候选两层缓存、响应式化与租户分片 `InvalidationMarker`；抽离零 Feign 的 `perm-client-core`，补充常规 CRUD + `@RequirePermission` 示例，并一并完成 `example-service` 过渡内存报表路由族（`/api/example/report/**`）独有 SDK/E2E 证据迁出与清理（承接已归档 `example-report-probe-migration-plan`）。
 - **直接依赖**：里程碑 2C 完成。
 - **阶段准出**：标准 OAuth2/OIDC 端点与 JWKS、非对称网关凭证、两层快照匹配（含矩阵参数 `;` 负测）及跨服务垂直切片 E2E 全部通过。
 
@@ -90,15 +96,24 @@ last_updated: 2026-12-04
 
 ## 既有暂停计划处置
 
-2026-12-03 起处于暂停状态的既有计划（[架构边界修复与维护复杂度收敛](architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](personal-role-lifecycle-plan.md)）在本计划定稿启动前保持原状；待本计划获准启动时由用户统一确认取消或归档处置（其中 `personal-role-lifecycle-plan` 与本方案冻结 `PERSONAL` 方向冲突，启动时应明确取消/归档）。
+2026-12-04 经用户逐项确认，2026-12-03 起暂停的三份既有计划及全部 39 张附属任务卡、3 个附属证据目录已统一归档至 [2026-12-04 归档批次](../archive/2026-12-04/README.md)：
+
+- [架构边界修复与维护复杂度收敛](../archive/2026-12-04/architecture-boundary-remediation-plan.md)：28 张已完成卡保持 `done` 历史事实，剩余三张暂停卡 `T-PERM-127`/`T-PERM-128`/`T-ACCESS-159` 标 `cancelled`；其中 `T-PERM-127` 纯「锁等待与持锁耗时观测日志」并入阶段一 [T-ACCESS-166](../tasks/T-ACCESS-166.md)。
+- [example 内存报表路由族证据迁出](../archive/2026-12-04/example-report-probe-migration-plan.md)：`T-ACCESS-161` 标 `cancelled` 归档，过渡内存报表路由族清理及独有证据迁出并入本计划阶段三（§10.2）。
+- [个人角色随用户创建的生命周期](../archive/2026-12-04/personal-role-lifecycle-plan.md)：`T-ACCESS-162` 标 `cancelled` 归档，按重构方案 §4.2 冻结未定稿的 `PERSONAL` 手工创建入口。
 
 ## 任务清单
 
-唯一权威任务清单与状态见[任务看板](../tasks/README.md)。本计划已定稿激活（`active`），下一步按阶段/子里程碑拆卡登记并回填下表与 frontmatter `tasks:[]`。
+唯一权威任务清单与状态见[任务看板](../tasks/README.md)。阶段一已拆出 6 张原子任务卡并登记；阶段二至阶段五按阶段准入拆卡回填。
 
 | ID | 标题 | 状态 | 直接依赖 |
 |---|---|---|---|
-| — | 待按阶段拆卡登记 | — | — |
+| [T-ACCESS-163](../tasks/T-ACCESS-163.md) | Flyway 唯一 DDL 基线与测试基建切换 | ⚙️ | — |
+| [T-ACCESS-164](../tasks/T-ACCESS-164.md) | 移除租户旧审计并保留平台审计与失败切面 | ⚙️ | T-ACCESS-163 |
+| [T-ACCESS-165](../tasks/T-ACCESS-165.md) | 剥离非 IAM 平台杂项（dict/notice/file/job/TaskLease） | ⚙️ | T-ACCESS-163 |
+| [T-ACCESS-166](../tasks/T-ACCESS-166.md) | 缓存瘦身（移除 L1_L2/RTopic）与 Redis 事务锁有界等待及耗时观测 | ⚙️ | — |
+| [T-ACCESS-167](../tasks/T-ACCESS-167.md) | 租户门禁云原生化与原生会话 credential_version | ⚙️ | T-ACCESS-163、T-ACCESS-165 |
+| [T-ACCESS-168](../tasks/T-ACCESS-168.md) | 阶段一联合回归验收与基线文档回写 | ⚙️ | T-ACCESS-163、T-ACCESS-164、T-ACCESS-165、T-ACCESS-166、T-ACCESS-167 |
 
 ## 归档条件
 
@@ -108,5 +123,5 @@ last_updated: 2026-12-04
 
 ## 当前进度
 
-- **当前状态**：`active`（2026-12-04 目标方案与分阶段计划已定稿）。
-- **下一步**：处置三份既有暂停计划，并拆出阶段一原子任务卡登记至[任务看板](../tasks/README.md)后启动实施。
+- **当前状态**：`active`（2026-12-04 目标方案与分阶段计划已定稿；三份暂停计划已完成归档；阶段一 6 张原子任务卡 `T-ACCESS-163` ~ `T-ACCESS-168` 已建卡登记）。
+- **下一步**：启动阶段一无前置依赖源卡 [T-ACCESS-163](../tasks/T-ACCESS-163.md)（Flyway 唯一 DDL 基线）与 [T-ACCESS-166](../tasks/T-ACCESS-166.md)（缓存瘦身与锁超时/耗时观测）。

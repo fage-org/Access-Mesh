@@ -42,7 +42,7 @@
 
 ## 待实施方案
 
-[架构边界修复与维护复杂度收敛计划](../plans/architecture-boundary-remediation-plan.md)跟踪[操作目录统一](access-service-architecture.md#operation-catalog-consistency)、[查询规模与时间观测](access-service-architecture.md#query-observation-boundary)、[判定证据专属提交](access-service-architecture.md#query-evidence-submission)的已采纳目标，上述目标已随已确认批交付；核查批与派生实现卡按卡推进，结构建议逐项经用户确认，进度见计划「当前进度」。
+原[架构边界修复与维护复杂度收敛计划](../archive/2026-12-04/architecture-boundary-remediation-plan.md)跟踪的[操作目录统一](access-service-architecture.md#operation-catalog-consistency)、[查询规模与时间观测](access-service-architecture.md#query-observation-boundary)、[判定证据专属提交](access-service-architecture.md#query-evidence-submission)等已交付目标保持现役有效；该计划及另两份暂停计划已于 2026-12-04 随 39 张任务卡统一归档至[归档批次](../archive/2026-12-04/README.md)，后续演进由下方重构方案与分阶段计划承接。
 
 | 文档 | 状态 | 关联计划 |
 |---|---|---|
@@ -122,6 +122,7 @@ Claude 按需技能位于 `.claude/skills/`。
 
 | 归档批次              | 说明                                                                                                                                            |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| [2026-12-04](../archive/2026-12-04/README.md) | 三份暂停既有计划（架构边界修复、example 内存报表路由族迁出、个人角色生命周期）及 39 张任务卡、3 个证据目录归档；由通用 IAM 架构重构计划接续。 |
 | [2026-10-20](../archive/2026-10-20/README.md) | example 持久化权限演示完成；设计与 API 保持现役，计划/任务/证据归档。 |
 | [2026-10-18](../archive/2026-10-18/README.md) | T-ACCESS-114 服务凭证 SHA-256 验密任务与验收证据归档，现行规则见服务认证 §3.2 与契约总册 §24。 |
 | [2026-09-26](../archive/2026-09-26/README.md) | T-ACCESS-064：当前决定归所属规范、入口只导航；旧两册与压缩前原文冻结，增量核对及语义对照随任务归档。 |

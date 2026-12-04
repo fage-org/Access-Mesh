@@ -95,7 +95,7 @@ cn.ac.fage.accessmesh.access
 - 递归环保护（P2-4）：菜单树构建以 `visited` 集合防脏数据 parent 环/重复（重复祖先导致死循环时停止递归），避免脏数据引发栈溢出。
 
 <a id="menu-read-failure"></a>
-**菜单聚合读取失败的表达**（[T-ADMIN-038](../tasks/T-ADMIN-038.md) 交付，方向由 T-ADMIN-036 核查、2026-11-24 用户确认）：`/api/access/auth/user-menu`、`/api/access/user/user-menus`、`/api/access/role/my-info` 聚合读取中，角色、权限码、有效资源访问、类型与资源解析、组织关系的读取失败一律使请求失败：`UserMenuQueryAppServiceImpl` 不捕获这些读取的异常，失败按全局异常处理返回通用系统错误，日志记录根因异常；前端按加载失败处理并提供重试（[登录设计](frontend/login.md#session-permissions)）。不返回空角色、空权限码或只含纯展示菜单的成功响应，不新增响应字段与错误码。解析不到投影主体（`resolveUserId` 为空）不是读取失败，仍按无角色处理。回归锁见 `UserMenuQueryAppServiceImplTest`（各读取点异常原样抛出）与 `UserMenuQueryAppServiceTransactionTest`（经 `PermissionViewAppService` 事务代理的失败抛出原始异常）。
+**菜单聚合读取失败的表达**（[T-ADMIN-038](../archive/2026-12-04/tasks/T-ADMIN-038.md) 交付，方向由 T-ADMIN-036 核查、2026-11-24 用户确认）：`/api/access/auth/user-menu`、`/api/access/user/user-menus`、`/api/access/role/my-info` 聚合读取中，角色、权限码、有效资源访问、类型与资源解析、组织关系的读取失败一律使请求失败：`UserMenuQueryAppServiceImpl` 不捕获这些读取的异常，失败按全局异常处理返回通用系统错误，日志记录根因异常；前端按加载失败处理并提供重试（[登录设计](frontend/login.md#session-permissions)）。不返回空角色、空权限码或只含纯展示菜单的成功响应，不新增响应字段与错误码。解析不到投影主体（`resolveUserId` 为空）不是读取失败，仍按无角色处理。回归锁见 `UserMenuQueryAppServiceImplTest`（各读取点异常原样抛出）与 `UserMenuQueryAppServiceTransactionTest`（经 `PermissionViewAppService` 事务代理的失败抛出原始异常）。
 
 门禁与限额：
 
@@ -306,14 +306,14 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 <a id="operation-catalog-consistency"></a>
 ### 普通操作目录统一（已实施）
 
-2026-11-01 确认，[T-PERM-113](../tasks/T-PERM-113.md) 于 2026-11-02 实施。普通最终判定复用本次执行已从数据库批量装载的新鲜操作目录（`freshOperations`，与 `resolveOperations`/准入同桶共享），与准入的目录来源保持一致；请求内保留首次读取记忆，不承诺在途请求与后续数据库提交线性化。
+2026-11-01 确认，[T-PERM-113](../archive/2026-12-04/tasks/T-PERM-113.md) 于 2026-11-02 实施。普通最终判定复用本次执行已从数据库批量装载的新鲜操作目录（`freshOperations`，与 `resolveOperations`/准入同桶共享），与准入的目录来源保持一致；请求内保留首次读取记忆，不承诺在途请求与后续数据库提交线性化。
 
 原 `OPERATION_PERMISSIONS_BY_TYPE` 的 L1_L2 长 TTL 目录（查库旧值越过提交后失效再回填的窗口来源）已整体退役：目录条目、`QueryReadSupport.maskOperations`、写路径五处 evict 失效（create/update/deleteOperations、resource_type 创建预置、type-definition/remove 级联）与线格式约束同批删除；其他缓存目录、授权快照剩余 TTL 与公共广播协议不变，未新增跨实例版本协调框架。缓存技能双副本已同步。
 
 <a id="query-observation-boundary"></a>
 ### 查询规模与时间观测（已实施）
 
-2026-11-01 确认目标，[T-PERM-114](../tasks/T-PERM-114.md) 于 2026-11-02 定稿（三项实现取舍同日用户拍板：观测阈值复用 `accessmesh.query.limits` 原键原默认、摘要补 tenantId 字段、失败执行同样输出摘要），[T-PERM-115](../tasks/T-PERM-115.md) 同日实施完毕。以日志观察实际批量和复杂查询负载，不再以内部计算数量或引擎执行时间阈值拒绝查询。本目标仅取代下表所列计算预算，其他独立校验保持。
+2026-11-01 确认目标，[T-PERM-114](../archive/2026-12-04/tasks/T-PERM-114.md) 于 2026-11-02 定稿（三项实现取舍同日用户拍板：观测阈值复用 `accessmesh.query.limits` 原键原默认、摘要补 tenantId 字段、失败执行同样输出摘要），[T-PERM-115](../archive/2026-12-04/tasks/T-PERM-115.md) 同日实施完毕。以日志观察实际批量和复杂查询负载，不再以内部计算数量或引擎执行时间阈值拒绝查询。本目标仅取代下表所列计算预算，其他独立校验保持。
 
 | 当前 EngineLimits 字段 | 定稿去向 |
 |---|---|
@@ -400,7 +400,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 <a id="query-evidence-submission"></a>
 ### 判定证据专属提交目标（已采纳，2026-11-09 交付）
 
-2026-11-01 确认，验证与实施分别由 [T-ACCESS-151](../tasks/T-ACCESS-151.md)、[T-ACCESS-152](../tasks/T-ACCESS-152.md) 承接。冲突判定证据采用专属小型有界异步提交通道，线程池饱和或关闭时放弃本次提交并告警、计入既有证据失败指标，绝不在鉴权调用线程同步落库。保留尽力语义，不承诺补偿重试或持久必达；不新增 MQ、独立数据源或可靠消息平台。
+2026-11-01 确认，验证与实施分别由 [T-ACCESS-151](../archive/2026-12-04/tasks/T-ACCESS-151.md)、[T-ACCESS-152](../archive/2026-12-04/tasks/T-ACCESS-152.md) 承接。冲突判定证据采用专属小型有界异步提交通道，线程池饱和或关闭时放弃本次提交并告警、计入既有证据失败指标，绝不在鉴权调用线程同步落库。保留尽力语义，不承诺补偿重试或持久必达；不新增 MQ、独立数据源或可靠消息平台。
 
 普通 `operation_log` 继续采用原有有界池与 CallerRuns；登录/任务日志及同事务权限事实变更审计保持各自可靠性边界。原共享池同步降级规则的适用范围据此收窄，不能再用于判定证据。**T-ACCESS-152 已交付（2026-11-09）**：查询证据经 `asyncRecordQueryEvidence` 专属池提交，饱和/停机拒绝异常同步抛回 `QueryAuditCollector` 承接（角色对去重标记回滚＋失败指标）；容器轨实测饱和拒绝 8ms 返回、调用线程零第二连接获取（对照 CallerRuns 形态见下段），专属池正常/饱和/停机三场景见 [AuditSaturationPgIT](../../access-service/src/test/java/cn/ac/fage/accessmesh/access/audit/AuditSaturationPgIT.java)。
 
@@ -412,7 +412,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 - **容量（2026-11-09 用户拍板，sys_job 池同数值）**：core=2 / max=4 / queue=100，配置键 `access.query-evidence.executor.*`（application.yml 唯一来源，运维可调，代码 `@Value` 带同值默认）。依据：证据为异常状态信号（正常负载≈0）且角色对 1h/JVM 去重；max worker 数＝证据通道最大连接占用（4/10 Hikari 连接，提交线程 0 占用）；queue=100 吸收单次批量 execute 冲突突发，DB 饱和时快速打满放弃是保护行为（尽力语义）。
 - **Hikari 显式化（151 拍板随本卡执行）**：application.yml 写出 `maximum-pool-size: 10` / `connection-timeout: 30000`（毫秒；Spring Boot 默认原值显式化＝10 连接/30s 获取超时，运维可见、Nacos 可覆盖。注意该属性绑定 Hikari 毫秒 `long`，非 Duration 类型，`30s` 写法不可绑定），证据通道容量与连接池的容量关系由此显式可见。
 
-**饱和验证结论（T-ACCESS-151，2026-11-04 实测收口）**：共享池现状下真库实测四场景——异步正常路径外层事务连接保留、证据经池线程以 REQUIRES_NEW 第二连接独立提交（外层回滚不吞证据）；CallerRuns 降级时鉴权线程同线程双连接（实测第二连接获取等待 14ms＋双连接持有重叠 ~7ms，鉴权线程被同步落库阻塞时长随池状况增长）；池饱和时第二连接有界等待（实测 27ms 全程在释放前阻塞）、连接释放后即时获得；全饱和下提交等满 connection-timeout 后失败，证据按尽力而为丢失并 ERROR 告警，业务事务完全隔离。实测数据、同型提交路径盘点与生产触达条件见[验证证据](../tasks/evidence/architecture-boundary-remediation/T-ACCESS-151/verification.md)。随验证拍板两项（2026-11-04）：① T-ACCESS-152 验收句「饱和场景不再造成连接等待/响应阻塞」取**最小口径**——消除的是 CallerRuns 形态的鉴权线程同步落库与同线程双连接占用；专属通道 worker 线程的连接获取等待保留为尽力而为（等满 connection-timeout 后放弃＋告警计失败），不另设独立短超时。② 饱和失败首例叠加的异常翻译再取连接（mybatis 异常翻译器首次解析读 `DatabaseMetaData`，从同一饱和池再取一条连接再等满超时；进程级一次性，生产默认 30s 超时下首个饱和失败总时延可达 ~60s，线程占用同长）登记为**已知边界**，不纳入 T-ACCESS-152 修复范围。生产池形态事实：Hikari 仓库内无显式配置（Spring Boot 默认 10 连接/30s 获取超时），容量显式化随 T-ACCESS-152 容量核对执行。
+**饱和验证结论（T-ACCESS-151，2026-11-04 实测收口）**：共享池现状下真库实测四场景——异步正常路径外层事务连接保留、证据经池线程以 REQUIRES_NEW 第二连接独立提交（外层回滚不吞证据）；CallerRuns 降级时鉴权线程同线程双连接（实测第二连接获取等待 14ms＋双连接持有重叠 ~7ms，鉴权线程被同步落库阻塞时长随池状况增长）；池饱和时第二连接有界等待（实测 27ms 全程在释放前阻塞）、连接释放后即时获得；全饱和下提交等满 connection-timeout 后失败，证据按尽力而为丢失并 ERROR 告警，业务事务完全隔离。实测数据、同型提交路径盘点与生产触达条件见[验证证据](../archive/2026-12-04/tasks/evidence/architecture-boundary-remediation/T-ACCESS-151/verification.md)。随验证拍板两项（2026-11-04）：① T-ACCESS-152 验收句「饱和场景不再造成连接等待/响应阻塞」取**最小口径**——消除的是 CallerRuns 形态的鉴权线程同步落库与同线程双连接占用；专属通道 worker 线程的连接获取等待保留为尽力而为（等满 connection-timeout 后放弃＋告警计失败），不另设独立短超时。② 饱和失败首例叠加的异常翻译再取连接（mybatis 异常翻译器首次解析读 `DatabaseMetaData`，从同一饱和池再取一条连接再等满超时；进程级一次性，生产默认 30s 超时下首个饱和失败总时延可达 ~60s，线程占用同长）登记为**已知边界**，不纳入 T-ACCESS-152 修复范围。生产池形态事实：Hikari 仓库内无显式配置（Spring Boot 默认 10 连接/30s 获取超时），容量显式化随 T-ACCESS-152 容量核对执行。
 
 ## 9. API、SDK 与生态切换
 

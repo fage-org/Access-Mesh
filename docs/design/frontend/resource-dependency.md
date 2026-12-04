@@ -7,7 +7,7 @@
 
 ## 1. 用途与边界
 
-**图表注册（T-FE-083 已实施，2026-11-16）**：`plugins/echarts.ts` 按真实消费注册 GraphChart、TooltipComponent、LegendComponent、CanvasRenderer（`echarts.init` 未指定渲染器即默认 canvas）；本页 DependencyGraph 是全仓唯一 echarts 消费者，新增图表消费时按实际所需重新扩注册，不为假想页面保留。`main.ts` 的 useEcharts 全局安装注释不作零消费认定，ECharts 整体保留；CDN external 配置不受收窄影响——默认/production 构建不启用（`.env` 与 `.env.production` 为 false），staging 模式仍启用（`.env.staging` 为 true，收窄前后形态一致）。图例、悬浮提示、拖拽缩放、resize 与销毁交互能力保持；裁剪范围、包体收益与冒烟证据见[任务卡](../../tasks/T-FE-083.md)完成记录。
+**图表注册（T-FE-083 已实施，2026-11-16）**：`plugins/echarts.ts` 按真实消费注册 GraphChart、TooltipComponent、LegendComponent、CanvasRenderer（`echarts.init` 未指定渲染器即默认 canvas）；本页 DependencyGraph 是全仓唯一 echarts 消费者，新增图表消费时按实际所需重新扩注册，不为假想页面保留。`main.ts` 的 useEcharts 全局安装注释不作零消费认定，ECharts 整体保留；CDN external 配置不受收窄影响——默认/production 构建不启用（`.env` 与 `.env.production` 为 false），staging 模式仍启用（`.env.staging` 为 true，收窄前后形态一致）。图例、悬浮提示、拖拽缩放、resize 与销毁交互能力保持；裁剪范围、包体收益与冒烟证据见[任务卡](../../archive/2026-12-04/tasks/T-FE-083.md)完成记录。
 
 本页只读查看资源依赖图，并提供循环检查。依赖声明由所属业务服务通过 manifest 发布；页面提示修改入口所在服务。不存在手工新增、编辑、删除、批量导入或跨 owner override。
 

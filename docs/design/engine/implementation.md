@@ -668,7 +668,7 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
   `r2-baseline-correctness` tag（T-PERM-083+095）。
 
 <a id="implementation-query-observation-plan"></a>
-**查询观测实施清单（T-PERM-114 定稿 2026-11-02，[T-PERM-115](../../tasks/T-PERM-115.md) 同日实施完毕；目标与拍板见[服务架构·查询观测边界](../access-service-architecture.md#query-observation-boundary)）**：
+**查询观测实施清单（T-PERM-114 定稿 2026-11-02，[T-PERM-115](../../archive/2026-12-04/tasks/T-PERM-115.md) 同日实施完毕；目标与拍板见[服务架构·查询观测边界](../access-service-architecture.md#query-observation-boundary)）**：
 
 - **退役字段→观测线**（移除 check、保留计数；`accessmesh.query.limits` 键名/默认值不变，0=不告警）：
   - `maxItems`：`Budget.input` 的 items / selections+父要求展开计数三处 check 移除（计数逻辑与上下文遍历保留）；外部 DTO 1000 项上限独立不动。
@@ -772,7 +772,7 @@ public record ApplyGrantPlanResp(
 
 #### 操作定义读取
 
-T-PERM-119 定向、2026-11-26 用户确认，[T-PERM-125](../../tasks/T-PERM-125.md) 实施。授权计划预检、角色权限列表与保存后的响应组装、来源解释的目标解析都经 `OperationPermissionDomainService.selectByTenantAndResourceTypes` 按资源类型集合读取操作定义，不再装载全租户操作定义。
+T-PERM-119 定向、2026-11-26 用户确认，[T-PERM-125](../../archive/2026-12-04/tasks/T-PERM-125.md) 实施。授权计划预检、角色权限列表与保存后的响应组装、来源解释的目标解析都经 `OperationPermissionDomainService.selectByTenantAndResourceTypes` 按资源类型集合读取操作定义，不再装载全租户操作定义。
 
 - 预检的类型集合是新建项解析出的类型值，加上被更新行、被删除行与级联子权限的 `resource_type`（非空）。级联子权限在读取之前装载；该查询只读，提前不改变任何返回结果。类型集合为空时不产生 SQL。
 - 新建项的操作码在该类型下没有同码定义时返回 20005，判定位置不变；不再区分操作码是否存在于其他资源类型，20008 已退役。

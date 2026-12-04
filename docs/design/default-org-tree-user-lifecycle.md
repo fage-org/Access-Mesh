@@ -94,7 +94,7 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 - 开通校验：默认树根组织必须是 `"1"`，其他取值（含 `"ORG"` 与 null）报固定图冲突。
 - 按类型筛选：组织树与分页用请求值与库内值做字符串精确匹配。
 
-列的存储类型保持 `VARCHAR(32)`，表结构注释随 T-PERM-128 订正为与上述行为一致。
+当前实现的列存储类型仍为 `VARCHAR(32)`；原仅订正注释的 [T-PERM-128](../archive/2026-12-04/tasks/T-PERM-128.md) 已取消归档，按已采纳的[重构方案 §4.2](iam-architecture-refactoring-design.md#module-3-subject-org-role)将于阶段二里程碑 2A 收紧为 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`。
 
 ### 4.2 permission-center
 

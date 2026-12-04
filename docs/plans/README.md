@@ -7,20 +7,16 @@
 | 计划 | 状态 | 任务入口 |
 |---|---|---|
 | [AccessMesh 通用 IAM 架构重构分阶段计划](iam-architecture-refactoring-plan.md) | active | [任务看板](../tasks/README.md) |
-| [架构边界修复与维护复杂度收敛](architecture-boundary-remediation-plan.md) | blocked | [任务看板](../tasks/README.md) |
-| [example 内存报表路由族证据迁出](example-report-probe-migration-plan.md) | proposed | [任务看板](../tasks/README.md) |
-| [个人角色随用户创建的生命周期](personal-role-lifecycle-plan.md) | proposed | [任务看板](../tasks/README.md) |
 
-架构边界修复计划已于 2026-11-02 启动，2026-12-03 用户暂停，状态 blocked；项目计划与演进方向将依据新的审计报告重新制定。进度见计划「当前进度」。原报告全部范围纳入跟踪，未确认建议由任务卡门槛控制；其他暂缓事项保持原边界。
-
-内存报表路由族迁出计划由 T-ACCESS-156 的核查结论转出，当前只建卡未启动，启动须经用户确认。2026-12-03 起暂停，恢复或取消由用户在重订计划时决定。
-
-个人角色计划由 T-PERM-118 的核查结论转出，当前只建卡未启动，启动须经用户确认。2026-12-03 起暂停，恢复或取消由用户在重订计划时决定。
+当前唯一活跃计划为 [AccessMesh 通用 IAM 架构重构分阶段计划](iam-architecture-refactoring-plan.md)（2026-12-04 定稿激活，阶段一 6 张原子任务卡 `T-ACCESS-163` ~ `T-ACCESS-168` 已登记至看板）。原 2026-12-03 暂停的三份既有计划已于 2026-12-04 统一归档至 [2026-12-04 归档批次](../archive/2026-12-04/README.md)。
 
 ## 已归档计划
 
 | 文档 | 类型 | 状态 | 说明 |
 |------|------|------|------|
+| [architecture-boundary-remediation-plan](../archive/2026-12-04/architecture-boundary-remediation-plan.md) | 架构边界修复与维护复杂度收敛 | archived | 被重构计划取代；28 张已完成卡保持 `done`，剩余 9 张取消，`T-PERM-127` 纯锁耗时日志并入 `T-ACCESS-166`；[归档批次](../archive/2026-12-04/README.md) |
+| [example-report-probe-migration-plan](../archive/2026-12-04/example-report-probe-migration-plan.md) | example 内存报表路由族证据迁出 | archived | `T-ACCESS-161` 取消归档，内存报表路由族清理与证据迁出并入重构计划阶段三（§10.2）；[归档批次](../archive/2026-12-04/README.md) |
+| [personal-role-lifecycle-plan](../archive/2026-12-04/personal-role-lifecycle-plan.md) | 个人角色随用户创建的生命周期 | archived | 与重构方案 §4.2 冻结 `PERSONAL` 冲突，`T-ACCESS-162` 取消归档；[归档批次](../archive/2026-12-04/README.md) |
 | [resource-association-plan](../archive/2026-10-22/resource-association-plan.md) | 专属归属与通用整类引用 | archived | 七项任务全部完成；[联合验收](../archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md) |
 | [example-permission-demo-plan](../archive/2026-10-20/example-permission-demo-plan.md) | example-service 持久化权限演示 | archived | [联合、正式包及完整回归验收](../archive/2026-10-20/tasks/evidence/example-permission-demo/T-ACCESS-142.md)；无业务页面 |
 | [candidate-deployment-acceptance-plan](../archive/2026-10-18/candidate-deployment-acceptance-plan.md) | 当前候选独立部署与首次接入验收 | archived | [最终验收](../archive/2026-10-18/tasks/evidence/candidate-deployment/verification.md)；本地预览与同版本恢复范围 |

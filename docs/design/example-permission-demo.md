@@ -157,7 +157,7 @@ AccessMesh 决定主体具有哪些主资源操作及有效范围，继续复用
 <a id="operations"></a>
 ## 5. 最小 API 与权限演示
 
-所有入口 POST + JSON DTO；CSV 上传与受保护下载沿仓库已允许的例外。新增业务族可采用 `/api/example/demo-data/**`；内存报表路由族为过渡保留，独有证据迁出后删除，批量判定、列表范围与带父资源检查的调用形态由本演示新增行为承接——定位、迁出范围与完成条件见[服务设计](services/example-service.md#report-probe-transition)，编排见[迁出计划](../plans/example-report-probe-migration-plan.md)。不并列建设两个真实业务产品。
+所有入口 POST + JSON DTO；CSV 上传与受保护下载沿仓库已允许的例外。新增业务族可采用 `/api/example/demo-data/**`；内存报表路由族为过渡保留，独有证据迁出后删除，批量判定、列表范围与带父资源检查的调用形态由本演示新增行为承接——定位、迁出范围与完成条件见[服务设计](services/example-service.md#report-probe-transition)，编排并入[重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)阶段三（原[迁出计划](../archive/2026-12-04/example-report-probe-migration-plan.md)已取消归档）。不并列建设两个真实业务产品。
 
 请求、响应与错误语义在[example API 契约](example-service-api-contract.md)定稿；该文为采纳目标，不表示接口已上线。
 

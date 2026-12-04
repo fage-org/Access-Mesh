@@ -19,7 +19,7 @@ last_reviewed: 2026-11-24（T-ACCESS-156：新增「内存报表路由族的过�
 
 目标状态是 example 只保留 hello 与持久化演示两族。当前实现是内存报表路由族（`/api/example/report/**`，数据在进程内存、不承诺持久化）及其测试全部保留并继续运行；它在独有证据迁出后删除（来源 T-ACCESS-156，用户 2026-11-24 确认）。
 
-- **SDK 调用形态的承接**：批量判定 `batch-check`、列表范围 `query-resources`、带父资源与父操作的 `check`，生产源码中只被 `ReportController` 调用。这些调用由持久化演示新增行为承接，SDK 方法保留；具体接口由[迁出计划](../../plans/example-report-probe-migration-plan.md)的方案定稿卡确定，定稿前不改变现有接口声明。
+- **SDK 调用形态的承接**：批量判定 `batch-check`、列表范围 `query-resources`、带父资源与父操作的 `check`，生产源码中只被 `ReportController` 调用。这些调用由持久化演示新增行为承接，SDK 方法保留；具体接口与清理并入[重构分阶段计划](../../plans/iam-architecture-refactoring-plan.md)阶段三（原[迁出计划](../../archive/2026-12-04/example-report-probe-migration-plan.md)已取消归档），定稿前不改变现有接口声明。
 - **持久化演示侧已有的接替证据**（`DemoDataPgIT`、`MetadataPersistencePgIT`、`ExampleServiceApplicationTest` 与 `ExampleBusinessFinalCheckE2EIT` 的持久化演示各步；通过记录见各任务卡的归档验收）：实际目标检查与拒绝时不取数；批量逐项读的混合结果；列表过滤、分页与 total 同口径；类型级创建门禁的参数与拒绝副作用；字段按报表隔离；执行时对 TRIGGER、字段与行范围的重查；他人与他租户的任务及结果访问拒绝；跨租户隔离。
 - **持久化演示侧尚未等价承接的证据**（现由 `ExampleBusinessFinalCheckE2EIT` 的内存报表各步与 `ReportControllerTest`、`ReportControllerValidationTest`、`BusinessPermCheckerTest` 覆盖）：
   - 端到端场景：服务暂停与恢复演练；权限互斥（`PERM_MUTEX`）的业务最终检查，即跨实例不误拒、同实例被拒且网关准入照常放行；类型级创建的完整前提，即实例 CREATE 候选通过网关、业务类型级拒绝、类型级授予后放行；直连伪造身份头拒绝（服务级 HTTP 测试已覆盖未签名请求，端到端各步没有同类断言）；共享实例的第二租户凭证（第二租户真实凭证的读写已有，错主体、未接入租户、吊销后不回落的组合没有）。

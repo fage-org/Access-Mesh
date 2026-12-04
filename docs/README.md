@@ -48,6 +48,7 @@ docs/
 ├── tasks/                             # 任务（原子执行单元，看板为唯一权威清单）
 │   └── README.md
 └── archive/                           # 归档文档（仅追溯，不作为实现依据）
+    ├── 2026-12-04/
     ├── 2026-10-04/
     ├── 2026-10-03/
     ├── 2026-10-01/
@@ -105,13 +106,9 @@ docs/
 
 ## 执行计划
 
-[AccessMesh 通用 IAM 架构重构分阶段计划](plans/iam-architecture-refactoring-plan.md)状态 active（2026-12-04 定稿），配套[重构目标方案](design/iam-architecture-refactoring-design.md)（adopted）。
+[AccessMesh 通用 IAM 架构重构分阶段计划](plans/iam-architecture-refactoring-plan.md)状态 active（2026-12-04 定稿，阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 已拆卡入板），配套[重构目标方案](design/iam-architecture-refactoring-design.md)（adopted）。
 
-[架构边界修复与维护复杂度收敛计划](plans/architecture-boundary-remediation-plan.md)已于 2026-11-02 启动，2026-12-03 起暂停，状态 blocked；[任务看板](tasks/README.md)为唯一任务清单，[原报告范围映射](tasks/evidence/architecture-boundary-remediation/scope-map.md)提供来源导航。进度见计划「当前进度」。
-
-[example 内存报表路由族证据迁出计划](plans/example-report-probe-migration-plan.md)已建卡，状态 proposed，尚未启动，2026-12-03 起暂停；来源与迁出范围见 [T-ACCESS-156](tasks/T-ACCESS-156.md)。
-
-[个人角色随用户创建的生命周期计划](plans/personal-role-lifecycle-plan.md)已建卡，状态 proposed，尚未启动，2026-12-03 起暂停；来源与待定项见 [T-ACCESS-162](tasks/T-ACCESS-162.md)。
+原 2026-12-03 暂停的三份计划（[架构边界修复与维护复杂度收敛](archive/2026-12-04/architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](archive/2026-12-04/example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](archive/2026-12-04/personal-role-lifecycle-plan.md)）已于 2026-12-04 统一归档至[归档批次](archive/2026-12-04/README.md)；28 张已完成卡保持 `done` 历史交付事实，其余暂停卡已取消（其中 `T-PERM-127` 纯锁耗时日志并入 `T-ACCESS-166`，`T-ACCESS-161` 过渡路由族清理并入重构计划阶段三）。
 
 [专属资源归属与通用资源引用](archive/2026-10-22/resource-association-plan.md)已完成并归档，后端、原管理页面及 example 联合验收通过；现行规则见[资源关系设计](design/resource-association.md)，证据见[联合验收](archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)。
 
@@ -197,6 +194,7 @@ docs/
 
 | 归档批次              | 说明                                                                                                   | 入口                                                         |
 | --------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| `archive/2026-12-04/` | 三份暂停既有计划（架构边界修复、example 内存报表路由族迁出、个人角色生命周期）、39 张任务卡及 3 个证据目录统一归档；由通用 IAM 架构重构分阶段计划接续推进。 | [归档入口](archive/2026-12-04/README.md) |
 | `archive/2026-10-20/` | example 持久化权限演示计划、任务及验收证据归档。 | [归档入口](archive/2026-10-20/README.md) |
 | `archive/2026-10-18/` | 候选部署/接入/恢复验收与完整回归收口，以及当日服务凭证等任务归档。 | [归档入口](archive/2026-10-18/README.md) |
 | `archive/2026-10-17/` | 场景审查修复计划完成：任务卡、完整回归及真实 CI 安全验收证据归档；批准风险例外仍由现行安全规范约束。 同日独立任务 T-ACCESS-106（租户保底管理员连续性与成员变更审计）及审计日志生命周期计划完成归档；同日 T-FE-071/072 租户与独立平台跨标签会话同步归档。 | [归档入口](archive/2026-10-17/README.md) |

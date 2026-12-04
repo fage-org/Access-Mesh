@@ -59,6 +59,6 @@ last_reviewed: YYYY-MM-DD
 
 ## 参考实现
 
-公共工具的定向精简已由 [T-FE-082](../../tasks/T-FE-082.md) 完成（2026-11-16）：复核确认零消费后删除 localForage 封装（`src/utils/localforage/`）与打印工具（`src/utils/print.ts`）及其专属类型、localforage 直接依赖；删除范围与验证证据见[任务卡](../../tasks/T-FE-082.md)完成记录。图表注册按[资源依赖页](resource-dependency.md)的收窄结果执行（T-FE-083）。
+公共工具的定向精简已由 [T-FE-082](../../archive/2026-12-04/tasks/T-FE-082.md) 完成（2026-11-16）：复核确认零消费后删除 localForage 封装（`src/utils/localforage/`）与打印工具（`src/utils/print.ts`）及其专属类型、localforage 直接依赖；删除范围与验证证据见[任务卡](../../archive/2026-12-04/tasks/T-FE-082.md)完成记录。图表注册按[资源依赖页](resource-dependency.md)的收窄结果执行（T-FE-083）。
 
 2.1 组织与用户页的设计范式（布局/组件结构/权限接线清单）见 `docs/archive/2026-06-21/org-user-page-impl-plan.md` §1/§4，可作为新页面设计的参照模板。

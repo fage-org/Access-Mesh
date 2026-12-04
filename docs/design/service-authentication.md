@@ -168,7 +168,7 @@ Compose 环境变量注入时，更新私密 env 后须 `up -d` 重建 example-s
 
 `perm-client-spring-boot-starter` 的 `PermissionFeignClient` 定位为服务凭证通道客户端，只承载经 SDK 暴露的凭证端点方法：运行时查询四件套（check、batch-check、query-resources、query-scopes）、资源同步（resource-entity 的 sync、full-sync）与接口准入（interface-admission、interface-admission-snapshot）；运行时查询与资源同步另有显式凭证头重载。这些方法认证前提相同，保持单一接口，不按用途拆分。
 
-管理面端点不在 SDK 支持范围：SDK 不声明管理方法（存量声明已随 [T-PERM-122](../tasks/T-PERM-122.md) 移除），拦截器不向白名单外路径注入凭证；服务端仲裁器对无凭证、无内部密钥的直连请求返回 403。管理操作经管理台完成；程序化调用管理接口由调用方自行经 Gateway 携带用户身份并按契约实现，SDK 不提供用户身份通道。
+管理面端点不在 SDK 支持范围：SDK 不声明管理方法（存量声明已随 [T-PERM-122](../archive/2026-12-04/tasks/T-PERM-122.md) 移除），拦截器不向白名单外路径注入凭证；服务端仲裁器对无凭证、无内部密钥的直连请求返回 403。管理操作经管理台完成；程序化调用管理接口由调用方自行经 Gateway 携带用户身份并按契约实现，SDK 不提供用户身份通道。
 
 白名单中的 service-config/sync-v2 与 abstract-user、abstract-role、user-role 的 sync、full-sync 未在 SDK 暴露，调用方按契约直接发送凭证头；缺口登记见 [Q-090](../pending-problems.md#q-090)。
 
