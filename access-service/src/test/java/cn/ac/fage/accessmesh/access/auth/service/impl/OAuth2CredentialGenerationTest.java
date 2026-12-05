@@ -6,7 +6,6 @@ import cn.ac.fage.accessmesh.access.auth.dto.AuthorizeReq;
 import cn.ac.fage.accessmesh.access.auth.dto.TokenReq;
 import cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client;
 import cn.ac.fage.accessmesh.access.auth.service.domain.OAuth2ClientDomainService;
-import cn.ac.fage.accessmesh.access.audit.service.domain.LoginLogDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.user.entity.SysUser;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
@@ -77,14 +76,13 @@ class OAuth2CredentialGenerationTest {
         // authorize 签发关键段改行锁读（2026-10-06 逐任务评审 P2）；preview 仍走 selectValidById
         when(users.lockValidById(1L, 9L)).thenReturn(user);
         when(users.isActive(user)).thenReturn(true);
-        service = new OAuth2AppServiceImpl(clients, users, mock(LoginLogDomainService.class), redis, json, cn.ac.fage.accessmesh.access.it.TenantTestSupport.activeGuard());
+        service = new OAuth2AppServiceImpl(clients, users, redis, json, cn.ac.fage.accessmesh.access.it.TenantTestSupport.activeGuard());
         ReflectionTestUtils.setField(service, "jwtSecretKey", "credential-generation-test-secret-0123456789");
     }
 
     @AfterEach
     void cleanUp() {
         TenantContextHolder.clear();
-        cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext.clear();
     }
 
     private String authorize() {

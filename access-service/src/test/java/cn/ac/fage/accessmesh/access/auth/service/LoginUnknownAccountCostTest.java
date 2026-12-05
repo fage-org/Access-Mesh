@@ -1,7 +1,5 @@
 package cn.ac.fage.accessmesh.access.auth.service;
 
-import cn.ac.fage.accessmesh.access.audit.service.domain.LoginLogDomainService;
-import cn.ac.fage.accessmesh.access.audit.service.domain.LoginLogDomainService.LoginLogEntry;
 import cn.ac.fage.accessmesh.access.auth.dto.LoginReq;
 import cn.ac.fage.accessmesh.access.auth.dto.PlatformLoginReq;
 import cn.ac.fage.accessmesh.access.auth.security.LoginFailureStore;
@@ -12,13 +10,13 @@ import cn.ac.fage.accessmesh.access.infrastructure.util.CredentialPasswords;
 import cn.ac.fage.accessmesh.access.it.TenantTestSupport;
 import cn.ac.fage.accessmesh.access.menu.service.UserMenuQueryAppService;
 import cn.ac.fage.accessmesh.access.org.service.domain.UserOrgDomainService;
+import cn.ac.fage.accessmesh.access.support.LogCapture;
 import cn.ac.fage.accessmesh.access.tenant.service.TenantAccessGuard;
 import cn.ac.fage.accessmesh.access.tenant.service.domain.TenantDomainService;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.dev33.satoken.secure.BCrypt;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
@@ -41,7 +39,7 @@ import static org.mockito.Mockito.when;
  * <p>
  * 账号不存在分支原为短路返回（~0.5ms），错误密码走完整 BCrypt（~60-80ms）——
  * 远程计时可枚举账号存在性。锁：未知账号分支对预生成 dummy 哈希恰好执行一次
- * 真实比对后仍拒绝；错误码（10005）、失败计数、登录日志行为不变。
+ * 真实比对后仍拒绝；错误码（10005）、失败计数、登录失败日志行为不变。
  * 断言锚=调用次数（0→1），不以毫秒数为门。
  * </p>
  */
@@ -56,14 +54,14 @@ class LoginUnknownAccountCostTest {
         var users = mock(UserDomainService.class);
         when(users.lockValidByUsername(anyLong(), anyString())).thenReturn(null);
         var loginFailures = mock(LoginFailureStore.class);
-        var loginLogs = mock(LoginLogDomainService.class);
         var redis = mock(StringRedisTemplate.class);
         when(redis.execute(any(DefaultRedisScript.class), anyList())).thenReturn("8888");
         var service = new cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl(
             users, mock(UserOrgDomainService.class), tenants, mock(TenantAccessGuard.class),
-            loginFailures, loginLogs, redis, mock(UserMenuQueryAppService.class), new com.mybatisflex.spring.FlexTransactionManager());
+            loginFailures, redis, mock(UserMenuQueryAppService.class), new com.mybatisflex.spring.FlexTransactionManager());
 
-        try (var bcrypt = org.mockito.Mockito.mockStatic(BCrypt.class)) {
+        var logs = LogCapture.warn(cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl.class);
+        try (var bcrypt = org.mockito.Mockito.mockStatic(BCrypt.class); logs) {
             bcrypt.when(() -> BCrypt.checkpw(anyString(), anyString())).thenReturn(false);
 
             assertThatThrownBy(() -> service.login(new LoginReq(
@@ -77,13 +75,10 @@ class LoginUnknownAccountCostTest {
             bcrypt.verify(() -> BCrypt.checkpw(anyString(), anyString()), times(1));
         }
 
-        // 计数与审计行为不变：失败计数推进、登录日志记「用户不存在」
+        // 计数与日志行为不变：失败计数推进、登录失败日志记「用户不存在」
         verify(loginFailures, times(1)).recordTenantFailure(eq(1L), eq("ghost-user"));
-        ArgumentCaptor<LoginLogEntry> captor = ArgumentCaptor.forClass(LoginLogEntry.class);
-        verify(loginLogs, times(1)).recordLoginLog(captor.capture());
-        assertThat(captor.getValue().failReason()).isEqualTo("用户不存在");
-        assertThat(captor.getValue().status()).isEqualTo(0);
-        assertThat(captor.getValue().username()).isEqualTo("ghost-user");
+        assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+            .startsWith("LOGIN_FAILED tenantId=1 clientId=null username=ghost-user reason=用户不存在 clientIp=");
     }
 
     @Test
@@ -133,7 +128,7 @@ class LoginUnknownAccountCostTest {
         when(redis.execute(any(DefaultRedisScript.class), anyList())).thenReturn("8888");
         var service = new cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl(
             users, mock(UserOrgDomainService.class), tenants, mock(TenantAccessGuard.class),
-            loginFailures, mock(LoginLogDomainService.class), redis,
+            loginFailures, redis,
             mock(UserMenuQueryAppService.class), new com.mybatisflex.spring.FlexTransactionManager());
 
         try (var bcrypt = org.mockito.Mockito.mockStatic(BCrypt.class)) {

@@ -2,7 +2,6 @@ package cn.ac.fage.accessmesh.access.grant.service.impl;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.perm.common.util.BusinessKeyUtil;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
@@ -26,16 +25,12 @@ import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomai
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.PermissionConstants;
 import cn.ac.fage.accessmesh.access.engine.util.ScopeModeSupport;
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -50,7 +45,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 
 /**
@@ -71,10 +65,8 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
     private final OperationPermissionDomainService operationPermissionDomainService;
     private final RoleResourcePermissionMapper rolePermMapper;
     private final PermissionGrantPlanDomainService permissionGrantPlanDomainService;
-    private final AuditDomainService auditDomainService;
     private final TypeResolutionService typeResolutionService;
     private final QueryGate queryGate;
-    private final ObjectMapper objectMapper;
     private final SubjectDomainService subjectDomainService;
     private final PermissionConditionDomainService conditionDomainService;
     private final ResourceEntityDomainService resourceEntityDomainService;
@@ -86,10 +78,8 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
                                       RoleResourcePermissionMapper rolePermMapper,
                                       PermissionConditionDomainService conditionDomainService,
                                       PermissionGrantPlanDomainService permissionGrantPlanDomainService,
-                                      AuditDomainService auditDomainService,
                                       TypeResolutionService typeResolutionService,
                                       QueryGate queryGate,
-                                      ObjectMapper objectMapper,
                                       SubjectDomainService subjectDomainService,
                                       ResourceEntityDomainService resourceEntityDomainService,
                                       TreeWriteLockSupport treeWriteLockSupport,
@@ -100,10 +90,8 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
         this.operationPermissionDomainService = operationPermissionDomainService;
         this.rolePermMapper = rolePermMapper;
         this.permissionGrantPlanDomainService = permissionGrantPlanDomainService;
-        this.auditDomainService = auditDomainService;
         this.typeResolutionService = typeResolutionService;
         this.queryGate = queryGate;
-        this.objectMapper = objectMapper;
         this.subjectDomainService = subjectDomainService;
         this.conditionDomainService = conditionDomainService;
         this.resourceEntityDomainService = resourceEntityDomainService;
@@ -114,9 +102,6 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "ROLE_RESOURCE_PERMISSION_APPLY_PLAN",
-        targetType = "abstract_role", targetId = "#req.roleExternalId",
-        summary = "'apply role permission grant plan'")
     @PermissionChange
     public List<RolePermissionItemResp> applyGrantPlan(Long tenantId, ApplyGrantPlanReq req) {
         Long roleId = typeResolutionService.resolveRoleId(
@@ -154,7 +139,6 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
         // 仍在时被引用计数挡住，安全），物化重算释放派生引用后此处按引用归零补回收（幂等）
         autoGrantMaterializationDomainService.recompute(tenantId, Set.of(roleId), prepared.inlineRecycleCandidates());
         PermissionChangeContext.markRoles(tenantId, roleId);
-        recordGrantPlanChanges(tenantId, operatorId, req, role, prepared);
 
         List<RoleResourcePermission> allPermissions = rolePermMapper
             .selectValidByRoleId(tenantId, roleId);
@@ -345,44 +329,6 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
             result.put(BusinessKeyUtil.operationBitKey(operation.getResourceType(), operation.getBinaryBit()), operation);
         }
         return result;
-    }
-
-    private void recordGrantPlanChanges(
-            Long tenantId,
-            Long operatorId,
-            ApplyGrantPlanReq req,
-            AbstractRole role,
-            PermissionGrantPlanDomainService.PreparedGrantPlan prepared) {
-        // §5.8 diff_snapshot 规范聚合（原 §6.8）形状（T-PERM-034 收口）：eventType=ROLE_PERMISSION_CHANGE +
-        // items[]{changeType, permission(6 字段业务键), role 摘要}，一条聚合日志；
-        // 业务键快照由 prevalidate 期装配（removes 行随后被软删，事后不可回查），
-        // 读侧 change-log 列表按 items[].permission 解析（原 recent-changes 读面已随 T-PERM-059 删除）
-        if (prepared.auditKeys().isEmpty()) {
-            return;
-        }
-        ObjectNode snapshot = objectMapper.createObjectNode();
-        snapshot.put("eventType", "ROLE_PERMISSION_CHANGE");
-        ArrayNode items = snapshot.putArray("items");
-        for (PermissionGrantPlanDomainService.AuditPermissionKey key : prepared.auditKeys()) {
-            ObjectNode item = items.addObject();
-            item.put("changeType", key.changeType());
-            ObjectNode permission = item.putObject("permission");
-            permission.put("domainCode", req.domainCode());
-            permission.put("resourceTypeCode", key.resourceTypeCode());
-            permission.put("resourceCode", key.resourceCode());
-            permission.put("codeType", key.codeType());
-            permission.put("operationCode", key.operationCode());
-            permission.put("scopeMode", key.scopeMode() == null ? null : key.scopeMode().name());
-            ObjectNode roleSummary = item.putObject("role");
-            roleSummary.put("roleTypeCode", req.roleTypeCode());
-            roleSummary.put("roleExternalId", req.roleExternalId());
-            roleSummary.put("roleName", role.getName());
-        }
-        auditDomainService.recordChangeLog(new AuditDomainService.ChangeLogContext(
-            tenantId, operatorId, OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL,
-            "apply-grant-plan"), List.of(new AuditDomainService.ChangeLogEntry(
-            "role_resource_permission", role.getId(), "APPLY_GRANT_PLAN",
-            null, null, snapshot.toString(), null, new Long[]{role.getId()})));
     }
 
     /**

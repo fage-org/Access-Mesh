@@ -23,8 +23,6 @@ import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionD
 import cn.ac.fage.accessmesh.access.type.mapper.TypeDefinitionMapper;
 import cn.ac.fage.accessmesh.access.type.service.TypeDefinitionAppService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
@@ -144,7 +142,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "TYPE_DEFINITION_CREATE", targetType = "type_definition", targetId = "#result.id()", summary = "'create type definition ' + #req.typeKey() + ':' + #result.typeCode()")
     public TypeDefinitionResp createType(Long tenantId, TypeCreateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -463,7 +460,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "TYPE_DEFINITION_UPDATE", targetType = "type_definition", targetId = "#req.typeId()", summary = "'update type definition ' + #req.typeId()")
     public TypeDefinitionResp updateType(Long tenantId, TypeUpdateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -618,12 +614,10 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "TYPE_DEFINITION_REMOVE", targetType = "type_definition", targetId = "", summary = "'batch remove type definitions'")
     public void deleteTypesByIds(Long tenantId, List<Long> ids, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
         if (ids == null || ids.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -632,7 +626,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             .collect(Collectors.toSet());
 
         if (validInputIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -645,7 +638,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
                     null, OperationCode.MANAGE)) {
                 throw new SecurityException("Permission denied: MANAGE on TYPE_DEFINITION:" + validInputIds);
             }
-            OperationLogRuntimeContext.markSkip();
             return;
         }
         // T-PERM-042：引擎纯查询（编码轨批量判定），拒绝时由调用方显式抛出
@@ -675,7 +667,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
         if (containsResourceType || containsRoleType) {
             entities = typeDefinitionMapper.selectValidByIds(tenantId, validInputIds);
             if (entities.isEmpty()) {
-                OperationLogRuntimeContext.markSkip();
                 return;
             }
         }
@@ -686,7 +677,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             .collect(Collectors.toSet());
 
         if (validIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -818,7 +808,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
         }
         cacheService.evictBatchAfterCommit(AccessCacheCatalog.TYPE_VALUE, tenantId, valueCacheKeys);
         cacheService.evictBatchAfterCommit(AccessCacheCatalog.TYPE_CODE, tenantId, codeCacheKeys);
-        OperationLogRuntimeContext.setSummary("soft-deleted " + validIds.size() + " type_definition row(s)");
     }
 
     /**

@@ -89,7 +89,6 @@ class UserCreateWithOrgPgIT {
     void setUp() {
         TenantContextHolder.setTenantId(TENANT);
         AccessRequestContext.bind(RequestContext.user(TENANT, OPERATOR));
-        jdbc.execute("DELETE FROM permission_change_log WHERE tenant_id = " + TENANT);
         jdbc.execute("DELETE FROM user_role WHERE tenant_id = " + TENANT);
         jdbc.execute("DELETE FROM sys_user_org WHERE tenant_id = " + TENANT);
         jdbc.execute("DELETE FROM sys_user WHERE tenant_id = " + TENANT);

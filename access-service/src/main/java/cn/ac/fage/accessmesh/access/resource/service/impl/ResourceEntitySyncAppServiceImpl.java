@@ -12,7 +12,6 @@ import cn.ac.fage.accessmesh.access.sync.metadata.SyncVersionOrder;
 import cn.ac.fage.accessmesh.common.exception.SystemException;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.SyncResultResp;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntityFullSyncReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntitySyncItem;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntitySyncReq;
@@ -111,9 +110,6 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_ENTITY_SYNC", targetType = "resource_entity",
-        targetId = "#req.resourceCode()",
-        summary = "'sync resource_entity from ' + #req.sourceService()")
     @PermissionChange
     public SyncResultResp sync(Long tenantId, ResourceEntitySyncReq req, HttpServletRequest httpRequest) {
         if (!SyncAuthVerifier.verify(req.sourceService(), httpRequest)) {
@@ -175,9 +171,6 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_ENTITY_FULL_SYNC", targetType = "resource_entity",
-        targetId = "",
-        summary = "'full sync resource_entity from ' + #req.scope().sourceService()")
     @PermissionChange
     public SyncResultResp fullSync(Long tenantId, ResourceEntityFullSyncReq req, HttpServletRequest httpRequest) {
         if (!SyncAuthVerifier.verify(req.scope().sourceService(), httpRequest)) {

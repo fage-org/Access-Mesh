@@ -16,7 +16,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import org.junit.jupiter.api.AfterEach;
@@ -61,7 +60,6 @@ class UserWriteAppServiceUpdateGateTest {
     @Mock private AdminPermissionValidator permissionValidator;
     @Mock private OrgVisibilityQueryAppService orgVisibilityQueryService;
     @Mock private LocalProjectionDomainService localProjectionDomainService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
 
     private UserWriteAppServiceImpl service;
@@ -76,7 +74,6 @@ class UserWriteAppServiceUpdateGateTest {
             permissionValidator,
             orgVisibilityQueryService,
             localProjectionDomainService,
-            auditDomainService,
             treeWriteLockSupport
         , org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class));
         AccessRequestContext.bind(RequestContext.user(TENANT, OPERATOR));

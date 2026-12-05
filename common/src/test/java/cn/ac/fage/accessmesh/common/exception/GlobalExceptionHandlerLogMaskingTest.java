@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>
  * HttpMessageNotReadableException 的 message 携带 Jackson 出错点附近的原始请求体
  * 片段（含「合法 JSON + 尾随 token」穿透形态）——密码/token 可能随 WARN 日志外泄，
- * 且该通道发生在进 Controller 之前，操作日志 AOP 的「不记录请求参数」覆盖不到。
+ * 且该通道发生在进 Controller 之前，入口切面的「不记录请求参数」约定覆盖不到。
  * 锁两件事：日志仍产生（可观测性不丢）但格式化文本不携带原始载荷；客户端响应体不变。
  * </p>
  */

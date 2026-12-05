@@ -53,7 +53,7 @@ import java.util.concurrent.TimeoutException;
  *     <ul>
  *       <li>{@link Decision#ALLOW} → MAY_ENTER 放行（业务层做最终实例检查）</li>
  *       <li>{@link Decision#FALLBACK} → 同步调 interface-admission 在线判定（仅传 clientIp）</li>
- *       <li>{@link Decision#DENY} → 403 拒绝（正常准入拒绝）</li>
+ *       <li>{@link Decision#DENY} → 403 拒绝（正常准入拒绝，拒绝证据记网关本地 WARN 日志）</li>
  *       <li>{@link Decision#CONFIG_FAULT} → 503 配置故障（路由歧义/未知 schema/时效失败，
  *           不伪装用户无权限）</li>
  *     </ul>
@@ -81,7 +81,6 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     private static final String USER_ID_ATTR = "userId";
     private static final String TENANT_ID_ATTR = "tenantId";
     private static final String SUBJECT_TYPE_CODE_ATTR = "subjectTypeCode";
-    private static final Duration DENIAL_AUDIT_TIMEOUT = Duration.ofMillis(500);
 
     private final PermissionClient permissionClient;
     private final CacheService cacheService;
@@ -442,30 +441,25 @@ public class PermissionFilter implements GlobalFilter, Ordered {
         }
     }
 
+    /**
+     * 写 403 并留拒绝证据（T-ACCESS-164）：证据记网关本地结构化 WARN 日志（{@code GATEWAY_DENY} 前缀，
+     * 可按该标记检索），不再同步调用 access-service 写租户审计表。字段逐项限长（{@link #limited}）
+     * 防刷屏；响应体 requestId 与日志行同值以便关联。
+     */
     private Mono<Void> writeForbidden(ServerWebExchange exchange, String message) {
         Object user = exchange.getAttribute(USER_ID_ATTR);
         Object tenant = exchange.getAttribute(TENANT_ID_ATTR);
         Long userId = user == null ? null : toLong(user);
         Long tenantId = tenant == null ? null : toLong(tenant);
-        if (userId == null || tenantId == null) {
-            return writeError(exchange, HttpStatus.FORBIDDEN, 403, message);
-        }
         Route route = exchange.getAttribute(ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR);
         String service = route == null ? "unknown" : String.valueOf(route.getMetadata().getOrDefault("serviceCode", route.getId()));
         String requestId = String.valueOf(exchange.getAttributes().computeIfAbsent("requestId", key -> java.util.UUID.randomUUID().toString()));
-        var audit = new cn.ac.fage.accessmesh.common.model.GatewayDenialAuditReq(userId,
-            limited(service, 128), exchange.getRequest().getMethod().name(),
+        log.warn("GATEWAY_DENY requestId={}, tenantId={}, userId={}, serviceCode={}, method={}, path={}, reason={}, clientIp={}",
+            limited(requestId, 64), tenantId, userId, limited(service, 128),
+            exchange.getRequest().getMethod().name(),
             limited(exchange.getRequest().getURI().getRawPath(), 512), limited(message, 128),
-            limited(resolveClientIp(exchange), 64), limited(requestId, 64));
-        // 有界尽力写入：失败只留兜底证据，不把权限拒绝变成放行或 503，也不创建脱离请求的订阅。
-        return Mono.defer(() -> permissionClient.recordDenial(tenantId, audit))
-            .timeout(DENIAL_AUDIT_TIMEOUT)
-            .onErrorResume(error -> {
-                log.warn("Gateway拒绝审计发送失败: requestId={}, tenantId={}, userId={}, serviceCode={}, path={}, reason={}, error={}",
-                    audit.requestId(), tenantId, userId, audit.serviceCode(), audit.path(), audit.reason(), error.getClass().getSimpleName());
-                return Mono.empty();
-            })
-            .then(Mono.defer(() -> writeError(exchange, HttpStatus.FORBIDDEN, 403, message)));
+            limited(resolveClientIp(exchange), 64));
+        return writeError(exchange, HttpStatus.FORBIDDEN, 403, message);
     }
 
     private static String limited(String value, int max) {

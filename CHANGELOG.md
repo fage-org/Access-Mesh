@@ -16,15 +16,14 @@
 
 - **example 元数据与可靠资源发布（T-ACCESS-139）**：新增报表、字段、范围元数据及发布管理 API；字段身份不复用，类型按用途隔离。冻结事件同事务保存并有界重试；资源纯增量同步支持严格重放确认。提供保留旧探针路由的完整声明和可重复接入脚本。
 
-- **审计日志导出与期限清理**：操作、权限变更和登录日志支持按筛选下载脱敏 CSV，超过容量限制明确拒绝。部署方可分别配置保留期限，清理默认关闭；停用租户暂停清理，配置变更需重启全部实例。登录日志移除未实现的 `location` 字段。
 
 - **独立平台运营与租户生命周期**：平台账号独立认证、同权账号管理与审计；通过统一事务模板开通租户，随机初始密码一次交付，支持名称维护、停用／恢复及受审计的首管理员凭据恢复。平台不代客户管理内部业务。
 
 - **OAuth2 公开客户端与授权确认**：客户端可登记 PUBLIC，强制 S256 PKCE 且不使用 secret；新增最小同意/拒绝页，复用平台登录及服务端预览核验。CONFIDENTIAL 保持密钥校验；回调根路径不再匹配任意路径，非根路径段前缀规则保留。
-- **管理台日常入口**：新增服务凭证签发/停用/删除/有效期管理、登录日志、同步已应用状态页面；首页展示真实会话信息，授权草稿按账号/租户/角色/资源类型暂存，重新登录后提示恢复而不自动提交。同步页面明确不代表最近一次尝试成功，失败取证复用操作日志。
+- **管理台日常入口**：新增服务凭证签发/停用/删除/有效期管理、同步已应用状态页面；首页展示真实会话信息，授权草稿按账号/租户/角色/资源类型暂存，重新登录后提示恢复而不自动提交。同步页面明确不代表最近一次尝试成功，失败取证依赖调用响应与本地日志。
 - **工程验证入口**：前端 lint/typecheck/Vitest/已登记 DTO 字段对账进入 CI；增加实际耗时记录与 `tools/build.ps1` 上游 install 构建入口，错误码索引由测试对照枚举。
 
-- **权限引擎可观测性与独立管理端口（T-PERM-094）**：access-service 引入 actuator+Prometheus 端点（同 Gateway 形态）：health/info/prometheus/metrics 仅经独立管理端口提供（默认 `9101` 回环绑定，`ACCESS_MANAGEMENT_PORT`/`ACCESS_MANAGEMENT_ADDRESS` 覆盖；主端口 9100 无任何 `/actuator/**`）。新增引擎指标 `access.query.stage`（选择×阶段×终态计数——scopeAll/无角色短路率观测载体）、`access.query.execution`（执行终态 Timer 含直方图 P50/P95/P99；`BUDGET_EXCEEDED` 单列容量信号，与技术故障分开告警）、`access.query.evidence.failed`（审计证据受控提交失败）；指标口径与监控承载分配见 [engine/implementation §3.11](docs/design/engine/implementation.md)。compose `app` profile 的 access-service 补管理端口健康检查。
+- **权限引擎可观测性与独立管理端口（T-PERM-094）**：access-service 引入 actuator+Prometheus 端点（同 Gateway 形态）：health/info/prometheus/metrics 仅经独立管理端口提供（默认 `9101` 回环绑定，`ACCESS_MANAGEMENT_PORT`/`ACCESS_MANAGEMENT_ADDRESS` 覆盖；主端口 9100 无任何 `/actuator/**`）。新增引擎指标 `access.query.stage`（选择×阶段×终态计数——scopeAll/无角色短路率观测载体）、`access.query.execution`（执行终态 Timer 含直方图 P50/P95/P99；`BUDGET_EXCEEDED` 单列容量信号，与技术故障分开告警）；指标口径与监控承载分配见 [engine/implementation §3.11](docs/design/engine/implementation.md)。compose `app` profile 的 access-service 补管理端口健康检查。
 
 - **权限查询容量保护与候选加速（T-PERM-093）**：大批量稀疏候选按实测门槛选择索引，可通过服务端开关回退扫描；新增可配置的结构预算和协作式执行期限，超限返回整体技术失败，不截断事实或准入快照。默认限额与调整说明见 [R2 设计 §5.5](docs/design/r2-unified-query-and-admission.md#55-sql候选算法与预算)。
 
@@ -45,7 +44,7 @@
 - **租户登录与初始化切换**：普通登录使用不可变 `tenantCode`，不依赖 OAuth2 客户端；首次部署仅初始化平台账号，所有租户从运营界面开通。旧会话需重新登录，首次改密后同样重新登录。租户停用以共享 Redis 门禁立即阻断新请求／任务，恢复后旧用户令牌不复活；Redis 重启后所有租户原生会话须重新登录，防止被撤销会话从旧快照恢复；部署配置改用 `ACCESS_PLATFORM_BOOTSTRAP_ENABLED` / `ACCESS_PLATFORM_ADMIN_PASSWORD`，不提供旧登录参数兼容或在线库迁移。
 
 - **分页与线格式（破坏性变更）**：平台与报表示例分页上限统一 200，超限 HTTP 400，响应带 hasNext；示例改用 pageNum/pageSize（默认 1/20）与公共 PageResp，移除 page/size。user 响应内 orgType 从字符串改为 Integer，调用方同步升级；full-sync 完整快照不受分页限制。
-- **失败审计与脱敏**：操作日志记录公开信封 code，业务异常/权限拒绝不再看成成功；Gateway 权限拒绝经有界内部写入进入现有操作日志，可按 requestId 查询。三类日志在读取时掩码明确手机号/邮箱/凭据，保留普通用户名、IP 和数据库原始记录；写入失败不改变业务结果。
+- **失败审计与脱敏**：平台操作失败审计记录公开信封 code，业务异常/权限拒绝不再看成成功；Gateway 权限拒绝自 T-ACCESS-164 起改为网关本地 `GATEWAY_DENY` 日志（原经有界内部写入进入租户操作日志、按 requestId 查询的通道已移除，三类租户日志的读取脱敏随之移除）；平台审计写入失败不改变业务结果。
 - **SDK 接线与模块清理**：Servlet 身份头验签由 perm-client starter 提供，配置迁至 perm.client.signature；无服务发现环境可指定 Feign URL。删除空 perm-gateway starter、零调用旧模型与 EDIT 常量（使用 UPDATE），M2M 端点清单与授权项 DTO 单源复用。
 - **数据边界**：Flex 生成 SQL 启用 tenant_id，缺上下文拒绝，启动固定图显式豁免；手写 XML 继续显式租户过滤。外部 JSON 字段严格单根且最大 64 KiB UTF-8，审计内部快照只做严格 JSON 校验。
 - **升级要求**：OAuth2 类型列/密钥约束及新增菜单/API 固定图要求旧开发库先备份再重建；不提供自动种子补标或在线数据迁移。PERSONAL 后端与分配入口可用，角色维护页仍仅 BASIC_ROLE。
@@ -87,12 +86,13 @@
 - **功能角色候选端点 `/api/access/role/list` 退役（T-FE-058，破坏性）**：该端点服务端写死 `LIMIT 0,200` 且无 keyword/分页（第 201 个功能角色静默不可选），门禁仅类型级 `ROLE:VIEW`（与角色管理页实例准入口径分叉）——功能角色候选唯一消费方（用户详情「分配角色」选择器）迁 `POST /api/access/abstract-role/list`（`roleTypeCodes=[BASIC_ROLE,GROUP_ROLE,PERSONAL]`+keyword+分页；门禁随端点对齐实例准入），旧端点全链移除（无兼容层，POST 404；bootstrap 固定图行同批移除）。存量库资源行/映射/授权惰性残留的订正语句见 `docs/design/access-service-rebuild-runbook.md` 常见问题表。
 - **资源依赖管理写入口退役（T-PERM-071，破坏性）**：`resource-dependency/create|update|remove|batch-sync` 四端点、`ResourceDependencyResp.autoGrant` 字段、`DEPENDENCY:SYNC` 操作码与 bootstrap 固定图授权档、错误码 20048 全链移除——依赖声明唯一写入来源为所属服务 MANIFEST 发布；管理台只读（list/graph/check）。旧表保全迁移已于 2026-10-03 退出支持；原交付见 `docs/archive/2026-10-03/ops/runbook-auto-grant-migration.md`，当前按权威 schema 新建库。
 - **网关白名单死路由清理（T-GW-011，2026-10-06 补记）**：移除指向已删除端点的两条免鉴权白名单路径与 superseded 册死配置键描述；Nacos 远端 `gateway.yml` 携带同键列表会整体替换本地白名单（Spring 列表语义），自建远端配置须与本地清单同步维护——已补运维提示，与 CORS/管理端口「远端优先」口径对齐。
+- **租户旧审计整体移除（T-ACCESS-164，破坏性）**：移除租户操作日志、权限变更日志、登录日志三张表及其查询/导出端点、CSV 导出、审计保留清理任务（部署方管理任务只读守卫 `10603`、导出超限 `11201` 两个错误码退役且码值不复用）与网关拒绝审计端点；管理台三个日志页面下线，权限码 `OPERATION_LOG:VIEW`、`PERMISSION_CHANGE_LOG:VIEW` 退役。登录失败、OAuth2 令牌兑换/刷新失败、引擎互斥命中与网关准入 403 拒绝改为各服务本地结构化 WARN 日志（`LOGIN_FAILED`/`OAUTH2_FAILED`/`CONFLICT_DETECTED`/`GATEWAY_DENY`），不提供查询界面，留存依赖日志采集；平台审计不受影响。升级须按权威 DDL 备份/重建（[部署说明](docs/ops/deployment.md)），旧审计表数据不迁移。
 
 ### Security
 
 - **依赖安全与框架迁移（T-ACCESS-105）**：后端采用 Boot 4.0.8 / Cloud 2025.1.3 / Alibaba 2025.1.0.0，自有 JSON 迁移 Jackson 3，OAuth2 JWT 底层切换 Nimbus 并移除 Hutool，保留既有接口及认证语义；Redisson 4 使用 Spring Data 4.0 适配器。前端升级 Vitest 5，开发环境停止支持 Node 20。安全扫描固定工具版本并保存原始报告，精确误报排除与 braces 开发依赖、Docker 测试依赖的限定风险例外分别登记，不宣称漏洞清零；范围与撤回条件见 `.claude/rules/security-standards.md`。
 
-- **验证码失败不再计入账号失败锁（恢复既有语义）**：验证码缺参/错误仅留审计日志——失败计数键无 IP 维度，原「验证码失败也计数」使免验证码请求可零成本定向锁定任意已知账号（验证码一次性消费，攻击者无需获取验证码即可推动计数锁 30 分钟并可续锁）；推翻 T-ACCESS-083 收紧口径（2026-10-06 拍板）。
+- **验证码失败不再计入账号失败锁（恢复既有语义）**：验证码缺参/错误仅留痕（`LOGIN_FAILED` 日志）——失败计数键无 IP 维度，原「验证码失败也计数」使免验证码请求可零成本定向锁定任意已知账号（验证码一次性消费，攻击者无需获取验证码即可推动计数锁 30 分钟并可续锁）；推翻 T-ACCESS-083 收紧口径（2026-10-06 拍板）。
 - **bootstrap 固定图防护升级（方案 A，2026-10-06 拍板）**：新增写路径守卫 **20074 BOOTSTRAP_SEED_READONLY**（既有）/ **20075 BOOTSTRAP_TOMBSTONE_TWIN_READONLY**（新）——种子行与墓碑孪生行的撤/改/挂子权限全形态全实例拒绝（不依赖 bootstrap 开关）；启动检查谓词分流——真旧库（未标记且无种子墓碑）维持拒启，「墓碑+同键 MANUAL 孪生」并存态 WARN 放行不补回（修掉「撤了重授比撤了不重授更严」自相矛盾）。
 - **OAuth2 客户端管理权限起点补齐（全档，ADMIN_NOTICE 先例）**：固定图新增 oauth2/client 五路由行与 ADMIN_OAUTH2_CLIENT 四档类型级授权（VIEW/CREATE/UPDATE/DELETE）——原默认部署下 PUBLIC 客户端注册不可达（Gateway 未映射 403 + QueryGate 无授权起点恒拒），T-ACCESS-084 交付的公开客户端流程端到端打通；存量库重启 fail-fast 按既有口径备份重建。
 
@@ -102,23 +102,22 @@
 
 - **干净检出的前端生产构建（T-ACCESS-131）**：将公开构建默认值 `frontend/.env` 纳入版本管理，避免默认环境文件被根忽略规则排除后，生产页面因缺少路由模式停在加载状态；部署密钥和本地环境覆盖继续忽略。
 
-- **登录审计连接占用（T-ACCESS-117）**：登录事务结束后同步记录独立审计，消除嵌套借连接等待环；保留登录与重置密码的行锁保护及审计失败隔离。事务完成向调用方抛错时不写成功记录，失败原因固定；生产连接池配置和登录协议保持。
+- **登录审计连接占用（T-ACCESS-117）**：登录事务边界不再被独立审计借连接嵌套等待；保留登录与重置密码的行锁保护。登录日志表已随 T-ACCESS-164 移除，失败留痕改为本地 WARN 日志（事务未正常完成时原因固定为「登录事务未正常完成」）；生产连接池配置和登录协议保持。
 
 - **场景审查修复**：资源类型选择器继续加载后续页；新增用户必须选择默认树普通组织；自动授权边界在编辑与保存区可见；外链菜单按实际 path 导航。
-- **文件与诊断契约**：文件元数据移除无效 fileUrl，鉴权 POST 下载支持 UTF-8 文件名；来源解释保留有效空目标与 codeType，发布代次以字符串保持精度；互斥审计关联原请求及判定主体。
+- **文件与诊断契约**：文件元数据移除无效 fileUrl，鉴权 POST 下载支持 UTF-8 文件名；来源解释保留有效空目标与 codeType，发布代次以字符串保持精度；互斥冲突证据带判定主体。
 - **删除与示例安全**：角色和资源全拒删除明确失败，混合批量返回实际结果；子报表最终检查前核对业务真实父归属。
 
 - **逐任务评审修复批（2026-10-06）**：
   - `updateUser`/`resetPassword` 收敛为触达列 patch 写（UpdateEntity）——整实体回写会把非锁读快照的凭据列（password/force_reset_pwd）一并写回，交错下静默恢复旧密码哈希、旧 OAuth2 凭据复活；对称消除档案列陈旧值覆盖。
   - OAuth2 authorize 签发关键段行锁串行化+锁窗内会话复核（同 login 拍板延伸）——关闭「在途授权经已吊销会话签出携带新指纹的授权码（旧凭据链最长活 refreshTokenTtl）」窗口。
   - `redirect_uri` 点段逃逸拒绝（`/../`、`/%2e%2e/` 解码后点段一律拒绝，归一不变式）——原前缀匹配放行后前端导航归一即投递出注册前缀。
-  - `operation_log.request_url` 统一落点截断至列宽 256（原为该表唯一漏防护列，网关拒绝审计 512 入参超长即整条静默丢失且可被规避）。
   - 条件更新轨对 DB 载入旧规则豁免 64KiB 输入限额（jsonb 读回必然重排膨胀，实测 44KiB 入 66KiB 出——近限条件仅改名/停用不再被拒）；前端 config/条件提交前 parse→stringify 紧凑化（拍板「服务端豁免+前端紧凑化」）。
   - `user-role/full-sync` items 允许空清单（`@NotEmpty`→`@NotNull`，对齐资源通道先例）——最后一名成员删除后的 FULL 校准路径不再必 400。
   - 成员搜索 phone/email 改模糊匹配（对齐契约与 keyword 同口径，原 XML 等值使部分输入静默空结果）。
   - 授权草稿两处：确认放弃即清内存变更（关闭「旧主体×新类型」错分区重建窗口）；恢复草稿重定基到当前基线行（展示与提交载荷恢复一致，消除 20041 整批拒绝且再编辑不可修复的死局）。
   - `UserLoginRowLockPgIT` 时序断言改确定性编排（原终态断言依赖未受控锁授予顺序，合法时序下假失败；该测试此前从未真实跑绿）。
-  - `OrgTreeConfigAppServiceImpl` 分页缺省参数改兜底访问器（原 canonical 裸拆箱，缺省提交 NPE→500，全仓唯一残留点）；login-log 门禁主体经投影解析（原裸传 sys_user.id，投影非同 ID 用户按错误主体判定）。
+  - `OrgTreeConfigAppServiceImpl` 分页缺省参数改兜底访问器（原 canonical 裸拆箱，缺省提交 NPE→500，全仓唯一残留点）。
   - 权限拒绝解释 `conditionEvaluated` allow 侧基准为 raw（T-PERM-107 变更点，本次补区分性回归锁——混合 allow（raw 含条件事实、retained 已过滤）报 true；此前测试 mock 同放两集合不构成锁）。
 - **P3 清扫批**：SMS 退役现在时残留 9 处、SDK 镜像/perm-client 依赖旧口径、`RFC 8252` 归因残留、契约 orgType String 残留与「Phase 2 决策」旧原文、domain-config 旧 400 口径、§20.1 分段表对齐枚举权威、§11.4 补 20074/20075、grantSource 值域四处、v1.2→v1.4 引用、Redis 弱默认注释×4、AGENTS 基建档 .env 前置与工程基线指针、ci.yml frontend job 注记、Q-065 计数对齐、复评轮次词×2、capability sync 清单计数、runbook 权威范围/过程语/回链、deployment 备份与恢复容器内临时文件唯一化+恢复验证显式指向恢复库、判别表三处（认证仲裁细分码/30003 归因/M2M 401 回落）、30003 避让指引、is-log 权威值锚定、SDK 验签 fail-closed 与 type update trailing 回归锁、authorize-preview 入启动防护清单与安全矩阵。
 
@@ -132,7 +131,7 @@
 - `docs/ops/runbook-full-sync.md` 同步步骤与重试决策表对齐上述语义（此前仍指导为异类型父显式传 `parentResourceTypeCode`）。
 - compose `GATEWAY_CORS_ALLOWED_ORIGINS` 透传改 `-` 形态——显式置空（=禁用 CORS）此前被 `:-` 默认值吞掉，文档承诺的关闭路径到不了容器（claude 外评 P3）。
 - 发布文档修正：quickstart 授权闭环补「持角色用户/令牌来源」获取路径与密钥分发范围表述；deployment.md §4 真实 IP 边界改准确口径（Gateway IP 条件只消费直连对端地址，多层代理下真实 IP 不可用——codex sol 外评 P2）；nginx.conf 注释对齐实际 hash 路由；registry/pending-problems 归档连带锚点回写；rebuild-runbook JWT 密钥口径随 fail-fast 更新。
-- **OAuth2 授权码客户端关联校验（T-ADMIN-028）**：授权码只能由签发时的客户端凭自身 `clientId`+`clientSecret` 兑换——他客户端（同租户/跨租户）凭合法凭据交叉兑换拒绝 `OAUTH2_CODE_INVALID`（10905）并消费授权码；redirect/PKCE 等校验不能替代该绑定。失败尝试写 `sys_login_log` 审计（status=0）。
+- **OAuth2 授权码客户端关联校验（T-ADMIN-028）**：授权码只能由签发时的客户端凭自身 `clientId`+`clientSecret` 兑换——他客户端（同租户/跨租户）凭合法凭据交叉兑换拒绝 `OAUTH2_CODE_INVALID`（10905）并消费授权码；redirect/PKCE 等校验不能替代该绑定。失败尝试留痕（`OAUTH2_FAILED` 日志；原落 `sys_login_log`，该表已随 T-ACCESS-164 移除）。
 - **资源批量创建查重身份补全（T-PERM-076）**：batch-create 查重从仅按 `tenant+code` 收敛为完整业务键（tenant+resourceType+code+归一 codeType，同 DDL 唯一键）——同 code 跨资源类型/同类型跨 codeType 的合法创建不再被误拒；批内同完整键重复首项胜出、逐项跳过（部分成功），不再整批撞唯一索引 SQL 失败；畸形项（code/name 空白）宽容收集跳过，不再以 NOT NULL 违例连坐整批；全批资源类型码缺失不再整批 NPE 500（落既有逐项跳过分支）；成功响应 `id` 经完整键回查校准（此前批量创建返回的 id 恒为 null）。
 - **操作创建掩码缺省归一（T-PERM-077）**：`operation-permission/create` 省略 `inheritMask` 不再以 NOT NULL 违例 500——服务端在唯一创建入口归一缺省为 0（与显式 0 等价，响应回读归一值）；掩码值不做符号校验（掩码看位不看正负，2026-09-22 定案），既有拒绝面（`binaryBit` 必填、code/类型码大写、同类型同码/同位唯一索引）不变。
 - **岗位停用后可发现与恢复（T-FE-057）**：组织与用户页「岗位管理」列表不再固定只查启用项——默认显示全部状态并新增状态筛选（启用/禁用，服务端参数），被禁用的岗位带红色「禁用」标注保留在管理列表中，可经编辑弹窗重新启用（此前禁用后岗位从列表消失、无任何 UI 恢复入口，仅可直连 API 改回）。禁用岗位上的成员挂载/移除等写操作维持可用（运行时权限由后端事实链剪枝，恢复后自动生效）；用于分配的岗位候选（授权页主体树）仍仅显示启用项。

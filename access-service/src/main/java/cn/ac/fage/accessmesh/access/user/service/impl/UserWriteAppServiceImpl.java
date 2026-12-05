@@ -25,14 +25,10 @@ import cn.ac.fage.accessmesh.access.org.service.OrgVisibilityQueryAppService;
 import cn.ac.fage.accessmesh.access.user.service.UserWriteAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.dev33.satoken.secure.BCrypt;
 import cn.dev33.satoken.stp.StpUtil;
@@ -49,7 +45,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 用户写编排：管理事实、权限投影、permission_change_log 同一事务。
+ * 用户写编排：管理事实、权限投影同一事务。
  */
 @Service
 public class UserWriteAppServiceImpl implements UserWriteAppService {
@@ -66,7 +62,6 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
     private final AdminPermissionValidator permissionValidator;
     private final OrgVisibilityQueryAppService orgVisibilityQueryService;
     private final LocalProjectionDomainService localProjectionDomainService;
-    private final AuditDomainService auditDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
 
     public UserWriteAppServiceImpl(UserDomainService userDomainService,
@@ -76,7 +71,6 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
                                    AdminPermissionValidator permissionValidator,
                                    OrgVisibilityQueryAppService orgVisibilityQueryService,
                                    LocalProjectionDomainService localProjectionDomainService,
-                                   AuditDomainService auditDomainService,
                                    TreeWriteLockSupport treeWriteLockSupport,
                                  TenantAdminContinuityDomainService tenantAdminContinuity) {
         this.tenantAdminContinuity = tenantAdminContinuity;
@@ -87,15 +81,12 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
         this.permissionValidator = permissionValidator;
         this.orgVisibilityQueryService = orgVisibilityQueryService;
         this.localProjectionDomainService = localProjectionDomainService;
-        this.auditDomainService = auditDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "USER_CREATE", targetType = "sys_user",
-        targetId = "#result.id()", summary = "'create user ' + #req.username()")
     public UserCreateResp createUser(UserCreateReq req) {
         permissionValidator.checkTypeLevel(ResourceTypeCode.USER, OperationCode.CREATE);
         Long tenantId = TenantContextHolder.getTenantId();
@@ -146,8 +137,6 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
         user.setDeleteFlag(0L);
         userDomainService.insert(user);
 
-        recordProjectionChange(tenantId, "abstract_user", subjectId, "UPSERT",
-            new Long[]{subjectId}, new Long[0]);
         PermissionChangeContext.markUsers(tenantId, Set.of(subjectId));
 
         if (req.orgId() != null) {
@@ -175,11 +164,9 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
 
             String roleTypeCode = resolveOrgRoleTypeCode(targetOrg);
             // POSITION 绑定 relation 指向所属组织（岗位的 parentId）
-            Long userRoleId = localProjectionDomainService.bindUserOrg(
+            localProjectionDomainService.bindUserOrg(
                 tenantId, user.getId(), req.orgId(), roleTypeCode,
                 targetOrg != null ? targetOrg.getParentId() : null);
-            recordProjectionChange(tenantId, "user_role", userRoleId, "BIND",
-                new Long[]{subjectId}, new Long[0]);
         }
 
         log.info("Projected user create: userId={}, subjectId={}", user.getId(), subjectId);
@@ -189,8 +176,6 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "USER_UPDATE", targetType = "sys_user",
-        targetId = "#req.id()", summary = "'update user ' + #req.id()")
     public void updateUser(UserUpdateReq req) {
         var adminBefore = tenantAdminContinuity.begin(TenantContextHolder.getTenantId());
         Long currentUserId = currentOperatorId();
@@ -276,8 +261,6 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
 
         Long abstractUserId = localProjectionDomainService.upsertAdminUser(
             tenantId, user.getId(), user.getName(), isEnabled(user.getStatus()));
-        recordProjectionChange(tenantId, "abstract_user", abstractUserId, "UPSERT",
-            new Long[]{abstractUserId}, new Long[0]);
         PermissionChangeContext.markUsers(tenantId, Set.of(abstractUserId));
         tenantAdminContinuity.finish(adminBefore);
 
@@ -286,8 +269,6 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "USER_DELETE", targetType = "sys_user",
-        targetId = "", summary = "'batch delete users'")
     public void deleteUser(IdsReq req) {
         var adminBefore = tenantAdminContinuity.begin(TenantContextHolder.getTenantId());
         Long tenantId = TenantContextHolder.getTenantId();
@@ -335,23 +316,11 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
         java.util.LinkedHashSet<Long> abstractUserIds = new java.util.LinkedHashSet<>();
         Map<Long, Long> abstractIdBySysId = localProjectionDomainService.batchFindAdminUserIds(tenantId, userIdSet);
         localProjectionDomainService.batchDeleteAdminUsers(tenantId, userIdSet);
-        // 全部变更日志一次提交（单条 insertBatch，替代每用户一次 recordChangeLog 的 N 次写）
-        java.util.List<AuditDomainService.ChangeLogEntry> deleteEntries = new java.util.ArrayList<>();
         for (SysUser user : users) {
             Long abstractUserId = abstractIdBySysId.get(user.getId());
             if (abstractUserId != null) {
                 abstractUserIds.add(abstractUserId);
             }
-            // entityId 用投影主键；投影缺失时记 null（不再冒用 sys_user.id）
-            deleteEntries.add(new AuditDomainService.ChangeLogEntry(
-                "abstract_user", abstractUserId, "DELETE", null, null, null,
-                abstractUserId == null ? new Long[]{} : new Long[]{abstractUserId}, new Long[0]));
-        }
-        if (!deleteEntries.isEmpty()) {
-            auditDomainService.recordChangeLog(
-                new AuditDomainService.ChangeLogContext(
-                    tenantId, currentOperatorId(), OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-                deleteEntries);
         }
         if (!abstractUserIds.isEmpty()) {
             PermissionChangeContext.markUsers(tenantId, abstractUserIds);
@@ -363,8 +332,6 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "USER_ENABLE", targetType = "sys_user",
-        targetId = "", summary = "'enable/disable users'")
     public void updateStatus(UserUpdateStatusReq req) {
         var adminBefore = tenantAdminContinuity.begin(TenantContextHolder.getTenantId());
         if (req.status() == null || (req.status() != 0 && req.status() != 1)) {
@@ -405,36 +372,13 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
             abstractIdBySysId = localProjectionDomainService.batchFindAdminUserIds(tenantId, validIds);
             localProjectionDomainService.batchDisableAdminUsers(tenantId, validIds);
         }
-        // 全部变更日志一次提交（单条 insertBatch，替代每用户一次 recordChangeLog 的 N 次写）
-        java.util.List<AuditDomainService.ChangeLogEntry> statusEntries = new java.util.ArrayList<>();
         for (SysUser user : existingUsers) {
-            user.setStatus(req.status());
             Long abstractUserId = abstractIdBySysId.get(user.getId());
             if (abstractUserId != null) {
                 PermissionChangeContext.markUsers(tenantId, Set.of(abstractUserId));
             }
-            // entityId 用投影主键；投影缺失时记 null（不再冒用 sys_user.id）
-            statusEntries.add(new AuditDomainService.ChangeLogEntry(
-                "abstract_user", abstractUserId, enabled ? "UPSERT" : "DISABLE", null, null, null,
-                new Long[]{}, new Long[0]));
-        }
-        if (!statusEntries.isEmpty()) {
-            auditDomainService.recordChangeLog(
-                new AuditDomainService.ChangeLogContext(
-                    tenantId, currentOperatorId(), OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-                statusEntries);
         }
         tenantAdminContinuity.finish(adminBefore);
-
-    }
-
-    private void recordProjectionChange(Long tenantId, String entityType, Long entityId, String operation,
-                                        Long[] affectedUsers, Long[] affectedRoles) {
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, currentOperatorId(), OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                entityType, entityId, operation, null, null, null, affectedUsers, affectedRoles)));
     }
 
     // 默认树范围解析走领域共享入口（claude 外评 P3 类推收敛——与 UserAppServiceImpl 的

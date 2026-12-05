@@ -46,7 +46,7 @@ import static org.mockito.Mockito.verify;
  * 本测试经 Spring 事务代理调用真实 {@code UserOrgWriteAppService}/{@code OrgWriteAppService}
  * （@Transactional 生效），真实 PostgreSQL（Testcontainers）落库管理事实（sys_org/sys_user_org），
  * 用 @MockitoSpyBean 在 {@code unbindUserOrg}/{@code batchUnbindUserOrg} 注入投影缺失异常，
- * 断言管理事实仍存在（删除被回滚）、permission_change_log 无新增、回滚不发布缓存失效。
+ * 断言管理事实仍存在（删除被回滚）、回滚不发布缓存失效。
  * Docker 不可用时由 Testcontainers 自动跳过。
  * </p>
  */
@@ -160,7 +160,6 @@ class UserOrgWriteAppServiceFaultInjectionIT {
     void setUp() {
         TenantContextHolder.setTenantId(TENANT);
         AccessRequestContext.bind(RequestContext.user(TENANT, OPERATOR));
-        jdbcTemplate.execute("DELETE FROM permission_change_log WHERE tenant_id = " + TENANT);
         jdbcTemplate.execute("DELETE FROM user_role WHERE tenant_id = " + TENANT);
         jdbcTemplate.execute(
             "DELETE FROM resource_entity WHERE tenant_id = " + TENANT + " AND owner_service_code = 'access-service'");
@@ -179,8 +178,8 @@ class UserOrgWriteAppServiceFaultInjectionIT {
     }
 
     @Test
-    @DisplayName("removeUserFromOrg：投影缺失抛错 → 管理事实 sys_user_org 回滚仍存在、change_log 无新增、不发布缓存失效")
-    void unbindProjectionMissingRollsBackFactAndChangeLog() {
+    @DisplayName("removeUserFromOrg：投影缺失抛错 → 管理事实 sys_user_org 回滚仍存在、不发布缓存失效")
+    void unbindProjectionMissingRollsBackFactWithoutInvalidation() {
         long userId = 10001L;
         long orgId = 20001L;
         insertOrg(orgId, "code-20001");
@@ -199,14 +198,13 @@ class UserOrgWriteAppServiceFaultInjectionIT {
         // 管理事实删除被回滚：关系行与组织行均仍存在（delete_flag=0）
         assertThat(countRows("sys_user_org")).isEqualTo(1);
         assertThat(countRows("sys_org")).isEqualTo(1);
-        assertThat(countRows("permission_change_log")).isZero();
         assertThat(countRows("user_role")).isZero();
         // 回滚：afterCommit 不执行 → 缓存失效不发布
         verify(publisher, never()).publish(anyLong(), any(), any(), any());
     }
 
     @Test
-    @DisplayName("deleteOrg：批量解绑投影缺失抛错 → 管理事实 sys_org/sys_user_org 回滚仍存在、change_log 无新增、不发布缓存失效")
+    @DisplayName("deleteOrg：批量解绑投影缺失抛错 → 管理事实 sys_org/sys_user_org 回滚仍存在、不发布缓存失效")
     void orgDeleteUnbindProjectionMissingRollsBackFacts() {
         long userId = 10002L;
         long orgId = 20002L;
@@ -225,13 +223,12 @@ class UserOrgWriteAppServiceFaultInjectionIT {
         // 管理事实删除被回滚：组织软删与成员关系批量删除均未生效
         assertThat(countRows("sys_org")).isEqualTo(1);
         assertThat(countRows("sys_user_org")).isEqualTo(1);
-        assertThat(countRows("permission_change_log")).isZero();
         assertThat(countRows("user_role")).isZero();
         verify(publisher, never()).publish(anyLong(), any(), any(), any());
     }
 
     @Test
-    @DisplayName("成功路径对照：投影完整时解绑落库（事实删除 + change_log + 提交后发布缓存失效）")
+    @DisplayName("成功路径对照：投影完整时解绑落库（事实删除 + 提交后发布缓存失效）")
     void successPathCommitsAndPublishesInvalidation() {
         long userId = 10003L;
         long orgId = 20003L;
@@ -248,7 +245,6 @@ class UserOrgWriteAppServiceFaultInjectionIT {
         userOrgWriteAppService.removeUserFromOrg(userId, orgId);
 
         assertThat(countRows("sys_user_org")).isZero();
-        assertThat(countRows("permission_change_log")).isEqualTo(1);
         // 提交后 @PermissionChange afterCommit flush → 广播失效
         verify(publisher, atLeastOnce()).publish(anyLong(), any(), any(), any());
     }

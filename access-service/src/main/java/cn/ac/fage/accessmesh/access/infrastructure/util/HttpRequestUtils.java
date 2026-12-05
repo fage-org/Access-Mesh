@@ -7,19 +7,19 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 /**
  * HTTP 请求上下文工具（跨 admin/permission 域通用）。
  * <p>
- * 集中提取客户端 IP、请求 ID、User-Agent 等审计字段，并统一限长对齐列上限，
- * 避免 OperationLogAspect 与登录日志（AuthAppServiceImpl）各写一份重复逻辑且口径漂移。
+ * 集中提取客户端 IP、请求 ID、User-Agent 等字段并统一限长：平台审计入库与认证失败
+ * 日志共用同一口径，避免各写一份重复逻辑且口径漂移。
  * </p>
  */
 public final class HttpRequestUtils {
 
-    /** 请求ID/客户端IP入库上限（对齐 operation_log.request_id / ip_address VARCHAR(64)） */
+    /** 请求ID/客户端IP入库上限（对齐 platform_audit_log.request_id / ip_address VARCHAR(64)） */
     public static final int REQUEST_ID_MAX_LEN = 64;
 
-    /** IP地址入库上限（对齐 operation_log.ip_address VARCHAR(64)） */
+    /** IP地址入库上限（对齐 platform_audit_log.ip_address VARCHAR(64)） */
     public static final int IP_ADDRESS_MAX_LEN = 64;
 
-    /** User-Agent 入库上限（对齐 sys_login_log.user_agent VARCHAR(512)） */
+    /** User-Agent 限长（认证失败日志沿用原登录日志列宽） */
     public static final int USER_AGENT_MAX_LEN = 512;
 
     private HttpRequestUtils() {
@@ -73,7 +73,7 @@ public final class HttpRequestUtils {
     }
 
     /**
-     * 获取 User-Agent（浏览器信息），按列上限限长（sys_login_log.user_agent VARCHAR(512)）。
+     * 获取 User-Agent（浏览器信息），按上限限长。
      *
      * @param request HTTP 请求；为 null 时返回 null
      */

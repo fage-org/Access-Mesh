@@ -1,7 +1,6 @@
 package cn.ac.fage.accessmesh.access.platform.service.impl;
 
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.platform.dto.req.FilePageReq;
 import cn.ac.fage.accessmesh.access.infrastructure.dto.IdsReq;
 import cn.ac.fage.accessmesh.access.platform.dto.resp.FileResp;
@@ -231,8 +230,6 @@ public class FileAppServiceImpl implements FileAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "FILE_UPLOAD", targetType = "sys_file",
-        targetId = "#result", summary = "'upload file'")
     public Long uploadFile(MultipartFile file, String bizType) {
         // 1. bizType 归一化 + 格式白名单（T-ADMIN-023：bizType 是存储路径第一段，禁止路径注入字符）
         String normalizedBizType = normalizeBizType(bizType);
@@ -376,8 +373,6 @@ public class FileAppServiceImpl implements FileAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "FILE_DELETE", targetType = "sys_file",
-        targetId = "", summary = "'batch delete files'")
     public void deleteFiles(IdsReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 批量查询有效文件（门禁键=文件所属文件夹，须先取元数据）

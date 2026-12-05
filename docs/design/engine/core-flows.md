@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 核心流程链路
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
 ---
 
 # Permission Center 核心流程链路
@@ -38,7 +38,7 @@ flowchart LR
     E --> F["Gateway 或 SDK 发起鉴权"]
     F --> G["权限中心解析主体、角色、资源、操作和条件"]
     G --> H["返回允许/拒绝、数据范围和命中信息"]
-    H --> I["审计双日志用于排查追溯"]
+    H --> I["互斥命中输出 CONFLICT_DETECTED 本地 WARN 日志（不落库）"]
 ```
 
 ## 3. 场景一：租户初始化与权限模型准备
@@ -99,7 +99,7 @@ flowchart LR
 - 在 AccessMesh 管理端场景中，`sys_user` 的本地投影由能力写编排层（原 access.application）同一事务维护：`abstract_user(subjectTypeCode=LOCAL_USER, subjectExternalId=sys_user.id)` + `resource_entity(resourceTypeCode=USER, resourceCode=sys_user.id)`，两类事实均使用业务键定位，不再走 sync API。
 - 对外可调用的角色建议必须有 `roleExternalId`，后续授权和分配可以不用内部角色 ID。
 - 在 AccessMesh 管理端场景中，组织既是业务树也是角色容器。能力写编排层（原 access.application）同一事务维护本地投影：`sys_org` → `resource_entity(ORG)` + `abstract_role(ORG/POSITION)`（父角色按父节点实际 orgType 解析，业务键定位，不回填内部 ID）；`sys_user_org` 成员关系同事务写入 `user_role`（POSITION 成员 `relation_id` 指向所属组织角色）。`user-role/assign` 仅用于功能角色等正式用户角色管理操作。
-- 管理端（能力写编排层，原 access.application）不再有同步任务：投影、`permission_change_log` 与缓存失效登记在同一事务内完成，删除用户即级联软删其全部 `user_role`（含功能角色），投影依赖缺失整体回滚（fail-closed）。外部业务服务仍通过 `/api/access/**/sync|full-sync` 维护自有类型投影（保留业务键：subject `LOCAL_USER`（原 ADMIN_USER 更名）/role `ORG|POSITION`/`SYS_USER_ORG` 20045 拒绝；角色同步只接受自定义 role_type——预置 `BASIC_ROLE`、`PERSONAL`、`GROUP_ROLE` 在入口 20022 拒绝、先于服务-类型白名单，成员关系同步对 `BASIC_ROLE` 须声明后放行、对 `PERSONAL` 与 `GROUP_ROLE` 拒绝（T-PERM-124）；resource 侧为**类型级所有权**（T-PERM-052 定案，2026-09-05，取代 T-ACCESS-018 的行级口径：类型声明 `extra.managedMode=SYNC`+来源服务独占同步、MANAGED 类型管理面维护；事实链路七类型 USER/ORG/MENU/ROLE/ADMIN_FILE/TYPE_DEFINITION/CONDITION （T-PERM-048 增 CONDITION——管理页条件投影，仅 source=MANAGED）种子声明 SYNC+access-service 内部来源（T-ADMIN-025 增 ADMIN_FILE、T-PERM-051 增 TYPE_DEFINITION），原保留清单与行级投影防线已收编删除）。`role_resource_permission` 属于权限面授权事实，不进入管理端写入。
+- 管理端（能力写编排层，原 access.application）不再有同步任务：投影与缓存失效登记在同一事务内完成，删除用户即级联软删其全部 `user_role`（含功能角色），投影依赖缺失整体回滚（fail-closed）。外部业务服务仍通过 `/api/access/**/sync|full-sync` 维护自有类型投影（保留业务键：subject `LOCAL_USER`（原 ADMIN_USER 更名）/role `ORG|POSITION`/`SYS_USER_ORG` 20045 拒绝；角色同步只接受自定义 role_type——预置 `BASIC_ROLE`、`PERSONAL`、`GROUP_ROLE` 在入口 20022 拒绝、先于服务-类型白名单，成员关系同步对 `BASIC_ROLE` 须声明后放行、对 `PERSONAL` 与 `GROUP_ROLE` 拒绝（T-PERM-124）；resource 侧为**类型级所有权**（T-PERM-052 定案，2026-09-05，取代 T-ACCESS-018 的行级口径：类型声明 `extra.managedMode=SYNC`+来源服务独占同步、MANAGED 类型管理面维护；事实链路七类型 USER/ORG/MENU/ROLE/ADMIN_FILE/TYPE_DEFINITION/CONDITION （T-PERM-048 增 CONDITION——管理页条件投影，仅 source=MANAGED）种子声明 SYNC+access-service 内部来源（T-ADMIN-025 增 ADMIN_FILE、T-PERM-051 增 TYPE_DEFINITION），原保留清单与行级投影防线已收编删除）。`role_resource_permission` 属于权限面授权事实，不进入管理端写入。
 - 外部 sync 的预期业务拒绝先于版本写入；成员依赖、归属或互斥拒绝后可用同版本重试。full-sync 返回 ItemResult 的业务失败逐项记录、成功项和缺失清理同事务提交；入口预检拒绝不进入处理，抛出的业务或技术异常整批回滚。正式错误与恢复边界见[契约总册 §19.3](../access-service-api-contract.md#193-同步接口通用响应与错误分类)。
 - `GROUP_ROLE` 的写入入口全部拒绝，运行时展开已退役（T-PERM-123）：解析有效角色与原始持有候选时忽略存量组绑定行，只计直接持有。角色类型的支持面见[契约总册 §10.6](../access-service-api-contract.md#contract-section-10-6)。
 - `POSITION` 类型分配时可带组织关系字段，用于表达职位在某组织下的上下文。
@@ -127,7 +127,7 @@ flowchart LR
 - **受影响行数断言**：updates/removes 实际影响行数 ≠ 预期（并发删除/修改）-> 20036 整体回滚；plan 至少含一项变更，update 至少改 canGrant/conditionCode，拒绝重复 ID 与 update/remove 交叉 ID。
 - **无 CAS/无幂等表/无 clientRequestId**（收窄）：前端 saving 期间按钮 disabled 防重复点击；超时提示刷新确认；后端靠单事务原子 + uk 约束 + 受影响行数断言。
 - 授权项用 `domainCode + resourceTypeCode + resourceCode + codeType + operationCode + scopeMode` 定位资源和操作；`operationCode` 必填并按类型专属定义校验适用性（全局操作已退役；操作定义只读取计划涉及的资源类型），该类型下没有同码定义 -> **20005**（不区分操作码是否存在于其他类型，T-PERM-125）；MANUAL 新授权一行只写一个操作位，不接受组合位。同一角色 + 资源/范围 + 操作 + 父权限最多一条 MANUAL 直接授权，`conditionCode/canGrant` 作为该记录的可变属性直接更新，重复 create -> **20033**（conditionCode/canGrant 不参与身份）。**属性不变量按主/子记录分类**：**主权限**条件不可转授（`conditionCode != null` -> `canGrant=false`，creates 主权限 + updates 结果态，违反 -> **20041**）且条件启用状态合规（**20042**，仅新写入/变更时校验——update 同 id 重写=存量保留豁免，见总册 §11.4）；**子权限**不承载条件/再授予（create 的 `conditionCode` 必须 null、`canGrant` 必须 false，违反 -> **20043**；update 目标为子权限一律 **20043**）。条件可选，create 填写 `conditionCode` 时必须存在且启用，update 变更到的新条件必须启用（同 id 重写豁免）。
-- 写入后记录 `operation_log` 和 `permission_change_log`，并通过 Redis pub/sub 广播 `PermInvalidateEvent` 失效相关缓存（afterCommit）。（**已删除 `permission_version` 递增**，2026-06-20 审计 S-001/S-018；收窄：apply-grant-plan 单事务原子 + 受影响行数断言，无 CAS/幂等表）
+- 写入后通过 Redis pub/sub 广播 `PermInvalidateEvent` 失效相关缓存（afterCommit）。（**已删除 `permission_version` 递增**，2026-06-20 审计 S-001/S-018；收窄：apply-grant-plan 单事务原子 + 受影响行数断言，无 CAS/幂等表）
 
 ## 7. 权限查询引擎（QueryExecutionEngine）
 
@@ -228,7 +228,7 @@ QueryExecutionEngine.execute(QueryRequest)
 | `NO_ROLE`            | 用户无有效角色               |
 | `NO_PERMISSION`      | 有角色但无接口资源权限       |
 | `CONDITION_NOT_MET`  | 条件不满足                   |
-| `CONFLICT_DETECTED`  | 权限互斥导致失效（角色互斥不产生本 reason——双删后无角色走 `NO_ROLE`；角色互斥双删另行记 CONFLICT_DETECTED **操作日志**，T-PERM-063） |
+| `CONFLICT_DETECTED`  | 权限互斥导致失效（角色互斥不产生本 reason——双删后无角色走 `NO_ROLE`；角色互斥双删另行输出 CONFLICT_DETECTED **WARN 日志**，T-PERM-063） |
 
 **Gateway 操作准入**：使用完整路由与业务操作要求做 ADMISSION_CANDIDATES 存在性判定，准入通过后业务仍须检查实际目标；协议见契约总册 §25。旧 API:ACCESS 在线/快照协议已退役。
 
@@ -301,7 +301,7 @@ example-service 需要把报表建模为主资源，把城市、部门、门店�
 - `auth/check` 和 `auth/batch-check` 解决“能不能做”。
 - `auth/query-resources` 解决“能操作哪些资源对象”。
 - `auth/query-scopes` 解决“允许访问主资源后，能操作哪些范围资源”。
-- 管理端解释/排查端点族（原 `permission-view/*`）已删除（T-PERM-059，2026-09-10 删除重设计定案），新形态另立任务；审计面由 `log/change/list` 与 `log/operation/list` 承担。
+- 管理端解释/排查端点族（原 `permission-view/*`）已删除（T-PERM-059，2026-09-10 删除重设计定案），新形态另立任务；审计双日志面已随 T-ACCESS-164 移除，当前无管理端排查读面。
 
 ## 11. 场景八：接口变更后的全量同步和权限影响
 
@@ -339,45 +339,28 @@ resource_dependency.resource_entity_id 是源，depends_on_resource_entity_id �
 
 不按单来源字段单边清理（grantDepId 列已随 T-PERM-105 退役），不建逐完整路径 support。共享来源最后一个撤销才删除自动结果，独立 MANUAL 保留；正常撤销由主事务保证，不等待后台对账。
 
-## 13. 场景十：审计排查
+## 13. 场景十：冲突证据与排查
 
-目标：为管理端、测试和运维提供权限相关写操作的审计追溯能力。
+目标：为管理端、测试和运维提供判定事实与冲突证据的排查线索。权限写操作的审计追溯能力已随租户旧审计移除，归阶段五重做。
 
-> 原「权限视图和审计排查」中的权限排查端点族（permission-view 七端点 effective-permissions/resource-tree/resource-users/role-permissions/explain/recent-changes + effective-roles）已整体删除（T-PERM-059，2026-09-10 删除重设计定案，新形态另立任务）；本场景收口为审计双日志面。
+> 原「权限视图和审计排查」中的权限排查端点族（permission-view 七端点 effective-permissions/resource-tree/resource-users/role-permissions/explain/recent-changes + effective-roles）已整体删除（T-PERM-059，2026-09-10 删除重设计定案，新形态另立任务）；审计双日志面（操作日志、权限变更日志）已随 T-ACCESS-164 整体移除（[重构方案 §11.1](../iam-architecture-refactoring-design.md#s11-1-audit-boundary)）。
 
-| 查询目标     | 接口                                        | 说明               |
-| ------------ | ------------------------------------------- | ------------------ |
-| 操作日志     | `POST /api/access/log/operation/list`         | 所有写操作轻量审计 |
-| 权限变更日志 | `POST /api/access/log/change/list`            | 权限 diff 审计     |
+### 13.1 冲突证据的本地日志
 
-### 13.1 操作日志记录机制
+引擎运行时互斥命中不落库：`QueryAuditCollector` 在根级 execute 的 finally 一次受控输出 `CONFLICT_DETECTED` WARN 日志，每条证据一行；角色对按「租户×用户×角色对」每 JVM 1 小时至多一条，PERM 规则证据不去重；输出失败回滚该条去重标记，任何输出期异常不覆盖主查询结果。格式与字段见[契约总册 §16.2](../access-service-api-contract.md#contract-section-16-2)。
 
-写操作日志采用 `@OperationLog` AOP + `OperationLogRuntimeContext` 双层机制：
+### 13.2 排查链路（判定事实）
 
-- **`@OperationLog` 注解**：标注在 AppService 写方法上，声明 `module`、`action`、`targetType`（SpEL）、`targetId`（SpEL）、`summary`（SpEL）。由 `OperationLogAspect` 环绕拦截，方法执行成功后才记录日志。
-- **`OperationLogRuntimeContext`**（ThreadLocal）：方法体内可通过静态方法覆盖注解值：
-  - `markSkip()` — 跳过日志记录（如幂等操作无实际变更时）
-  - `setSummary(String)` — 覆盖摘要（void 方法无法通过 `#result` 获取返回值）
-  - `setTargetType(String)` / `setTargetId(Long/String)` — 覆盖目标类型和 ID
-- 内部动态日志（diff 快照、冲突通知）仍由 `AuditDomainService.asyncRecordLog()` 显式调用，不走 AOP。
-
-### 13.2 排查链路（审计面）
-
-典型问题：用户反馈"我突然没有某个报表权限"或"我突然多了某个权限"——排查形态：先经 check 族（/auth/check 结果记录全量回传，matchedPermissionIds 可定位授权行）确认当前判定事实，再查变更日志定位是哪次变更引入。
+典型问题：用户反馈"我突然没有某个报表权限"或"我突然多了某个权限"——当前可做的只有经 check 族（/auth/check 结果记录全量回传，matchedPermissionIds 可定位授权行）确认判定事实与命中的授权行记录；定位是哪次变更引入需要变更时间线读面，归阶段五重做（[Q-060](../../pending-problems.md#q-060)）。
 
 | 步骤 | 接口                             | 作用                                     |
 | ---- | -------------------------------- | ---------------------------------------- |
 | 1    | `POST /api/access/auth/check`      | 确认当前判定事实与命中的授权行记录       |
-| 2    | `POST /api/access/log/change/list` | 按实体/事件类型/影响用户筛选变更审计记录 |
 
 关键边界：
 
-- 变更日志不承诺返回用户有效权限的精确历史 diff，因为同一权限可能同时来自多个角色。
-- 如果角色 A 删除了某权限，但角色 B 仍授予同一权限，用户当前仍拥有该权限；页面文案应表达为"可能影响"，不能写成"用户已失去权限"。
-- 审计日志需要包含 `requestId`、操作者、目标对象、前后差异或摘要。
-- `permission_change_log.diff_snapshot` 保存结构化变更摘要，用于变更日志列表展示和筛选；`old_snapshot/new_snapshot` 保存原始审计快照。
-- `diff_snapshot` 只描述本次写操作直接改变了什么，不负责计算用户最终有效权限是否发生变化。
-- 查询用户最近变更时，服务端可通过 `affected_abstract_user_ids` 直接匹配用户，也可通过用户当前/历史关联角色匹配 `affected_abstract_role_ids`；首期以"排查线索完整"为目标，不做历史快照回放。
+- 同一权限可能同时来自多个角色。如果角色 A 删除了某权限，但角色 B 仍授予同一权限，用户当前仍拥有该权限；重做的变更读面应表达为"可能影响"，不能写成"用户已失去权限"。
+- 变更读面不承诺返回用户有效权限的精确历史 diff；按受影响用户及其当前/历史关联角色匹配是可选方向，首期以"排查线索完整"为目标，不做历史快照回放。
 
 ## 14. 场景十一：回收、删除和级联
 
@@ -397,7 +380,7 @@ resource_dependency.resource_entity_id 是源，depends_on_resource_entity_id �
 
 - 删除统一是软删除。
 - 删除父权限必须级联删除 `depend_on` 指向它的子权限。
-- 回收和删除都必须写审计日志。
+- 回收和删除不再写审计日志（租户侧审计已随 T-ACCESS-164 移除）。
 - 任何影响鉴权结果的变更都必须触发缓存失效。
 
 ## 15. 是否满足目标的检查点
@@ -409,7 +392,7 @@ resource_dependency.resource_entity_id 是源，depends_on_resource_entity_id �
 | SaaS 多租户    | 所有查询和写入都强制带 `X-Tenant-Id`，接口映射也按租户过滤                                            |
 | Gateway 可接入 | `interface-admission`/`interface-admission-snapshot` 使用 serviceCode、method、原始 path（T-ACCESS-059）；旧接口检查协议已退役 |
 | SDK 可接入     | `auth/check`、`auth/batch-check`、`auth/query-resources`、`auth/query-scopes` 入参全部走业务键、不要求内部数据库 ID；响应面 check 族按 T-API-003（2026-09-09 定案推翻 T-API-002 check 族裁剪）回传结果记录（matchedRoleIds/matchedPermissionIds），Query\* 响应族不泄漏内部 id（T-API-002 终态维持）   |
-| 管理端可解释   | 权限视图、操作日志、变更日志能解释授权来源和变更历史                                                  |
+| 管理端可解释   | 暂不满足：权限视图（T-PERM-059）与操作日志、变更日志（T-ACCESS-164）已删除，当前仅 `auth/check` 确认判定事实，重做归阶段五（Q-060）                                                  |
 | 数据权限可表达 | `depend_on` 子权限和直接范围权限共同表达主资源上下文内的有效范围，运行时通过 `auth/query-scopes` 查询 |
 | 接口同步简单   | 首期只有 FULL 同步，接入服务不需要维护增量事件                                                        |
 | 缓存一致性     | 权限变更、依赖变更、角色关系变更都能通过 `PermissionChangeContext` 登记影响范围，并在事务提交后触发精确缓存失效和 Redis 广播 |

@@ -56,12 +56,12 @@ last_reviewed: 2026-12-05
 | `code`      | `int`    | 200 = 成功；非零为错误码，见 §1.2                             |
 | `message`   | `String` | 面向前端展示的提示文本，不得包含堆栈信息                      |
 | `data`      | `Object` | 业务数据；失败时为 `null`                                     |
-| `requestId` | `String` | 请求 ID，由 Gateway 生成/透传 `X-Request-Id`（直连时 `RResponseAdvice` 兜底）；审计两表 `request_id` 同源（T-PERM-021 F1.d） |
+| `requestId` | `String` | 请求 ID，由 Gateway 生成/透传 `X-Request-Id`（直连时 `RResponseAdvice` 兜底）；平台审计 `request_id` 与 `GATEWAY_DENY` 留痕日志同源（T-PERM-021 F1.d；租户审计两表已随 T-ACCESS-164 移除） |
 | `traceId`   | `String` | 与 `requestId` 同值的响应字段别名（T-PERM-021 F1.d 单 ID 收敛：原 `X-Trace-Id` 头偏好路径删除，无第二套追踪体系）；`RResponseAdvice` 回填 |
 
 > 响应壳构造统一使用 `R.ok(data)` / `R.fail(code, message)`；`requestId/traceId` 由 `RResponseAdvice` 在序列化前回填，业务代码不写入。
 
-已登记的文件下载、审计 CSV 与 example 快照 CSV 成功响应直接返回文件字节，失败仍沿用错误信封；下载例外按 `HttpApiPathSnapshotTest` 精确路径白名单约束，example 的 `/api/example/demo-execution/download` 由 `DemoInterfaceManifestTest` 精确登记，成功下载及错误信封由 `DemoExecutionControllerTest` 验证；审计导出边界见[契约 §16.7](access-service-api-contract.md#contract-section-16-7)（2026-10-17 确认）。
+已登记的文件下载与 example 快照 CSV 成功响应直接返回文件字节，失败仍沿用错误信封；下载例外按 `HttpApiPathSnapshotTest` 精确路径白名单约束，example 的 `/api/example/demo-execution/download` 由 `DemoInterfaceManifestTest` 精确登记，成功下载及错误信封由 `DemoExecutionControllerTest` 验证（审计 CSV 导出已随 T-ACCESS-164 移除，其下载白名单例外同步删除）。
 
 > **禁止**直接将 `data` 设计为 `List`，必须包装为对象（如分页结构），保留扩展空间。
 
@@ -175,7 +175,6 @@ last_reviewed: 2026-12-05
 | `/api/access/abstract-role/update`  | 更新角色   |
 | `/api/access/abstract-role/remove`  | 删除角色   |
 | `/api/access/abstract-role/list`    | 分页列表   |
-| `/api/access/log/operation/list`    | 操作日志   |
 
 > T-ACCESS-042（2026-09-15）URL 单命名空间：原裸路径族已全量迁移为 `/api/access/<资源>/<动作>` 四段形态，外部路径=服务路径（Gateway `Path=/api/access/**` 单路由、无 StripPrefix；`/admin`、`/perm` 外部前缀与裸路径均退役）；新增接口一律按上方四段模板。
 
@@ -473,7 +472,7 @@ private LocalDateTime updatedAt;
 private LocalDateTime deletedAt;
 ```
 
-> 适用范围为可变业务实体；例外见 §13.2（四类日志表不做软删、纯关联状态表无审计字段，以权威 DDL 为准）。
+> 适用范围为可变业务实体；例外见 §13.2（日志表不做软删、纯关联状态表无审计字段，以权威 DDL 为准）。
 
 ### 7.4 日期时间类型
 
@@ -535,7 +534,7 @@ Mapper（数据访问层）
 
 **原 `/api/perm` 端点族（现 `/api/access/**`）Controller（补充）：**
 
-- 查询编排类接口（如 `query-resources`、`operation-log/list`）的分页过滤、JSON 解析、多表组装须在**调度层 Service**（如 `PermissionQueryAppService`、`LogQueryAppService`）完成；Controller 仅做校验与 `R` 包装。（原举例 permission-view/explain 已随 T-PERM-059 删除，2026-09-10）
+- 查询编排类接口（如 `query-resources`）的分页过滤、JSON 解析、多表组装须在**调度层 Service**（如 `PermissionQueryAppService`）完成；Controller 仅做校验与 `R` 包装。（原举例 permission-view/explain 已随 T-PERM-059 删除、operation-log/list 与 LogQueryAppService 已随 T-ACCESS-164 删除）
 
 ### 8.3 包结构规范
 
@@ -988,9 +987,9 @@ updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 deleted_at  TIMESTAMPTZ
 ```
 
-> 例外（以权威 DDL `access-service/src/main/resources/db/migration/V1__init_schema.sql` 为准）：`sys_login_log`、`operation_log`、`sys_job_log`、`permission_change_log` 四类日志表不做软删除；`sys_user_notice` 等纯关联状态表无审计字段、唯一索引不加 `WHERE delete_flag = 0`（行生命周期即业务状态，物理删除/唯一键即可表达）。
+> 例外（以权威 DDL `access-service/src/main/resources/db/migration/V1__init_schema.sql` 为准）：`sys_job_log` 日志表不做软删除（原 `sys_login_log`、`operation_log`、`permission_change_log` 三类日志表已随 T-ACCESS-164 移除）；`sys_user_notice` 等纯关联状态表无审计字段、唯一索引不加 `WHERE delete_flag = 0`（行生命周期即业务状态，物理删除/唯一键即可表达）。
 
-> 独立平台身份的范围性例外（Q-063）：`platform_account`、`sys_tenant` 是平台主数据，不含所属 `tenant_id`；`platform_audit_log` 不软删除，`target_tenant_id` 表示被操作租户而非平台账号所属租户。平台关键数据库变更与该独立审计同事务，不向租户 `operation_log` 写入虚构租户或用户。范围与接入约束见 [平台身份与数据边界](tenant-lifecycle.md#platform-data-boundary)，不放宽其他租户业务表的隔离要求。
+> 独立平台身份的范围性例外（Q-063）：`platform_account`、`sys_tenant` 是平台主数据，不含所属 `tenant_id`；`platform_audit_log` 不软删除，`target_tenant_id` 表示被操作租户而非平台账号所属租户。平台关键数据库变更与该独立审计同事务，不向租户侧写入虚构租户或用户的审计记录（租户侧 `operation_log` 已随 T-ACCESS-164 移除）。范围与接入约束见 [平台身份与数据边界](tenant-lifecycle.md#platform-data-boundary)，不放宽其他租户业务表的隔离要求。
 
 ### 13.3 设计原则
 
@@ -1342,12 +1341,10 @@ phase plan / README 任务行只保留：标题（简短）、状态、直接依
 ### 写入口通用清单（适用影响权限计算或缓存的写入口）
 
 1. `@Transactional(rollbackFor=Exception.class)` 单事务原子
-2. `@OperationLog` 入口级操作日志（必填 `module`/`action`/`targetType`/`targetId`/`summary`；`module` 三值 `ADMIN/PERMISSION/ACCESS`，`action` 大写事件码 `{业务对象}_{动作}`，`targetType` 用小写表名、批量操作 `targetId=""`；方法参数不入库、摘要只记对象 ID/动作/结果——判定细节见 access-service-architecture §8.2，标注不再测试强制（T-ACCESS-025））
-3. `@PermissionChange` 缓存失效 AOP（afterCommit flush mark\*）--**按影响范围适用**：仅影响权限计算/缓存的写入口标注；普通配置写操作不强制
-4. 契约要求的审计记录（如 `auditDomainService.recordChangeLog`，按写入口语义写合适的 change_log）
-5. 按影响范围调用适当的 `PermissionChangeContext.mark*`（角色权限事实写入口用 `markRoles`；条件变更用 `markConditions`；服务/API 变更用 `markServiceCodes`）
+2. `@PermissionChange` 缓存失效 AOP（afterCommit flush mark\*）--**按影响范围适用**：仅影响权限计算/缓存的写入口标注；普通配置写操作不强制
+3. 按影响范围调用适当的 `PermissionChangeContext.mark*`（角色权限事实写入口用 `markRoles`；条件变更用 `markConditions`；服务/API 变更用 `markServiceCodes`）
 
-> apply-grant-plan 的精确五项（recordChangeLog + markRoles）见 implementation.md §4.2 与 T-PERM-034 acceptance，本规则不复制任务细节。
+> 原第 2 项「`@OperationLog` 入口级操作日志」与第 4 项「`auditDomainService.recordChangeLog` 同事务变更日志」已随租户旧审计移除（T-ACCESS-164，[重构方案 §11.1](iam-architecture-refactoring-design.md#s11-1-audit-boundary)）：租户侧写入口不再标注 `@OperationLog`（该注解只服务平台审计，回潮由 `AppServiceOperationLogCoverageTest` 拒绝），也不再写变更日志。apply-grant-plan 的精确清单见 implementation.md §4.2。
 
 ### 定稿前关键词扫描
 

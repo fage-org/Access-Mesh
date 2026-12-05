@@ -79,12 +79,11 @@ class ServiceCredentialPgIT {
     private JdbcTemplate jdbc;
 
     @Autowired private org.springframework.test.web.servlet.MockMvc mvc;
-    @Autowired private cn.ac.fage.accessmesh.access.audit.mapper.OperationLogMapper operationLogMapper;
     @org.springframework.beans.factory.annotation.Value("${perm.internal-secret}") private String internalSecret;
     @org.springframework.beans.factory.annotation.Value("${perm.signature.secret}") private String signatureSecret;
 
     @Test
-    void deniedCredentialCreateIsAuditedAndSearchableAfterRollback() throws Exception {
+    void deniedCredentialCreateRollsBackWithoutCredentialRow() throws Exception {
         long user = 900085L;
         jdbc.update("INSERT INTO abstract_user(id,tenant_id,user_type,external_id,name,enabled) VALUES (?,1,3,?,'audit user',true)", user, String.valueOf(user));
         jdbc.update("INSERT INTO sys_user(id,tenant_id,username,password,name,user_type) VALUES (?,1,'t085-user',?,'audit user',3)",
@@ -104,33 +103,14 @@ class ServiceCredentialPgIT {
                     .header("Authorization", "Bearer " + token).header("X-Request-Id", requestId)
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"serviceCode\":\"t070-example\"}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
-            org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted(() ->
-                assertThat(operationLogMapper.countByCondition(TENANT, null, "SERVICE_CREDENTIAL_CREATE", user,
-                    null, null, null, requestId)).isEqualTo(1));
-            var row = operationLogMapper.selectPageByCondition(TENANT, null, null, user, null, null, null, 0, 20, requestId).getFirst();
-            assertThat(row.getResponseCode()).isEqualTo(403);
-            assertThat(row.getSummary()).contains("失败");
-            assertThat(operationLogMapper.countByCondition(TENANT + 1, null, null, null, null, null, null, requestId)).isZero();
+            // 拒绝后不留凭证行（授权拒绝先于任何写入；操作日志已随 T-ACCESS-164 移除）
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM service_credential WHERE service_code = ?",
+                Long.class, SERVICE_CODE)).isZero();
         } finally {
             cn.dev33.satoken.stp.StpUtil.logout(user);
-            jdbc.update("DELETE FROM operation_log WHERE request_id=?", requestId);
             jdbc.update("DELETE FROM sys_user WHERE id=?", user);
             jdbc.update("DELETE FROM abstract_user WHERE id=?", user);
         }
-    }
-
-    @Test
-    void internalGatewayDenialEndpointWritesExistingOperationLog() throws Exception {
-        String requestId = "t085-gw-" + java.util.UUID.randomUUID();
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/access/internal-audit/gateway-denial")
-                .header("X-Internal-Secret", internalSecret).header("X-Tenant-Id", "1")
-                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                .content("{\"userId\":9,\"serviceCode\":\"example-service\",\"httpMethod\":\"POST\",\"path\":\"/api/example/demo/hello\",\"reason\":\"NO_CANDIDATE\",\"requestId\":\"" + requestId + "\"}"))
-            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
-        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted(() ->
-            assertThat(operationLogMapper.countByCondition(TENANT, null, "GATEWAY_PERMISSION_DENIED", 9L,
-                null, null, null, requestId)).isEqualTo(1));
-        jdbc.update("DELETE FROM operation_log WHERE request_id=?", requestId);
     }
 
     @AfterEach

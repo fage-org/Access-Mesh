@@ -3,8 +3,6 @@ package cn.ac.fage.accessmesh.access.user.service.impl;
 import cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService;
 import cn.ac.fage.accessmesh.perm.common.util.BusinessKeyUtil;
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.projection.PermConstants;
@@ -29,7 +27,6 @@ import cn.ac.fage.accessmesh.access.user.service.UserManageAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
@@ -38,9 +35,6 @@ import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
 import cn.ac.fage.accessmesh.access.domain.enums.DomainQueryMode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.PermissionConstants;
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -87,10 +81,8 @@ public class UserManageAppServiceImpl implements UserManageAppService {
     private final SubjectDomainService subjectDomainService;
     private final TypeResolutionService typeResolutionService;
     private final DomainClassifyService domainClassifyService;
-    private final AuditDomainService auditDomainService;
     private final LocalProjectionGuard localProjectionGuard;
     private final LocalProjectionDomainService localProjectionDomainService;
-    private final ObjectMapper objectMapper;
     private final QueryGate queryGate;
     private final PermissionConflictDomainService permissionConflictDomainService;
 
@@ -108,18 +100,14 @@ public class UserManageAppServiceImpl implements UserManageAppService {
      * @param subjectDomainService  主体领域服务
      * @param typeResolutionService 类型解析服务
      * @param domainClassifyService 域分类服务
-     * @param auditDomainService    审计领域服务
-     * @param objectMapper          JSON解析器
      * @param engine                权限查询引擎
      */
     public UserManageAppServiceImpl(AbstractUserMapper abstractUserMapper,
                                  SubjectDomainService subjectDomainService,
                                  TypeResolutionService typeResolutionService,
                                  DomainClassifyService domainClassifyService,
-                                 AuditDomainService auditDomainService,
                                  LocalProjectionGuard localProjectionGuard,
                                  LocalProjectionDomainService localProjectionDomainService,
-                                 ObjectMapper objectMapper,
                                  QueryGate queryGate,
                                  PermissionConflictDomainService permissionConflictDomainService,
                                  TenantAdminContinuityDomainService tenantAdminContinuity) {
@@ -128,10 +116,8 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         this.subjectDomainService = subjectDomainService;
         this.typeResolutionService = typeResolutionService;
         this.domainClassifyService = domainClassifyService;
-        this.auditDomainService = auditDomainService;
         this.localProjectionGuard = localProjectionGuard;
         this.localProjectionDomainService = localProjectionDomainService;
-        this.objectMapper = objectMapper;
         this.queryGate = queryGate;
         this.permissionConflictDomainService = permissionConflictDomainService;
     }
@@ -240,7 +226,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "ABSTRACT_USER_CREATE", targetType = "abstract_user", targetId = "#result.id()", summary = "'create user ' + #req.externalId()")
     public AbstractUserResp createUser(Long tenantId, AbstractUserCreateReq req) {
         subjectDomainService.lockUserWrites(tenantId);
         Long operatorId = OperatorContext.getOperatorId();
@@ -275,7 +260,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         // resource_entity.name NOT NULL 而 abstract_user.name 可空，name 缺省以 externalId 兜底
         boolean enabled = Boolean.TRUE.equals(user.getEnabled());
         localProjectionDomainService.upsertUserResource(tenantId, user.getId(), resourceName(user), enabled);
-        recordProjectionChange(tenantId, operatorId, user.getId(), "UPSERT");
         PermissionChangeContext.markUsers(tenantId, Set.of(user.getId()));
         return toUserResp(user);
     }
@@ -283,7 +267,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "ABSTRACT_USER_UPDATE", targetType = "abstract_user", targetId = "#req.userId()", summary = "'update user ' + #req.userId()")
     public AbstractUserResp updateUser(Long tenantId, AbstractUserUpdateReq req) {
         subjectDomainService.lockUserWrites(tenantId);
         Long operatorId = OperatorContext.getOperatorId();
@@ -338,7 +321,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         // 有效角色置空），登记 markUsers 失效主体有效角色缓存（afterCommit 由 AOP 处理）
         localProjectionDomainService.upsertUserResource(
             tenantId, existing.getId(), resourceName(existing), Boolean.TRUE.equals(existing.getEnabled()));
-        recordProjectionChange(tenantId, operatorId, existing.getId(), "UPSERT");
         PermissionChangeContext.markUsers(tenantId, Set.of(existing.getId()));
         return toUserResp(existing);
     }
@@ -351,11 +333,9 @@ public class UserManageAppServiceImpl implements UserManageAppService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "ABSTRACT_USER_REMOVE", targetType = "abstract_user", targetId = "", summary = "'batch delete users'")
     @PermissionChange
     public void deleteUsers(Long tenantId, List<Long> userIds) {
         if (userIds == null || userIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -367,7 +347,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         List<AbstractUser> users = abstractUserMapper.selectValidByIds(tenantId, userIdsSet);
 
         if (users.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
         users.forEach(localProjectionGuard::rejectIfLocalUser);
@@ -399,19 +378,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         // T-ACCESS-019：USER 资源投影同事务软删，实例授权目标随之不可解析（fail-closed）
         localProjectionDomainService.softDeleteUserResources(tenantId, existingUserIds);
 
-        OperationLogRuntimeContext.setSummary("Deleted " + existingUserIds.size() + " users");
-
-        // 投影删除变更日志（T-ACCESS-019，一次 insertBatch，与 UserWriteAppServiceImpl 删除路径同模式）
-        List<AuditDomainService.ChangeLogEntry> deleteEntries = existingUserIds.stream()
-            .map(userId -> new AuditDomainService.ChangeLogEntry(
-                "abstract_user", userId, "DELETE", null, null, null,
-                new Long[]{userId}, new Long[0]))
-            .collect(Collectors.toList());
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId, OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            deleteEntries);
-
         // 登记受影响用户，afterCommit 失效与广播由 @PermissionChange AOP 统一处理（铁律 P1-B）
         PermissionChangeContext.markUsers(tenantId, existingUserIds);
 
@@ -419,7 +385,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "USER_ROLE_ASSIGN", targetType = "user_role", targetId = "", summary = "'assign user roles'")
     @PermissionChange
     public void assignRole(Long tenantId, UserAssignRoleReq req) {
         var adminBefore = tenantAdminContinuity.begin(tenantId);
@@ -555,18 +520,16 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         if (!affectedUserIds.isEmpty()) {
             PermissionChangeContext.markUsers(tenantId, affectedUserIds);
         }
-        tenantAdminContinuity.finishMemberChange(adminBefore);
+        tenantAdminContinuity.finish(adminBefore);
 
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "USER_ROLE_BATCH_ASSIGN", targetType = "abstract_role", targetId = "#req.roleExternalId()", summary = "'batch assign role ' + #req.roleExternalId()")
     @PermissionChange
     public void assignRolesBatch(Long tenantId, UserRoleBatchAssignReq req) {
         var adminBefore = tenantAdminContinuity.begin(tenantId);
         if (req.subjectExternalIds() == null || req.subjectExternalIds().isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -647,7 +610,7 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         if (!affectedUserIds.isEmpty()) {
             PermissionChangeContext.markUsers(tenantId, affectedUserIds);
         }
-        tenantAdminContinuity.finishMemberChange(adminBefore);
+        tenantAdminContinuity.finish(adminBefore);
 
     }
 
@@ -682,7 +645,7 @@ public class UserManageAppServiceImpl implements UserManageAppService {
      * （T-ADMIN-030 外评处置）。
      * </p>
      *
-     * @return 本项是否产生真实变更（幂等跳过返回 false，调用方据此登记受影响用户与操作日志）
+     * @return 本项是否产生真实变更（幂等跳过返回 false，调用方据此登记受影响用户）
      */
     private boolean stageRoleAssignment(Long tenantId, Long userId, Long roleId, Long relationId,
                                         LocalDateTime validFrom, LocalDateTime validTo, LocalDateTime now,
@@ -728,7 +691,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
     private void persistRoleAssignments(Long tenantId, Long operatorId, LocalDateTime now,
                                          List<UserRole> toInsert, Map<Long, UserRole> toUpdate) {
         if (toInsert.isEmpty() && toUpdate.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
         // 先在入口事务内更新窗口，DB 新鲜读获得替换后的持有集合；互斥拒绝会回滚本批全部更新。
@@ -742,20 +704,16 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         if (!toInsert.isEmpty()) {
             subjectDomainService.insertUserRoles(toInsert);
         }
-        OperationLogRuntimeContext.setSummary(
-            "assigned " + toInsert.size() + ", updated " + toUpdate.size() + " user-role relation(s)");
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "USER_ROLE_REVOKE", targetType = "user_role", targetId = "", summary = "'batch revoke user-role relations'")
     @PermissionChange
     public void revokeRolesBatch(Long tenantId, UserRoleBatchRevokeReq req) {
         var adminBefore = tenantAdminContinuity.begin(tenantId);
         Long operatorId = OperatorContext.getOperatorId();
 
         if (req.items() == null || req.items().isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -815,10 +773,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
             targetRoleIds.stream().map(String::valueOf).collect(Collectors.toSet()),
             OperationCode.MANAGE);
 
-        Map<Long, AbstractRole> roleMap = targetRoleIds.isEmpty() ? Map.of()
-            : subjectDomainService.selectValidRolesByIds(tenantId, targetRoleIds)
-                .stream().collect(Collectors.toMap(AbstractRole::getId, r -> r));
-
         Set<Long> allUserIds = new LinkedHashSet<>();
         Set<Long> allRoleIds = new LinkedHashSet<>();
         for (UserRoleBatchRevokeReq.RevokeItem item : req.items()) {
@@ -840,8 +794,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         }
 
         List<Long> affectedUserIds = new ArrayList<>();
-        List<Long> affectedRoleIds = new ArrayList<>();
-        ArrayNode itemsJson = objectMapper.createArrayNode();
         int revoked = 0;
         List<String> deniedItems = new ArrayList<>();
         List<Long> idsToDelete = new ArrayList<>();
@@ -870,20 +822,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
             idsToDelete.add(ur.getId());
             revoked++;
             affectedUserIds.add(abstractUserId);
-            affectedRoleIds.add(targetRoleId);
-            AbstractRole role = roleMap.get(targetRoleId);
-            ObjectNode it = objectMapper.createObjectNode();
-            it.put("changeType", "REMOVE");
-            it.put("userId", abstractUserId);
-            it.put("bindingId", ur.getId());
-            it.set("before", objectMapper.valueToTree(new TenantAdminContinuityDomainService.Member(
-                ur.getId(), abstractUserId, ur.getRelationId(), ur.getValidFrom(), ur.getValidTo())));
-            it.putNull("after");
-            ObjectNode roleNode = it.putObject("role");
-            roleNode.put("roleTypeCode", item.roleTypeCode());
-            roleNode.put("roleExternalId", item.roleExternalId());
-            roleNode.put("roleName", role != null ? role.getName() : "");
-            itemsJson.add(it);
         }
         if (!idsToDelete.isEmpty()) {
             subjectDomainService.softDeleteUserRolesBatch(tenantId, idsToDelete, now);
@@ -893,38 +831,9 @@ public class UserManageAppServiceImpl implements UserManageAppService {
             log.info("Operator {} denied to revoke roles for items: {}", operatorId, deniedItems);
         }
 
-        OperationLogRuntimeContext.setSummary(
-            "revoked " + revoked + " user-role relation(s), denied=" + deniedItems.size()
-        );
-
         Set<Long> uniqueUsers = new LinkedHashSet<>(affectedUserIds);
         // 登记受影响用户，afterCommit 失效与广播由 @PermissionChange AOP 统一处理（铁律 P1-B）
         PermissionChangeContext.markUsers(tenantId, uniqueUsers);
-        ObjectNode diffRoot = objectMapper.createObjectNode();
-        diffRoot.put("eventType", "USER_ROLE_CHANGE");
-        diffRoot.set("items", itemsJson);
-        String diffSnapshot;
-        try {
-            diffSnapshot = objectMapper.writeValueAsString(diffRoot);
-        } catch (Exception e) {
-            diffSnapshot = "{}";
-        }
-        Long[] userArr = uniqueUsers.toArray(Long[]::new);
-        Set<Long> uniqueRoles = new LinkedHashSet<>(affectedRoleIds);
-        Long[] roleArr = uniqueRoles.toArray(Long[]::new);
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(tenantId, operatorId, OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "user-role-revoke"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "user_role",
-                0L,
-                "BATCH_REMOVE",
-                null,
-                null,
-                diffSnapshot,
-                userArr,
-                roleArr
-            ))
-        );
         tenantAdminContinuity.finish(adminBefore);
 
     }
@@ -1037,17 +946,6 @@ public class UserManageAppServiceImpl implements UserManageAppService {
     /** resource_entity.name NOT NULL 兜底：abstract_user.name 可空，缺省以 externalId 承载展示名 */
     private static String resourceName(AbstractUser user) {
         return user.getName() != null ? user.getName() : user.getExternalId();
-    }
-
-    /** 投影写变更日志（T-ACCESS-019：USER 投影 UPSERT 与主体事实同事务登记）；
-     * 操作者传方法已解析的 operatorId，不重读上下文 */
-    private void recordProjectionChange(Long tenantId, Long operatorId, Long userId, String operation) {
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId, OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "abstract_user", userId, operation, null, null, null,
-                new Long[]{userId}, new Long[0])));
     }
 
     private AbstractUserResp toUserResp(AbstractUser user) {

@@ -89,8 +89,7 @@ public class PlatformAuthAppServiceImpl implements PlatformAuthAppService {
     public PlatformAccountResp me() { return PlatformAccountResp.from(guard.requireAccount(true)); }
 
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    @OperationLog(module = "ACCESS", action = "PLATFORM_PASSWORD_CHANGE", targetType = "platform_account",
-        targetId = "'self'", summary = "'平台操作'")
+    @OperationLog(action = "PLATFORM_PASSWORD_CHANGE", targetType = "platform_account", targetId = "'self'")
     public void changePassword(PlatformPasswordReq req) {
         guard.requireAccount(true);
         accounts.lockManagement();

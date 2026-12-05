@@ -300,7 +300,7 @@ class RequestContextInterceptorTest {
         assertThat(AccessRequestContext.getCallerType()).isEqualTo(CallerType.USER);
         assertThat(AccessRequestContext.getOperatorId()).isEqualTo(100L);
         assertThat(AccessRequestContext.getTenantId()).isEqualTo(1L);
-        // T-ACCESS-013：委托上下文第五要素（审计区分第三方委托调用与用户直调）
+        // T-ACCESS-013：委托上下文第五要素（供日志区分第三方委托调用与用户直调）
         assertThat(AccessRequestContext.getDelegatedClientId()).isEqualTo(CLIENT_ID);
         org.mockito.Mockito.verify(stringRedisTemplate).hasKey("oauth2:blacklist:jti-1");
         // T-ACCESS-160：活跃判定经共享方法 UserDomainService.isActive，入口不得内联判定

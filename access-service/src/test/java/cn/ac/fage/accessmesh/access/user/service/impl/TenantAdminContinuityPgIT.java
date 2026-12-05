@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** 租户保底管理员的真实写事务、交接与审计行为。 */
+/** 租户保底管理员的真实写事务与交接行为。 */
 @Tag("testcontainers")
 @SpringBootTest
 @ActiveProfiles("test")
@@ -65,7 +65,6 @@ class TenantAdminContinuityPgIT {
     @Autowired UserWriteAppService users;
     @Autowired RoleManageAppService roleManagement;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
-    @Autowired tools.jackson.databind.ObjectMapper json;
     @Autowired cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService continuity;
     private long tenant;
     private long admin;
@@ -163,19 +162,6 @@ class TenantAdminContinuityPgIT {
         assertThatCode(() -> initializer.initialize(tenant, "Ignored-test-2026!")).doesNotThrowAnyException();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sys_user WHERE tenant_id=? AND username='admin' AND delete_flag=0",
             Long.class, tenant)).isZero();
-    }
-
-    @Test
-    void shouldRecordActorTargetAndValidityWithoutCredentials() {
-        long successor = addSuccessor();
-        var row = jdbc.queryForMap("SELECT created_by,diff_snapshot::text AS diff FROM permission_change_log "
-            + "WHERE tenant_id=? AND change_reason='tenant-admin-membership' ORDER BY id DESC LIMIT 1", tenant);
-        assertThat(((Number) row.get("created_by")).longValue()).isEqualTo(admin);
-        var item = json.readTree((String) row.get("diff")).get("items").get(0);
-        assertThat(item.get("userId").asLong()).isEqualTo(successor);
-        assertThat(item.get("role").get("roleExternalId").asString()).isEqualTo("bootstrap-admin");
-        assertThat(item.get("after").get("validTo").isNull()).isTrue();
-        assertThat((String) row.get("diff")).doesNotContain("password", "initialPassword");
     }
 
     @Test

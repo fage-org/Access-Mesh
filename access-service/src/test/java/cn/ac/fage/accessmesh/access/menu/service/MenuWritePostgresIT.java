@@ -47,7 +47,7 @@ import static org.mockito.Mockito.doReturn;
  * component / visible 列），验证：
  * </p>
  * <ul>
- *   <li>create/update/delete 全链路落库（sys_menu 新列 + MENU 投影 + change_log）</li>
+ *   <li>create/update/delete 全链路落库（sys_menu 新列 + MENU 投影）</li>
  *   <li>uk_sys_menu_tenant_path / uk_sys_menu_tenant_resource 唯一索引冲突路径
  *       （预查报错 + 并发窗口兜底按约束名映射 10205/10206）</li>
  *   <li>写链路落的行可被读链路（UserMenuQueryMapper.selectMenus）正确消费</li>
@@ -103,7 +103,6 @@ class MenuWritePostgresIT {
         TenantContextHolder.setTenantId(TENANT);
         AccessRequestContext.bind(RequestContext.user(TENANT, OPERATOR));
         // 清理上个用例残留（成功用例会真实落库）
-        jdbcTemplate.execute("DELETE FROM permission_change_log WHERE tenant_id = " + TENANT);
         jdbcTemplate.execute("DELETE FROM sys_menu WHERE tenant_id = " + TENANT);
         jdbcTemplate.execute("DELETE FROM resource_entity WHERE tenant_id = " + TENANT
             + " AND resource_type = 1");
@@ -116,7 +115,7 @@ class MenuWritePostgresIT {
     }
 
     @Test
-    @DisplayName("创建：新列落库（display_name/menu_type/resource link/source_service）+ MENU 投影 + change_log")
+    @DisplayName("创建：新列落库（display_name/menu_type/resource link/source_service）+ MENU 投影")
     void createPersistsTerminalColumnsAndProjection() {
         Long id = menuWriteAppService.createMenu(new MenuCreateReq(
             "MENU", "用户管理", 0L, "/system/user", "user-icon", 5, 1,
@@ -135,14 +134,11 @@ class MenuWritePostgresIT {
         assertThat(row.get("source_service")).isEqualTo("access-service"); // 缺省值
         assertThat(((Number) row.get("delete_flag")).longValue()).isZero();
 
-        // MENU 投影（resource_type=1，external_id=sys_menu.id）与 change_log
+        // MENU 投影（resource_type=1，external_id=sys_menu.id）
         Integer projections = jdbcTemplate.queryForObject(
             "SELECT COUNT(*) FROM resource_entity WHERE tenant_id = ? AND resource_type = 1"
                 + " AND code = ? AND delete_flag = 0", Integer.class, TENANT, String.valueOf(id));
         assertThat(projections).isEqualTo(1);
-        Integer changeLogs = jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM permission_change_log WHERE tenant_id = ?", Integer.class, TENANT);
-        assertThat(changeLogs).isEqualTo(1);
     }
 
     @Test

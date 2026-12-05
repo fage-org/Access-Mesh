@@ -1,13 +1,15 @@
 ---
 doc_type: design
 title: 7.1 操作日志页 前端设计
-status: adopted
+status: superseded
+superseded_by: docs/design/iam-architecture-refactoring-design.md#s11-1-audit-boundary
 domain: frontend
-last_reviewed: 2026-10-17
+last_reviewed: 2026-12-05（T-ACCESS-164：页面与后端契约移除，转 superseded）；此前 2026-10-17
 ---
 
 # 7.1 操作日志页 前端设计
 
+> **⚠️ 已 superseded（2026-12-05，T-ACCESS-164）**：租户侧操作日志页、后端 `/api/access/log/operation/*` 端点与 `operation_log` 表已随租户旧审计整体移除，本文保留原位仅作历史锚点，不再作为实现依据；文内引用的契约总册 §16 旧节（16.1~16.7）已改写为平台审计与本地日志留痕（见[契约总册 §16](../access-service-api-contract.md#contract-section-16)）。新一代租户审计归阶段五（[Q-060](../../pending-problems.md#q-060)）。
 > **T-FE-022 联调注记（2026-09-03）**：api/operation-log.ts 两端点切 Gateway `/api/access/log/operation/*`；mock/operation-log.ts 整删；浏览器实证 list 服务端分页 + action-options 动态字典（下拉值与库内实际 action 去重集合精确对应）。
 
 > 任务：T-FE-005（Phase 1，mock 驱动，第 1 批末页）
@@ -191,4 +193,4 @@ Phase 1 登记的 🔧 项处置终态：
 快照脱敏在 JSON 树上处理敏感键与文本值（含内嵌 JSON），保持数字节点、字段名及 JSON 可解析性；不对序列化后的整段快照做替换。普通用户名与完整 IP 保留，手机号/邮箱等明确敏感文本掩码。数据库原始记录不变。
 
 
-审计 CSV 导出：工具栏“导出筛选结果”复用当前筛选字段和本页 VIEW 权限，不受当前分页限制。后端行数或字节超限时显示拒绝提示，要求缩小筛选；JSON 错误响应不能保存为文件。离开页面取消请求，切换登录会话后丢弃旧结果。文件字段、脱敏和容量边界见[契约 §16.7](../access-service-api-contract.md#contract-section-16-7)。
+审计 CSV 导出：工具栏“导出筛选结果”复用当前筛选字段和本页 VIEW 权限，不受当前分页限制。后端行数或字节超限时显示拒绝提示，要求缩小筛选；JSON 错误响应不能保存为文件。离开页面取消请求，切换登录会话后丢弃旧结果。文件字段、脱敏和容量边界见[契约 §16.7](../access-service-api-contract.md#contract-section-16)。

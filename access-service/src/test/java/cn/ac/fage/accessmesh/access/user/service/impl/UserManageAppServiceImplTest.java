@@ -1,7 +1,5 @@
 package cn.ac.fage.accessmesh.access.user.service.impl;
 
-import tools.jackson.databind.json.JsonMapper;
-
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.perm.common.dto.req.UserAssignRoleReq;
@@ -14,7 +12,6 @@ import cn.ac.fage.accessmesh.access.role.entity.UserRole;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.user.mapper.AbstractUserMapper;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
@@ -51,7 +48,6 @@ class UserManageAppServiceImplTest {
     @Mock private SubjectDomainService subjectDomainService;
     @Mock private TypeResolutionService typeResolutionService;
     @Mock private DomainClassifyService domainClassifyService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private LocalProjectionDomainService localProjectionDomainService;
     @Mock private QueryGate engine;
     @Mock private PermissionConflictDomainService permissionConflictDomainService;
@@ -65,10 +61,8 @@ class UserManageAppServiceImplTest {
             subjectDomainService,
             typeResolutionService,
             domainClassifyService,
-            auditDomainService,
             new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(),
             localProjectionDomainService,
-            JsonMapper.builder().configureForJackson2().build(),
             engine,
             permissionConflictDomainService
         , org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class));
@@ -89,7 +83,6 @@ class UserManageAppServiceImplTest {
             operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
             when(engine.getDeniedResourceCodes(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE), eq(Set.of("10")), eq(OperationCode.MANAGE)))
                 .thenReturn(Set.of());
-            when(subjectDomainService.selectValidRolesByIds(eq(1L), eq(Set.of(10L)))).thenReturn(List.of());
             when(subjectDomainService.selectValidUserRolesByUserIdsTypeAndTargetIds(eq(1L), eq(Set.of(20L)), eq(ResourceTypeCode.ROLE), eq(Set.of(10L))))
                 .thenReturn(List.<UserRole>of());
 
@@ -163,7 +156,6 @@ class UserManageAppServiceImplTest {
             operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
             when(engine.getDeniedResourceCodes(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE), eq(Set.of("10")), eq(OperationCode.MANAGE)))
                 .thenReturn(Set.of());
-            when(subjectDomainService.selectValidRolesByIds(eq(1L), eq(Set.of(10L)))).thenReturn(List.of());
             // 新实现：B 项 roleId 回读 miss 不入装载集（allUserIds 仅 A 的 20）
             when(subjectDomainService.selectValidUserRolesByUserIdsTypeAndTargetIds(eq(1L), eq(Set.of(20L)), eq(ResourceTypeCode.ROLE), eq(Set.of(10L))))
                 .thenReturn(List.of(relU1, relU2));
@@ -192,7 +184,7 @@ class UserManageAppServiceImplTest {
         return ur;
     }
 
-    /** T-ACCESS-019：createUser 同事务维护 resource_entity(USER) 投影（code=subjectId）并登记变更日志。 */
+    /** T-ACCESS-019：createUser 同事务维护 resource_entity(USER) 投影（code=subjectId）。 */
     @Test
     void shouldProjectUserResourceOnCreate() {
         AbstractUserCreateReq req = new AbstractUserCreateReq("USER", "ext-u-1", "外部用户", true, null);
@@ -213,7 +205,6 @@ class UserManageAppServiceImplTest {
         }
 
         verify(localProjectionDomainService).upsertUserResource(1L, 77L, "外部用户", true);
-        verify(auditDomainService).recordChangeLog(any(), any());
     }
 
     private AbstractUser externalUser(Long id) {
@@ -373,7 +364,6 @@ class UserManageAppServiceImplTest {
         }
 
         verify(localProjectionDomainService).upsertUserResource(1L, 77L, "新名", false);
-        verify(auditDomainService).recordChangeLog(any(), any());
     }
 
     /** T-ACCESS-019：deleteUsers 同事务批量软删 USER 投影（门禁按 T-ACCESS-034 换绑 USER:DELETE）。 */
@@ -398,7 +388,6 @@ class UserManageAppServiceImplTest {
         }
 
         verify(localProjectionDomainService).softDeleteUserResources(1L, Set.of(77L));
-        verify(auditDomainService).recordChangeLog(any(), any());
     }
 
     /** T-PERM-067（Q-002 收窄）：删除不豁免——门禁查全量 existing ids 含操作者自身，

@@ -314,8 +314,8 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
     }
 
     @Override
-    public Map<UserOrgBindKey, Long> batchBindUserOrg(Long tenantId, List<UserOrgBindKey> keys) {
-        return userRoleProjectionWriter.batchBindUserOrg(tenantId, keys);
+    public void batchBindUserOrg(Long tenantId, List<UserOrgBindKey> keys) {
+        userRoleProjectionWriter.batchBindUserOrg(tenantId, keys);
     }
 
     @Override
@@ -363,14 +363,6 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
         AbstractRole role = abstractRoleMapper.selectByTypeAndExternalId(
             tenantId, roleType, String.valueOf(sysOrgId));
         return role == null ? null : role.getId();
-    }
-
-    @Override
-    public Long findAdminMenuResourceId(Long tenantId, Long sysMenuId) {
-        Integer resourceType = requireType(tenantId, "resource_type", ResourceTypeCode.MENU);
-        ResourceEntity resource = resourceEntityMapper.selectByTypeCodeAndCodeType(
-            tenantId, resourceType, String.valueOf(sysMenuId), CODE_TYPE_DEFAULT);
-        return resource == null ? null : resource.getId();
     }
 
     @Override

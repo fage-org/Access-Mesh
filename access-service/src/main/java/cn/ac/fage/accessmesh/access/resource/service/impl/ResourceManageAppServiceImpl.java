@@ -9,8 +9,6 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.ApiMappingWriteDomai
 import cn.ac.fage.accessmesh.access.resource.service.domain.ApiMappingWriteDomainService.Write;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
@@ -207,7 +205,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_ENTITY_CREATE", targetType = "resource_entity", targetId = "#result.id()", summary = "'create resource ' + #req.code()")
     public ResourceResp createResource(Long tenantId, ResourceCreateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -255,7 +252,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_ENTITY_BATCH_CREATE", targetType = "resource_entity", targetId = "", summary = "'batch create resources, created=' + #result.size()")
     public List<ResourceResp> batchCreateResources(Long tenantId, List<ResourceCreateReq> reqs, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -264,7 +260,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
         }
 
         if (reqs == null || reqs.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return List.of();
         }
         // codex 二轮复评 P1-2：同 createResource——批量创建与声明变更/删除互斥，锁先于批量门禁
@@ -405,7 +400,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
         }
 
         if (toInsert.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return List.of();
         }
         resourceEntityMapper.insertBatch(toInsert);
@@ -571,7 +565,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_ENTITY_UPDATE", targetType = "resource_entity", targetId = "#req.code()", summary = "'update resource ' + #req.resourceTypeCode() + ':' + #req.code()")
     public ResourceResp updateResource(Long tenantId, ResourceUpdateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -620,7 +613,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_ENTITY_MOVE", targetType = "resource_entity", targetId = "#req.resource.code()", summary = "'move resource ' + #req.resource.resourceTypeCode() + ':' + #req.resource.code()")
     public void moveResource(Long tenantId, ResourceMoveReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -672,12 +664,10 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_ENTITY_REMOVE", targetType = "resource_entity", targetId = "", summary = "'batch remove resources'")
     public BatchDeleteResp<ResourceKeyReq> deleteResources(Long tenantId, List<ResourceKeyReq> keys, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
         if (keys == null || keys.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return new BatchDeleteResp<>(List.of(), List.of(), List.of());
         }
 
@@ -693,7 +683,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
         Map<ResourceKeyReq, ResourceEntity> resolved = resolveResourcesByKeys(tenantId, requested);
         List<ResourceEntity> entities = List.copyOf(resolved.values());
         if (entities.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return new BatchDeleteResp<>(List.of(), List.of(), requested);
         }
         Set<Long> existingResourceIds = entities.stream()
@@ -761,10 +750,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
             conditionDomainService.recycleOrphanInlineConditions(tenantId, cascadeConditionIds);
         }
 
-        OperationLogRuntimeContext.setSummary(
-            "soft-deleted " + allIdsToDelete.size() + " resource(s), rootPermitted="
-                + permittedIds.size() + ", denied=" + deniedIds.size()
-        );
         return new BatchDeleteResp<>(
             requested.stream().filter(key -> resolved.containsKey(key) && allIdsToDelete.contains(resolved.get(key).getId())).toList(),
             requested.stream().filter(key -> resolved.containsKey(key) && !allIdsToDelete.contains(resolved.get(key).getId())).toList(),
@@ -955,7 +940,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_API_MAPPING_ADD", targetType = "resource_api_mapping", targetId = "#result.id()", summary = "'add api mapping for service ' + #req.serviceCode()")
     public ApiMappingResp addApiMapping(Long tenantId, ApiMappingAddReq req) {
         Long operatorId = OperatorContext.getOperatorId();
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.SERVICE, req.serviceCode(), OperationCode.MANAGE_API_MAPPING)) {
@@ -991,12 +975,10 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_API_MAPPING_REMOVE", targetType = "resource_api_mapping", targetId = "", summary = "'batch remove resource api mappings'")
     public void removeApiMappingsByIds(Long tenantId, List<Long> mappingIds, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
         if (mappingIds == null || mappingIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -1004,13 +986,11 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
             .filter(id -> id != null)
             .collect(Collectors.toSet());
         if (validMappingIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
         List<ResourceApiMapping> mappings = apiMappingMapper.selectValidByIds(tenantId, validMappingIds);
         if (mappings.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -1034,7 +1014,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
         int n = apiMappingMapper.softDeleteBatch(tenantId, mappingIdsToDelete, now);
 
         if (n <= 0) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -1044,10 +1023,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
         for (String serviceCode : serviceCodes) {
             serviceConfigMapper.incrementConfigGeneration(tenantId, serviceCode);
         }
-
-        OperationLogRuntimeContext.setSummary(
-            "soft-deleted " + n + " resource_api_mapping row(s), ids=" + mappingIdsToDelete
-        );
     }
 
     @Override
@@ -1106,7 +1081,6 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "RESOURCE_API_MAPPING_UPDATE", targetType = "resource_api_mapping", targetId = "#req.mappingId()", summary = "'update api mapping ' + #req.mappingId()")
     public ApiMappingResp updateApiMapping(Long tenantId, ApiMappingUpdateReq req) {
         Long operatorId = OperatorContext.getOperatorId();
 

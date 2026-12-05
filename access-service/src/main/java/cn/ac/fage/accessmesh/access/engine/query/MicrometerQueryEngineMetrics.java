@@ -16,8 +16,7 @@ import java.util.Objects;
  *       scopeAll 短路率与无角色短路率可观测；</li>
  *   <li>{@code access.query.execution}（Timer，outcome，直方图开启）——执行终态计数与
  *       P50/P95/P99 耗时；{@code BUDGET_EXCEEDED} 单列容量信号（仅保留边界〔上下文/准入快照〕超限，
- *       T-PERM-115 起内部计算预算退役为观测日志），与技术故障分开告警；</li>
- *   <li>{@code access.query.evidence.failed}（Counter，kind）——审计证据受控提交失败。</li>
+ *       T-PERM-115 起内部计算预算退役为观测日志），与技术故障分开告警。</li>
  * </ul>
  * §10.5 监控口径中阶段级延迟拆分与定义缺失分布按拍板不新增指标，
  * 由执行时长＋阶段短路率计数与拒绝 reason 日志承载。
@@ -50,14 +49,5 @@ final class MicrometerQueryEngineMetrics implements QueryEngineMetrics {
             .publishPercentileHistogram()
             .register(registry)
             .record(Duration.ofNanos(durationNanos));
-    }
-
-    @Override
-    public void evidenceSubmissionFailed(EvidenceKind evidenceKind) {
-        Counter.builder("access.query.evidence.failed")
-            .tag("kind", evidenceKind.name())
-            .description("权限查询引擎审计证据受控提交失败计数")
-            .register(registry)
-            .increment();
     }
 }

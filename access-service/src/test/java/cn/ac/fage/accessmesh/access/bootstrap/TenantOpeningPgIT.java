@@ -87,8 +87,8 @@ class TenantOpeningPgIT {
         long admin=data.path("tenant").path("adminUserId").asLong();
         assertThat(tenant).isPositive();
         assertThat(data.path("tenant").path("accessState").asText()).isEqualTo("ENABLED");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM type_definition WHERE tenant_id=?",Long.class,tenant)).isEqualTo(33L);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM operation_permission WHERE tenant_id=?",Long.class,tenant)).isEqualTo(123L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM type_definition WHERE tenant_id=?",Long.class,tenant)).isEqualTo(31L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM operation_permission WHERE tenant_id=?",Long.class,tenant)).isEqualTo(115L);
         assertThat(jdbc.queryForObject("SELECT force_reset_pwd FROM sys_user WHERE tenant_id=? AND id=?",Boolean.class,tenant,admin)).isTrue();
         String hash=jdbc.queryForObject("SELECT password FROM sys_user WHERE tenant_id=? AND id=?",String.class,tenant,admin);
         assertThat(cn.dev33.satoken.secure.BCrypt.checkpw(data.path("initialPassword").asText(),hash)).isTrue();

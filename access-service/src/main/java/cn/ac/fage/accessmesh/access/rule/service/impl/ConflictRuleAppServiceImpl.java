@@ -1,8 +1,6 @@
 package cn.ac.fage.accessmesh.access.rule.service.impl;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConflictRuleDetectReq;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConflictRuleReq;
@@ -253,7 +251,6 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "CONFLICT_RULE_CREATE", targetType = "permission_conflict_rule", targetId = "#result.id()", summary = "'create conflict rule'")
     public ConflictRuleResp createConflictRule(Long tenantId, ConflictRuleReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.CONFLICT_RULE, null, OperationCode.CREATE)) {
@@ -377,7 +374,6 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "CONFLICT_RULE_UPDATE", targetType = "permission_conflict_rule", targetId = "#req.id()", summary = "'update conflict rule ' + #req.id()")
     public ConflictRuleResp updateConflictRule(Long tenantId, ConflictRuleUpdateReq req, Long operatorId) {
         // 先解析后门禁（T-PERM-029 模式：未知键 20020 优先于权限拒绝，零副作用）
         PermissionConflictRule rule = conflictRuleMapper.selectValidByIdForUpdate(req.id(), tenantId);
@@ -548,24 +544,20 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "CONFLICT_RULE_REMOVE", targetType = "permission_conflict_rule", targetId = "", summary = "'batch remove conflict rules'")
     public void deleteConflictRulesByIds(Long tenantId, List<Long> ids, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
         if (ids == null || ids.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
         Set<Long> validInputIds = ids.stream().filter(id -> id != null).collect(Collectors.toSet());
         if (validInputIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
         List<PermissionConflictRule> entities = conflictRuleMapper.selectValidByIds(tenantId, validInputIds);
         if (entities.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -580,7 +572,6 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
         // 批量软删除（性能优化：使用单条SQL代替循环）
         LocalDateTime now = LocalDateTime.now();
         conflictRuleMapper.softDeleteBatch(tenantId, new java.util.ArrayList<>(validIds), now);
-        OperationLogRuntimeContext.setSummary("soft-deleted " + validIds.size() + " permission_conflict_rule row(s)");
     }
 
     /**

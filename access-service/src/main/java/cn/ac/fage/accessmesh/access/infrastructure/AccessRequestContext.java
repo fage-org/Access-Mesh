@@ -80,7 +80,7 @@ public final class AccessRequestContext {
 
     /**
      * 请求 ID（X-Request-Id 头值或拦截器兜底生成的 UUID；T-PERM-021 F1.d）。
-     * 未绑定、TASK 上下文或工厂缺省时返回 null——审计落库点对 null 合成 UUID，
+     * 未绑定、TASK 上下文或工厂缺省时返回 null——平台审计落点对 null 合成 UUID，
      * 业务读取方不得假定非 null。
      */
     public static String getRequestId() {

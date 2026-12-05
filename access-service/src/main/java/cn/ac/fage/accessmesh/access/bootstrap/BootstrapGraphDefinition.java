@@ -151,8 +151,6 @@ public final class BootstrapGraphDefinition {
     public static List<ApiRoute> apiRoutes() {
         return List.of(
             ApiRoute.route("POST", "/api/access/sync-status/list", "bootstrap:同步已应用状态", ResourceTypeCode.DEPENDENCY, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/login-log/export", "bootstrap:登录日志导出", ResourceTypeCode.OPERATION_LOG, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/login-log/page", "bootstrap:登录日志查询", ResourceTypeCode.OPERATION_LOG, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/abstract-role/tree", "bootstrap:授权页角色树", ResourceTypeCode.ROLE, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/type-definition/list", "bootstrap:授权页类型定义列表", ResourceTypeCode.TYPE_DEFINITION, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/resource-entity/tree", "bootstrap:授权页资源树", ResourceTypeCode.RESOURCE, OperationCode.VIEW),
@@ -229,7 +227,7 @@ public final class BootstrapGraphDefinition {
             ApiRoute.route("POST", "/api/access/conflict-rule/detect", "bootstrap:冲突检测", ResourceTypeCode.CONFLICT_RULE, OperationCode.VIEW),
             // T-FE-021：业务域配置页消费端点（biz-domain 5 + domain-config 4，T-PERM-026 实现）。
             // biz-domain list/detail 门禁 DOMAIN:VIEW、写操作与 domain-config 门禁 SYSTEM_CONFIG:VIEW/MANAGE
-            // ——两类均已在固定图（OPERATION_LOG 先例/系统配置页门禁），业务门禁零新增
+            // ——两类均已在固定图（系统配置页门禁），业务门禁零新增
             ApiRoute.route("POST", "/api/access/biz-domain/list", "bootstrap:业务域列表", ResourceTypeCode.DOMAIN, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/biz-domain/detail", "bootstrap:业务域详情", ResourceTypeCode.DOMAIN, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/biz-domain/create", "bootstrap:创建业务域", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE),
@@ -239,12 +237,11 @@ public final class BootstrapGraphDefinition {
             ApiRoute.route("POST", "/api/access/domain-config/detail", "bootstrap:域配置详情", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/domain-config/save", "bootstrap:保存域配置", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE),
             ApiRoute.route("POST", "/api/access/domain-config/remove", "bootstrap:删除域配置", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE),
-            // T-FE-022：系统/服务配置与日志五页消费端点（type-definition/list、
+            // T-FE-022：系统/服务配置页消费端点（type-definition/list、
             // resource-api-mapping/create 已在上方清单）。type-definition/detail、system-config/detail、
             // service-config/detail 页面不消费不注册——类型定义编辑用行数据、系统配置 save 幂等无
             // detail 需要、服务详情由 list 行数据展开；业务门禁仅 TYPE_DEFINITION:CREATE/MANAGE
-            // 需本任务补授（见下方），其余（SYSTEM_CONFIG/OPERATION_LOG/PERMISSION_CHANGE_LOG/
-            // SERVICE 四条）已在图
+            // 需本任务补授（见下方），其余（SYSTEM_CONFIG/SERVICE 两条）已在图
             ApiRoute.route("POST", "/api/access/type-definition/create", "bootstrap:创建类型定义", ResourceTypeCode.TYPE_DEFINITION, OperationCode.CREATE),
             ApiRoute.route("POST", "/api/access/type-definition/update", "bootstrap:更新类型定义", ResourceTypeCode.TYPE_DEFINITION, OperationCode.MANAGE),
             ApiRoute.route("POST", "/api/access/type-definition/remove", "bootstrap:删除类型定义", ResourceTypeCode.TYPE_DEFINITION, OperationCode.MANAGE),
@@ -258,11 +255,6 @@ public final class BootstrapGraphDefinition {
             ApiRoute.route("POST", "/api/access/resource-api-mapping/list", "bootstrap:接口映射列表", ResourceTypeCode.SERVICE, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/resource-api-mapping/update", "bootstrap:更新接口映射", ResourceTypeCode.SERVICE, OperationCode.MANAGE_API_MAPPING),
             ApiRoute.route("POST", "/api/access/resource-api-mapping/remove", "bootstrap:删除接口映射", ResourceTypeCode.SERVICE, OperationCode.MANAGE_API_MAPPING),
-            ApiRoute.route("POST", "/api/access/log/operation/export", "bootstrap:操作日志导出", ResourceTypeCode.OPERATION_LOG, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/log/operation/list", "bootstrap:操作日志列表", ResourceTypeCode.OPERATION_LOG, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/log/operation/action-options", "bootstrap:操作类型字典", ResourceTypeCode.OPERATION_LOG, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/log/change/export", "bootstrap:权限变更日志导出", ResourceTypeCode.PERMISSION_CHANGE_LOG, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/log/change/list", "bootstrap:权限变更日志列表", ResourceTypeCode.PERMISSION_CHANGE_LOG, OperationCode.VIEW),
             // T-FE-044：资源依赖页消费端点（引用数据 resource-entity/tree、operation-permission/list
             // 已在上方清单）。管理面仅保留 DEPENDENCY:VIEW；写入由独立 MANIFEST 通道承担。
             ApiRoute.route("POST", "/api/access/resource-dependency/list", "bootstrap:资源依赖列表", ResourceTypeCode.DEPENDENCY, OperationCode.VIEW),
@@ -369,12 +361,8 @@ public final class BootstrapGraphDefinition {
             new GrantSpec(ResourceTypeCode.RESOURCE, OperationCode.MANAGE, null, false),
             new GrantSpec(ResourceTypeCode.OPERATION, OperationCode.CREATE, null, false),
             new GrantSpec(ResourceTypeCode.OPERATION, OperationCode.MANAGE, null, false),
-            // T-PERM-025 审计分离：操作日志查询独立门禁——新权限码需固定图持否则无授予起点（死锁）
-            new GrantSpec(ResourceTypeCode.OPERATION_LOG, OperationCode.VIEW, null, false),
-            // T-PERM-032 审计分离：变更日志页查询门禁（对齐 OPERATION_LOG 先例）
-            new GrantSpec(ResourceTypeCode.PERMISSION_CHANGE_LOG, OperationCode.VIEW, null, false),
             // T-PERM-026：业务域页读门禁——checkCanGrant 要求操作者先持有才能转授，
-            // 固定图不持 DOMAIN:VIEW 则空库上业务域页读路径无授予起点（死锁，同 OPERATION_LOG 先例）
+            // 固定图不持 DOMAIN:VIEW 则空库上业务域页读路径无授予起点（死锁）
             new GrantSpec(ResourceTypeCode.DOMAIN, OperationCode.VIEW, null, false),
             // T-PERM-030：冲突规则页读写四档——固定图不持则空库上该页读写路径无授予起点
             // （死锁，同 DOMAIN 先例）。读取（list/detail/detect）亦有 VIEW 门禁，
@@ -480,7 +468,6 @@ public final class BootstrapGraphDefinition {
             new MenuSeed("MENU", "角色管理", "/system", "/system/role", "ep/user-filled", 2, ResourceTypeCode.ROLE, null),
             new MenuSeed("MENU", "类型定义", "/system", "/system/type-def", "ep/files", 3, ResourceTypeCode.TYPE_DEFINITION, null),
             new MenuSeed("MENU", "系统配置", "/system", "/system/config", "ep/tools", 4, ResourceTypeCode.SYSTEM_CONFIG, null),
-            new MenuSeed("MENU", "操作日志", "/system", "/system/operation-log", "ep/document", 5, ResourceTypeCode.OPERATION_LOG, null),
             new MenuSeed("MENU", "业务域", "/system", "/system/biz-domain", "ep/office-building", 6, ResourceTypeCode.DOMAIN, null),
             new MenuSeed("MENU", "服务与接口", "/system", "/system/service-interface", "ep/connection", 7, ResourceTypeCode.SERVICE, null),
             new MenuSeed("MENU", "资源与操作", "/system", "/system/resource-operation", "ep/coins", 8, ResourceTypeCode.RESOURCE, null),
@@ -489,10 +476,8 @@ public final class BootstrapGraphDefinition {
             new MenuSeed("MENU", "冲突规则", "/system", "/system/conflict-rule", "ep/warn-triangle-filled", 10, ResourceTypeCode.CONFLICT_RULE, null),
             new MenuSeed("MENU", "资源依赖", "/system", "/system/resource-dependency", "ep/share", 11, ResourceTypeCode.DEPENDENCY, null),
             new MenuSeed("MENU", "服务凭证", "/system", "/system/service-credential", "ep/key", 13, ResourceTypeCode.SERVICE, null),
-            new MenuSeed("MENU", "登录日志", "/system", "/system/login-log", "ep/document", 14, ResourceTypeCode.OPERATION_LOG, null),
             new MenuSeed("MENU", "文件管理", "/system", "/system/file", "ep/folder-opened", 16, ResourceTypeCode.ADMIN_FILE, null),
-            new MenuSeed("MENU", "同步已应用状态", "/system", "/system/sync-status", "ep/refresh", 15, ResourceTypeCode.DEPENDENCY, null),
-            new MenuSeed("MENU", "权限变更日志", "/system", "/system/permission-change-log", "ep/history", 12, ResourceTypeCode.PERMISSION_CHANGE_LOG, null));
+            new MenuSeed("MENU", "同步已应用状态", "/system", "/system/sync-status", "ep/refresh", 15, ResourceTypeCode.DEPENDENCY, null));
     }
 
     /** 全部固定图授权（业务门禁；计数以 AccessBootstrapPgIT 断言为准） */

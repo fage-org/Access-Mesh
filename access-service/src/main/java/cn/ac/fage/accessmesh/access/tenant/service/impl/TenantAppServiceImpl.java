@@ -107,8 +107,7 @@ public class TenantAppServiceImpl implements TenantAppService {
     }
 
     @Override
-    @OperationLog(module = "ACCESS", action = "TENANT_CREATE", targetType = "sys_tenant",
-        targetId = "#req.code()", summary = "'平台操作'")
+    @OperationLog(action = "TENANT_CREATE", targetType = "sys_tenant", targetId = "#req.code()")
     public TenantCreatedResp create(TenantCreateReq req) {
         requireOwnTransaction();
         guard.requireOperator();
@@ -152,8 +151,7 @@ public class TenantAppServiceImpl implements TenantAppService {
     }
 
     @Override
-    @OperationLog(module = "ACCESS", action = "TENANT_UPDATE", targetType = "sys_tenant",
-        targetId = "#req.id()", summary = "'平台操作'")
+    @OperationLog(action = "TENANT_UPDATE", targetType = "sys_tenant", targetId = "#req.id()")
     public void updateName(TenantNameReq req) {
         requireOwnTransaction();
         guard.requireOperator();
@@ -167,8 +165,7 @@ public class TenantAppServiceImpl implements TenantAppService {
     }
 
     @Override
-    @OperationLog(module = "ACCESS", action = "TENANT_STATUS_CHANGE", targetType = "sys_tenant",
-        targetId = "#req.id()", summary = "'平台操作'")
+    @OperationLog(action = "TENANT_STATUS_CHANGE", targetType = "sys_tenant", targetId = "#req.id()")
     public TenantResp updateStatus(TenantStatusReq req) {
         requireOwnTransaction();
         guard.requireOperator();
@@ -192,8 +189,7 @@ public class TenantAppServiceImpl implements TenantAppService {
     }
 
     @Override
-    @OperationLog(module = "ACCESS", action = "TENANT_ADMIN_PASSWORD_RESET", targetType = "sys_tenant",
-        targetId = "#id", summary = "'平台操作'")
+    @OperationLog(action = "TENANT_ADMIN_PASSWORD_RESET", targetType = "sys_tenant", targetId = "#id")
     public TenantAdminPasswordResp resetAdminPassword(long id) {
         requireOwnTransaction();
         guard.requireOperator();

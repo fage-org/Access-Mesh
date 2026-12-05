@@ -21,7 +21,7 @@ import java.util.List;
  * <p>
  * T-GW-008 IP 条件信任面收口：清洗后以 Gateway 自身观测的 {@code remoteAddr}
  * 重建 {@code X-Forwarded-For} 写回下游（单一可信来源）——access-service
- * 门禁条件评估与操作/登录日志统一消费重建值；网关自身快照条件重评不读请求头
+ * 门禁条件评估统一消费重建值；网关自身快照条件重评不读请求头
  * （{@link PermissionFilter} 直用 remoteAddr）。remoteAddr 不可得时不写回，
  * 下游按自身 remoteAddr 兜底。
  * </p>

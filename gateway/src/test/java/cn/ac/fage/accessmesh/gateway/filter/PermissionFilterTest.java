@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -139,25 +140,50 @@ class PermissionFilterTest {
             "OPERATION_ADMISSION", true);
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void deniedRequestIsAuditedAndAuditFailureCannotChange403(boolean auditFails) throws InterruptedException {
+    /**
+     * 准入拒绝（403）的证据记网关本地结构化 WARN（T-ACCESS-164）：不再同步调用下游写审计，
+     * 日志行与响应体 requestId 同值，字段逐一可检索。
+     */
+    @Test
+    void deniedRequestIsLoggedLocallyWithoutCallingDownstreamAndReturns403() throws InterruptedException {
         var now = java.time.LocalDateTime.now();
         var denied = new InterfaceAdmissionSnapshotResp(InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION,
             TENANT_ID, new InterfaceAdmissionSnapshotResp.Subject(SUBJECT_TYPE_CODE, USER_ID.toString()),
             SERVICE_CODE, now, now.plusSeconds(60), 0L, List.of(), List.of(), "OPERATION_ADMISSION", true);
         cacheService.put(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID, cacheKey(), denied);
-        when(permissionClient.recordDenial(anyLong(), any())).thenReturn(auditFails
-            ? Mono.error(new IllegalStateException("audit unavailable")) : Mono.empty());
         var exchange = buildExchange();
         exchange.getAttributes().put("requestId", "t085-denied");
-        assertThat(awaitCapturedStatus(exchange, 5)).isEqualTo(HttpStatus.FORBIDDEN);
-        var request = org.mockito.ArgumentCaptor.forClass(cn.ac.fage.accessmesh.common.model.GatewayDenialAuditReq.class);
-        org.mockito.Mockito.verify(permissionClient).recordDenial(org.mockito.ArgumentMatchers.eq(TENANT_ID), request.capture());
-        assertThat(request.getValue().userId()).isEqualTo(USER_ID);
-        assertThat(request.getValue().path()).isEqualTo("/api/test");
-        assertThat(request.getValue().requestId()).isEqualTo("t085-denied");
+        var logger = (org.apache.logging.log4j.core.Logger) org.apache.logging.log4j.LogManager.getLogger(PermissionFilter.class);
+        var appender = new LineAppender();
+        appender.start();
+        logger.addAppender(appender);
+        logger.setLevel(org.apache.logging.log4j.Level.WARN);
+        try {
+            assertThat(awaitCapturedStatus(exchange, 5)).isEqualTo(HttpStatus.FORBIDDEN);
+            assertThat(appender.lines).singleElement().asString().isEqualTo(
+                "GATEWAY_DENY requestId=t085-denied, tenantId=1, userId=10, serviceCode=example-service, "
+                    + "method=GET, path=/api/test, reason=无接口访问权限, clientIp=null");
+        } finally {
+            logger.removeAppender(appender);
+            logger.setLevel(null);
+            appender.stop();
+        }
+        verifyNoInteractions(permissionClient);
         org.mockito.Mockito.verify(chain, org.mockito.Mockito.never()).filter(any());
+    }
+
+    /** 最小日志行收集 appender（log4j-core 主 jar 无 ListAppender，测试内自实现）。 */
+    private static final class LineAppender extends org.apache.logging.log4j.core.appender.AbstractAppender {
+        private final java.util.List<String> lines = new java.util.ArrayList<>();
+
+        LineAppender() {
+            super("gateway-deny-capture", null, null, true, org.apache.logging.log4j.core.config.Property.EMPTY_ARRAY);
+        }
+
+        @Override
+        public void append(org.apache.logging.log4j.core.LogEvent event) {
+            lines.add(event.getMessage().getFormattedMessage());
+        }
     }
 
     private R<InterfaceAdmissionSnapshotResp> successResult(InterfaceAdmissionSnapshotResp snapshot) {

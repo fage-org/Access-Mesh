@@ -3,7 +3,6 @@ package cn.ac.fage.accessmesh.access;
 import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.user.entity.SysUser;
-import cn.ac.fage.accessmesh.access.audit.service.domain.LoginLogDomainService;
 import cn.ac.fage.accessmesh.access.auth.service.domain.OAuth2ClientDomainService;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.UserOrgDomainService;
@@ -88,8 +87,6 @@ class PlatformSessionIdleTimeoutTest {
     private UserOrgDomainService userOrgDomainService;
     @MockitoBean
     private OAuth2ClientDomainService oauth2ClientDomainService;
-    @MockitoBean
-    private LoginLogDomainService loginLogDomainService;
     @MockitoBean
     private UserMenuQueryAppService userMenuQueryService;
     @MockitoBean

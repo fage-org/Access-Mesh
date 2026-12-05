@@ -16,7 +16,7 @@ import { DEFAULT_PAGE_SIZE } from "@/constants/access";
  * 切换后失败保持空集；同上下文刷新失败保留旧数据。clear() 供调用方置空上下文时使用，
  * 同时作废在途请求。预清空先例（biz-domain selectDomain / MappingForm 切类型）达同语义。
  *
- * 先例（收敛源）：permission-change-log reqSeq / biz-domain configReqSeq /
+ * 先例（收敛源）：biz-domain configReqSeq /
  * service-interface MappingForm treeRequestSeq / 授予页 matrixToken（矩阵面，形态不同不收敛）。
  */
 import { computed, reactive, ref } from "vue";

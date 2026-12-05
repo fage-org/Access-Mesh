@@ -32,8 +32,8 @@
 | 5.2 服务+接口映射 | `service-interface-mapping.md` | T-FE-007 | ✅ |
 | 6.1 类型定义 | `type-definition.md` | T-FE-003 | ✅ |
 | 6.2 系统配置 | `system-config.md` | T-FE-004 | ✅ |
-| 7.1 操作日志 | `operation-log.md` | T-FE-005 | ✅ |
-| 7.2 权限变更日志 | `permission-change-log.md` | T-FE-012 | ✅ |
+| 7.1 操作日志 | `operation-log.md` | T-FE-005 | superseded（页面与后端租户审计随 T-ACCESS-164 删除，重做归阶段五 Q-060） |
+| 7.2 权限变更日志 | `permission-change-log.md` | T-FE-012 | superseded（同上） |
 | 扩展指南 | [`../extension-guide.md`](../extension-guide.md)（design 根，跨端全景；前端页面扩展为其 §7） | T-FE-023 | ✅ |
 
 ## 页面设计文档结构（建议）

@@ -604,7 +604,7 @@ class ConditionAppServiceImplTest {
 
         @Test
         void shouldSkipAll_whenCodesAreBlankOnly() {
-            // 全空白编码清洗后为空 → markSkip 返回，不触达任何查询
+            // 全空白编码清洗后为空 → 直接返回，不触达任何查询
             service.deleteConditionsByCodes(TENANT_ID, List.of(" ", ""), OPERATOR_ID);
 
             verify(conditionMapper, never()).selectValidByCodes(anyLong(), anySet());

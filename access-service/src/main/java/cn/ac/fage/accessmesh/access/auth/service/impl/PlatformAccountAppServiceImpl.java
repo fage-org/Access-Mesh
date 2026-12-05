@@ -1,6 +1,7 @@
 package cn.ac.fage.accessmesh.access.auth.service.impl;
 
 import cn.ac.fage.accessmesh.access.infrastructure.PasswordResetLockSupport;
+import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.audit.service.domain.PlatformAuditDomainService;
 import cn.ac.fage.accessmesh.access.auth.dto.PlatformStatusReq;
 import cn.ac.fage.accessmesh.access.auth.dto.PlatformAccountCreateReq;
@@ -53,7 +54,7 @@ public class PlatformAccountAppServiceImpl implements PlatformAccountAppService 
 
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    @cn.ac.fage.accessmesh.access.audit.aop.OperationLog(module="ACCESS",action="PLATFORM_ACCOUNT_STATUS_CHANGE",targetType="platform_account",targetId="#req.id()",summary="'平台操作'")
+    @OperationLog(action = "PLATFORM_ACCOUNT_STATUS_CHANGE", targetType = "platform_account", targetId = "#req.id()")
     public void updateStatus(PlatformStatusReq req) {
         var actor = lockAndRequireOperator();
         if (req.status() == null || (req.status() != 0 && req.status() != 1)) throw error(AccessErrorCode.ADMIN_INVALID_PARAM);
@@ -80,7 +81,7 @@ public class PlatformAccountAppServiceImpl implements PlatformAccountAppService 
 
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    @cn.ac.fage.accessmesh.access.audit.aop.OperationLog(module="ACCESS",action="PLATFORM_ACCOUNT_CREATE",targetType="platform_account",targetId="#req.username()",summary="'平台操作'")
+    @OperationLog(action = "PLATFORM_ACCOUNT_CREATE", targetType = "platform_account", targetId = "#req.username()")
     public PlatformAccountCreatedResp create(PlatformAccountCreateReq req) {
         var actor = lockAndRequireOperator();
         if (accounts.findByUsername(req.username()) != null) throw error(AccessErrorCode.PLATFORM_ACCOUNT_EXISTS);
@@ -100,7 +101,7 @@ public class PlatformAccountAppServiceImpl implements PlatformAccountAppService 
 
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
-    @cn.ac.fage.accessmesh.access.audit.aop.OperationLog(module="ACCESS",action="PLATFORM_ACCOUNT_UPDATE",targetType="platform_account",targetId="#req.id()",summary="'平台操作'")
+    @OperationLog(action = "PLATFORM_ACCOUNT_UPDATE", targetType = "platform_account", targetId = "#req.id()")
     public void updateName(PlatformAccountNameReq req) {
         var actor = lockAndRequireOperator();
         requireTarget(req.id());
@@ -110,7 +111,7 @@ public class PlatformAccountAppServiceImpl implements PlatformAccountAppService 
     }
 
     @Override
-    @cn.ac.fage.accessmesh.access.audit.aop.OperationLog(module="ACCESS",action="PLATFORM_ACCOUNT_PASSWORD_RESET",targetType="platform_account",targetId="#accountId",summary="'平台操作'")
+    @OperationLog(action = "PLATFORM_ACCOUNT_PASSWORD_RESET", targetType = "platform_account", targetId = "#accountId")
     public IssuedPasswordResp resetPassword(long accountId) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("password recovery must own its commit boundary");

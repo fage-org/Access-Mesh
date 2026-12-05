@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 概念模型
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-25（T-PERM-118 核查收口：角色模型节的 PERSONAL 与 GROUP_ROLE 表述改为当前事实）；此前 2026-11-09（T-ACCESS-153 现役口径订正：设计原则补 resource_association 复合外键例外；有效角色改 L2_ONLY 现役链路；同路径多资源 OR 旧语义改完整路由匹配/歧义拒绝/唯一要求终态；退役 SnapshotAssembler 叙事改 T-ACCESS-062 终态；广播兜底 TTL 修正 ≤15s/30s 总预算；审计节补判定证据专属提交）；此前 2026-09-28（T-ACCESS-062 退役口径：复杂查询面表/对外接口/缓存节改操作准入终态——checkInterface 行改 OPERATION_ADMISSION、端点清单换 interface-admission 族、API.ACCESS 判定句改写）；此前 2026-09-27（T-PERM-092 旧执行体删除：鉴权与查询入口节改 QueryGate/execute 终态口径；引擎组件口径更新）；此前 2026-09-15 domain 改 access-service；同批修正分层架构节 TableDef 表述与仓库规则相反的存量错误）；此前 2026-09-13（T-ACCESS-039：缓存目录册引用改挂合一后 AccessCacheCatalog）；此前 2026-09-13（T-ACCESS-034：操作码常量类引用改挂合一后 OperationCode）；此前 2026-09-13（T-ACCESS-040 迁位 docs/design/engine/，内容原样；api-contract 引用重挂总册）；此前 2026-09-10   # 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
+last_reviewed: 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更日志节同步；此前 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
 ---
 
 # Permission Center 概念模型
@@ -33,7 +33,7 @@ last_reviewed: 2026-11-25（T-PERM-118 核查收口：角色模型节的 PERSONA
 | **ServiceIntegration（服务集成）** | `service_config`, `resource_api_mapping`, `resource_dependency` | 接入服务的注册信息和接口清单；接口与 Gateway 路径的映射储存在 `resource_api_mapping`；资源依赖规则表 `resource_dependency` 表达"授权源资源时自动补全目标资源权限"。API 类型资源由同步自动创建，标记 `ownerServiceCode` 和 `maintainSource=SERVICE_SYNC`。 |
 | **DomainConfig（域配置）**         | `biz_domain`, `domain_config`, `type_definition`                | 业务域是管理分区而非子租户；仅用于角色、资源、操作和子权限的分类与后台管理视角隔离；域配置约束域内允许的角色、资源、操作和子权限；类型定义（type_definition）完成 code-to-value 的稳定映射。                                                              |
 | **PermissionRule（权限规则）**     | `permission_condition`, `permission_conflict_rule`              | 可复用权限条件（时间范围/IP 白名单/黑名单）和冲突规则（角色互斥/权限互斥），在权限查询引擎管线中统一评估。                                                                                                                                       |
-| **Audit（审计）**                  | `permission_change_log`, `operation_log`  | 权限变更日志（diff 快照）和操作日志（入口写操作记录）。入口日志由 `@OperationLog` AOP 自动记录；内部动态日志（diff 快照、冲突通知）由 `AuditDomainService` 显式调用。> **2026-06-20 审计 S-001**：`permission_version` 表与机制已决策完全删除（design-review §A'-3 + v3.5 §9.2），缓存失效改由 Redis pub/sub 主动广播 + TTL 兜底，详见 core-flows.md「缓存与一致性」。
+| **Audit（审计）** | —（`platform_audit_log` 为独立平台审计，不属于引擎） | 租户侧旧审计（`permission_change_log`、`operation_log`、`sys_login_log`）已随 T-ACCESS-164 移除，入口日志与内部动态日志机制不再存在，引擎冲突证据改为 `CONFLICT_DETECTED` 本地 WARN 日志。> **2026-06-20 审计 S-001**：`permission_version` 表与机制已决策完全删除（design-review §A'-3 + v3.5 §9.2），缓存失效改由 Redis pub/sub 主动广播 + TTL 兜底，详见 core-flows.md「缓存与一致性」。
 | **SystemConfig（系统配置）**       | `system_config`                                                 | 租户级配置（角色唯一性、默认策略等）。                                                                                                                                                                                                                    |
 
 ## 分层架构
@@ -41,14 +41,14 @@ last_reviewed: 2026-11-25（T-PERM-118 核查收口：角色模型节的 PERSONA
 ```
 Controller ──► AppService（调度层） ──► DomainService（领域层） ──► Mapper（数据访问）
                                          ├── QueryGate / QueryExecutionEngine（判定面门面＋统一执行引擎）
-                                         └── AOP（@OperationLog 自动记录入口日志）
+                                         └── AOP（@OperationLog：平台写入口失败/PENDING 审计切面，不属于引擎）
 ```
 
 - **Controller**：接收请求、解析 Header 中的 tenant/operator、将业务键（code）转换为内部 ID。
 - **AppService**（实现类，个数不在此维护）：调度/编排层，组合多个 DomainService 完成业务流程。每个 Service 按单一职责拆分（如 PermissionCheck/PermissionGrant 等）。
 - **DomainService**（领域服务接口，个数不在此维护）：领域逻辑层，封装可复用的业务规则（角色解析、条件评估、冲突过滤、类型解析、域分类、同步元数据、授权传递等）。统一权限查询引擎（`engine.query` 包，`QueryGate` 判定面门面 + `QueryExecutionEngine` 执行主体）是权限判定的唯一入口。
 - **Mapper**（MyBatis-Flex 数据访问，个数不在此维护）：使用普通导入的 `*TableDef` 类名引用（禁止静态导入 APT 生成的 `*TableDef` 类；聚合 `Tables` 类本仓未生成，勿引用）。`RolePermEntryMapper` 是工具类（位于 `util` 包），负责 `RoleResourcePermission→RolePermEntry` 的转换。
-- **AOP**：`@OperationLog` 注解 + `OperationLogAspect` 切面自动拦截 AppService 写方法并记录入口级操作日志。`OperationLogRuntimeContext` 允许方法体内通过 `markSkip()`/`setSummary()`/`setTargetType()`/`setTargetId()` 覆盖注解值。
+- **AOP**：`@OperationLog` 注解 + `OperationLogAspect` 切面只服务平台审计（T-ACCESS-164）：拦截三个平台写入口，在主事务结束后补记失败/PENDING 尝试；租户侧入口级操作日志已移除，引擎写入口不再标注。
 
 ## 角色模型
 
@@ -158,15 +158,12 @@ Set<Long> deniedEntityIds = queryGate.getDeniedEntityIds(tenantId, subjectId,
 - `auth/query-scopes`：查询用户在某个主资源上下文内能操作哪些范围资源。
 - 管理端解释/排查端点族（原 `permission-view/*`）：已删除（T-PERM-059，2026-09-10 删除重设计定案），新形态另立任务；登录权限串 `effective-permission-codes` 为该控制器唯一存续端点。
 
-## 变更日志与审计
+## 审计与留痕（原变更日志与操作日志已移除）
 
-权限排查端点族（原 `permission-view/*`）已删除（T-PERM-059，2026-09-10 删除重设计定案，新形态另立任务）；变更日志与操作日志构成现役审计面，「为什么突然缺失/新增某权限」的排查形态为 check 族确认当前判定事实 + 变更日志定位引入变更。
+权限排查端点族（原 `permission-view/*`）已删除（T-PERM-059，2026-09-10 删除重设计定案，新形态另立任务）；租户侧变更日志与操作日志已随 T-ACCESS-164 整体移除（[重构方案 §11.1](../iam-architecture-refactoring-design.md#s11-1-audit-boundary)，新一代租户审计与管理员只读排障面板归阶段五，[Q-060](../../pending-problems.md#q-060)）。「为什么突然缺失/新增某权限」当前只能经 check 族确认判定事实，变更时间线读面待重做。
 
-- 入口操作日志由 `@OperationLog` AOP 自动记录（拦截标注该注解的 AppService 写方法）。方法体内可通过 `OperationLogRuntimeContext.markSkip()` / `setSummary()` / `setTargetType()` / `setTargetId()` 覆盖注解值。内部动态日志（diff 快照、冲突通知）由 `AuditDomainService` 显式调用；冲突判定证据行（`CONFLICT_DETECTED`）自 T-ACCESS-152 起经专属小型有界池尽力异步提交，池满/停机放弃并告警计失败指标，不在鉴权线程落库。
-- `permission_change_log.old_snapshot/new_snapshot` 保存原始审计快照。
-- `permission_change_log.diff_snapshot` 保存结构化变更摘要，顶层包含 `eventType + items[]`，用于排查展示和筛选。
-- `diff_snapshot` 只描述本次写操作直接改变了什么，不计算用户最终有效权限是否新增或删除。
-- 同一权限可能来自多个角色；某个角色删除权限时，只能说明”可能影响该用户”，不能直接推断”用户已失去该权限”。
+- 运行时互斥命中输出 `CONFLICT_DETECTED` 本地 WARN 日志（角色对证据每「租户×用户×角色对」每 JVM 1 小时至多一条，PERM 规则证据不去重），不落库、不占数据库连接；格式见[契约总册 §16.2](../access-service-api-contract.md#contract-section-16-2)。
+- 同一权限可能来自多个角色；某个角色删除权限时，只能说明”可能影响该用户”，不能直接推断”用户已失去该权限”——重做变更时间线读面时仍须遵守。
 
 ## 缓存与一致性
 

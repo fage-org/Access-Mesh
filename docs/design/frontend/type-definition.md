@@ -141,7 +141,7 @@ views/system/type-def/
 
 | 候选 | 本页使用场景 | 跨页复用 | 确认状态 |
 |---|---|---|---|
-| 分页表格 hook（tableData/pagination/loadTable/CRUD） | 本页表格 | 6.2 系统配置 / 7.1 操作日志 / 7.2 变更日志（同范式表格列表） | ⏳ 待确认（T-FE-004/005/012 推进时，模式一致则派生 ReTableHook） |
+| 分页表格 hook（tableData/pagination/loadTable/CRUD） | 本页表格 | 6.2 系统配置（原 7.1 操作日志 / 7.2 变更日志页已随 T-ACCESS-164 删除） | ⏳ 待确认（T-FE-004/005/012 推进时，模式一致则派生 ReTableHook） |
 | typeKey 下拉选择器 | 本页过滤 | 5.1 业务域 CLASSIFY 类型归属 / 资源类型筛选 | ⏳ 待确认（T-FE-006 推进时） |
 
 > 当前不提前抽取，待 2+ 页确认模式一致后由 T-FE-001 派生子任务。

@@ -10,7 +10,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.junit.jupiter.api.AfterEach;
@@ -55,7 +54,6 @@ class UserOrgWriteAppServiceTest {
     @Mock private OrgDomainService orgDomainService;
     @Mock private AdminPermissionValidator permissionValidator;
     @Mock private LocalProjectionDomainService localProjectionDomainService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
 
     private UserOrgWriteAppServiceImpl service;
@@ -63,7 +61,7 @@ class UserOrgWriteAppServiceTest {
     @BeforeEach
     void setUp() {
         service = new UserOrgWriteAppServiceImpl(userOrgDomainService, orgTreeConfigDomainService,
-            orgDomainService, permissionValidator, localProjectionDomainService, auditDomainService,
+            orgDomainService, permissionValidator, localProjectionDomainService,
             treeWriteLockSupport);
         TenantContextHolder.setTenantId(TENANT);
         AccessRequestContext.bind(RequestContext.user(TENANT, OPERATOR));

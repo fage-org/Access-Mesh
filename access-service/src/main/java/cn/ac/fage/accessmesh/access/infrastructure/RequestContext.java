@@ -13,11 +13,10 @@ package cn.ac.fage.accessmesh.access.infrastructure;
  *   <li>{@code callerType}：调用方类型（PLATFORM / USER / SERVICE / TASK / ANONYMOUS）</li>
  *   <li>{@code serviceCode}：已验证的服务编码（仅 SERVICE；由服务凭证行派生；平台内部查询无服务编码）</li>
  *   <li>{@code delegatedClientId}：OAuth2 委托客户端标识（仅 OAuth2 JWT 认证分支非 null，T-ACCESS-013；
- *       callerType 仍为 USER——委托用户身份；审计/日志据此区分第三方委托调用与用户直调）</li>
+ *       callerType 仍为 USER——委托用户身份；日志可据此区分第三方委托调用与用户直调）</li>
  *   <li>{@code requestId}：请求 ID（X-Request-Id 头值，缺失时兜底生成 UUID——T-PERM-021 F1.d 定案）。
  *       兼作链路追踪 ID：日志 MDC 的 traceId 与网关响应的 traceId 字段均为本值，无第二套追踪体系。
- *       仅 HTTP 入口由拦截器绑定（经 withRequestId）；TASK/未指定时为 null，
- *       审计落库点（AuditDomainServiceImpl）对 null 合成 UUID 保证 request_id NOT NULL</li>
+ *       仅 HTTP 入口由拦截器绑定（经 withRequestId）；TASK/未指定时为 null</li>
  * </ul>
  * <p>
  * 原始请求头不能未经验证直接成为身份：operatorId 只绑定于 Sa-Token 会话或
@@ -87,7 +86,7 @@ public record RequestContext(Long tenantId, Long operatorId, CallerType callerTy
 
     /**
      * 绑定请求 ID，保留其余字段（仅统一安全入口 RequestContextInterceptor 调用；
-     * T-PERM-021 F1.d：审计两表 request_id 的同请求关联取值来源）。
+     * T-PERM-021 F1.d：平台审计 request_id 的同请求关联取值来源）。
      */
     public RequestContext withRequestId(String newRequestId) {
         return new RequestContext(tenantId, operatorId, callerType, serviceCode, delegatedClientId, newRequestId);

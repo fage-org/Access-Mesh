@@ -235,46 +235,6 @@
     ]
   },
   {
-    "name": "OperationLogResp",
-    "targets": [
-      {
-        "kind": "java",
-        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/audit/dto/resp/OperationLogResp.java",
-        "name": "OperationLogResp"
-      },
-      {
-        "kind": "typescript",
-        "file": "frontend/src/api/operation-log.ts",
-        "name": "OperationLogResp"
-      },
-      {
-        "kind": "markdown",
-        "file": "docs/design/dto-field-coverage.md",
-        "name": "OperationLogResp"
-      }
-    ]
-  },
-  {
-    "name": "ChangeLogResp",
-    "targets": [
-      {
-        "kind": "java",
-        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/audit/dto/resp/ChangeLogResp.java",
-        "name": "ChangeLogResp"
-      },
-      {
-        "kind": "typescript",
-        "file": "frontend/src/api/permission-change-log.ts",
-        "name": "ChangeLogResp"
-      },
-      {
-        "kind": "markdown",
-        "file": "docs/design/dto-field-coverage.md",
-        "name": "ChangeLogResp"
-      }
-    ]
-  },
-  {
     "name": "TypeCreateReq",
     "targets": [
       {
@@ -475,26 +435,6 @@
     ]
   },
   {
-    "name": "OperationLogListReq",
-    "targets": [
-      {
-        "kind": "java",
-        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/audit/dto/req/OperationLogListReq.java",
-        "name": "OperationLogListReq"
-      },
-      {
-        "kind": "typescript",
-        "file": "frontend/src/api/operation-log.ts",
-        "name": "OperationLogListReq"
-      },
-      {
-        "kind": "markdown",
-        "file": "docs/design/dto-field-coverage.md",
-        "name": "OperationLogListReq"
-      }
-    ]
-  },
-  {
     "name": "AuthCheckResp",
     "targets": [
       {
@@ -651,26 +591,6 @@
         "kind": "markdown",
         "file": "docs/design/dto-field-coverage.md",
         "name": "ServiceCredentialUpdateReq"
-      }
-    ]
-  },
-  {
-    "name": "LoginLogResp",
-    "targets": [
-      {
-        "kind": "java",
-        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/audit/dto/resp/LoginLogResp.java",
-        "name": "LoginLogResp"
-      },
-      {
-        "kind": "typescript",
-        "file": "frontend/src/api/login-log.ts",
-        "name": "LoginLog"
-      },
-      {
-        "kind": "markdown",
-        "file": "docs/design/dto-field-coverage.md",
-        "name": "LoginLogResp"
       }
     ]
   },

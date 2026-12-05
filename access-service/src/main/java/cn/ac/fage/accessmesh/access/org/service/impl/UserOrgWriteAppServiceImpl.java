@@ -13,18 +13,12 @@ import cn.ac.fage.accessmesh.access.org.service.domain.OrgDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgTreeConfigDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.UserOrgDomainService;
 import cn.ac.fage.accessmesh.access.org.service.UserOrgWriteAppService;
-import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
-import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.dev33.satoken.stp.StpUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,7 +38,6 @@ public class UserOrgWriteAppServiceImpl implements UserOrgWriteAppService {
     private final OrgDomainService orgDomainService;
     private final AdminPermissionValidator permissionValidator;
     private final LocalProjectionDomainService localProjectionDomainService;
-    private final AuditDomainService auditDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
 
     public UserOrgWriteAppServiceImpl(UserOrgDomainService userOrgDomainService,
@@ -52,22 +45,18 @@ public class UserOrgWriteAppServiceImpl implements UserOrgWriteAppService {
                                       OrgDomainService orgDomainService,
                                       AdminPermissionValidator permissionValidator,
                                       LocalProjectionDomainService localProjectionDomainService,
-                                      AuditDomainService auditDomainService,
                                       TreeWriteLockSupport treeWriteLockSupport) {
         this.userOrgDomainService = userOrgDomainService;
         this.orgTreeConfigDomainService = orgTreeConfigDomainService;
         this.orgDomainService = orgDomainService;
         this.permissionValidator = permissionValidator;
         this.localProjectionDomainService = localProjectionDomainService;
-        this.auditDomainService = auditDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "USER_ORG_ASSIGN", targetType = "sys_user_org",
-        targetId = "#req.userId()", summary = "'assign user orgs'")
     public void assignUserToOrgs(UserOrgAssignReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
         List<Long> requestedOrgIds = new ArrayList<>(new LinkedHashSet<>(req.orgIds()));
@@ -142,18 +131,7 @@ public class UserOrgWriteAppServiceImpl implements UserOrgWriteAppService {
                 bindKeys.add(new LocalProjectionDomainService.UserOrgBindKey(
                     assoc.getUserId(), assoc.getOrgId(), roleTypeCode, org.getParentId()));
             }
-            // 批量 BIND 返回 key → user_role.id（插入后批量回查），
-            // 变更日志 entityId 保持八轮决策（投影主键），不再写 null
-            Map<LocalProjectionDomainService.UserOrgBindKey, Long> roleIdByKey =
-                localProjectionDomainService.batchBindUserOrg(tenantId, bindKeys);
-            Long[] affected = abstractUserId == null ? new Long[]{} : new Long[]{abstractUserId};
-            auditDomainService.recordChangeLog(
-                new AuditDomainService.ChangeLogContext(
-                    tenantId, operatorId(), OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-                bindKeys.stream()
-                    .map(key -> new AuditDomainService.ChangeLogEntry(
-                        "user_role", roleIdByKey.get(key), "BIND", null, null, null, affected, new Long[0]))
-                    .collect(Collectors.toList()));
+            localProjectionDomainService.batchBindUserOrg(tenantId, bindKeys);
             if (abstractUserId != null) {
                 PermissionChangeContext.markUsers(tenantId, Set.of(abstractUserId));
             }
@@ -171,8 +149,6 @@ public class UserOrgWriteAppServiceImpl implements UserOrgWriteAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "USER_ORG_REMOVE", targetType = "sys_user_org",
-        targetId = "#userId", summary = "'remove user org'")
     public void removeUserFromOrg(Long userId, Long orgId) {
         Long tenantId = TenantContextHolder.getTenantId();
         treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.SYS_ORG);
@@ -208,23 +184,11 @@ public class UserOrgWriteAppServiceImpl implements UserOrgWriteAppService {
         userOrgDomainService.deleteByUserIdAndOrgId(tenantId, userId, orgId);
         String roleTypeCode = OrgOperationCodeMapper.isPositionOrg(org.getOrgType()) ? "POSITION" : "ORG";
         Long abstractUserId = localProjectionDomainService.findAdminUserId(tenantId, userId);
-        // entityId 用 user_role.id（投影主键，软删前取得），不再混用 sys_user.id；
         // POSITION 成员 relation 指向所属组织（岗位的 parentId）
-        Long userRoleId = localProjectionDomainService.unbindUserOrg(
+        localProjectionDomainService.unbindUserOrg(
             tenantId, userId, orgId, roleTypeCode, org.getParentId());
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId(), OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "user_role", userRoleId, "UNBIND", null, null, null,
-                abstractUserId == null ? new Long[]{} : new Long[]{abstractUserId}, new Long[0])));
         if (abstractUserId != null) {
             PermissionChangeContext.markUsers(tenantId, Set.of(abstractUserId));
         }
-    }
-
-    private static Long operatorId() {
-        Long id = AccessRequestContext.getOperatorId();
-        return id != null ? id : StpUtil.getLoginIdAsLong();
     }
 }

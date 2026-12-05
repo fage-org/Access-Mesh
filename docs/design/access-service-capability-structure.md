@@ -3,7 +3,7 @@ doc_type: design
 title: access-service 能力包结构与两域融合
 status: adopted
 domain: cross-service
-last_reviewed: 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
+last_reviewed: 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
 ---
 
 # access-service 能力包结构与两域融合
@@ -22,7 +22,7 @@ last_reviewed: 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作�
 
 1. 新增一个纯管理对象（无权限语义，如公告分类）：只碰 platform 一个包，零跨包协调。（可判定形态：ArchUnit 规则——**platform 包类不 import 其他能力包的 mapper 包**；Service/DomainService/枚举/DTO 依赖为既有形态允许（ResourceTypeCode 查码、Notice 用户投递等 2026-09-13 拍板弱化——原「零 import 其他能力包」绝对规则与归属清单保留的既有依赖冲突、机械迁移不可满足），032 设计、033 落地）
 2. 新增一个权限资源对象：type 登记 + 资源维护 + 门禁调用三步，全程不出现「属于哪个域」的问题。（可判定形态：032 归属清单含 type 登记/资源维护/门禁调用三步的落地类映射）
-3. 平行设施归零：错误码一册、缓存目录一册、操作码一册（§5.1 结果）；审计写入入口维持 `@OperationLog` 单入口（permission_change_log 为权限事实变更语义并存，见 §4.2）。
+3. 平行设施归零：错误码一册、缓存目录一册、操作码一册（§5.1 结果）；审计写入入口维持 `@OperationLog` 单入口（融合时 permission_change_log 为权限事实变更语义并存，见 §4.2）；租户侧审计写入已随 T-ACCESS-164 整体移除，`@OperationLog` 现只服务平台审计。
 4. `QueryBoundaryArchitectureTest` 以能力为对象重建（能力间不互读 Mapper）且通过。
 5. 项目规则文件不再按 admin/permission 域描述规范（按能力 + 引擎口径重写）。
 
@@ -44,7 +44,7 @@ last_reviewed: 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作�
 | type | type_definition、类型投影与所有权声明门禁 |
 | domain | biz_domain、domain_config、业务域分类查询 |
 | rule | permission_condition、permission_conflict_rule |
-| audit | 租户操作／权限变更／登录审计，以及独立平台审计与查询面 |
+| audit | 平台审计（`platform_audit_log`）、平台写入口失败/PENDING 切面与查询面（租户操作／权限变更／登录审计已随 T-ACCESS-164 移除） |
 | platform | 字典、公告、文件（sys_file 与 ADMIN_FILE 登记）、任务（job）、system_config 等无权限语义的纯管理杂项 |
 | tenant | 租户注册、运营开通、启停、首管理员凭据恢复与租户门禁协调（Q-063） |
 
@@ -84,7 +84,7 @@ last_reviewed: 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作�
 
 - `sys_user.status` ↔ `abstract_user.enabled` 双写：登录读前者、引擎读后者，同事务同源正是防「认证放行 + 主体停用分裂」的契约；当前无绕过投影的写入口。
 - name 类三写（sys_user→abstract_user→resource_entity 等）：主体管理页、授权页资源树、角色树有真实展示读取方。
-- 日志三表：operation_log 与 permission_change_log 双写是有意设计（request_id 同值 JOIN 复原审计链），两者是「操作审计」与「权限事实变更」两个语义，并存登记不合并；sys_login_log 为登录事件专表。
+- 日志三表（operation_log、permission_change_log、sys_login_log）：融合评估时按「操作审计」与「权限事实变更」双语义并存保留，request_id 同值 JOIN 复原审计链；三表已随 T-ACCESS-164 整体移除，仅 `platform_audit_log`（独立平台审计）保留。
 - `sys_user_org` ↔ `user_role` 关系级双写：投影设计。
 
 ## 5. 概念收敛项
@@ -310,19 +310,13 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 
 #### audit
 
+> **现状（T-ACCESS-164）**：本包的租户审计迁入项——`LogQueryController`、审计查询 DTO、`LogQueryAppService`、`AuditDomainService`、登录日志全链（`LoginLogController`/`LoginLogAppService`/`LoginLogDomainService`/`SysLoginLog`）、`OperationLog`/`PermissionChangeLog` 实体与 Mapper、`OperationLogRuntimeContext`——已随租户旧审计移除。现存：`audit.aop` 的 `@OperationLog` 注解与平台失败/PENDING 切面 `OperationLogAspect`（注解自 T-ACCESS-164 起只标注三个平台写入口，「全能力包 import audit 注解」的旧口径随之收敛为平台写入口）、平台审计查询链（`PlatformAuditController`/`PlatformAuditAppService`/`PlatformAuditDomainService`/`PlatformAuditLogMapper`/`PlatformAuditLog`）与 `audit.util.JsonValidationUtils`。
+
 | 源 | 目标 | 说明 |
 |---|---|---|
-| permission.controller.LogQueryController | audit.controller | |
-| permission.dto.req：ChangeLogListReq、LogActionOptionsReq、OperationLogListReq；resp：ChangeLogResp、OperationLogResp | audit.dto | |
-| permission.service.LogQueryAppService/Impl | audit.service | |
-| permission.service.domain.AuditDomainService/Impl | audit.service.domain | 双日志（operation_log + permission_change_log）写入 |
-| permission.aop.OperationLogAspect + infrastructure.aop.OperationLog（注解）+ infrastructure.aop.OperationLogRuntimeContext | audit.aop | 注解、切面与运行时上下文（ThreadLocal 伴侣）同包内聚；全能力包 import audit 注解（横切，允许） |
-| infrastructure.entity.OperationLog + infrastructure.mapper.OperationLogMapper | audit | |
-| permission.entity.PermissionChangeLog + Mapper | audit | |
-| admin.controller.LoginLogController；admin.service.LoginLogService/Impl→**LoginLogAppService**/Impl；admin.service.domain.LoginLogDomainService/Impl；admin.entity.SysLoginLog + Mapper；admin.dto.resp.LoginLogResp | audit | 改名（§2.5） |
-| permission.util.JsonValidationUtils | audit.util | 消费面=审计/条件/域配置/系统配置 JSON 校验，随主消费方 audit，跨包 import |
+| permission.util.JsonValidationUtils | audit.util | 消费面=条件/域配置/系统配置/类型定义 JSON 校验（原主消费方 audit 已随 T-ACCESS-164 移除），跨包 import |
 
-表：`operation_log`、`permission_change_log`、`sys_login_log`、`platform_audit_log`（独立平台审计）。
+表：`platform_audit_log`（独立平台审计）。原 `operation_log`、`permission_change_log`、`sys_login_log` 已随 T-ACCESS-164 移除。
 
 #### platform
 
@@ -410,8 +404,8 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 
 | 源 | 目标 | 说明 |
 |---|---|---|
-| infrastructure 现有底座：AccessRequestContext、CallerType、JsonbStringTypeHandler、MybatisFlexTenantConfig、MybatisFlexTypeHandlerConfig、OAuth2JwtSupport、OAuth2ResourcePathProperties、RequestContext、RequestContextInterceptor、SecurityAttributes、SignatureVerifier、TenantContextHolder、TimestamptzLocalDateTimeTypeHandler、TreeWriteLockSupport、infrastructure.util.HttpRequestUtils、SensitiveDataUtils | 原位 | 照旧 |
-| permission.config：HeaderSignatureInterceptor、SecurityWebMvcConfig、AsyncConfig（InternalApiSecretInterceptor 已随 T-PERM-070 删除——ServiceAuthArbiter 取代〔凭证+旧密钥双策略〕；新增 infrastructure.credential 子包承载 service_credential 全链，结构断言零改动） | infrastructure.config | 安全拦截器/异步配置 |
+| infrastructure 现有底座：AccessRequestContext、CallerType、JsonbStringTypeHandler、MybatisFlexTenantConfig、MybatisFlexTypeHandlerConfig、OAuth2JwtSupport、OAuth2ResourcePathProperties、RequestContext、RequestContextInterceptor、SecurityAttributes、SignatureVerifier、TenantContextHolder、TimestamptzLocalDateTimeTypeHandler、TreeWriteLockSupport、infrastructure.util.HttpRequestUtils | 原位 | 照旧（SensitiveDataUtils 已随 T-ACCESS-164 删除——唯一消费面为租户审计读取脱敏） |
+| permission.config：HeaderSignatureInterceptor、SecurityWebMvcConfig（InternalApiSecretInterceptor 已随 T-PERM-070 删除——ServiceAuthArbiter 取代〔凭证+旧密钥双策略〕；新增 infrastructure.credential 子包承载 service_credential 全链，结构断言零改动；AsyncConfig 已随 T-ACCESS-164 删除——主代码无 @Async 方法） | infrastructure.config | 安全拦截器配置 |
 | permission.aop.PermissionChangeAspect + infrastructure.PermissionChange、PermissionChangeContext | infrastructure | 缓存失效横切（事务后广播） |
 | permission.cache：PermInvalidationPublisher、PermCacheBoundaryValidator；admin.cache.**AdminCacheCatalog** + permission.cache.**PermCacheCatalog** | infrastructure.cache（039 已合一为单册 **AccessCacheCatalog**，两旧册消亡） | `admin:org-visibility` 同任务归位 `access:org-visibility`；条目 mode/TTL 零改动；Q-006 legacy 别名已随 T-ACCESS-054 过渡窗口关闭删除 |
 | permission.util：OperatorContext、OperatorUtil、SecurityUtils、StringUtils、PageUtil、PermissionConstants、TreeBuilder；permission.util.SecurityEventType、SecurityLogUtil | infrastructure.util | 跨能力通用（Operator 族消费面横跨全部能力与写编排；PermissionConstants 消费面 grant/resource/role/user；TreeBuilder 消费面 role/resource；SecurityLog/EventType 随拦截器） |
@@ -431,7 +425,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 | UserUpdateReq | 同上两副本 | admin 保名；perm 改名 **AbstractUserUpdateReq** |
 | UserResp | admin.dto.resp（/user/detail 档案）vs permission.dto.resp（abstract-user API）vs perm-common SDK（第三份，跨模块不冲突） | admin 保名；perm 改名 **AbstractUserResp**；perm-common 副本不动 |
 
-**（b）infrastructure 内部同名（子包隔离即可，无需改名）**：`OperationLog` 注解（infrastructure.aop）与实体（infrastructure.entity）→ 均迁 audit 包后以 `audit.aop` / `audit.entity` 子包分置，Java 全限定名不冲突。
+**（b）infrastructure 内部同名（子包隔离即可，无需改名）**：`OperationLog` 注解（infrastructure.aop）与实体（infrastructure.entity）→ 均迁 audit 包后以 `audit.aop` / `audit.entity` 子包分置，Java 全限定名不冲突（实体已随 T-ACCESS-164 删除，现仅存 `audit.aop.OperationLog` 注解）。
 
 **（c）access-service ↔ perm-common 跨模块同名（不冲突，全保名——T-PERM-065 单源纪律维持）**：AuthCheckResp、BatchAuthCheckResp、CheckInterfaceResp、OperationPermissionResp、ResourceResp、RolePermissionItemResp、RolePermissionItemsResp、RoleResp、UserResp（SDK 份）、UserRolesResp（perm-common 份已随 T-PERM-122 删除，仅存 access 侧）、IdsReq、UserRoleListReq；另 common.model.IdReq ↔ perm.common.dto.req.IdReq。搬包后 access 侧进各能力包或 engine（check 族三件见 §8.2 engine 节），跨模块同名互不可见。
 
@@ -486,7 +480,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 
 每条重建规则附负向样例自证仍能拒绝违规（033 落地时以 ArchUnit 违规注入验证）。
 
-**AppServiceOperationLogCoverageTest**：扫描包常量由三域 4 包改为 13 能力包 `service.impl` 包集合（能力包统一子结构后可合并模式匹配）；覆盖下限自证由 `>= 40` 改为逐能力包断言（每能力包至少扫描到 1 个 ServiceImpl，或显式登记该能力无 ServiceImpl）；module 三值化、KNOWN_TABLE_NAMES 权威表清单、targetType 例外清单不变。
+**AppServiceOperationLogCoverageTest**（T-ACCESS-164 起改写为平台审计标注守卫，双向锁）：① 三个平台写入口（`TenantAppServiceImpl`/`PlatformAccountAppServiceImpl`/`PlatformAuthAppServiceImpl`）的公开方法要么标注 `@OperationLog`（action 为大写事件码、targetType 取 `sys_tenant`/`platform_account`、targetId 为合法 SpEL），要么登记为非写方法（登录/读/登出）且登记项无死条目；② base 包内其他主代码类（排除嵌套类与 test-classes 下的测试类，排除方式与 `HttpApiPathSnapshotTest#controllerClasses()` 同款）的方法零标注，扫描面自证覆盖租户写 AppService 且不含测试类。融合期（033）的旧口径——扫描包由三域 4 包改为 13 能力包 `service.impl` 包集合、覆盖下限自证由 `>= 40` 改为逐能力包断言、module 三值化、`KNOWN_TABLE_NAMES` 权威表清单、targetType 例外清单——随租户审计移除一并作废，仅作历史追溯。
 
 **HttpApiPathSnapshotTest**：路径快照（EXPECTED_PATHS）**零变化**——URL 两风格维持（§6、Q-001）；签名快照（EXPECTED_SIGNATURES）因包名与裁决 1 改名**全量机械重生成**（`access.permission.dto.req.UserCreateReq` → `access.user.dto.req.AbstractUserCreateReq` 等），`normalize()` 剥离规则不变。迁移验收纪律：路径集合 diff 必须为空，任何路径增删即迁移引入契约漂移、禁止。RETIRED_PATHS 清单不变；037 执行时增补 `/config/*` 四条。
 

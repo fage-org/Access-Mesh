@@ -1,6 +1,5 @@
 package cn.ac.fage.accessmesh.access.engine.query;
 
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.characterization.R2BaselineFixture;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
@@ -233,7 +232,7 @@ class QueryExecutionPgIT {
         engine = new QueryExecutionEngine(Clock.fixed(Instant.parse("2026-09-26T02:00:00Z"), ZoneOffset.UTC),
             new QueryReadSupport(types, operations, resources, roleMapper, grants, cache, entries, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class)),
             subjects, conditions, conflicts, resourceMapper,
-            new QueryAuditCollector(org.mockito.Mockito.mock(AuditDomainService.class), QueryEngineMetrics.noop()),
+            new QueryAuditCollector(),
             QueryEngineMetrics.noop());
     }
 

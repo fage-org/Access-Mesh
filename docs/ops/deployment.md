@@ -3,7 +3,7 @@ doc_type: ops
 title: 生产部署基线
 status: adopted
 domain: cross-service
-last_reviewed: 2026-10-18
+last_reviewed: 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
 ---
 
 # 生产部署基线（Deployment Baseline）
@@ -96,17 +96,17 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 ## 7. 监控与告警
 
 - Gateway 暴露 health/info/prometheus/metrics（管理端口）；告警规则示例见 [gateway 设计 §监控](../design/services/gateway.md)。
-- access-service 同样暴露 health/info/prometheus/metrics（管理端口 9101）；引擎查询指标 `access.query.stage`（阶段终态计数，scopeAll/无角色短路率）、`access.query.execution`（执行终态+P50/P95/P99，`BUDGET_EXCEEDED` 单列容量信号——仅保留边界〔上下文/准入快照〕超限，内部计算预算已退役为执行摘要日志〔单条 DEBUG/WARN〕，T-PERM-115）、`access.query.evidence.failed`（审计证据提交失败）——指标口径见 [engine/implementation §3.11](../design/engine/implementation.md)。
+- access-service 同样暴露 health/info/prometheus/metrics（管理端口 9101）；引擎查询指标 `access.query.stage`（阶段终态计数，scopeAll/无角色短路率）、`access.query.execution`（执行终态+P50/P95/P99，`BUDGET_EXCEEDED` 单列容量信号——仅保留边界〔上下文/准入快照〕超限，内部计算预算已退役为执行摘要日志〔单条 DEBUG/WARN〕，T-PERM-115）——指标口径见 [engine/implementation §3.11](../design/engine/implementation.md)。
 - example-service 健康检查仅在回环管理端口 9301 的 `/actuator/health`，主端口 9300 不暴露 actuator；Compose 不映射管理端口。
 - example-service 持久化基础使用独立 example_db/example_app；启动、备份范围与首次初始化见[业务库说明](example-database.md)。旧候选验收不包含这个新增库。
 - 三服务日志为 stdout JSON，由容器日志驱动/集中采集负责轮转与保留；仓库不承诺本地日志文件。生产配置轮转容量与保留期，避免 Docker 默认 json-file 无限增长。
 - 权限快照链路有 30 秒撤权安全边界（授权 L2 ≤10s + 回源截止 5s + Gateway L1 ≤15s）；缓存失效失败有 `cache.invalidate.failures` 指标兜底观察点。
 
-### 拒绝尝试取证（T-ACCESS-085）
+### 拒绝尝试取证（T-ACCESS-164）
 
-管理员在“操作日志”页输入响应的 requestId 精确检索；Gateway 拒绝事件为 ACCESS/GATEWAY_PERMISSION_DENIED，服务层失败摘要包含失败码。Gateway 发送审计最多等待 500ms，失败仍返回原403并输出关联 requestId 的兜底告警；该机制复用现有异步审计落库，不保证故障期间零丢失。早于可信身份建立的认证失败不能伪归某租户，按调用方响应及安全日志排查，未查到记录不等于从未尝试。
+租户侧操作日志与登录日志已移除，拒绝尝试改为服务本地 WARN 日志，按日志采集链路检索：access-service 的 `LOGIN_FAILED`（租户登录失败）、`OAUTH2_FAILED`（令牌兑换/刷新失败）、`CONFLICT_DETECTED`（引擎互斥命中）与 Gateway 的 `GATEWAY_DENY`（准入拒绝 403）。`GATEWAY_DENY` 的 requestId 与 403 响应体同值，服务层失败以调用响应中的 requestId 关联日志；字段与口径见[API 契约 §16.2](../design/access-service-api-contract.md#contract-section-16-2)。
 
-login-log 固定图新增路由，旧图启动缺行时须先备份再重建。bootstrap 本身保持启动日志取证（无登录操作者）；本卡不增加启动审计事务或审计表种子，避免初始化失败留下“成功”行，恢复操作由运维变更记录承载。
+这些日志不落库、没有查询或导出界面，留存期限取决于 §7 的日志轮转配置；早于可信身份建立的认证失败 `tenantId` 为 null，未检索到记录不等于从未尝试。bootstrap 本身保持启动日志取证（无登录操作者），恢复操作由运维变更记录承载。
 
 ## 8. PostgreSQL 备份与恢复
 
@@ -227,7 +227,7 @@ COMMIT;
 
 ## 12. 容量与菜单读取基线
 
-登录审计采用[事务结束后同步独立写入](../design/access-service-architecture.md#login-audit-transaction-boundary)（T-ACCESS-117），消除登录与其审计同时占用连接的等待环；此修复不替代部署容量规划，不调整现有池大小或宣称高并发请求永不等待。
+登录失败留痕自 T-ACCESS-164 起为本地 WARN 日志（`LOGIN_FAILED`，口径见[登录审计事务边界](../design/access-service-architecture.md#login-audit-transaction-boundary)），不占数据库连接；原 T-ACCESS-117 消除的「登录与其审计同时占用连接」等待环随登录日志表移除不复存在。此变化不替代部署容量规划，不调整现有池大小或宣称高并发请求永不等待。
 
 以下为当前配置/库默认值，不是吞吐量承诺；调大线程数不能替代数据库连接预算。多实例总连接数需要按实例数乘以各池上限计算，并留出运维与数据库自身余量。
 
@@ -236,7 +236,6 @@ OAuth2 链签发时间容忍窗 `access.oauth2.clock-skew-tolerance-seconds`（�
 | 资源 | 当前基线 | 调整入口与关注点 |
 |---|---|---|
 | access-service HikariCP | 未覆盖 HikariCP 默认最大 10 连接 | `spring.datasource.hikari.maximum-pool-size/minimum-idle/connection-timeout`；结合 PG max_connections、事务时长和等待指标设置。上限须 ≥2：应用启动时 Flyway 同时持有主连接与迁移连接，上限为 1 的实例启动失败（T-ACCESS-163） |
-| 审计异步执行器 | core 4 / max 16 / queue 1000，keep-alive 60s | `spring.task.execution.pool.*`；满时调用者执行，会增加原请求耗时；停机丢弃会告警 |
 | 业务作业执行器 | core 2 / max 4 / queue 100，keep-alive 60s | `access.task.executor.*`；满时拒绝并记录失败，租约接管按既有规则重试 |
 | 共享调度器 | 2 线程 | `spring.task.scheduling.pool.size`，承载 cron 与扫描；扫描数据库 IO 可能占用线程 |
 | 租约续租调度器 | 独立 1 线程 | 与共享扫描池隔离，避免扫描阻塞误触发接管；本次不增加可配置项 |
@@ -249,10 +248,8 @@ OAuth2 链签发时间容忍窗 `access.oauth2.clock-skew-tolerance-seconds`（�
 - [Gateway 设计](../design/services/gateway.md) / [架构设计](../design/architecture.md)
 
 
-## 审计日志保留与导出
+## 租户旧审计移除后的升级说明
 
-三类租户日志策略见[API 契约 §16.7](../design/access-service-api-contract.md#contract-section-16-7)。默认不清理，保留天数不设默认值。部署方在 access-service 的部署配置或 Nacos 中明确设置 `access.audit.retention.enabled` 和需要清理类别的 `operation-days` / `change-days` / `login-days`；未设置的类别继续保留。不要把这些键写入租户 `system_config`，该表不参与部署策略读取。
+租户操作日志、权限变更日志与登录日志三张表及其查询/导出端点、CSV 导出、保留清理任务已随 T-ACCESS-164 移除，契约与留痕口径见[API 契约 §16](../design/access-service-api-contract.md#contract-section-16)。以下部署参数随功能退役，部署配置或 Nacos 中的同名键应删除（保留也不影响启动）：审计导出容量 `access.audit.export.*`、保留策略 `access.audit.retention.*`、判定证据提交池 `access.query-evidence.executor.*`、审计异步执行器 `spring.task.execution.pool.*`（任务执行器 `access.task.executor.*` 与调度器 `spring.task.scheduling.*` 不受影响）。平台审计 `platform_audit_log` 不受影响，永久保留。
 
-配置在启动时读取，变更后统一更新并重启所有 access-service 实例；旧实例停止前仍可按旧期限执行。清理会直接永久删除在线记录，启用前按部署方需要完成备份。默认每天 UTC 18:00 执行；停用租户暂停，恢复后下一次执行处理已到期历史数据。任务执行、失败和删除计数沿用既有任务日志，部署任务不允许从租户任务接口编辑或手动触发。
-
-本版本按当前权威 DDL（Flyway 迁移脚本）备份/重建升级；`sys_login_log.location` 已退出，不提供原地迁移脚本。代码与测试的实施不会直接改写既有业务数据；但 access-service 启动会对所连数据库执行或校验 Flyway 迁移——空库自动建表，旧库或 checksum 不一致 fail-fast（见 §6）。
+升级须按当前权威 DDL（Flyway 迁移脚本）备份/重建，不提供原地迁移脚本；旧库中的三张审计表及其历史数据不迁移，需要留存的先导出备份。代码与测试的实施不会直接改写既有业务数据；但 access-service 启动会对所连数据库执行或校验 Flyway 迁移——空库自动建表，旧库或 checksum 不一致 fail-fast（见 §6）。

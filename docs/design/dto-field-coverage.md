@@ -3,7 +3,7 @@ doc_type: design
 title: DTO 字段对账覆盖
 status: adopted
 domain: cross-service
-last_reviewed: 2026-10-22
+last_reviewed: 2026-12-05（T-ACCESS-164：租户审计日志 DTO 四组随端点移除）；此前 2026-10-22
 ---
 
 # DTO 字段对账覆盖
@@ -32,8 +32,6 @@ RolePermissionItemResp 与其列表信封已由 perm-common 单源供服务端�
 | `BizDomainResp` | code, createdAt, description, global, id, name, tenantId |
 | `DomainConfigResp` | bizDomainId, configType, extra, id, tenantId, updatedAt |
 | `ServiceConfigResp` | basePath, createdAt, description, extra, id, name, serviceCode, status, tenantId, updatedAt |
-| `OperationLogResp` | action, createdAt, id, ipAddress, module, operatorId, operatorName, requestId, summary, targetId, targetType, tenantId |
-| `ChangeLogResp` | affectedAbstractRoleIds, affectedAbstractUserIds, changeReason, changeSource, createdAt, createdBy, diffSnapshot, entityId, entityType, id, newSnapshot, oldSnapshot, operation, requestId, tenantId |
 | `TypeCreateReq` | description, extra, name, ownerRoleExternalId, ownerRoleTypeCode, sortOrder, typeCode, typeKey |
 | `TypeUpdateReq` | description, descriptionClear, extra, extraClear, name, sortOrder, typeId |
 | `RoleCreateReq` | externalId, extra, name, parentId, roleTypeCode, sortOrder |
@@ -44,7 +42,6 @@ RolePermissionItemResp 与其列表信封已由 perm-common 单源供服务端�
 | `ConditionUpdateReq` | code, conditionRules, description, descriptionClear, enabled, gatewayEvaluable, name |
 | `DomainConfigReq` | configType, domainCode, extra |
 | `SystemConfigReq` | configKey, configValue, description, descriptionClear |
-| `OperationLogListReq` | action, module, operatorId, pageNum, pageSize, requestId, since, targetType, until |
 | `AuthCheckResp` | allowed, conditionEvaluated, matchedPermissionIds, matchedRoleIds, reason |
 | `BatchAuthCheckResp` | items |
 | `AuthorizeReq` | clientId, codeChallenge, codeChallengeMethod, redirectUri, responseType, scope, state |
@@ -53,7 +50,6 @@ RolePermissionItemResp 与其列表信封已由 perm-common 单源供服务端�
 | `ServiceCredentialCreateResp` | credentialId, expiresAt, id, secret, serviceCode, status |
 | `ServiceCredentialCreateReq` | expiresAt, serviceCode |
 | `ServiceCredentialUpdateReq` | expiresAt, id, status |
-| `LoginLogResp` | clientId, failReason, id, ipAddress, loginAt, loginType, status, userAgent, username |
 | `SyncStatusResp` | entityKind, lastFullGeneration, lastFullStatus, maxGeneration, scopeKey, sourceService, trackedItems, updatedAt |
 | `SyncStatusListReq` | pageNum, pageSize, sourceService |
 | `PlatformAccountResp` | createdAt, forceResetPwd, id, name, status, updatedAt, username |

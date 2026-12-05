@@ -32,7 +32,7 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
      * @param status   状态（可选）
      * @return 分页用户列表
      */
-    // XML 分页统一 offset/limit + count 双查询（仓库既定模式，见 PermissionChangeLogMapper；
+    // XML 分页统一 offset/limit + count 双查询（仓库既定模式，见其他 *Mapper.xml；
     // MyBatis-Flex 的 Page 参数在 XML 映射下不生效——单条映射/selectOne 多行异常，
     // T-FE-015 联调发现：默认树可见集非空前该查询不可达，潜伏未触发）
     List<SysUser> selectUsersByCondition(@Param("tenantId") Long tenantId,

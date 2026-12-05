@@ -2,7 +2,6 @@ package cn.ac.fage.accessmesh.access.engine.query;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.engine.util.RolePermEntryMapper;
@@ -20,6 +19,7 @@ import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConditionMapper;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
 import cn.ac.fage.accessmesh.access.rule.service.domain.impl.PermissionConditionDomainServiceImpl;
 import cn.ac.fage.accessmesh.access.rule.service.domain.impl.PermissionConflictDomainServiceImpl;
+import cn.ac.fage.accessmesh.access.support.LogCapture;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
@@ -66,7 +66,18 @@ class QueryStagesTest {
     final PermissionConditionMapper conditionMapper = mock(PermissionConditionMapper.class);
     final SubjectDomainService subjects = mock(SubjectDomainService.class);
     final CacheService cache = mock(CacheService.class);
-    final AuditDomainService audit = mock(AuditDomainService.class);
+    /** 证据日志记录器（证据不落库，T-ACCESS-164）：逐用例实例隔离。 */
+    final LogCapture evidenceLog = LogCapture.warn(QueryAuditCollector.class);
+
+    @org.junit.jupiter.api.AfterEach
+    void closeEvidenceLog() {
+        evidenceLog.close();
+    }
+
+    List<String> evidenceLines() {
+        return evidenceLog.linesStartingWith("CONFLICT_DETECTED");
+    }
+
     final List<OperationPermission> definitions = new ArrayList<>();
     final List<RoleResourcePermission> scopeRows = new ArrayList<>();
     final List<RoleResourcePermission> instanceRows = new ArrayList<>();
@@ -101,11 +112,11 @@ class QueryStagesTest {
         ObjectMapper json = JsonMapper.builder().configureForJackson2().build();
         var conditions = new PermissionConditionDomainServiceImpl(conditionMapper,
             mock(RoleResourcePermissionDomainService.class), json, cache);
-        var conflicts = new PermissionConflictDomainServiceImpl(rules, cache, json, audit, operations, subjects);
+        var conflicts = new PermissionConflictDomainServiceImpl(rules, cache, json, operations, subjects);
         engine = new QueryExecutionEngine(clock,
             new QueryReadSupport(types, operations, resources, roleMapper, grants, cache, new RolePermEntryMapper(), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class)),
             subjects, conditions, conflicts, resourceMapper,
-            new QueryAuditCollector(audit, QueryEngineMetrics.noop()), QueryEngineMetrics.noop(), true, limits);
+            new QueryAuditCollector(), QueryEngineMetrics.noop(), true, limits);
     }
 
     /** T-PERM-115：候选配对跨观测线继续完整求值，逐 item 结果完整返回（旧实现此处整批抛 CANDIDATE_PAIRS）。 */
@@ -137,7 +148,7 @@ class QueryStagesTest {
         assertThatThrownBy(() -> execute(QueryItem.facts("facts", target(Inheritance.SELF, TypeFallback.ALLOW, clause(1)),
             Evaluation.full(), OutputSpec.rawAndKept()))).isInstanceOf(QueryExecutionException.class)
             .hasRootCauseMessage("grant db down");
-        verify(audit).asyncRecordQueryEvidence(argThat(entry -> entry.summary().contains("EXECUTION_ERROR_AFTER_CONFIRMED_STAGE")));
+        assertThat(evidenceLines()).singleElement().asString().contains("EXECUTION_ERROR_AFTER_CONFIRMED_STAGE");
     }
 
     /** T-PERM-115：每次执行独立观测累计；输出规模跨观测线继续完成展示投影（旧实现此处抛 OUTPUT_ENTRIES）。 */
@@ -526,7 +537,7 @@ class QueryStagesTest {
         assertThat(decision(result, 1).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
         assertThat(decision(result, 2).reason()).isEqualTo(DecisionResult.Reason.PERMISSION_CONFLICT);
         assertThat(decision(result, 2).details().matchedPermissionIds()).isEmpty();
-        verify(audit, times(1)).asyncRecordQueryEvidence(any());
+        assertThat(evidenceLines()).hasSize(1);
     }
 
     @Test
@@ -755,7 +766,7 @@ class QueryStagesTest {
         assertThat(user.orderedResults()).allSatisfy(r -> assertThat(((DecisionResult) r).reason()).isEqualTo(DecisionResult.Reason.NO_ROLE));
         verify(subjects, times(1)).resolveEffectiveRoles(1L, 1000L);
         assertThat(decision(execute(item("explicit", clause(100))), 0).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
-        verify(audit, times(1)).asyncRecordQueryEvidence(any());
+        assertThat(evidenceLines()).hasSize(1);
     }
 
     @Test
@@ -914,10 +925,7 @@ class QueryStagesTest {
         });
         verify(grants, times(1)).selectInstancePermsByBitsBatch(eq(1L), anySet(), eq(Set.of(200L)), anyList());
         verify(grants, times(1)).selectScopeAllPermsByBitsBatch(eq(1L), anySet(), anyList());
-        org.mockito.ArgumentCaptor<cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService.OperationLogEntry> evidence =
-            org.mockito.ArgumentCaptor.forClass(cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService.OperationLogEntry.class);
-        verify(audit, times(1)).asyncRecordQueryEvidence(evidence.capture());
-        assertThat(evidence.getValue().summary())
+        assertThat(evidenceLines()).singleElement().asString()
             .as("共享父一条证据关联全部受影响根项（不虚构多次父冲突）")
             .contains("item=parent#1").contains("affected=[first, second]");
     }
@@ -997,7 +1005,8 @@ class QueryStagesTest {
                 Evaluation.preserveSkip(), OutputSpec.kept())))).orderedResults().getFirst();
         assertThat(result.details().matchedRoleIds()).containsExactlyInAnyOrder(10L, 20L);
         assertThat(result.details().matchedPermissionIds()).containsExactlyInAnyOrder(101L, 102L);
-        verifyNoInteractions(subjects, rules, audit);
+        verifyNoInteractions(subjects, rules);
+        assertThat(evidenceLines()).isEmpty();
     }
 
     @Test
@@ -1028,7 +1037,7 @@ class QueryStagesTest {
         var result = listFacts(reportParent(), Evaluation.preserveSkip(), ListGrantRead.DATABASE);
         assertThat(result.collectionStatus()).isEqualTo(GrantSetResult.CollectionStatus.PARENT_DENIED);
         verify(rules, times(1)).selectByConflictType(1L, "PERM_MUTEX");
-        verify(audit, times(1)).asyncRecordQueryEvidence(any());
+        assertThat(evidenceLines()).hasSize(1);
     }
 
     @ParameterizedTest
@@ -1124,7 +1133,8 @@ class QueryStagesTest {
         assertThat(result.coverage().parentCheck()).isEqualTo(EvaluationCoverage.ParentCheckCoverage.PASSED);
         verify(conditionMapper, times(1)).selectValidByIds(1L, Set.of(501L));
         verify(grants).selectInstancePermsByBitsBatch(eq(1L), anySet(), eq(Set.of(200L)), anyList());
-        verifyNoInteractions(resourceMapper, audit);
+        verifyNoInteractions(resourceMapper);
+        assertThat(evidenceLines()).isEmpty();
     }
 
     static PermissionCondition condition(long id, boolean enabled, String rules) {

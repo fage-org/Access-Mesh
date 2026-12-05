@@ -14,7 +14,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.junit.jupiter.api.AfterEach;
@@ -60,7 +59,6 @@ class OrgWriteAppServiceTest {
     @Mock private OrgTreeConfigDomainService orgTreeConfigDomainService;
     @Mock private AdminPermissionValidator permissionValidator;
     @Mock private LocalProjectionDomainService localProjectionDomainService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
 
     private OrgWriteAppServiceImpl service;
@@ -73,7 +71,6 @@ class OrgWriteAppServiceTest {
             orgTreeConfigDomainService,
             permissionValidator,
             localProjectionDomainService,
-            auditDomainService,
             treeWriteLockSupport,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class)
         );

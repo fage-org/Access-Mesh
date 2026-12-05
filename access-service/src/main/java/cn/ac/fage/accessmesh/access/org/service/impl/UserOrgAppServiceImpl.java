@@ -1,7 +1,6 @@
 package cn.ac.fage.accessmesh.access.org.service.impl;
 
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.org.dto.req.UserOrgAssignReq;
 import cn.ac.fage.accessmesh.access.user.dto.resp.UserPageItemResp;
 import cn.ac.fage.accessmesh.access.org.entity.SysUserOrg;
@@ -79,8 +78,6 @@ public class UserOrgAppServiceImpl implements UserOrgAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "USER_ORG_SET_PRIMARY", targetType = "sys_user_org",
-        targetId = "#userId", summary = "'set primary org ' + #orgId + ' for user ' + #userId")
     public void setPrimaryOrg(Long userId, Long orgId) {
         Long tenantId = TenantContextHolder.getTenantId();
 

@@ -240,15 +240,13 @@ class UserRoleWriteProjectionPgIT {
     }
 
     @Test
-    @DisplayName("ROLE 投影失败：角色事实整体回滚（abstract_role 无残留），不落 ROLE 投影与变更日志")
+    @DisplayName("ROLE 投影失败：角色事实整体回滚（abstract_role 无残留），不落 ROLE 投影")
     void roleProjectionFailureShouldRollBackRoleFact() {
         Long creator = insertSubject("t019-op-fault-role", "角色故障注入操作者");
         Long creatorRole = insertBasicRole("t019-holder-fault-role", "故障注入角色");
         insertUserRole(creator, creatorRole);
         insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
         bindOperator(creator);
-        long localProjectionLogsBefore = countLocalProjectionChangeLogs();
-
         doThrow(new SystemException(90001, "role projection failed"))
             .when(localProjectionDomainService)
             .upsertRoleResource(anyLong(), anyLong(), anyString(), any(), any());
@@ -259,7 +257,6 @@ class UserRoleWriteProjectionPgIT {
             .hasMessageContaining("role projection failed");
 
         assertThat(countRoleByExternalId("t019-ext-fault-role")).isZero();
-        assertThat(countLocalProjectionChangeLogs()).isEqualTo(localProjectionLogsBefore);
     }
 
     @Test
@@ -571,11 +568,4 @@ class UserRoleWriteProjectionPgIT {
         return count == null ? 0 : count;
     }
 
-    /** 故障用例变更日志计数：本任务投影写的 change_reason='local-projection'（before/after 快照对比） */
-    private long countLocalProjectionChangeLogs() {
-        Long count = jdbc.queryForObject(
-            "SELECT COUNT(*) FROM permission_change_log WHERE tenant_id = ? AND change_reason = 'local-projection'",
-            Long.class, TENANT);
-        return count == null ? 0 : count;
-    }
 }

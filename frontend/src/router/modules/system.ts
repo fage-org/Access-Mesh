@@ -3,14 +3,12 @@ import { ORG_USER_PERM_LIST } from "@/views/system/user/utils/perms";
 import { ROLE_MANAGE_PERM_LIST } from "@/views/system/role/utils/perms";
 import { TYPE_DEF_PERM_LIST } from "@/views/system/type-def/utils/perms";
 import { SYSTEM_CONFIG_PERM_LIST } from "@/views/system/config/utils/perms";
-import { OPERATION_LOG_PERM_LIST } from "@/views/system/operation-log/utils/perms";
 import { BIZ_DOMAIN_PERM_LIST } from "@/views/system/biz-domain/utils/perms";
 import { SERVICE_INTERFACE_PERM_LIST } from "@/views/system/service-interface/utils/perms";
 import { RESOURCE_OPERATION_PERM_LIST } from "@/views/system/resource-operation/utils/perms";
 // 🔧 T-FE-040 v3.1（S5）：条件查看全租户开放，路由 auths 门禁移除，不再引用 CONDITION_PERM_LIST
 import { CONFLICT_RULE_PERM_LIST } from "@/views/system/conflict-rule/utils/perms";
 import { RESOURCE_DEPENDENCY_PERM_LIST } from "@/views/system/resource-dependency/utils/perms";
-import { PERMISSION_CHANGE_LOG_PERM_LIST } from "@/views/system/permission-change-log/utils/perms";
 
 const Layout = () => import("@/layout/index.vue");
 
@@ -58,16 +56,6 @@ export default {
         title: "服务凭证",
         icon: "ep/key",
         auths: [PERMISSION_CODE.SERVICE_VIEW, PERMISSION_CODE.SERVICE_MANAGE]
-      }
-    },
-    {
-      path: "/system/login-log",
-      name: "SystemLoginLog",
-      component: () => import("@/views/system/login-log/index.vue"),
-      meta: {
-        title: "登录日志",
-        icon: "ep/document",
-        auths: [PERMISSION_CODE.OPERATION_LOG_VIEW]
       }
     },
     {
@@ -126,19 +114,6 @@ export default {
         title: "系统配置",
         // 单一事实源派生：见 views/system/config/utils/perms.ts
         auths: [...SYSTEM_CONFIG_PERM_LIST]
-      }
-    },
-    {
-      path: "/system/operation-log",
-      name: "SystemOperationLog",
-      component: () => import("@/views/system/operation-log/index.vue"),
-      meta: {
-        showLink: false, // T-FE-041 长期隐藏（导航收敛，路由保留）
-        icon: "ep/document",
-        title: "操作日志",
-        // 单一事实源派生：见 views/system/operation-log/utils/perms.ts
-        // 操作日志独立 OPERATION_LOG:VIEW 门禁（T-PERM-025 审计分离）
-        auths: [...OPERATION_LOG_PERM_LIST]
       }
     },
     {
@@ -215,19 +190,6 @@ export default {
         // 单一事实源派生：见 views/system/resource-dependency/utils/perms.ts
         // 管理页只读，统一 DEPENDENCY:VIEW；声明由所属服务通过 MANIFEST 发布。
         auths: [...RESOURCE_DEPENDENCY_PERM_LIST]
-      }
-    },
-    {
-      path: "/system/permission-change-log",
-      name: "SystemPermissionChangeLog",
-      component: () => import("@/views/system/permission-change-log/index.vue"),
-      meta: {
-        showLink: false, // T-FE-041 长期隐藏（导航收敛，路由保留）
-        icon: "ep/history",
-        title: "权限变更日志",
-        // 单一事实源派生：见 views/system/permission-change-log/utils/perms.ts
-        // 变更日志独立 PERMISSION_CHANGE_LOG:VIEW 门禁（T-PERM-032 审计分离）
-        auths: [...PERMISSION_CHANGE_LOG_PERM_LIST]
       }
     }
   ]

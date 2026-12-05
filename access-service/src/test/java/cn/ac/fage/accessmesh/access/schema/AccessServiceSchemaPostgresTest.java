@@ -117,7 +117,7 @@ class AccessServiceSchemaPostgresTest {
                  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
                      + "AND table_name <> 'flyway_schema_history'")) {
             rs.next();
-            assertEquals(41, rs.getLong(1));
+            assertEquals(38, rs.getLong(1));
         }
     }
 
@@ -155,15 +155,15 @@ class AccessServiceSchemaPostgresTest {
             statement.execute("SELECT initialize_tenant_baseline(27)");
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM type_definition WHERE tenant_id=27")) {
                 rows.next();
-                assertEquals(33, rows.getLong(1));
+                assertEquals(31, rows.getLong(1));
             }
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM operation_permission WHERE tenant_id=27")) {
                 rows.next();
-                assertEquals(123, rows.getLong(1));
+                assertEquals(115, rows.getLong(1));
             }
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM type_definition WHERE tenant_id=1")) {
                 rows.next();
-                assertEquals(33, rows.getLong(1), "其他租户的种子不能受新租户初始化影响");
+                assertEquals(31, rows.getLong(1), "其他租户的种子不能受新租户初始化影响");
             }
             assertEquals(0, countRows("sys_oauth2_client"));
             Savepoint beforeDuplicate = conn.setSavepoint();
@@ -191,16 +191,21 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
-    @DisplayName("sys_sync_task 已随内部同步子系统删除")
-    void shouldNotHaveSysSyncTaskTable() throws SQLException {
+    @DisplayName("sys_sync_task 与租户审计日志三表已删除；平台审计表保留")
+    void shouldNotHaveRetiredTables() throws SQLException {
         assertFalse(tableExists("sys_sync_task"), "T-ACCESS-005 删除同步链路后 sys_sync_task 不得再出现在最终 DDL");
+        for (String table : java.util.List.of("operation_log", "permission_change_log", "sys_login_log")) {
+            assertFalse(tableExists(table), "T-ACCESS-164 移除租户审计后 " + table + " 不得再出现在最终 DDL");
+        }
+        assertTrue(tableExists("platform_audit_log"), "平台审计表保留");
     }
 
     @Test
     @DisplayName("种子数据齐备")
     void shouldHaveAllSeedRows() throws SQLException {
-        assertEquals(33, countRows("type_definition"));
-        assertEquals(123, countRows("operation_permission")); // DEPENDENCY:SYNC 随 T-PERM-071 退役删除
+        assertEquals(31, countRows("type_definition"));
+        assertEquals(115, countRows("operation_permission")); // DEPENDENCY:SYNC 随 T-PERM-071 退役删除；
+        // OPERATION_LOG/PERMISSION_CHANGE_LOG 两个资源类型随 T-ACCESS-164 移除（各 4 条 CRUD）
         assertEquals(9, countRows("system_config"));
         assertEquals(0, countRows("sys_oauth2_client"));
     }
@@ -214,6 +219,8 @@ class AccessServiceSchemaPostgresTest {
             {"resource_type", "ADMIN_ROLE"}, {"resource_type", "ADMIN_MENU"},
             {"resource_type", "ADMIN_CONFIG"}, {"resource_type", "ADMIN_SYNC_TASK"},
             {"user_type", "ADMIN_USER"},
+            // T-ACCESS-164：租户审计日志查询门禁类型随三张审计表移除
+            {"resource_type", "OPERATION_LOG"}, {"resource_type", "PERMISSION_CHANGE_LOG"},
         };
         StringBuilder leaked = new StringBuilder();
         for (String[] pair : retiredTypeCodes) {
@@ -233,7 +240,7 @@ class AccessServiceSchemaPostgresTest {
         try (Statement s = conn.createStatement();
              ResultSet rs = s.executeQuery(
                  "SELECT type_code, type_value FROM type_definition "
-                     + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_value IN (16,17,18,19,22,28)")) {
+                     + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_value IN (16,17,18,19,22,28,30,31)")) {
             while (rs.next()) {
                 leaked.append(rs.getString(1)).append('=').append(rs.getInt(2)).append(' ');
             }
@@ -393,36 +400,6 @@ class AccessServiceSchemaPostgresTest {
         }
     }
 
-    /**
-     * eventType 筛选命中表达式索引：查询表达式必须与 DDL
-     * idx_change_log_event_time 的 (diff_snapshot->>'eventType') 同形——jsonb_extract_path_text
-     * 形式经 EXPLAIN 实证只走顺序扫描（「表达式等价可命中」的既有结论已被实证推翻）。
-     * SET LOCAL 随测试回滚蒸发，不污染共享连接的后续测试。
-     */
-    @Test
-    @org.junit.jupiter.api.DisplayName("eventType 筛选命中 idx_change_log_event_time 表达式索引")
-    void eventTypeFilterShouldUseExpressionIndex() throws SQLException {
-        try (java.sql.Statement st = conn.createStatement()) {
-            st.execute("SET LOCAL enable_seqscan = off");
-            st.executeUpdate("INSERT INTO permission_change_log "
-                    + "(tenant_id, entity_type, operation, change_source, request_id, diff_snapshot) "
-                    + "SELECT 1, 'user_role', 'INSERT', 'MANUAL', 'req-schema-test', "
-                    + "jsonb_build_object('eventType', 'USER_ROLE_CHANGE', 'items', '[]'::jsonb) "
-                    + "FROM generate_series(1, 50)");
-            StringBuilder plan = new StringBuilder();
-            try (java.sql.ResultSet rs = st.executeQuery(
-                    "EXPLAIN SELECT count(*) FROM permission_change_log WHERE tenant_id = 1 "
-                    + "AND diff_snapshot IS NOT NULL "
-                    + "AND (diff_snapshot ->> 'eventType') IN ('USER_ROLE_CHANGE')")) {
-                while (rs.next()) {
-                    plan.append(rs.getString(1)).append(' ');
-                }
-            }
-            org.assertj.core.api.Assertions.assertThat(plan.toString())
-                    .contains("idx_change_log_event_time");
-        }
-    }
-
 
     private static boolean columnExists(String table, String column) throws SQLException {
         try (Statement s = conn.createStatement();
@@ -490,29 +467,6 @@ class AccessServiceSchemaPostgresTest {
         assertTrue(columnExists("system_config", "config_name"));
         assertTrue(columnExists("system_config", "remark"));
         assertTrue(columnExists("system_config", "is_system"));
-    }
-
-    @Test
-    @DisplayName("operation_log 合并超集字段与 target_id 字符串化和双轨列收敛")
-    void shouldHaveOperationLogMergedColumns() throws SQLException {
-        assertTrue(columnExists("operation_log", "operator_id"));
-        assertTrue(columnExists("operation_log", "operator_name"));
-        // T-ACCESS-007 切面只写 operator 字段，原 admin 双轨 user_id/username 为永久空列，
-        assertFalse(columnExists("operation_log", "user_id"), "user_id 双轨列应删除（切面只写 operator_id）");
-        assertFalse(columnExists("operation_log", "username"), "username 双轨列应删除（切面只写 operator_name）");
-        assertTrue(columnExists("operation_log", "request_url"));
-        assertTrue(columnExists("operation_log", "request_body"));
-        assertTrue(columnExists("operation_log", "response_code"));
-        assertTrue(columnExists("operation_log", "cost_time"));
-        try (Statement s = conn.createStatement();
-             ResultSet rs = s.executeQuery(
-                 "SELECT data_type, character_maximum_length FROM information_schema.columns " +
-                 "WHERE table_schema = 'public' AND table_name = 'operation_log' AND column_name = 'target_id'")) {
-            assertTrue(rs.next(), "operation_log.target_id 列存在");
-            String type = rs.getString(1).toLowerCase();
-            assertTrue(type.contains("char") || type.contains("varchar"), "target_id 应为字符串类型，实际 " + type);
-            assertEquals(256, rs.getInt(2), "target_id 长度应为 256（覆盖 configKey 128 / roleExternalId 256 等业务键上限）");
-        }
     }
 
     @Test

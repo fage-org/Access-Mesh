@@ -324,21 +324,21 @@ class AutoGrantMaterializationPgIT {
             Integer.class, ownerRoleId)).isZero();
     }
 
-    @Test void shouldRollbackSeedAndAutoDepTogether_whenPostMaterializationWriteFails() {
-        // §7/§16 事务中断回滚：物化后的审计写失败注入 → 种子行与 AUTO_DEP 行整体回滚（无半物化状态）
+    @Test void shouldRollbackSeedAndAutoDepTogether_whenAutoDepWriteFails() {
+        // §7/§16 事务中断回滚：同事务先写入的种子行随 AUTO_DEP 行写入失败一并回滚（无半物化状态）
         Fixture f = fixture();
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
         jdbc.execute("""
-                CREATE FUNCTION reject_auto_dep_audit() RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN IF NEW.change_reason = 'auto-grant-materialization' THEN RAISE EXCEPTION 'injected audit failure'; END IF; RETURN NEW; END $$;
-                CREATE TRIGGER reject_auto_dep_audit BEFORE INSERT ON permission_change_log
-                FOR EACH ROW EXECUTE FUNCTION reject_auto_dep_audit();
+                CREATE FUNCTION reject_auto_dep_write() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN IF NEW.grant_source = 'AUTO_DEP' THEN RAISE EXCEPTION 'injected auto-dep failure'; END IF; RETURN NEW; END $$;
+                CREATE TRIGGER reject_auto_dep_write BEFORE INSERT ON role_resource_permission
+                FOR EACH ROW EXECUTE FUNCTION reject_auto_dep_write();
                 """);
         try {
             assertThatThrownBy(() -> grantTo(f, "a", "VIEW", null))
-                .hasMessageContaining("injected audit failure");
+                .hasMessageContaining("injected auto-dep failure");
         } finally {
-            jdbc.execute("DROP TRIGGER reject_auto_dep_audit ON permission_change_log; DROP FUNCTION reject_auto_dep_audit()");
+            jdbc.execute("DROP TRIGGER reject_auto_dep_write ON role_resource_permission; DROP FUNCTION reject_auto_dep_write()");
         }
         assertThat(autoFacts(f)).isEmpty();
         assertThat(manualFacts(f)).isEmpty();

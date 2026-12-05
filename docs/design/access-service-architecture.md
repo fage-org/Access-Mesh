@@ -4,7 +4,7 @@ title: access-service 目标架构与归并约束
 status: adopted
 domain: cross-service
 supersedes: docs/archive/2026-08-15/admin-permission-sync.md
-last_reviewed: 2026-12-05
+last_reviewed: 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
 ---
 
 # access-service 目标架构与归并约束
@@ -125,7 +125,7 @@ cn.ac.fage.accessmesh.access
 - 管理事实和权限投影保留独立主键，不强制共享数值 ID（本条为统一前口径；本地用户已由 §12.2 定稿取代——`sys_user.id = abstract_user.id` 序列预取共享主体 ID。其余管理事实表如 `sys_org`/`sys_menu` 与投影仍保持独立主键、以稳定外部键关联，不受 §12 影响）。
 - 本地投影通过稳定外部键关联，例如本地用户投影的 `external_id = sys_user.id.toString()`。
 - 权限投影必须具有明确的来源/所有权标识，AccessMesh 本地投影统一标记为 `access-service` 管理。
-- 能力写编排层（原 access.application，现为 user/org/menu 能力包 Write AppService）在同一 PostgreSQL 事务内更新管理事实、权限投影和强事务审计；任一步骤失败，全部回滚。
+- 能力写编排层（原 access.application，现为 user/org/menu 能力包 Write AppService）在同一 PostgreSQL 事务内更新管理事实与权限投影；任一步骤失败，全部回滚。
 - 内部投影不写 `sync_metadata`。`sync_metadata` 仅保留给外部服务的增量/全量同步。
 - **门禁主体（两套 ID 空间 → 已由 §12 终态取代）**：本段为统一前过渡态口径。登录会话 / 签名代理主体持有的操作者 ID 是 admin 域 `sys_user.id`；权限引擎按 `abstract_user.id` 匹配 `user_role.abstract_user_id`；所有 engine 门禁（`hasPermission` / `validateBatch` / `getDeniedIds`）与投影空间自查逻辑，操作者 ID 必须先经 `OperatorSubjectResolver.requireSubjectId(tenantId, operatorId, engine)` 转换为投影主体；转换失败（投影不存在）fail-closed 抛 `SecurityException`。非门禁用途（createdBy 戳记、审计 `ChangeLogContext`、日志消息）保留 `sys_user.id`。**终态（T-ACCESS-016 定稿，T-ORG-001 已实施）**：`sys_user.id = abstract_user.id`（§12.2 唯一 ID 源），操作者 ID 即主体 ID，`OperatorSubjectResolver`/`resolveOperatorSubjectId` 已删除，上述转换与"非门禁用途保留 sys_user.id"的区分整体消失——本段仅为统一前过渡口径的历史记录。
 
@@ -162,19 +162,16 @@ cn.ac.fage.accessmesh.access
 | 目标表 | 来源 | 约束 |
 |---|---|---|
 | `system_config` | `sys_config` + 原 `system_config` | `tenant_id + config_key` 唯一；JSONB 值；键使用 `admin.*`、`permission.*`、`access.*` 命名空间 |
-| `operation_log` | `sys_audit_log` + 原 `operation_log` | 字段取超集；`target_id` 使用字符串；模块标识 `ADMIN/PERMISSION/ACCESS`；敏感内容脱敏并限长 |
 
 以下表保持独立：
 
-- `sys_login_log`：认证安全日志。
-- `permission_change_log`：权限关系详细变更日志。
 - `sys_job_log`：定时任务执行日志。
 - 管理事实表与权限计算表：因语义不同不强行合并。
 - `sys_dict_*` 与 `type_definition`：分别承担业务字典和权限类型定义，不合并。
 
 **配置键命名空间（T-ACCESS-007 §5.2 落地）**：`system_config.config_key` 的唯一合法前缀为 `admin.`/`permission.`/`access.` 三值。存量种子键已全部迁移至 `admin.*`；`SystemConfigAppServiceImpl.upsertSystemConfig` 在权限校验后、触达数据访问前校验前缀，非法键 fail-closed 抛 `BizException`（`CONFIG_KEY_NAMESPACE_INVALID`），防止无命名空间键扩散。
 
-**`operation_log` 合并列（T-ACCESS-007 落地）**：`target_id` 为 `VARCHAR(256)`（覆盖 `configKey`(128) / `roleExternalId`(256) 等业务键上限），由原数值列字符串化；`module` 三值化 `ADMIN/PERMISSION/ACCESS`（判定见 §8.2）；补充 `(tenant_id, module, created_at DESC)` 排序索引及列注释，操作者索引为 `(tenant_id, operator_id, created_at DESC)`。`sys_audit_log` 的 `user_id`/`username` 列并入 `operator_id`/`operator_name` 承载，不复用。
+**租户旧审计表已移除（T-ACCESS-164）**：原合并列 `operation_log`（`sys_audit_log` + 原 `operation_log`，T-ACCESS-007）与独立的 `sys_login_log`、`permission_change_log` 已整体删除，不再出现在最终 DDL；仅 `platform_audit_log`（独立平台审计）保留，审计与留痕边界见 §8.2。
 
 <a id="resource-association-storage"></a>
 ### 5.2.1 资源关系持久化与写生命周期基础
@@ -193,7 +190,7 @@ cn.ac.fage.accessmesh.access
 
 新关系读首期批量查库；实体启停与关系变化在共享消费边界核验。权限清理标记实际受影响角色，快照相关入口按现有 mark/afterCommit 协议失效；不新增全局版本、专属缓存或无限期保存的业务快照。
 
-T-ACCESS-148 的实现把目录适用性放入资源领域，将其交给现有查询引擎在候选求值前消费；资源领域不读取角色授权来作运行时权限决定。授权保存按批验证主/子绑定，解绑清理名单在发布预校验阶段批量准备，应用阶段只写入已接受项；内联条件统一在应用后按引用归零回收。删除资源的授权级联通过 mapper-only 授权事实领域门面读取和删除，复用自动授权物化服务处理来源收缩。清理审计与角色/条件失效见契约总册，不在同步循环内逐字段调用鉴权。
+T-ACCESS-148 的实现把目录适用性放入资源领域，将其交给现有查询引擎在候选求值前消费；资源领域不读取角色授权来作运行时权限决定。授权保存按批验证主/子绑定，解绑清理名单在发布预校验阶段批量准备，应用阶段只写入已接受项；内联条件统一在应用后按引用归零回收。删除资源的授权级联通过 mapper-only 授权事实领域门面读取和删除，复用自动授权物化服务处理来源收缩。清理事务与角色/条件失效见契约总册，不在同步循环内逐字段调用鉴权。
 
 ### 5.3 生成 SQL 的租户边界
 
@@ -212,11 +209,11 @@ T-ACCESS-148 的实现把目录适用性放入资源领域，将其交给现有�
 - `callerType`（五态：`PLATFORM` 独立平台运营账号 / `USER` 租户用户 / `SERVICE` 注册业务服务 / `TASK` 定时任务 / `ANONYMOUS` 公开路径）
 - `verifiedServiceCode`（已验证服务编码，仅 SERVICE 调用非 null）
 - `delegatedClientId`（OAuth2 委托客户端标识，仅 OAuth2 JWT 分支非 null，T-ACCESS-013 第五要素）
-- `requestId`（请求 ID：X-Request-Id 头值或拦截器兜底生成 UUID，仅 HTTP 入口绑定——T-PERM-021 F1.d 第六要素 2026-09-12；与 MDC traceId 单源同值，审计两表 `request_id` 的关联取值入口，无上下文写入由审计落库点合成）
+- `requestId`（请求 ID：X-Request-Id 头值或拦截器兜底生成 UUID，仅 HTTP 入口绑定——T-PERM-021 F1.d 第六要素 2026-09-12；与 MDC traceId 单源同值，平台审计 `platform_audit_log.request_id` 的关联取值入口，无上下文写入由平台审计落库点合成）
 
 只有统一安全入口 `RequestContextInterceptor` 可以绑定上下文，业务代码只能读取（`AccessRequestContext` 提供便捷 getter 与 `snapshot()/restore()` 快照 API）。原始请求头不能未经验证直接成为租户、操作人或服务身份。`TenantContextHolder` 保留为兼容门面（set/get/clear 委托新上下文，约 60 处存量引用零迁移；T-ACCESS-012 收口时扁平化）。管理面与权限面共用一套 MyBatis-Flex 租户配置（`MybatisFlexTenantConfig` 的 TenantFactory 从 `TenantContextHolder` 取值；原共用 `TenantIdProvider` 已随 T-ACCESS-009 跨租户批量加载删除）。
 
-请求完成必须在 `afterCompletion` 清理上下文（拦截器统一执行，含异常路径）。异步任务显式传递上下文快照（现有 @Async 均显式传 tenantId 参数，不读 ThreadLocal），定时任务通过显式 set 建立有界作用域（任务执行线程绑定 `RequestContext.task(tenantId)`，T-ACCESS-009），禁止盲目继承 ThreadLocal。
+请求完成必须在 `afterCompletion` 清理上下文（拦截器统一执行，含异常路径）。异步任务显式传递上下文快照（任务调度执行显式传 tenantId 参数，不读 HTTP 线程 ThreadLocal），定时任务通过显式 set 建立有界作用域（任务执行线程绑定 `RequestContext.task(tenantId)`，T-ACCESS-009），禁止盲目继承 ThreadLocal。
 
 日志 MDC 由同一拦截器注入（`traceId`=X-Request-Id 或 UUID、`userId`、`tenantId`、`serviceCode`，配合 log4j2 JsonLayout properties=true；外部可控值截断 64 字符），afterCompletion 同步清理。
 
@@ -238,7 +235,7 @@ OAuth2 资源服务器与开放路径清单（T-ACCESS-013 落地，2026-08-22 �
 - **授权链**（`RequestContextInterceptor.authenticateOAuth2Jwt`）：验签 → 必填 claim（loginId/jti/client_id）→ 撤销黑名单（对全部开放路径生效，路径限定不产生绕过）→ 客户端启用动态校验（`OAuth2ClientDomainService.findActiveByClientId(tenantId, clientId)` 按验签载荷 tenant_id claim 租户内唯一键点查〔T-ACCESS-097：跨租户同名互不可见〕，不经缓存保证禁用立即失效；客户端禁用/删除 → 401）→ 路径门禁三重校验（`clientIds` 限定 / `requiredScopes` 令牌 scope 子集校验 / `audience` 令牌 aud 匹配；不满足 → 403 授权不足）→ 绑定委托用户上下文。
 - **scope → 权限映射采用独立映射模型**（设计定案，不接入权限判定面）：scope 保持 OAuth2 标准委托范围语义（签发时空格分隔、授权时校验 ⊆ 客户端注册 scopes），授权判定即"开放路径声明所需 scope、令牌 scope 必须全部包含"；委托主体是客户端而非用户，与平台权限正交互不冲突。
 - **audience**（设计定案：客户端注册配置加列）：`sys_oauth2_client.audiences`（逗号分隔资源服务器标识）非空时签发写入 JWT `aud` claim（List 形态）；`/api/access/auth/oauth2/userinfo` 默认豁免 audience 校验（旧令牌无 aud 兼容）；其他开放路径**强制** audience 匹配（令牌 aud 缺失或不含路径声明的受众 → 403）。不预置客户端（各租户经管理入口自行注册，audiences 按需配置）。
-- **委托上下文第五要素**：`RequestContext` 增加 `delegatedClientId`（仅 OAuth2 JWT 分支非 null，callerType 维持 USER——operatorId=JWT loginId 委托用户身份）；审计/日志经 `AccessRequestContext.getDelegatedClientId()` 区分第三方委托调用与用户直调。
+- **委托上下文第五要素**：`RequestContext` 增加 `delegatedClientId`（仅 OAuth2 JWT 分支非 null，callerType 维持 USER——operatorId=JWT loginId 委托用户身份）；原操作审计经 `AccessRequestContext.getDelegatedClientId()` 区分第三方委托调用与用户直调；该审计已随 T-ACCESS-164 移除，字段暂留（主代码当前无消费方）。
 - **Gateway 透传**（设计定案：同步支持；评审 P1 修复：仅委托 JWT 启用）：`gateway.oauth2.passthrough-paths`（外部路径口径，默认为空 = 无业务路径默认开放）命中**且 Authorization 为 Bearer 三段式 JWT**（形态识别与下游 JWT 分支同口径，不验签——伪造 JWT 透传后下游验签 401）时 `OAuth2PassthroughFilter`（order -79）设 skipAuth=true——跳过会话校验（否则 OAuth2 JWT 被 uuid 会话校验 401）、权限校验与身份头注入/签名，Authorization 头原样透传下游验签。**租户用户 uuid 会话令牌与无 Authorization 头的请求不启用透传**（skipAuth 不设置）：走正常 AuthTokenFilter 会话校验 + PermissionFilter 接口鉴权，租户原生会话认证路径不变——否则透传路径上 uuid 会话会被下游共享 Redis 会话分支接受，绕过 Gateway 接口权限（评审 P1）。公开/自服务入口与 `/api/access/auth/oauth2/**` 按 Gateway 精确白名单覆盖（oauth2/userinfo 无需重复配置），运行时查询不在此豁免范围。**双侧路径口径（T-ACCESS-042 起同形）**：无 StripPrefix，Gateway 与下游匹配同一路径，开放业务路径双侧配置天然同形；`InternalSecretFilter` 在未带服务凭证头时向透传请求注入 X-Internal-Secret——原「启动防护禁止开放路径位于 `/api/access/**`」已随单命名空间退役（双凭证并存不构成机制冲突），仅 SecurityWebMvcConfig 的精确 excludePathPatterns 入口（含 oauth2/**）豁免服务密钥；其他开放业务路径直连仍须通过服务认证，JWT 校验独立执行。
 
 租户用户会话只保留一套：`/api/access/auth` 下的登录与自服务端点承担会话入口（同前缀还包括运行时查询，并非整族会话端点），Gateway 负责校验并向 `access-service` 注入可信身份。Gateway 与 `access-service` 在 Redis logical DB 0 上使用兼容且唯一的 Sa-Token 权威配置（T-ACCESS-003 落实）：`token-name=Authorization`、`token-style=uuid`（uuid 模式无会话密钥概念，会话身份来自共享 Redis 条目，并同时检查租户门禁代次和 Redis 进程标识；Redis 清空或进程改变后旧原生会话失效）、`timeout=7200`（2 小时绝对有效期）、`active-timeout=1800`（30 分钟无操作滑动续期）、`is-concurrent=true`、`is-share=false`、token-prefix 均为 `Bearer`（Gateway 配置，access 签发返回 tokenType=Bearer）；登录类型两侧均为 `StpUtil.login()` 默认 `login`（Sa-Token 无 login-type 配置键，文档口径而非配置项）。`jwt-secret-key` 仅用于 OAuth2 访问令牌签发（HS256，`OAuth2JwtSupport`（Nimbus JOSE + JWT）），不属于租户用户会话密钥。租户用户会话固定为 2 小时绝对有效期和 30 分钟无操作有效期，登录、校验、续期、注销和失效必须端到端一致。Sa-Token 键命名空间只与业务缓存隔离，不得在 Gateway 与 `access-service` 之间相互隔离。两端配置一致性由部署配置约束保障，代码不实现跨进程启动校验（T-ACCESS-003 设计定案：运维部署部分不影响代码逻辑）；`jwt-secret-key` 配置无默认值（`${JWT_SECRET_KEY}`），缺失时 Spring 占位符解析失败导致启动失败。
@@ -322,7 +319,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 | maxClosureEntries（200000） | 只观测闭包规模，防环保留 |
 | maxCandidatePairs（250000） | 只观测候选配对规模 |
 | maxOutputEntries（250000） | 只观测输出规模；`outputReadLimit` 输出探测读取上限整体移除，`exclusiveScope` 去掉 limit 参数按真实范围全量读（不截断语义不变，契约 §12.6 专属范围叙述随实施订正） |
-| maxAuditEvidence（10000） | 只观测证据数量，提交饱和按下方专属通道处理（T-ACCESS-151/152） |
+| maxAuditEvidence（10000） | 只观测证据数量；证据为进程内 WARN 日志，无提交队列与饱和丢弃（T-ACCESS-164） |
 | deadline（5s） | 只观测引擎耗时，不再抛执行时间预算异常；Gateway 自身回源截止不变 |
 | maxContextDepth / maxContextNodes / maxContextCharacters | 保留输入边界（32 / 10000 / 262144），继续硬拒绝 |
 | maxSnapshotRoutes / maxSnapshotBytes | 保留准入快照边界（10000 / 245760 字节），继续硬拒绝 |
@@ -357,62 +354,40 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 - **多实例配置对账（设计定案：周期对账 + 触发时重读）**：任务 CRUD 只操作当前实例内存调度表；各实例经 `JobScheduleReconciler`（60s 周期）跨租户**单条批量查询**（`selectAllEnabledJobs`，§8.4.8 禁止按租户循环查询——启动加载同步迁移）重载启用任务并 diff 重调度。对账为**真 diff**——按已调度任务的 cron 快照跳过未变化项，不做每轮全量取消/重建；Trigger 先构造成功再取消旧调度，cron 非法时保留旧调度。**批量加载失败 = 全部状态未知**，本轮不做任何调度变更（含删除判定）——错过的计划触发不产生执行记录，接管无法补偿，临时数据库异常不得被解释成全部停用。配置漂移窗口约为对账间隔 60s + 单轮对账耗时；窗口内旧 cron 可能多触发一次（独立执行键、走完整租约/幂等治理），不引入实时广播（MQ）避免过度设计。
 - **故障接管与失败重试**：`TaskLeaseTakeoverScheduler`（每实例 30s 周期，access-service 内保留的系统维护调度任务之一）先收敛超过 MAX_ATTEMPTS 的过期执行为 FAILED，再对可重试执行（RUNNING 租约过期 / FAILED 未超限）经 `JobService.takeoverExpiredExecutions()` 原子接管重试。**任务已删除/已停用或执行键无法解析的候选立即收敛（`abandonExecution` 按候选快照 fencing——status + attempt 匹配且不碰 SUCCESS、RUNNING 候选要求租约仍过期——读取后被其他实例抢占/完成的行不受影响；attempt 拉满后退出重试候选），防止僵尸记录每轮占据接管批次（ORDER BY updated_at LIMIT 20）导致有效重试饥饿**。扫描器自身多实例并发由 PostgreSQL 会话级 advisory lock（`pg_try_advisory_lock`，单连接内加锁/解锁，抢锁失败跳过本轮）协调（设计定案）——任务卡「数据库执行键竞争同一次计划执行」由被接管的任务执行本身承载，advisory lock 仅为扫描效率优化；锁不可用（非 PostgreSQL）时所有实例都扫描，正确性不受影响。
 - **invokeTarget 真实执行（ARCH-DEBT-001 关闭）**：`JobInvokeDomainService` 反射调用 `beanName.methodName`。安全边界为 `@JobInvocable` 注解白名单（infrastructure.task，设计定案）——未标注的方法一律拒绝，防止任务配置指向任意 Bean 方法；**唯一受支持签名为单一 `TaskExecutionContext` 参数（设计定案：必须接收上下文——幂等键必有传递通道，无参签名拒绝）**（record：tenantId/jobId/executionKey/attemptCount/scheduledTime），**executionKey 即外部副作用幂等键**（手动键为 `job:{id}:manual:{epochMilli}-{UUID}`，UUID 防同毫秒并发触发碰撞），副作用方按键去重实现 at-least-once 不重复业务结果。业务异常去包装后原样传播。**代理兼容**：白名单注解与签名在 `AopProxyUtils.ultimateTargetClass` 目标类上解析（CGLIB 代理类生成的方法不携带目标方法注解，事务化任务 Bean 不能因此被误判未授权），调用经 `ClassUtils.getMostSpecificMethod` + `BridgeMethodResolver` 换回代理对象上可反射调用的方法，保留 `@Transactional` 等代理语义。
-- **异步执行治理（设计定案：专用执行器）**：任务业务执行走 `accessTaskExecutor`（有界、命名前缀 `access-task-`，容量唯一来源 `application.yml access.task.executor.*`），与审计异步 `accessAsyncExecutor` 容量隔离。**拒绝语义：拒绝处理器记告警后必须抛 `RejectedExecutionException`（ThreadPoolTaskExecutor 转 `TaskRejectedException` 通知提交方），提交方停续租并写回 FAILED**——只记日志不抛会使已启动的续租永远续下去、任务永久 RUNNING 无法接管；未超限时由接管扫描按至少一次语义重试。执行线程显式绑定 `RequestContext.task(tenantId)` TASK 可信上下文 + TenantContextHolder，finally 清理，不继承调度/请求线程 ThreadLocal。**续租专用调度器**：`taskLeaseRenewalScheduler`（单线程、`removeOnCancelPolicy`）与共享调度器隔离——续租是正确性路径，共享调度器上的对账/接管扫描会同步做数据库 IO，阻塞超过租约窗口会停摆续租、误触发接管，破坏「最多一个活动执行者」。**声明任何 TaskScheduler Bean 都会使 Boot 的 TaskSchedulingAutoConfiguration 退让（@ConditionalOnMissingBean）**——只声明续租调度器会让全容器只剩一个单线程调度器（隔离失效且 `spring.task.scheduling.pool.size` 不生效），因此显式声明共享 `taskScheduler`（Bean 名保持 `taskScheduler` 供 @Scheduled 按名解析，池大小跟随 `spring.task.scheduling.pool.size`，设 2）；拓扑由 `TaskExecutorConfigTest` 经 ApplicationContextRunner 固化（两 Bean 互异、池大小正确）。
+- **异步执行治理（设计定案：专用执行器）**：任务业务执行走 `accessTaskExecutor`（有界、命名前缀 `access-task-`，容量唯一来源 `application.yml access.task.executor.*`）。**拒绝语义：拒绝处理器记告警后必须抛 `RejectedExecutionException`（ThreadPoolTaskExecutor 转 `TaskRejectedException` 通知提交方），提交方停续租并写回 FAILED**——只记日志不抛会使已启动的续租永远续下去、任务永久 RUNNING 无法接管；未超限时由接管扫描按至少一次语义重试。执行线程显式绑定 `RequestContext.task(tenantId)` TASK 可信上下文 + TenantContextHolder，finally 清理，不继承调度/请求线程 ThreadLocal。**续租专用调度器**：`taskLeaseRenewalScheduler`（单线程、`removeOnCancelPolicy`）与共享调度器隔离——续租是正确性路径，共享调度器上的对账/接管扫描会同步做数据库 IO，阻塞超过租约窗口会停摆续租、误触发接管，破坏「最多一个活动执行者」。**声明任何 TaskScheduler Bean 都会使 Boot 的 TaskSchedulingAutoConfiguration 退让（@ConditionalOnMissingBean）**——只声明续租调度器会让全容器只剩一个单线程调度器（隔离失效且 `spring.task.scheduling.pool.size` 不生效），因此显式声明共享 `taskScheduler`（Bean 名保持 `taskScheduler` 供 @Scheduled 按名解析，池大小跟随 `spring.task.scheduling.pool.size`，设 2）；拓扑由 `TaskExecutorConfigTest` 经 ApplicationContextRunner 固化（两 Bean 互异、池大小正确）。
 - **收敛删除**：无使用者的 `TenantAwareScheduled` 注解（common）与 `TenantScheduledAspect` 切面（admin/config）随本任务删除——静态任务的租户调度未来经 `sys_task_execution` 统一治理后再引入；按租户循环查询改为跨租户批量后，`TenantIdProvider` 接口（common）与 `AdminTenantIdProvider`（唯一消费者消失）一并删除。内部同步兜底维护任务已随 T-ACCESS-005 删除；gateway 的 `cleanupOrphanedMarkers`（60s）保持每实例本地执行——清理的是本实例内存中的孤立失效标记，属本地缓存治理（T-ACCESS-008），加数据库租约反而错误。
 - **测试**：`TaskExecutionLeaseConcurrencyTest`（PostgreSQL Testcontainers，双实例以不同 lease_owner + 并发线程模拟；建表在 `@BeforeAll`——先于 Spring 上下文创建，因 `JobServiceImpl @PostConstruct` 会查 `sys_job`）覆盖并发抢占唯一赢家、续租仅持有者且仅当前尝试号、**同实例接管自己的过期任务被 attempt fencing 挡住**、过期接管 + 旧持有者不可覆盖、SUCCESS 不可重抢占、抢占超限阻断、FAILED 至少一次重试、**僵尸执行收敛（任务删除后 attempt 拉满不再候选）与 abandon 对并发抢占/SUCCESS 行的 fencing**、编排级幂等（同一执行键多触发只执行一次）与接管重试携带同一幂等键；单元测试覆盖拒绝与调度器拓扑（`TaskExecutorConfigTest`：拒绝转 TaskRejectedException、ApplicationContextRunner 验证共享/续租两调度器 Bean 互异且池大小正确）、对账编排（`JobServiceImplTest`：拒绝时停续租写 FAILED / 停用删除跳过 / 对账 diff 不重建 / **cron 变更替换调度** / 停用取消 / **批量加载失败保持现有调度**）、CGLIB 代理白名单解析（`JobInvokeDomainServiceTest`）、执行键构建与反解（`TaskExecutionDomainServiceImplTest`）。
 
 <a id="login-audit-transaction-boundary"></a>
 ### 登录审计事务边界
 
-2026-10-18 [T-ACCESS-117](../archive/2026-10-18/tasks/T-ACCESS-117.md) 已完成，Q-067 已收敛。租户密码登录由非事务外层编排持有自己的 TransactionTemplate 边界：租户解析、验证码、用户 FOR UPDATE 锁读、验密、状态检查、会话与标记创建保持在同一个登录事务中。事务提交或回滚完成、连接归还后，才同步调用既有 LoginLogDomainService 的 REQUIRES_NEW 审计。登录入口拒绝加入调用方已有事务，防止审计执行时仍占有上层连接。
+租户密码登录由非事务外层编排持有自己的 TransactionTemplate 边界（[T-ACCESS-117](../archive/2026-10-18/tasks/T-ACCESS-117.md)）：租户解析、验证码、用户 FOR UPDATE 锁读、验密、状态检查、会话与标记创建保持在同一个登录事务中。登录入口拒绝加入调用方已有事务。
 
-原判定位置捕获当前请求的不可变审计字段，不在事务结束后重查身份或失败原因；请求内临时数据不包含密码或令牌。成功审计仅在登录事务正常返回时记录；认证拒绝保持原失败原因。若已形成成功记录，但事务完成向调用方抛出异常，改记 status=0、固定原因“登录事务未正常完成”，原异常继续传播。此规则不检测事务管理器内部未抛出的故障，不增加会话补偿机制。
+租户登录日志表已随 T-ACCESS-164 移除，失败尝试改记本地 WARN 日志：各业务失败点（验证码错误、用户不存在或密码错误、租户不可用或状态已变化、用户已停用、账号临时锁定）即时输出一条 `LOGIN_FAILED`，日志输出不占数据库连接，记录位置不影响失败计数与错误码；未经业务失败点的拒绝（提交阶段失败、存储异常等）在外层补记，原因固定为「登录事务未正常完成(<异常简单类名>)」后原异常继续传播。登录成功不输出。日志不含密码或令牌，未知租户的拒绝记 `tenantId=null`，不构造虚拟 tenant_id。`LOGIN_FAILED` 的输出调用不做异常隔离，依赖日志框架默认吞掉 appender 异常。格式与口径见 [API 契约 §16.2](access-service-api-contract.md#contract-section-16-2)。
 
-审计写入及独立事务提交失败只告警，不覆盖登录响应或原认证异常。未知租户不构造虚拟 tenant_id。OAuth2 和平台身份的既有日志路径不因此异步化或改变事务语义。用户行锁必须覆盖会话创建，不能只锁读取语句或把 BCrypt 比对移到锁外；不在仍持连接的 finally/事务同步回调里直接写独立审计。
+该规则不检测事务管理器内部未抛出的故障，不增加会话补偿机制。用户行锁必须覆盖会话创建，不能只锁读取语句或把 BCrypt 比对移到锁外。
 
+<a id="audit-transaction-tiers"></a>
 ### 8.2 审计事务分级
 
-部署任务定义同步与全任务调度对账由 `JobScheduleReconciler` 统一在启动就绪及每 60 秒执行，先同步定义、再对账调度；两个步骤分别记录失败，定义同步失败不阻断普通任务对账。此编排不增加独立周期扫描器（T-ACCESS-115）。
+任务调度对账由 `JobScheduleReconciler` 在启动就绪及每 60 秒执行：批量加载启用任务并按差异重调度，加载失败时保持现有调度不变，一轮失败记录日志后下一轮继续。此编排不增加独立周期扫描器（T-ACCESS-115）。
 
-审计生命周期由 audit 能力包承载：三类租户日志的有界 CSV 导出复用响应脱敏；期限清理复用任务租约，经平台 DomainService 批量登记部署任务，租户域行锁与任务尝试行锁共同保护每批删除。配置默认关闭、启动读取，停用租户暂停；完整契约与部署参数见[API 契约 §16.7](access-service-api-contract.md#contract-section-16-7)。不增加归档存储，平台审计不纳入清理。
+**租户旧审计已整体移除（T-ACCESS-164，2026-12-05）**：`operation_log`、`permission_change_log`、`sys_login_log` 三表及其查询/导出端点、CSV 导出、保留清理任务、`AuditDomainService`/`LoginLogDomainService` 写入口与入口级 `@OperationLog` 的租户分支均已删除，audit 能力包只剩平台审计与 `audit.aop` 的注解/平台切面（[重构方案 §11.1](iam-architecture-refactoring-design.md#s11-1-audit-boundary)；新一代租户审计在阶段五另行设计，[Q-060](../pending-problems.md#q-060)）。现行的审计与留痕边界：
 
-
-互斥证据提交器 QueryAuditCollector 在异步提交之前复制可信请求上下文的 requestId，保留与业务请求的关联。摘要固定段含 User 查询的 subjectUserId；Roles 查询仅标 subject=ROLES，不虚构用户或将被判定用户写成操作者。没有上下文时保留审计服务 UUID 兜底，M2M operator=null、尽力异步与角色对一小时去重语义保持（T-PERM-112）。
-
-- `permission_change_log` 与权限事实变更位于同一事务，日志失败则权限变更回滚。
-- `operation_log`、`sys_login_log`、`sys_job_log` 使用独立短事务，写入失败不回滚已成功的主业务，但必须产生错误日志和监控指标。
-- 异步日志使用有界线程池；队列满时不得静默丢弃，应降级同步写入或明确告警。
+- **平台审计（强事务）**：平台运营写操作（租户开通/改名/启停/重置首管理员密码、平台账号管理、平台改密）的 `platform_audit_log` 成功记录与业务变更同事务，审计写失败则业务回滚。`@OperationLog` 只标注这三个平台写入口（`TenantAppServiceImpl`、`PlatformAccountAppServiceImpl`、`PlatformAuthAppServiceImpl`）；平台失败/PENDING 由 `OperationLogAspect` 在主事务结束后补记（`@Order(LOWEST_PRECEDENCE - 1)` 位于事务切面外层，仅平台身份的调用产生记录）：方法抛出异常记 FAILURE 并原异常上抛，`TenantGateUnavailableException` 记 PENDING，审计写入失败只告警、不覆盖原拒绝原因。契约见 [tenant-lifecycle.md](tenant-lifecycle.md#platform-audit) 与 [API 契约 §16.1](access-service-api-contract.md#contract-section-16-1)。
+- **平台审计标注守卫**：`AppServiceOperationLogCoverageTest` 双向锁——三个平台写入口的公开方法要么标注 `@OperationLog`（action 为大写事件码、targetType 取平台目标类型、targetId 为合法 SpEL），要么登记为非写方法（登录/读/登出）且登记项无死条目；base 包内其他主代码类的方法不得标注（租户侧回潮即违规）。
+- **任务执行日志（独立短事务）**：`sys_job_log` 经 `JobLogDomainService` 以 `REQUIRES_NEW` 同步写入，主流程回滚不影响日志；写入失败不回滚已成功的主业务，由 `JobAppServiceImpl.executeJob` 的 finally 统一 try-catch 兜底，仅告警不阻断。
+- **失败尝试与冲突证据（本地 WARN 日志，尽力而为）**：租户登录失败、OAuth2 令牌兑换/刷新失败、引擎互斥冲突证据输出结构化 WARN 日志——纯日志输出，不落库、不占数据库连接、无异步线程池；`CONFLICT_DETECTED` 的两个输出点隔离日志后端异常，其余标记的输出调用不做隔离、依赖日志框架默认行为。日志标记、字段与去重口径见 [API 契约 §16.2](access-service-api-contract.md#contract-section-16-2)。
 - 缓存失效继续在主事务提交后执行，不与审计事务混合。
 
-**落地实现（T-ACCESS-007）**：
-
-- **module 三值化判定（按事务边界）**：`ACCESS` = 能力写编排（原 application 包 Write 服务形态，现为 user/org/menu 能力包 Write AppService）在单事务内同时写管理事实与权限投影（跨面编排，如用户创建连带权限投影）；`PERMISSION` = 权限面本体写（角色/资源/服务/条件/类型等）；`ADMIN` = 纯管理事实写（字典/配置/任务/通知/文件/机构等）。事件码统一大写 `{业务对象}_{动作}`（如 `USER_PASSWORD_RESET`、`SYSTEM_CONFIG_UPSERT`）。
-- **唯一入口**：入口级操作日志统一由 `@OperationLog` AOP 切面记录（必填 `module`/`action`/`targetType`/`targetId`/`summary` 五属性；`targetType` 小写物理表名，批量操作用对应业务表名（如 `abstract_role`）且 `targetId=""`；逻辑对象码例外显式登记——`oauth2_token` 以 JWT（jti）+ Redis 黑名单存储、无物理表，`OAUTH2_TOKEN_REVOKE` 用该码标识；`summary` 必须为合法 SpEL，纯文本用单引号包裹）。**覆盖范围**：权限面 4 个 `*SyncAppServiceImpl`（AbstractRole/AbstractUser/ResourceEntity/UserRole）的 sync/fullSync 共 8 个写入口同样标注——module=PERMISSION（SYNC 边界）、action 大写事件码（如 `ABSTRACT_ROLE_SYNC`）、单条 sync targetId 用业务键（roleExternalId/subjectExternalId/resourceCode）、fullSync 留空、summary 记 `from {sourceService}`。**覆盖不再测试强制（T-ACCESS-025 收敛）**：原「public `@Transactional` 非 readOnly 方法必须标注」的包扫描强制断言与豁免登记机制（`EXEMPT_WRITE_METHODS`）已删除——写方法是否标注由写入口通用清单（project-rules §写入口通用清单）规范指导，存量注解不强制新增；`AppServiceOperationLogCoverageTest` 保留全域**已标注方法契约校验**（module 三值化/action 大写事件码/targetType ∈ 物理表名白名单（与 V1__init_schema.sql 同步）∪ 登记例外/summary 与 targetId 合法 SpEL），不再阻断未标注方法。注解 `@OperationLog`、切面 `OperationLogAspect` 与运行时上下文 `OperationLogRuntimeContext` 均位于 `audit.aop`（审计能力包，T-ACCESS-033 终态；原「注解 infrastructure.aop + 切面 permission.aop 分置」及其域边界论证已随能力包重组消失）。**切面定序**：`OperationLogAspect` 设 `@Order(Ordered.LOWEST_PRECEDENCE - 1)` 位于事务切面（默认 LOWEST_PRECEDENCE）外层——主事务提交成功后才记录，回滚时在外层 finally 记录失败并原样上抛；response_code 取公开信封 code，失败不伪记为成功 200。**operatorName 会话回填**：`AuthServiceImpl` 登录成功写 `operatorName` 到 Sa-Token 会话，切面读取回填；无会话调用（SERVICE/TASK/ANONYMOUS）为 null。**审计口径**：`NoticeAppServiceImpl.markNoticeAsRead`（用户自操作高频低价值已读标记，写 `sys_user_notice` 状态位）不标注 `@OperationLog`，已读事件经 `read_at` 列追踪。原 `@AuditLog` 切面及 `AuditLogController`（`/audit-log/**`，前端零引用）随收敛删除。内部动态日志（diff 快照、冲突通知）仍由 `AuditDomainService` 显式调用。
-- **独立短事务**：`operation_log` 经 `AuditDomainService.asyncRecordLog` 异步写入（`@Async` 线程池 + `REQUIRES_NEW`）；`sys_login_log`、`sys_job_log` 经 `LoginLogDomainService`/`JobLogDomainService` 同步写入但 `REQUIRES_NEW`（登录/任务日志同步落库，主流程回滚不影响日志）。**登录日志完整回填**：`recordLoginLog` 收 `LoginLogEntry` record（tenantId/userId/username/loginType/clientId/ipAddress/userAgent/status/failReason）；IP/UA/请求 ID 由 `infrastructure.util.HttpRequestUtils` 从请求上下文集中提取（`X-Forwarded-For` 取首段，对齐 VARCHAR(64)/512 限长；经 Gateway 部署时该值=Gateway 重建单值（remoteAddr），T-GW-008，见 gateway.md §请求头清洗与客户端 IP 重建），`OperationLogAspect` 复用同源消除重复；loginType 大写 `PASSWORD`/`OAUTH2` 对齐 DDL 列注释（SMS 为历史值，短信登录端点已删除；历史 SMS 登录日志仍可查询）。**调用方兜底**：方法体不吞异常——REQUIRES_NEW 异常（含 Spring 代理层 commit 阶段的连接中断/rollback-only）自然传播，由 `AuthAppServiceImpl.safeRecordLoginLog` / `JobAppServiceImpl.executeJob` finally 统一 try-catch 兜底，日志失败仅告警不阻断。
-- **参数不入库（T-ACCESS-025 收敛）**：`OperationLogAspect` 默认不再序列化方法参数/请求体——`operation_log` 只保留租户、操作者、动作、目标（targetType/targetId）、结果摘要（summary）、耗时与请求上下文（requestId/ip/requestUrl）；`request_body` 列停用恒 NULL，`OperationLogEntry` 不再承载该字段。操作日志记动作与目标、不记载荷；载荷级审计由 `permission_change_log` 等专用强事务日志承载（同节上方分级口径）。高风险操作摘要复用现有机制：`@OperationLog.summary` SpEL 属性与 `OperationLogRuntimeContext.setSummary()` 运行时覆盖，只记录对象 ID、动作、结果——密码、OAuth2 客户端密钥等凭证即使脱敏也不进入摘要；不新增摘要 Provider、策略接口、白名单注册表或注解属性。原「按调用作用域登记精确敏感字段」机制（`OperationLogRuntimeContext.markSensitiveField`，OAuth2 授权码 `code`、密钥类 `configValue` 场景）随序列化删除一并移除。`SensitiveDataUtils`（infrastructure/util）由 T-ACCESS-085 在审计读取面复用：JSON 敏感键及文本手机号/邮箱脱敏，保留普通用户名/IP和原始记录；原载荷写入冻结边界不撤销。**请求头限长**：`request_id`/`ip_address` 对齐 VARCHAR(64) 截断，`X-Forwarded-For` 取首段（经 Gateway 部署时=Gateway 重建单值，T-GW-008）。**匿名安全写租户解析**：`OperationLogAspect.resolveTenantId` 解析顺序为 ① `OperationLogRuntimeContext.setTenantId`（方法体内显式登记，覆盖匿名认证派生端点——OAuth2 token/refresh/revoke 从授权码/刷新令牌/JWT 载荷解析租户后登记）；② 方法参数 `tenantId`（匿名上下文经方法参数携带租户的写入口；历史示例 lockUser 已随 T-ADMIN-022 临时锁定不落库删除，解析能力保留）；③ `TenantContextHolder`。三者皆空的纯匿名端点该条操作日志跳过并告警（不写 `tenant_id=null` 违反 NOT NULL）。OAuth2 签发/刷新/撤销均经 runtime override 正常落 `@OperationLog`（OAUTH2_TOKEN_ISSUE / _REFRESH / _REVOKE）；登录（成功及失败）由 `sys_login_log`（loginType=OAUTH2）承载，失败尝试在租户可解析时写 status=0、不可解析时跳过并告警。
-- **有界线程池降级**：`AsyncConfig` 线程池容量参数唯一来源 `application.yml spring.task.execution.pool`（运维可调，代码不设硬编码容量）；executor 注册为 `@Bean("accessAsyncExecutor")` 由容器管理初始化/销毁生命周期，`getAsyncExecutor()` 返回同一实例。拒绝处理器等价 JDK `CallerRunsPolicy`：线程池已关闭（应用停机）时丢弃不再执行，否则调用者线程同步执行 + 告警日志（不丢失）。监控以错误/告警日志呈现，不引入 Micrometer。
-
-**落地实现（T-ACCESS-014，2026-08-22；强制覆盖断言已随 T-ACCESS-025 删除）**：
-
-- **强制覆盖已收敛（T-ACCESS-025）**：原 admin/application 域与 permission 域同口径的「public `@Transactional` 非 readOnly 写方法必须标注 `@OperationLog`（或登记豁免）」包扫描强制断言（含 `EXEMPT_WRITE_METHODS` 豁免清单与失配校验、类数下限防漂移）已随操作日志收敛删除——存量标注不强制新增，仅保持已标注语义（全域已标注方法契约校验继续生效）。写方法是否标注由写入口通用清单（project-rules §写入口通用清单）规范指导。历史豁免项 `NoticeServiceImpl#markNoticeAsRead` 的口径见上方「审计口径」。
-- **无事务方法不强制（按事务边界判定，防双重记录）**：`MenuServiceImpl`/`OrgServiceImpl`/`UserOrgServiceImpl` 的 Controller 直连写方法为委托门面（无 `@Transactional`），审计由事务边界的 `*WriteAppServiceImpl` 承载，门面重复标注会产生双重 `operation_log`；`AuthServiceImpl` login/logout 会话操作由 `sys_login_log` 承载（§8.2 登录日志口径）；`application.query.impl` 三个查询服务全部 `readOnly=true` 无写方法；`OAuth2ServiceImpl`/`JobServiceImpl` 已标注但非事务的方法（token/refresh/revoke、trigger）继续由全域已标注方法契约校验覆盖。实施核验：三包既有写方法已全部标注或按审计口径不标注（`markNoticeAsRead`），无补标、无主代码变更。
-
 <a id="query-evidence-submission"></a>
-### 判定证据专属提交目标（已采纳，2026-11-09 交付）
+### 判定证据提交目标（已随 T-ACCESS-164 退役）
 
-2026-11-01 确认，验证与实施分别由 [T-ACCESS-151](../archive/2026-12-04/tasks/T-ACCESS-151.md)、[T-ACCESS-152](../archive/2026-12-04/tasks/T-ACCESS-152.md) 承接。冲突判定证据采用专属小型有界异步提交通道，线程池饱和或关闭时放弃本次提交并告警、计入既有证据失败指标，绝不在鉴权调用线程同步落库。保留尽力语义，不承诺补偿重试或持久必达；不新增 MQ、独立数据源或可靠消息平台。
+冲突判定证据自 T-ACCESS-164 起不再落库：`QueryAuditCollector` 在根级 execute 的 finally 一次受控输出 `CONFLICT_DETECTED` WARN 日志（判定线程内同步，无异步池、无数据库连接占用），输出期任何异常不外抛、不覆盖主查询结果。角色对按「租户×用户×命中对」每 JVM 1 小时去重、PERM 规则不去重的口径不变；输出失败回滚该条去重标记（窗口内允许重试），日志后端自身故障吞掉。
 
-普通 `operation_log` 继续采用原有有界池与 CallerRuns；登录/任务日志及同事务权限事实变更审计保持各自可靠性边界。原共享池同步降级规则的适用范围据此收窄，不能再用于判定证据。**T-ACCESS-152 已交付（2026-11-09）**：查询证据经 `asyncRecordQueryEvidence` 专属池提交，饱和/停机拒绝异常同步抛回 `QueryAuditCollector` 承接（角色对去重标记回滚＋失败指标）；容器轨实测饱和拒绝 8ms 返回、调用线程零第二连接获取（对照 CallerRuns 形态见下段），专属池正常/饱和/停机三场景见 [AuditSaturationPgIT](../../access-service/src/test/java/cn/ac/fage/accessmesh/access/audit/AuditSaturationPgIT.java)。
+随之一并退役：专属提交线程池 `queryEvidenceExecutor`（T-ACCESS-152）、共享审计异步池 `accessAsyncExecutor` 与 `AsyncConfig`/`@EnableAsync`（主代码已无 `@Async` 方法），配置键 `access.query-evidence.executor.*` 与 `spring.task.execution.pool.*` 不再被 access-service 读取；证据失败指标 `access.query.evidence.failed` 停止注册，阶段终态与执行时长指标不变。原专属通道的设计与饱和验证结论保留为历史证据：[T-ACCESS-151 验证证据](../archive/2026-12-04/tasks/evidence/architecture-boundary-remediation/T-ACCESS-151/verification.md)。
 
-**专属通道设计定稿（T-ACCESS-152，2026-11-09 容量拍板后归档，先于实施）**：
-
-- **用途与边界**：专属池仅承载冲突判定证据提交（`QueryAuditCollector` 根级提交口的 CONFLICT_DETECTED 行，经 `AuditDomainService.asyncRecordQueryEvidence`——与 `asyncRecordLog` 同构的 `@Async("queryEvidenceExecutor") + REQUIRES_NEW` 独立短事务，共享同列截断与 requestId 兜底）。普通 `operation_log`（入口级 `@OperationLog`、网关拒绝审计、规则冲突通知）继续走共享 `accessAsyncExecutor` 与 CallerRuns，可靠性边界不变。
-- **生命周期**：独立配置类注册 `@Bean("queryEvidenceExecutor")`，容器统一管理初始化/优雅关闭（对齐 `accessTaskExecutor` 先例，T-ACCESS-009）。
-- **饱和/关闭处理**：拒绝即告警并抛 `RejectedExecutionException`（Spring 转 `TaskRejectedException` 同步抛回提交方）——无 CallerRuns，鉴权线程绝不同步落库；提交方（`QueryAuditCollector`）既有 catch 承接：角色对去重标记回滚（窗口内允许重试）＋`evidenceSubmissionFailed` 计数＋ERROR 日志。worker 线程的连接获取等待按 151 拍板①保留尽力而为（等满 connection-timeout 放弃＋告警计失败），不另设独立短超时。
-- **容量（2026-11-09 用户拍板，sys_job 池同数值）**：core=2 / max=4 / queue=100，配置键 `access.query-evidence.executor.*`（application.yml 唯一来源，运维可调，代码 `@Value` 带同值默认）。依据：证据为异常状态信号（正常负载≈0）且角色对 1h/JVM 去重；max worker 数＝证据通道最大连接占用（4/10 Hikari 连接，提交线程 0 占用）；queue=100 吸收单次批量 execute 冲突突发，DB 饱和时快速打满放弃是保护行为（尽力语义）。
-- **Hikari 显式化（151 拍板随本卡执行）**：application.yml 写出 `maximum-pool-size: 10` / `connection-timeout: 30000`（毫秒；Spring Boot 默认原值显式化＝10 连接/30s 获取超时，运维可见、Nacos 可覆盖。注意该属性绑定 Hikari 毫秒 `long`，非 Duration 类型，`30s` 写法不可绑定），证据通道容量与连接池的容量关系由此显式可见。
-
-**饱和验证结论（T-ACCESS-151，2026-11-04 实测收口）**：共享池现状下真库实测四场景——异步正常路径外层事务连接保留、证据经池线程以 REQUIRES_NEW 第二连接独立提交（外层回滚不吞证据）；CallerRuns 降级时鉴权线程同线程双连接（实测第二连接获取等待 14ms＋双连接持有重叠 ~7ms，鉴权线程被同步落库阻塞时长随池状况增长）；池饱和时第二连接有界等待（实测 27ms 全程在释放前阻塞）、连接释放后即时获得；全饱和下提交等满 connection-timeout 后失败，证据按尽力而为丢失并 ERROR 告警，业务事务完全隔离。实测数据、同型提交路径盘点与生产触达条件见[验证证据](../archive/2026-12-04/tasks/evidence/architecture-boundary-remediation/T-ACCESS-151/verification.md)。随验证拍板两项（2026-11-04）：① T-ACCESS-152 验收句「饱和场景不再造成连接等待/响应阻塞」取**最小口径**——消除的是 CallerRuns 形态的鉴权线程同步落库与同线程双连接占用；专属通道 worker 线程的连接获取等待保留为尽力而为（等满 connection-timeout 后放弃＋告警计失败），不另设独立短超时。② 饱和失败首例叠加的异常翻译再取连接（mybatis 异常翻译器首次解析读 `DatabaseMetaData`，从同一饱和池再取一条连接再等满超时；进程级一次性，生产默认 30s 超时下首个饱和失败总时延可达 ~60s，线程占用同长）登记为**已知边界**，不纳入 T-ACCESS-152 修复范围。生产池形态事实：Hikari 仓库内无显式配置（Spring Boot 默认 10 连接/30s 获取超时），容量显式化随 T-ACCESS-152 容量核对执行。
+Hikari 显式配置（`maximum-pool-size: 10` / `connection-timeout: 30000`，毫秒 long，`30s` 写法不可绑定）继续作为部署可见基线保留，与证据通道不再有容量关系。
 
 ## 9. API、SDK 与生态切换
 
@@ -439,7 +414,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 - 空 PostgreSQL 可一次执行最终 DDL，表、索引、约束和种子数据正确。
 - 除退役的 `/admin/sync-task/*` 外，原 admin 与 permission HTTP 契约回归通过；退役接口必须无法路由或返回明确的不存在响应，且不得残留 Controller 映射。
 - 错误码扫描测试证明既有管理面 `1xxxx`、权限面 `2xxxx` 码值保持兼容，`9xxxx` 只由公共错误定义，合并册内及与公共枚举间无重复码，且不存在新增 `4xxxx` 业务错误码。
-- 故障注入证明管理事实、权限投影与强事务审计能够整体回滚。
+- 故障注入证明管理事实与权限投影能够整体回滚。
 - 安全测试覆盖租户串扰、伪造请求头、服务身份冒充和同步所有权。
 - 两个 `access-service` 实例共享 PostgreSQL/Redis 时，授权失效满足 30 秒上限，普通 L1 能跨节点失效。
 - 缓存故障测试覆盖上游授权 L2 接近 10 秒过期时、Gateway 快照回源被注入接近 5 秒的全链路延迟后再回填 15 秒 L1 的边界，证明最坏陈旧窗口仍不超过 30 秒；回源超过 5 秒时必须验证不写缓存并返回 503。
@@ -467,7 +442,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 ### 12.1 终态规则
 
 - `abstract_user.id` 是**唯一主体 ID**（"谁"）。本地用户 `sys_user.id = abstract_user.id`（数值一致，同一 Long）；外部同步主体仅有 `abstract_user` 行，业务键 `external_id` 同步链路不变（§4.2）。
-- 统一承载主体 ID 的位置（对外形态不变，仍为同一 Long）：Sa-Token 会话 `loginId`、`AccessRequestContext.operatorId` / `OperatorContext`、审计戳记 `createdBy/updatedBy/deletedBy`（含 `operation_log.operator_id`、`sys_login_log.user_id` 等）、`user_role.abstract_user_id`、`perm:effective-roles` 等主体键缓存的标识符。
+- 统一承载主体 ID 的位置（对外形态不变，仍为同一 Long）：Sa-Token 会话 `loginId`、`AccessRequestContext.operatorId` / `OperatorContext`、审计戳记 `createdBy/updatedBy/deletedBy`、`user_role.abstract_user_id`、`perm:effective-roles` 等主体键缓存的标识符。
 - `OperatorSubjectResolver` 与 `PermQueryEngine.resolveOperatorSubjectId` 已随 T-ORG-001 **删除**（原约 80 处调用分布于 18 个生产文件，含 Javadoc 全量清零）。统一后引擎门禁的操作者参数就是主体 ID，禁止再出现任何 ID 空间转换层。
 - 统一后保留的两个 ID 属不同概念，不视为重复设计：主体 ID（`abstract_user.id`/`sys_user.id`，"谁"）与 `resource_entity.id`（"哪条授权资源记录"）。二者的边界与业务编码语义见 §12.3。
 - 缓存框架与 catalog 零修改：主体键缓存（`perm:effective-roles` 等）本以 `abstract_user.id` 为标识符，统一后数值与键格式均不变；不做 evictAll 迁移或兼容键，空库重建 runbook 含清理开发/验收 Redis 实例（T-ORG-001）。
@@ -510,8 +485,8 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 | `ADMIN_SYNC_TASK`(28)         | —（删除）              | 内部同步子系统已退役（§4.3），类型与种子一并删除 |
 
 - **不改名**（无重复对象的类型，防止范围扩大）：`ADMIN_DICT`(20)、`ADMIN_DICT_DATA`(21)、`ADMIN_OAUTH2_CLIENT`(23)、`ADMIN_NOTICE`(24)、`ADMIN_FILE`(25)、`ADMIN_JOB`(26)、`ADMIN_ORG_TREE_CONFIG`(27)。
-- **退役 type_value 段不复用**：16、17、18、19、22、28 从种子中消失，后续新类型取现用最大值 +1 顺延分配，禁止复用退役值（防新旧语义在同一 `tenant_id + type_key` 内产生隐性撞值）。
-- **终态 resource_type 全表**（`tenant_id=1`；权威以 schema 种子为准）：`MENU`(1)、`BUTTON`(2)、`API`(3)、`DATA`(4)、`ROLE`(5)、`USER`(6)、`RESOURCE`(7)、`SERVICE`(8)、`DOMAIN`(9)、`TYPE_DEFINITION`(10)、`SYSTEM_CONFIG`(11)、`OPERATION`(12)、`CONDITION`(13)、`CONFLICT_RULE`(14)、`DEPENDENCY`(15)、`ADMIN_DICT`(20)、`ADMIN_DICT_DATA`(21)、`ADMIN_OAUTH2_CLIENT`(23)、`ADMIN_NOTICE`(24)、`ADMIN_FILE`(25)、`ADMIN_JOB`(26)、`ADMIN_ORG_TREE_CONFIG`(27)、`ORG`(29)、`OPERATION_LOG`(30)（T-PERM-025 审计分离新增）。
+- **退役 type_value 段不复用**：16、17、18、19、22、28、30、31 从种子中消失，后续新类型取现用最大值 +1 顺延分配，禁止复用退役值（防新旧语义在同一 `tenant_id + type_key` 内产生隐性撞值）。
+- **终态 resource_type 全表**（`tenant_id=1`；权威以 schema 种子为准）：`MENU`(1)、`BUTTON`(2)、`API`(3)、`DATA`(4)、`ROLE`(5)、`USER`(6)、`RESOURCE`(7)、`SERVICE`(8)、`DOMAIN`(9)、`TYPE_DEFINITION`(10)、`SYSTEM_CONFIG`(11)、`OPERATION`(12)、`CONDITION`(13)、`CONFLICT_RULE`(14)、`DEPENDENCY`(15)、`ADMIN_DICT`(20)、`ADMIN_DICT_DATA`(21)、`ADMIN_OAUTH2_CLIENT`(23)、`ADMIN_NOTICE`(24)、`ADMIN_FILE`(25)、`ADMIN_JOB`(26)、`ADMIN_ORG_TREE_CONFIG`(27)、`ORG`(29)（原 `OPERATION_LOG`(30)、`PERMISSION_CHANGE_LOG`(31) 已随 T-ACCESS-164 移除）。
 
 ### 13.2 user_type 与 role_type
 
@@ -622,9 +597,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 | `TYPE_DEFINITION:VIEW/CREATE/MANAGE`   | ALL                | 类型定义页读写门禁（VIEW=授权页类型列表；写两档 T-FE-022：create 类型级、update/remove 实例级 MANAGE 由 scopeAll 覆盖） |
 | `RESOURCE:VIEW/CREATE/MANAGE`          | ALL                | 资源页读写门禁（VIEW=授权页资源树，门禁补齐见 §14.5；写两档 T-FE-017：update/move/remove 实例级由 scopeAll 覆盖） |
 | `OPERATION:VIEW/CREATE/MANAGE`         | ALL                | 操作页读写门禁（T-FE-017 同批；VIEW=授权页操作列表门控） |
-| `OPERATION_LOG:VIEW`                   | ALL                | 操作日志查询门禁（T-PERM-025 审计分离：独立权限码取代复用 SYSTEM_CONFIG:VIEW；固定图持否则新码无授予起点） |
-| `PERMISSION_CHANGE_LOG:VIEW`           | ALL                | 权限变更日志查询门禁（T-PERM-032 审计分离；排查视图端点族已随 T-PERM-059 删除，2026-09-10） |
-| `DOMAIN:VIEW`                          | ALL                | 业务域页读门禁（T-PERM-026：固定图不持则空库上业务域页读路径无授予起点死锁，OPERATION_LOG:VIEW 先例） |
+| `DOMAIN:VIEW`                          | ALL                | 业务域页读门禁（T-PERM-026：固定图不持则空库上业务域页读路径无授予起点死锁） |
 | `CONFLICT_RULE:VIEW/CREATE/UPDATE/DELETE` | ALL             | 冲突规则页读写四档（T-PERM-030：固定图不持则空库上该页读写路径无授予起点死锁；均不可转授） |
 | `CONDITION:CREATE/UPDATE/DELETE`      | ALL                | 权限条件页写门禁三档（T-PERM-030 顺带补授；条件读取无门禁故无 VIEW 条目） |
 | `DEPENDENCY:VIEW`                     | ALL                | 依赖声明页读取（写档随 T-PERM-071 MANIFEST 独占写入退役） |
@@ -671,7 +644,7 @@ bootstrap 的 §14.4 最小集（`RESOURCE:VIEW`/`OPERATION:VIEW` scopeAll + `RO
 - 组件位于 `access.bootstrap`，无操作者领域写入由 `grant.service.domain.BootstrapSeedWriter` 承载；ArchUnit 限定调用来源。initializer 保持 `@Transactional` + `@PermissionChange` 并加入开通事务，显式绑定目标租户上下文，所有行使用开通租户。
 - Compose 的 PostgreSQL 只提供空库 `access_db`，不执行 DDL：表结构由 access-service 启动时的 Flyway 迁移建成（T-ACCESS-163，见 §5.1）。Redis 同样要求非空密码。example-service 使用独立的 example_db，首次初始化见[业务库说明](../ops/example-database.md)。
 - 固定图采用子集匹配：额外授权不冲突，种子身份及 BOOTSTRAP_SEED 来源必须匹配；不重置密码，不覆盖离线漂移，不重建缺行。租户首管理员初始密码随机生成，force_reset_pwd=true。
-- 当前图为 120 个 API 登记资源、119 个映射、18 个菜单及 61 行业务门禁授权（以 BootstrapGraphDefinition/AccessBootstrapPgIT 为准）；无 API 类型授权，映射路径统一 `/api/access/**`。管理菜单包含服务凭证、登录日志、同步已应用状态与文件管理。
+- 当前图为 115 个 API 登记资源、114 个映射、15 个菜单及 59 行业务门禁授权（以 BootstrapGraphDefinition/AccessBootstrapPgIT 为准）；无 API 类型授权，映射路径统一 `/api/access/**`。管理菜单包含服务凭证、同步已应用状态与文件管理。
 - 验证使用 PlatformBootstrapTest、PlatformAccountsPgIT、TenantOpeningPgIT、AccessBootstrapPgIT：分别验证平台首次初始化、受审计账号管理、真实租户开通及固定图事务和冲突。具体执行结果在任务附属验证记录。
 
 ### 14.8 E2E 验收终态（T-ACCESS-021，2026-08-24）

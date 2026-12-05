@@ -8,17 +8,16 @@ import cn.ac.fage.accessmesh.access.engine.dto.BatchAuthCheckResp;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConditionMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
+import cn.ac.fage.accessmesh.access.engine.query.QueryEvidenceCapture;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionCheckAppService;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import org.junit.jupiter.api.DisplayName;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -96,8 +95,13 @@ class BatchAuthCheckPgIT {
     @MockitoSpyBean private RoleResourcePermissionMapper rolePermMapper;
     @MockitoSpyBean private ResourceEntityMapper resourceEntityMapper;
     @MockitoSpyBean private PermissionConditionMapper conditionMapper;
-    // 断言引擎的同步通知调用；真实异步落库不属于批量判定被测面。
-    @MockitoBean private AuditDomainService auditDomainService;
+    /** 执行一段判定并返回其输出的 CONFLICT_DETECTED 证据行（证据不落库，T-ACCESS-164）。 */
+    private static List<String> evidenceOf(Runnable judgement) {
+        try (var logs = QueryEvidenceCapture.open()) {
+            judgement.run();
+            return logs.linesStartingWith("CONFLICT_DETECTED");
+        }
+    }
 
     // 类级单调递增（JUnit PER_METHOD 生命周期下实例字段每方法重置会撞 uk——同 JVM 内跨方法共享 ID 段）
     private static int nextTypeValue = TYPE_VALUE_BASE;
@@ -518,18 +522,14 @@ class BatchAuthCheckPgIT {
         insertPerm(roleId, type, entityB, VIEW_BIT, false, null, null);
         insertPerm(roleId, type, entityB, UPDATE_BIT, false, null, null);
 
-        runBatch(subjectId, List.of(
+        List<String> summaries = evidenceOf(() -> runBatch(subjectId, List.of(
             item(typeCodeOf(type), "b61-nt-a", "VIEW"),
-            item(typeCodeOf(type), "b61-nt-b", "VIEW")));
+            item(typeCodeOf(type), "b61-nt-b", "VIEW"))));
 
-        // 新引擎受控提交（T-PERM-088）：按 execution＋item＋stage＋ruleRef 聚合——
+        // 新引擎受控证据输出（T-PERM-088 聚合口径；T-ACCESS-164 起为日志）：按 execution＋item＋stage＋ruleRef 聚合——
         // 两 item 同规则各自两端同场 = 两条证据行（单行单规则结构化摘要；
         // 旧 (组,ruleId) 合并单行 hitItemCount=2 形态随旧执行体退场）。
-        ArgumentCaptor<AuditDomainService.OperationLogEntry> captor =
-            ArgumentCaptor.forClass(AuditDomainService.OperationLogEntry.class);
-        verify(auditDomainService, times(2)).asyncRecordQueryEvidence(captor.capture());
-        List<String> summaries = captor.getAllValues().stream()
-            .map(entry -> String.valueOf(entry.summary())).toList();
+        assertThat(summaries).as("两 item 同规则 = 两条证据行").hasSize(2);
         assertThat(summaries)
             .allSatisfy(summary -> assertThat(summary)
                 .contains("rule=" + triggeredRuleId)
@@ -590,14 +590,15 @@ class BatchAuthCheckPgIT {
         insertPerm(roleIdOf(subjectId), type, entity, VIEW_BIT, false, condFalseId, null); // VIEW 挂不满足条件
         insertPerm(roleIdOf(subjectId), type, entity, UPDATE_BIT, false, null, null);      // UPDATE 无条件
 
-        BatchAuthCheckResp.AuthCheckItemResult outcome = runSingleItemBatch(subjectId,
-            item(typeCodeOf(type), "b61-ord-res", "VIEW"));
+        AtomicReference<BatchAuthCheckResp.AuthCheckItemResult> outcomeRef = new AtomicReference<>();
+        List<String> evidence = evidenceOf(() -> outcomeRef.set(runSingleItemBatch(subjectId,
+            item(typeCodeOf(type), "b61-ord-res", "VIEW"))));
+        BatchAuthCheckResp.AuthCheckItemResult outcome = outcomeRef.get();
 
-        // 条件先摘 VIEW → 互斥两端不齐 → UPDATE 保留放行（若互斥先算：两端同场全丢 = false deny + 虚假审计）
+        // 条件先摘 VIEW → 互斥两端不齐 → UPDATE 保留放行（若互斥先算：两端同场全丢 = false deny + 虚假证据）
         assertThat(outcome.allowed()).as("条件先摘 VIEW 一端后互斥不成立，UPDATE 仍放行").isTrue();
-        // 双通道 never：T-ACCESS-152 起证据走专属通道，两入口都不应产生证据行（互斥不成立零审计）
-        verify(auditDomainService, never()).asyncRecordLog(any());
-        verify(auditDomainService, never()).asyncRecordQueryEvidence(any());
+        // 互斥不成立零证据行
+        assertThat(evidence).isEmpty();
     }
 
     // ===== ⑪ 条件增量快照次数锁 =====

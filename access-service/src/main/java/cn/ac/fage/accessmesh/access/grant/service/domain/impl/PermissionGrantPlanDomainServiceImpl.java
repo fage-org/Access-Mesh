@@ -28,7 +28,6 @@ import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDoma
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.grant.util.DatabaseExceptionSupport;
 import cn.ac.fage.accessmesh.access.engine.util.ScopeModeSupport;
-import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -320,33 +319,13 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         Map<ResourceResolveKey, Long> resourceIds = typeResolutionService
             .batchResolveResourceIds(tenantId, resourceRequests);
 
-        // 级联删除的子权限：apply 随主权限一并软删 depend_on 命中的行（租户口径，
-        // 与 cascadeSoftDeleteChildren 一致），预检期快照其业务键；显式删除项去重。
-        // 装载先于操作定义读取：级联子权限的类型进入读取的类型集合（该查询只读，
-        // 提前不改变任何返回结果，T-PERM-125）
-        List<RoleResourcePermission> cascadedChildren = removeIdSet.isEmpty() ? List.of()
-            : rolePermissionMapper.selectValidByDependOns(tenantId, removeIdSet).stream()
-                .filter(child -> !removeIdSet.contains(child.getId()))
-                .toList();
-
-        // 被更新行、被删除行与级联子权限的类型值
+        // 被更新行的类型值（操作定义读取与委托键解析用；删除项与级联子权限不再参与读取——
+        // 租户侧变更日志已随 T-ACCESS-164 移除，预检期无需为它们装配业务键）
         Set<Integer> updateTypeValues = updateItems.stream()
             .map(item -> existingById.get(item.id()).getResourceType())
             .filter(Objects::nonNull).collect(Collectors.toSet());
-        for (Long removeId : removeIdSet) {
-            Integer removeType = existingById.get(removeId).getResourceType();
-            if (removeType != null) {
-                updateTypeValues.add(removeType);
-            }
-        }
-        for (RoleResourcePermission child : cascadedChildren) {
-            Integer childType = child.getResourceType();
-            if (childType != null) {
-                updateTypeValues.add(childType);
-            }
-        }
         // 操作定义按类型集合读取（T-PERM-125）：新建项解析出的类型值加上述类型值。新建项的
-        // 适用性判定、被更新行按操作位反查操作码、删除审计键共用这一份结果；集合为空时不产生 SQL
+        // 适用性判定与被更新行按操作位反查操作码共用这一份结果；集合为空时不产生 SQL
         Set<Integer> operationTypeValues = new LinkedHashSet<>(typeValues.values());
         operationTypeValues.addAll(updateTypeValues);
         List<OperationPermission> operations = operationPermissionDomainService
@@ -427,7 +406,6 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         List<PreparedCreate> preparedCreates = new ArrayList<>();
         List<RoleResourcePermission> directCreates = new ArrayList<>();
         Set<PermissionGrantDomainService.GrantCheckKey> delegationKeys = new LinkedHashSet<>();
-        List<PermissionGrantPlanDomainService.AuditPermissionKey> auditKeys = new ArrayList<>();
         LocalDateTime now = LocalDateTime.now();
         for (int index = 0; index < createItems.size(); index++) {
             ApplyGrantPlanReq.CreateItem create = createItems.get(index);
@@ -443,8 +421,6 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             directCreates.add(permission);
             delegationKeys.add(toGrantCheckKey(create.key()));
             create.childItems().stream().map(this::toGrantCheckKey).forEach(delegationKeys::add);
-            auditKeys.add(toAuditKey("ADD", create.key()));
-            create.childItems().forEach(key -> auditKeys.add(toAuditKey("ADD", key)));
             createItemRefs.add("creates[" + index + "]");
             if (create.key().inlineCondition() != null) {
                 inlineCreates.add(new PermissionGrantPlanDomainService.PendingInlineCreate(
@@ -468,17 +444,6 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         Set<Long> updateResourceIds = updateItems.stream()
             .map(item -> existingById.get(item.id()).getResourceEntityId())
             .filter(Objects::nonNull).collect(Collectors.toSet());
-        for (Long removeId : removeIdSet) {
-            Long removeResourceId = existingById.get(removeId).getResourceEntityId();
-            if (removeResourceId != null) {
-                updateResourceIds.add(removeResourceId);
-            }
-        }
-        for (RoleResourcePermission child : cascadedChildren) {
-            if (child.getResourceEntityId() != null) {
-                updateResourceIds.add(child.getResourceEntityId());
-            }
-        }
         Map<Long, ResourceEntity> updateResources = updateResourceIds.isEmpty() ? Map.of()
             : resourceEntityDomainService.selectValidByIds(tenantId, updateResourceIds).stream()
                 .collect(Collectors.toMap(ResourceEntity::getId, Function.identity()));
@@ -567,27 +532,14 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
                 operation.getCode(),
                 Boolean.TRUE.equals(permission.getScopeAll())
             ));
-            auditKeys.add(new PermissionGrantPlanDomainService.AuditPermissionKey("UPDATE",
-                resourceTypeCode, resource == null ? null : resource.getCode(),
-                resource == null ? null : resource.getCodeType(), operation.getCode(),
-                Boolean.TRUE.equals(permission.getScopeAll()) ? ScopeMode.ALL : ScopeMode.INSTANCE));
         }
 
-        // removes 业务键快照（行随后被软删，事后不可回查；§5.8 diff_snapshot 规范聚合（原 §6.8）形状装配）。
-        // 悬挂引用（资源实体/操作定义已不存在）降级为 null 键字段：删除不得被
-        // 死引用阻塞（清理死引用正是删除的合法场景），update 路径维持既有严格判定
+        // 内联回收候选（T-PERM-048）：被删行的原绑定条件失去引用 → 记候选
         for (Long removeId : removeIds) {
-            auditKeys.add(buildRemoveAuditKey(
-                existingById.get(removeId), updateResources, updateTypeCodes, operations));
-            // 内联回收候选（T-PERM-048）：被删行的原绑定条件失去引用 → 记候选
             Long removedConditionId = existingById.get(removeId).getConditionId();
             if (removedConditionId != null) {
                 inlineRecycleCandidates.add(removedConditionId);
             }
-        }
-        // 级联删除的子权限同记 REMOVE（实际被删除的行都要能按业务键检索到本次变更）
-        for (RoleResourcePermission child : cascadedChildren) {
-            auditKeys.add(buildRemoveAuditKey(child, updateResources, updateTypeCodes, operations));
         }
 
         verifyDelegation(tenantId, subjectId, domainCode, delegationKeys);
@@ -598,7 +550,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         return new PermissionGrantPlanDomainService.PlannedGrantPlan(tenantId, roleId,
             List.copyOf(preparedCreates), List.copyOf(createItemRefs),
             List.copyOf(preparedUpdates),
-            List.copyOf(removeIds), Set.copyOf(delegationKeys), List.copyOf(auditKeys),
+            List.copyOf(removeIds), Set.copyOf(delegationKeys),
             Set.copyOf(inlineRecycleCandidates), List.copyOf(inlineCreates), List.copyOf(inlineUpdates),
             Map.copyOf(syntheticConditionRefs), Map.copyOf(resolvedConditions));
     }
@@ -661,7 +613,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         List<PreparedCreate> creates = toInsert.stream()
             .map(grant -> new PreparedCreate(grant, List.of()))
             .toList();
-        apply(new PreparedGrantPlan(tenantId, roleId, creates, List.of(), List.of(), Set.of(), List.of(), Set.of()));
+        apply(new PreparedGrantPlan(tenantId, roleId, creates, List.of(), List.of(), Set.of(), Set.of()));
     }
 
     /** 种子身份键（uk_role_resource_permission 身份列；不含可变属性 condition_id/can_grant） */
@@ -983,32 +935,6 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             .filter(operation -> Objects.equals(operation.getResourceType(), resourceType))
             .filter(operation -> Objects.equals(operation.getBinaryBit(), grantedBits))
             .findFirst().orElse(null);
-    }
-
-    /** create 请求键 → 变更日志业务键快照（ADD） */
-    private static PermissionGrantPlanDomainService.AuditPermissionKey toAuditKey(
-            String changeType, ApplyGrantPlanReq.GrantRecordKey key) {
-        return new PermissionGrantPlanDomainService.AuditPermissionKey(changeType,
-            key.resourceTypeCode(), key.resourceCode(), key.codeType(),
-            key.operationCode(), key.scopeMode());
-    }
-
-    /** 被删除行（显式 removes 与级联子权限共用）→ 变更日志业务键快照（REMOVE，悬挂引用降级 null 键字段） */
-    private PermissionGrantPlanDomainService.AuditPermissionKey buildRemoveAuditKey(
-            RoleResourcePermission permission,
-            Map<Long, ResourceEntity> updateResources,
-            Map<Integer, String> updateTypeCodes,
-            List<OperationPermission> operations) {
-        ResourceEntity resource = permission.getResourceEntityId() == null ? null
-            : updateResources.get(permission.getResourceEntityId());
-        OperationPermission operation = resolveOperationByBit(
-            operations, permission.getResourceType(), permission.getGrantedBits());
-        String resourceTypeCode = updateTypeCodes.get(permission.getResourceType());
-        return new PermissionGrantPlanDomainService.AuditPermissionKey("REMOVE",
-            resourceTypeCode, resource == null ? null : resource.getCode(),
-            resource == null ? null : resource.getCodeType(),
-            operation == null ? null : operation.getCode(),
-            Boolean.TRUE.equals(permission.getScopeAll()) ? ScopeMode.ALL : ScopeMode.INSTANCE);
     }
 
     private PermissionGrantDomainService.GrantCheckKey toGrantCheckKey(

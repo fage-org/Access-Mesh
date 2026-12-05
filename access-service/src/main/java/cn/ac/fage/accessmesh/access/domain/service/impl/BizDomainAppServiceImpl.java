@@ -1,8 +1,6 @@
 package cn.ac.fage.accessmesh.access.domain.service.impl;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.domain.dto.req.BizDomainCreateReq;
 import cn.ac.fage.accessmesh.access.domain.dto.req.BizDomainUpdateReq;
@@ -82,7 +80,6 @@ public class BizDomainAppServiceImpl implements BizDomainAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "BIZ_DOMAIN_CREATE", targetType = "biz_domain", targetId = "#result.id()", summary = "'create biz domain ' + #req.code()")
     public BizDomainResp createBizDomain(Long tenantId, BizDomainCreateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -219,7 +216,6 @@ public class BizDomainAppServiceImpl implements BizDomainAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "BIZ_DOMAIN_UPDATE", targetType = "biz_domain", targetId = "#result.id()", summary = "'update biz domain ' + #req.domainCode()")
     public BizDomainResp updateBizDomain(Long tenantId, BizDomainUpdateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -259,7 +255,6 @@ public class BizDomainAppServiceImpl implements BizDomainAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "BIZ_DOMAIN_REMOVE", targetType = "biz_domain", targetId = "", summary = "'batch remove biz domains'")
     public void deleteBizDomainsByIds(Long tenantId, List<Long> ids, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -268,7 +263,6 @@ public class BizDomainAppServiceImpl implements BizDomainAppService {
         }
 
         if (ids == null || ids.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -277,7 +271,6 @@ public class BizDomainAppServiceImpl implements BizDomainAppService {
             .collect(Collectors.toSet());
 
         if (validInputIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -287,7 +280,6 @@ public class BizDomainAppServiceImpl implements BizDomainAppService {
         List<BizDomain> entities = bizDomainMapper.selectValidByIdsForUpdate(tenantId, validInputIds);
 
         if (entities.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -319,7 +311,6 @@ public class BizDomainAppServiceImpl implements BizDomainAppService {
 
         LocalDateTime now = LocalDateTime.now();
         bizDomainMapper.softDeleteBatch(tenantId, new java.util.ArrayList<>(validIds), now);
-        OperationLogRuntimeContext.setSummary("soft-deleted " + validIds.size() + " biz_domain row(s)");
     }
 
     /**

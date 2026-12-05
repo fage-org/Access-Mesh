@@ -56,8 +56,6 @@ import {
   RESOURCE_DEPENDENCY_VIEW_PERMS
 } from "../src/views/system/resource-dependency/utils/perms";
 import { PERMISSION_GRANT_PERM_LIST } from "../src/views/perm/grant/utils/perms";
-import { OPERATION_LOG_VIEW_PERMS } from "../src/views/system/operation-log/utils/perms";
-import { PERMISSION_CHANGE_LOG_VIEW_PERMS } from "../src/views/system/permission-change-log/utils/perms";
 
 /**
  * 角色 → perm 串清单。基于 AccessMesh 平台特性 + 契约 §7 业务域委派原则，
@@ -77,15 +75,10 @@ import { PERMISSION_CHANGE_LOG_VIEW_PERMS } from "../src/views/system/permission
  * admin 用全清单（而非 `*:*:*` 通配），便于联调时验证 perm 串拼写与矩阵覆盖度；
  * 通配测试可用其他独立账号承载。
  *
- * 7.1 操作日志页门禁为独立 `OPERATION_LOG:VIEW`（T-PERM-025 审计分离，2026-08-28）——
- * 四账号全量补入 OPERATION_LOG_VIEW_PERMS（对齐旧复用口径下全员可查的行为；mock 模拟 UX，
- * 不模拟最小权限；审计员 auditor 必须能查日志）。
+ * 7.1 租户侧操作日志、登录日志、权限变更日志页已随 T-ACCESS-164 删除，mock 不再补入
+ * OPERATION_LOG:VIEW / PERMISSION_CHANGE_LOG:VIEW（平台审计查询页属平台运营侧，不走租户角色）。
  *
- * 7.2 权限变更日志页独立 PERMISSION_CHANGE_LOG:VIEW 门禁（T-PERM-032 审计分离，2026-08-29）——
- * 四账号全量补入 PERMISSION_CHANGE_LOG_VIEW_PERMS（对齐旧复用口径下全员可查的行为；mock 模拟 UX，
- * 不模拟最小权限；审计员 auditor 必须能查日志）。
- *
- * 7.3 权限排查页不引入独立权限码（T-PERM-033 设计定案——页面已随 T-PERM-059 删除，2026-09-10；
+ * 7.2 权限排查页不引入独立权限码（T-PERM-033 设计定案——页面已随 T-PERM-059 删除，2026-09-10；
  * 定案留痕：原预案 PERMISSION_QUERY:VIEW 否决——权限码结构为「资源:操作」，PERMISSION_QUERY 是操作描述而非资源）。
  *
  * 5.1 业务域页涉及**两个资源类型**门禁：
@@ -123,9 +116,7 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     ...CONDITION_PERM_LIST,
     ...CONFLICT_RULE_PERM_LIST,
     ...RESOURCE_DEPENDENCY_PERM_LIST,
-    ...PERMISSION_GRANT_PERM_LIST,
-    ...OPERATION_LOG_VIEW_PERMS,
-    ...PERMISSION_CHANGE_LOG_VIEW_PERMS
+    ...PERMISSION_GRANT_PERM_LIST
   ],
   /** HR/组织人事管理员：A/B/D 全权 + C 只读（不分配功能角色）+ 2.2 只读角色 + 6.1 只读类型 + 6.2 只读配置 */
   hr: [
@@ -133,8 +124,6 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     ...ROLE_MANAGE_VIEW_PERMS,
     ...TYPE_DEF_VIEW_PERMS,
     ...SYSTEM_CONFIG_VIEW_PERMS,
-    ...OPERATION_LOG_VIEW_PERMS,
-    ...PERMISSION_CHANGE_LOG_VIEW_PERMS,
     P.ORG_ADD,
     P.ORG_EDIT,
     P.ORG_DELETE,
@@ -164,8 +153,6 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     ...ROLE_MANAGE_VIEW_PERMS,
     ...TYPE_DEF_VIEW_PERMS,
     ...SYSTEM_CONFIG_VIEW_PERMS,
-    ...OPERATION_LOG_VIEW_PERMS,
-    ...PERMISSION_CHANGE_LOG_VIEW_PERMS,
     P.USER_ROLE_ASSIGN,
     P.USER_ROLE_REVOKE,
     RP.ROLE_ADD,
@@ -208,9 +195,7 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     ...SERVICE_INTERFACE_VIEW_PERMS,
     ...RESOURCE_OPERATION_VIEW_PERMS,
     ...CONFLICT_RULE_VIEW_PERMS,
-    ...RESOURCE_DEPENDENCY_VIEW_PERMS,
-    ...OPERATION_LOG_VIEW_PERMS,
-    ...PERMISSION_CHANGE_LOG_VIEW_PERMS
+    ...RESOURCE_DEPENDENCY_VIEW_PERMS
   ]
 };
 

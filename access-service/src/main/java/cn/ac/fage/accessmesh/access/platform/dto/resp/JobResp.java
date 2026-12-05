@@ -63,10 +63,7 @@ public record JobResp(
     String localCronExpression,
 
     /** 进程内稳定、重启变化的不透明实例标识。 */
-    String scheduleInstanceId,
-
-    /** 部署配置管理，租户仅能查看。 */
-    boolean deploymentManaged
+    String scheduleInstanceId
 ) {
     /**
      * 从实体转换为响应DTO（隐藏敏感字段）
@@ -89,8 +86,7 @@ public record JobResp(
             entity.getUpdatedAt(),
             localScheduled,
             localCronExpression,
-            scheduleInstanceId,
-            cn.ac.fage.accessmesh.access.infrastructure.task.DeploymentJobTargets.isManaged(entity.getInvokeTarget())
+            scheduleInstanceId
         );
     }
 }

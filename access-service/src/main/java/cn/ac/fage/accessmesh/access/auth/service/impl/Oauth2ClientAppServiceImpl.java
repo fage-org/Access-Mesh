@@ -19,7 +19,6 @@ import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.PageResp;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.util.PageUtil;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.dev33.satoken.secure.BCrypt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -76,8 +75,6 @@ public class Oauth2ClientAppServiceImpl implements Oauth2ClientAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "OAUTH2_CLIENT_CREATE", targetType = "sys_oauth2_client",
-        targetId = "#req.clientId()", summary = "'create oauth2 client ' + #req.clientId()")
     public Long createClient(Oauth2ClientCreateReq req) {
         // 权限检查 — 类型级 CREATE
         permissionValidator.checkTypeLevel(ResourceTypeCode.ADMIN_OAUTH2_CLIENT, OperationCode.CREATE);
@@ -128,8 +125,6 @@ public class Oauth2ClientAppServiceImpl implements Oauth2ClientAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "OAUTH2_CLIENT_UPDATE", targetType = "sys_oauth2_client",
-        targetId = "#req.id()", summary = "'update oauth2 client ' + #req.id()")
     public void updateClient(Oauth2ClientUpdateReq req) {
         // 权限检查 — 实例级 UPDATE
         permissionValidator.checkInstanceLevel(
@@ -212,8 +207,6 @@ public class Oauth2ClientAppServiceImpl implements Oauth2ClientAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "OAUTH2_CLIENT_DELETE", targetType = "sys_oauth2_client",
-        targetId = "", summary = "'batch delete oauth2 clients'")
     public void deleteClients(IdsReq req) {
         // 权限检查 — 批量实例级 DELETE
         List<String> resourceCodes = req.ids().stream()

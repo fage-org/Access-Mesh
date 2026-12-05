@@ -1,6 +1,5 @@
 package cn.ac.fage.accessmesh.access.infrastructure.credential.service.impl;
 
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import cn.ac.fage.accessmesh.access.infrastructure.credential.dto.req.ServiceCredentialCreateReq;
@@ -47,9 +46,6 @@ public class ServiceCredentialAppServiceImpl implements ServiceCredentialAppServ
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "SERVICE_CREDENTIAL_CREATE",
-        targetType = "service_credential", targetId = "#req.serviceCode()",
-        summary = "'issue service credential for ' + #req.serviceCode()")
     public ServiceCredentialCreateResp create(Long tenantId, ServiceCredentialCreateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.SERVICE, null, OperationCode.MANAGE)) {
@@ -68,9 +64,6 @@ public class ServiceCredentialAppServiceImpl implements ServiceCredentialAppServ
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "SERVICE_CREDENTIAL_UPDATE",
-        targetType = "service_credential", targetId = "#req.id()",
-        summary = "'update service credential ' + #req.id()")
     public ServiceCredentialResp update(Long tenantId, ServiceCredentialUpdateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.SERVICE, null, OperationCode.MANAGE)) {
@@ -102,9 +95,6 @@ public class ServiceCredentialAppServiceImpl implements ServiceCredentialAppServ
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "SERVICE_CREDENTIAL_REMOVE",
-        targetType = "service_credential", targetId = "#id",
-        summary = "'remove service credential ' + #id")
     public void remove(Long tenantId, Long id, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.SERVICE, null, OperationCode.MANAGE)) {

@@ -120,7 +120,7 @@ views/system/config/
 
 | 候选 | 本页使用场景 | 跨页复用 | 确认状态 |
 |---|---|---|---|
-| 分页表格 hook（tableData/pagination/loadTable/CRUD） | 本页表格 | 6.1 类型定义 / 7.1 操作日志 / 7.2 变更日志（同范式表格列表） | 已复用 usePagedList（当前分页与加载逻辑单源） |
+| 分页表格 hook（tableData/pagination/loadTable/CRUD） | 本页表格 | 6.1 类型定义（原 7.1 操作日志 / 7.2 变更日志页已随 T-ACCESS-164 删除） | 已复用 usePagedList（当前分页与加载逻辑单源） |
 | JSON 编辑校验（textarea + JSON.parse） | 本页 configValue | 3.2 权限条件 extra / 6.1 类型定义 extra（JSON 字段编辑） | ⏳ 待确认（T-FE-009 推进时） |
 
 > 当前不提前抽取，待 2+ 页确认模式一致后由 T-FE-001 派生子任务。

@@ -1,13 +1,15 @@
 ---
 doc_type: design
 title: 7.2 权限变更日志页 前端设计
-status: adopted
+status: superseded
+superseded_by: docs/design/iam-architecture-refactoring-design.md#s11-1-audit-boundary
 domain: frontend
-last_reviewed: 2026-09-15   # 2026-09-10 T-PERM-059 收口（含 claude 外评处置）：与 recent-changes 分工叙述/门禁表句改删除口径 + diff_snapshot 规范引用改 api-contract §5.8 + 排查链路步骤引用改 §13.2 两步形态；此前 2026-09-03   # 2026-09-03 T-FE-022 联调收口（mock 退役/api 切 Gateway /perm 前缀/浏览器冒烟全过）——Gateway +1 端点；assign 无变更日志登记已知差距；2026-08-29   # 2026-08-29 T-PERM-032 收口：§3/§4/§5/§7 终态化（独立 PERMISSION_CHANGE_LOG:VIEW/筛选全集/createdBy/ROLE_BATCH_DELETE 补枚举）
+last_reviewed: 2026-12-05   # 2026-12-05 T-ACCESS-164：页面与后端契约移除，转 superseded；此前 2026-09-10 T-PERM-059 收口（含 claude 外评处置）：与 recent-changes 分工叙述/门禁表句改删除口径 + diff_snapshot 规范引用改 api-contract §5.8 + 排查链路步骤引用改 §13.2 两步形态；此前 2026-09-03   # 2026-09-03 T-FE-022 联调收口（mock 退役/api 切 Gateway /perm 前缀/浏览器冒烟全过）——Gateway +1 端点；assign 无变更日志登记已知差距；2026-08-29   # 2026-08-29 T-PERM-032 收口：§3/§4/§5/§7 终态化（独立 PERMISSION_CHANGE_LOG:VIEW/筛选全集/createdBy/ROLE_BATCH_DELETE 补枚举）
 ---
 
 # 7.2 权限变更日志页设计
 
+> **⚠️ 已 superseded（2026-12-05，T-ACCESS-164）**：租户侧权限变更日志页、后端 `/api/access/log/change/*` 端点与 `permission_change_log` 表已随租户旧审计整体移除，本文保留原位仅作历史锚点，不再作为实现依据；文内引用的契约总册 §16 旧节（16.1~16.7）已改写为平台审计与本地日志留痕（见[契约总册 §16](../access-service-api-contract.md#contract-section-16)）。新一代租户审计归阶段五（[Q-060](../../pending-problems.md#q-060)）。
 > **T-FE-022 联调注记（2026-09-03）**：api/permission-change-log.ts 切 Gateway `/api/access/log/change/list`；mock/permission-change-log.ts 整删；浏览器实证 list + 详情抽屉（diff/old-new 快照/影响范围）。已知差距（登记于 T-FE-022 任务卡）：user-role assign 路径不写 permission_change_log（revoke 路径写 USER_ROLE_CHANGE），§6.8 事件历史 assign 半缺，聚合粒度设计待定。
 
 > 状态：adopted（T-FE-012 实现产出回写）
@@ -180,4 +182,4 @@ T-PERM-032 起独立 `PERMISSION_CHANGE_LOG:VIEW`，mock/login.ts 四账号按�
 - 服务端分页 + 全维度过滤（T-PERM-032 筛选全集，对齐后端 Req；时间闭区间字符串可比）+ 全条目补 createdBy
 
 
-审计 CSV 导出：工具栏“导出筛选结果”复用当前筛选字段和本页 VIEW 权限，不受当前分页限制。后端行数或字节超限时显示拒绝提示，要求缩小筛选；JSON 错误响应不能保存为文件。离开页面取消请求，切换登录会话后丢弃旧结果。文件字段、脱敏和容量边界见[契约 §16.7](../access-service-api-contract.md#contract-section-16-7)。
+审计 CSV 导出：工具栏“导出筛选结果”复用当前筛选字段和本页 VIEW 权限，不受当前分页限制。后端行数或字节超限时显示拒绝提示，要求缩小筛选；JSON 错误响应不能保存为文件。离开页面取消请求，切换登录会话后丢弃旧结果。文件字段、脱敏和容量边界见[契约 §16.7](../access-service-api-contract.md#contract-section-16)。

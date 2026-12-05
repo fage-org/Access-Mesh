@@ -1,6 +1,6 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
+import cn.ac.fage.accessmesh.access.engine.query.QueryEvidenceCapture;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionCheckAppService;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionViewAppService;
@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -25,11 +24,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-
 /**
  * 078 校准物化结果的引擎消费契约；直接装配候选结果，不冒充 072 推导/撤销实现。
  * <p>
@@ -76,8 +70,13 @@ class AutoGrantEngineContractPgIT {
     @Autowired private PermissionCheckAppService appService;
     @Autowired private PermissionViewAppService viewAppService;
     @Autowired private JdbcTemplate jdbc;
-    // 审计持久化异步实现另测；本类只锁定引擎发出的通知，避免异步 target spy 校验竞态。
-    @MockitoBean private AuditDomainService audit;
+    /** 执行一段判定并返回其输出的 CONFLICT_DETECTED 证据行（证据不落库，T-ACCESS-164）。 */
+    private static java.util.List<String> evidenceOf(Runnable judgement) {
+        try (var logs = QueryEvidenceCapture.open()) {
+            judgement.run();
+            return logs.linesStartingWith("CONFLICT_DETECTED");
+        }
+    }
 
     @Test
     void shouldKeepConditionsSpecificToEachCanonicalOperation() {
@@ -125,18 +124,16 @@ class AutoGrantEngineContractPgIT {
                 INSERT INTO permission_conflict_rule(tenant_id,conflict_type,first_operation_permission_id,second_operation_permission_id)
                 VALUES (?,'PERM_MUTEX',?,?)
                 """, TENANT, view, update);
-        // VIEW 判定收集 VIEW 与覆盖它的 UPDATE；UPDATE 判定只收集 UPDATE。
-        assertThat(check(f, "VIEW")).isFalse();
-        assertThat(check(f, "UPDATE")).isTrue();
-        verify(audit, times(1)).asyncRecordQueryEvidence(any(AuditDomainService.OperationLogEntry.class));
-        clearInvocations(audit);
-        assertThat(batch(f, "VIEW", "UPDATE")).containsExactly(false, true);
-        verify(audit, times(1)).asyncRecordQueryEvidence(any(AuditDomainService.OperationLogEntry.class));
-        clearInvocations(audit);
-        assertThat(viewAppService.getEffectiveResourceAccess(TENANT, viewReq(f)).instanceIdsByType())
+        // VIEW 判定收集 VIEW 与覆盖它的 UPDATE；UPDATE 判定只收集 UPDATE。三个入口各一条证据行
+        // （证据不落库，T-ACCESS-164：按 CONFLICT_DETECTED WARN 日志行计）。
+        assertThat(evidenceOf(() -> {
+            assertThat(check(f, "VIEW")).isFalse();
+            assertThat(check(f, "UPDATE")).isTrue();
+        })).hasSize(1);
+        assertThat(evidenceOf(() -> assertThat(batch(f, "VIEW", "UPDATE")).containsExactly(false, true))).hasSize(1);
+        assertThat(evidenceOf(() -> assertThat(viewAppService.getEffectiveResourceAccess(TENANT, viewReq(f)).instanceIdsByType())
             .as("视图面 GRANT_LIST＋ENFORCE：互斥两端同场双丢，无实例事实")
-            .isEmpty();
-        verify(audit, times(1)).asyncRecordQueryEvidence(any(AuditDomainService.OperationLogEntry.class));
+            .isEmpty())).hasSize(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE abstract_role_id=? AND delete_flag=0",
                 Integer.class, f.role())).as("互斥不改变已保留的物化事实").isEqualTo(2);
     }

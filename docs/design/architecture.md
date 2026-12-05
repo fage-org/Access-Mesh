@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
+last_reviewed: 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平台审计与本地留痕）；此前 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -197,7 +197,7 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 - **字典管理**：系统字典/枚举值维护
 - **通知/消息**：系统公告 + 站内信
 - **文件管理**：本地磁盘文件上传下载（单实例约束，无对象存储）
-- **审计日志**：用户操作行为记录
+- **审计**：平台运营操作审计（`platform_audit_log`）；租户侧操作日志已随 T-ACCESS-164 移除
 - **任务调度**：定时任务管理
 - **系统设置**：系统级配置参数管理
 
@@ -213,11 +213,11 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 | 6   | 字典管理    | ~6         | sys_dict_type, sys_dict_data | 字典类型 + 字典数据CRUD，支持缓存                              |
 | 7   | 通知管理    | ~6         | sys_notice, sys_user_notice  | 系统公告 + 站内信，含已读/未读状态                              |
 | 8   | 文件管理    | ~4         | sys_file                     | 本地磁盘上传/下载/删除（单实例约束），文件元信息持久化                          |
-| 9   | 审计日志    | ~3         | operation_log（合并表）      | 操作日志记录 + 查询（`@OperationLog` AOP 自动采集；module=ADMIN/PERMISSION/ACCESS） |
+| 9   | 审计    | ~3         | platform_audit_log           | 平台审计：平台运营写操作的同事务成功审计与失败/PENDING 切面；租户旧审计三表已随 T-ACCESS-164 移除，失败尝试与网关拒绝改本地 WARN 日志 |
 | 10   | 任务调度    | ~5         | sys_job, sys_job_log, sys_task_execution | Spring Scheduler + 数据库租约（多实例抢占/续租/接管），兼演示定时任务中的权限控制 |
 | 11   | 系统设置    | ~3         | system_config（合并表）      | 系统级参数配置 CRUD（`admin.*`/`permission.*`/`access.*` 命名空间） |
 
-**接口总数不在此维护**（2026-08 口径：文档不携带活计数，实际路径/DTO 清单以 `HttpApiPathSnapshotTest` 快照为唯一载体；管理面 sys_* 14 张表；sys_config/sys_audit_log 已并入合并表 system_config/operation_log，sys_sync_task 已随 T-ACCESS-005 退役）
+**接口总数不在此维护**（2026-08 口径：文档不携带活计数，实际路径/DTO 清单以 `HttpApiPathSnapshotTest` 快照为唯一载体；管理面 sys_* 14 张表；sys_config/sys_audit_log 曾并入合并表 system_config/operation_log，sys_sync_task 已随 T-ACCESS-005 退役，operation_log 与另两张租户审计表已随 T-ACCESS-164 退役）
 
 ### 3.3 核心模型设计概要
 

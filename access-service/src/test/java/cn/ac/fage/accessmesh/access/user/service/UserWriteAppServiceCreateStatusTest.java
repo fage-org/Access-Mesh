@@ -15,7 +15,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,7 +59,6 @@ class UserWriteAppServiceCreateStatusTest {
     @Mock private AdminPermissionValidator permissionValidator;
     @Mock private OrgVisibilityQueryAppService orgVisibilityQueryService;
     @Mock private LocalProjectionDomainService localProjectionDomainService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
 
     private UserWriteAppServiceImpl service;
@@ -75,7 +73,6 @@ class UserWriteAppServiceCreateStatusTest {
             permissionValidator,
             orgVisibilityQueryService,
             localProjectionDomainService,
-            auditDomainService,
             treeWriteLockSupport
         , org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class));
         // 绑定带操作者的用户上下文：operatorId 非 null 时 currentOperatorId 跳过 StpUtil 兜底（纯单测无 Sa-Token 上下文）

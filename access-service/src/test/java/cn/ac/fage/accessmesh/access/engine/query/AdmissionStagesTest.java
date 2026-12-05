@@ -2,7 +2,6 @@ package cn.ac.fage.accessmesh.access.engine.query;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.engine.util.RolePermEntryMapper;
@@ -19,6 +18,7 @@ import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConditionMapper;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
 import cn.ac.fage.accessmesh.access.rule.service.domain.impl.PermissionConditionDomainServiceImpl;
 import cn.ac.fage.accessmesh.access.rule.service.domain.impl.PermissionConflictDomainServiceImpl;
+import cn.ac.fage.accessmesh.access.support.LogCapture;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import tools.jackson.databind.ObjectMapper;
@@ -49,7 +49,18 @@ class AdmissionStagesTest {
     final PermissionConflictRuleMapper rules = mock(PermissionConflictRuleMapper.class);
     final SubjectDomainService subjects = mock(SubjectDomainService.class);
     final CacheService cache = mock(CacheService.class);
-    final AuditDomainService audit = mock(AuditDomainService.class);
+    /** 证据日志记录器（证据不落库，T-ACCESS-164）：逐用例实例隔离。 */
+    final LogCapture evidenceLog = LogCapture.warn(QueryAuditCollector.class);
+
+    @org.junit.jupiter.api.AfterEach
+    void closeEvidenceLog() {
+        evidenceLog.close();
+    }
+
+    List<String> evidenceLines() {
+        return evidenceLog.linesStartingWith("CONFLICT_DETECTED");
+    }
+
     final List<RoleResourcePermission> candidates = new ArrayList<>();
     final List<RoleResourcePermission> parents = new ArrayList<>();
     QueryExecutionEngine engine;
@@ -65,12 +76,12 @@ class AdmissionStagesTest {
         ObjectMapper json = JsonMapper.builder().configureForJackson2().build();
         var conditionService = new PermissionConditionDomainServiceImpl(conditionRows,
             mock(RoleResourcePermissionDomainService.class), json, cache);
-        var conflictService = new PermissionConflictDomainServiceImpl(rules, cache, json, audit, operations, subjects);
+        var conflictService = new PermissionConflictDomainServiceImpl(rules, cache, json, operations, subjects);
         engine = new QueryExecutionEngine(Clock.fixed(Instant.parse("2004-01-02T02:00:00Z"), ZoneOffset.UTC),
             new QueryReadSupport(types, operations, mock(ResourceEntityDomainService.class),
                 mock(AbstractRoleMapper.class), grants, cache, new RolePermEntryMapper(), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class)),
             subjects, conditionService, conflictService, resources,
-            new QueryAuditCollector(audit, QueryEngineMetrics.noop()), QueryEngineMetrics.noop());
+            new QueryAuditCollector(), QueryEngineMetrics.noop());
     }
 
     QueryResult execute(QueryItem... items) {
@@ -136,7 +147,7 @@ class AdmissionStagesTest {
         assertThat(result.coverage().requestedSelectionComplete()).isFalse();
         assertThat(kept(facts())).hasSize(2);
         verify(rules, never()).selectByConflictType(anyLong(), eq("PERM_MUTEX"));
-        verifyNoInteractions(audit);
+        assertThat(evidenceLines()).isEmpty();
     }
 
     @Test
@@ -311,9 +322,7 @@ class AdmissionStagesTest {
         var result = engine.execute(new QueryRequest(1L, new User(100L), CallerContext.of(null), ReadOptions.defaults(),
             List.of(QueryItem.admission("user", VIEW, OutputSpec.minimal()))));
         assertThat(((AdmissionResult) result.orderedResults().getFirst()).reason()).isEqualTo(AdmissionResult.Reason.NO_ROLE);
-        var captured = org.mockito.ArgumentCaptor.forClass(AuditDomainService.OperationLogEntry.class);
-        verify(audit).asyncRecordQueryEvidence(captured.capture());
-        assertThat(captured.getValue().summary()).contains("authorizationStage=OPERATION_ADMISSION", "Role mutex evidence")
+        assertThat(evidenceLines()).singleElement().asString().contains("authorizationStage=OPERATION_ADMISSION", "Role mutex evidence")
             .doesNotContain("Perm conflict evidence");
         verify(grants, never()).selectAdmissionCandidatesByTypeMasks(anyLong(), anySet(), anyList());
     }

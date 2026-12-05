@@ -139,7 +139,7 @@ public class GlobalExceptionHandler {
      * 返回请求体格式错误的提示。
      * 日志只记异常类名与根因类名（T-PERM-110）：解析错误消息携带出错点附近的
      * 原始请求体片段（密码/token 可能外泄），且该通道发生在进 Controller 之前，
-     * 操作日志 AOP 的「不记录请求参数」覆盖不到。
+     * 入口切面的「不记录请求参数」约定覆盖不到。
      * </p>
      *
      * @param e JSON解析异常对象

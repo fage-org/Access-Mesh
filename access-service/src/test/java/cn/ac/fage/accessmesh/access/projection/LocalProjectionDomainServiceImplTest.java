@@ -269,10 +269,9 @@ class LocalProjectionDomainServiceImplTest {
         when(userRoleMapper.selectValidByUserTargetRelation(TENANT, Set.of(100L), Set.of(200L), Set.of(200L), ResourceTypeCode.ROLE))
             .thenReturn(List.of(existing));
 
-        Map<LocalProjectionDomainService.UserOrgBindKey, Long> result = service.batchBindUserOrg(TENANT,
+        service.batchBindUserOrg(TENANT,
             List.of(new LocalProjectionDomainService.UserOrgBindKey(10L, 20L, "ORG", null)));
 
-        assertThat(result).containsEntry(new LocalProjectionDomainService.UserOrgBindKey(10L, 20L, "ORG", null), 555L);
         verify(userRoleMapper, never()).insertBatch(any());
         // 已有行统一批量刷新（单条 SQL），不再循环单条 update
         verify(userRoleMapper, never()).update(any(UserRole.class));

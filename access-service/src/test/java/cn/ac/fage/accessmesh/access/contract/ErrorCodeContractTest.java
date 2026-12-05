@@ -56,11 +56,16 @@ class ErrorCodeContractTest {
      * 归并后新增码的退役登记（枚举名已从当前合并册移除，退役码值不得被复用）：
      * ROLE_API_RETIRED(10111) 随 admin 侧角色写代理端点删除退役（T-ADMIN-024：
      * /role/create、/role/grant-menu、/role/revoke-menu、/user-role/assign、
-     * /user-role/revoke 经核实无存量调用方直删，不留兼容层）。
+     * /user-role/revoke 经核实无存量调用方直删，不留兼容层）；
+     * DEPLOYMENT_JOB_READONLY(10603) 随审计清理任务（部署方管理任务只读守卫）移除退役、
+     * AUDIT_EXPORT_LIMIT_EXCEEDED(11201) 随租户审计日志导出移除退役（T-ACCESS-164：
+     * 租户旧审计整体移除，平台审计保留）。
      * 不在 PRE_MERGE_BASELINE 内（归并后新增），故独立登记。
      */
     private static final Map<String, Integer> RETIRED_POST_MERGE_ADMIN =
-        Map.of("ROLE_API_RETIRED", 10111);
+        Map.of("ROLE_API_RETIRED", 10111,
+            "DEPLOYMENT_JOB_READONLY", 10603,
+            "AUDIT_EXPORT_LIMIT_EXCEEDED", 11201);
 
     /**
      * 归并前基线（git 5f1e65dd5^，管理段 + 权限段全量条目）。T-ACCESS-038 合一后键 =
@@ -234,7 +239,7 @@ class ErrorCodeContractTest {
     }
 
     @Test
-    @DisplayName("退役登记：归并后新增码 ROLE_API_RETIRED(10111) 已删除且码值不复用")
+    @DisplayName("退役登记：归并后新增退役码已删除且码值不复用（ROLE_API_RETIRED、DEPLOYMENT_JOB_READONLY、AUDIT_EXPORT_LIMIT_EXCEEDED）")
     void postMergeRetiredAdminCodes_removedAndNotReused() {
         Map<String, Integer> current = accessByName();
         Map<Integer, String> currentByCode = current.entrySet().stream()

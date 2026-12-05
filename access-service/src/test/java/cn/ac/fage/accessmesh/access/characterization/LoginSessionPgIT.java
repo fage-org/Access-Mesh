@@ -2,7 +2,9 @@ package cn.ac.fage.accessmesh.access.characterization;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.LogCapture;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -199,21 +201,23 @@ class LoginSessionPgIT {
         assertThat(token).isNotBlank();
         assertThat(loginBody.get("data").get("expiresIn").asLong())
             .isEqualTo(cn.dev33.satoken.SaManager.getConfig().getTimeout());
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM sys_login_log WHERE tenant_id=? AND username=? AND status=1", Integer.class, TENANT, USERNAME))
-            .as("单连接池中成功日志也须落库，不能因嵌套借连接超时而仅告警").isEqualTo(1);
 
-        // 验证码一次性消费：同 captchaId 二次登录必失败（Lua 已 DEL）
-        MvcResult replay = mockMvc.perform(post("/api/access/auth/login")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(mapper.writeValueAsString(Map.of(
-                    "tenantCode", cn.ac.fage.accessmesh.access.it.TenantTestSupport.CODE, "username", USERNAME, "password", PASSWORD,
-                    "captchaId", captchaId, "captchaCode", captchaCode, "clientId", "console"))))
-            .andReturn();
-        JsonNode replayBody = mapper.readTree(
-            replay.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        // 验证码一次性消费：同 captchaId 二次登录必失败（Lua 已 DEL）；拒绝必留一条 LOGIN_FAILED WARN
+        JsonNode replayBody;
+        try (var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
+            MvcResult replay = mockMvc.perform(post("/api/access/auth/login")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(mapper.writeValueAsString(Map.of(
+                        "tenantCode", cn.ac.fage.accessmesh.access.it.TenantTestSupport.CODE, "username", USERNAME, "password", PASSWORD,
+                        "captchaId", captchaId, "captchaCode", captchaCode, "clientId", "console"))))
+                .andReturn();
+            replayBody = mapper.readTree(
+                replay.getResponse().getContentAsString(StandardCharsets.UTF_8));
+            assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+                .as("验证码失败日志在登录事务回滚后仍可见")
+                .contains("username=" + USERNAME + " reason=验证码错误 clientIp=");
+        }
         assertThat(replayBody.get("code").asInt()).isNotEqualTo(200);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM sys_login_log WHERE tenant_id=? AND username=? AND status=0", Integer.class, TENANT, USERNAME))
-            .as("登录回滚后验证码失败审计独立落库").isEqualTo(1);
 
         // 会话消费：userinfo 200（RequestContextInterceptor 经 Sa-Token 会话绑定身份）
         mockMvc.perform(post("/api/access/auth/userinfo")
@@ -230,18 +234,21 @@ class LoginSessionPgIT {
     }
 
     @Test
-    void wrongPasswordStillPersistsAuditWithOnlyOneConnection() throws Exception {
+    void wrongPasswordStillLogsFailureWithOnlyOneConnection() throws Exception {
         String username = "audit_" + UUID.randomUUID().toString().substring(0, 8);
         jdbc.update("INSERT INTO sys_user (id,tenant_id,username,password,name,status,user_type,force_reset_pwd) VALUES (910503,?,?,?,?,1,3,false)",
             TENANT, username, cn.dev33.satoken.secure.BCrypt.hashpw(PASSWORD), "audit pool");
         String captcha = UUID.randomUUID().toString();
         stringRedisTemplate.opsForValue().set("captcha:" + captcha, "3141", 5, TimeUnit.MINUTES);
-        var result = mockMvc.perform(post("/api/access/auth/login").contentType(MediaType.APPLICATION_JSON)
-            .content(mapper.writeValueAsString(Map.of("tenantCode", cn.ac.fage.accessmesh.access.it.TenantTestSupport.CODE,
-                "username", username, "password", "WrongPass9", "captchaId", captcha, "captchaCode", "3141"))))
-            .andExpect(status().isOk()).andReturn();
-        assertThat(mapper.readTree(result.getResponse().getContentAsString()).path("code").asInt()).isEqualTo(10005);
-        assertThat(jdbc.queryForList("SELECT fail_reason FROM sys_login_log WHERE tenant_id=? AND username=? AND status=0", String.class, TENANT, username))
-            .containsExactly("密码错误");
+        try (var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
+            var result = mockMvc.perform(post("/api/access/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("tenantCode", cn.ac.fage.accessmesh.access.it.TenantTestSupport.CODE,
+                    "username", username, "password", "WrongPass9", "captchaId", captcha, "captchaCode", "3141"))))
+                .andExpect(status().isOk()).andReturn();
+            assertThat(mapper.readTree(result.getResponse().getContentAsString()).path("code").asInt()).isEqualTo(10005);
+            assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+                .as("单连接池下登录失败日志不占数据库连接，照常输出")
+                .contains("username=" + username + " reason=密码错误 clientIp=");
+        }
     }
 }

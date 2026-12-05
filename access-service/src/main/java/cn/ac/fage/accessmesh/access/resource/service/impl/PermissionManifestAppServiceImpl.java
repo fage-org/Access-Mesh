@@ -1,6 +1,5 @@
 package cn.ac.fage.accessmesh.access.resource.service.impl;
 
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
@@ -64,8 +63,6 @@ public class PermissionManifestAppServiceImpl implements PermissionManifestAppSe
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "PERMISSION_MANIFEST_FULL_SYNC", targetType = "service_manifest_sync",
-            targetId = "", summary = "'publish permission manifest'")
     @PermissionChange
     public SyncResultResp fullSync(Long tenantId, PermissionManifestReq request) {
         var normalized = normalizer.normalize(request);

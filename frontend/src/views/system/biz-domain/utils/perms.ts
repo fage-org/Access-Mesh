@@ -15,7 +15,7 @@ import { PERMISSION_CODE } from "@/constants/access";
  *   后端 `listBizDomains`/`getBizDomain` 以 `DOMAIN:VIEW` 校验（ResourceTypeCode.DOMAIN）。
  *   种子接入已收口（T-PERM-026）：原「DOMAIN 权限种子缺失」经核实为误报——权威 DDL CRUD 预置组
  *   （全部 resource_type CROSS JOIN）已覆盖 DOMAIN VIEW 操作位；真实缺口为空库 bootstrap 固定图
- *   未持 DOMAIN:VIEW（无授予起点死锁），已补入 businessGrants（OPERATION_LOG:VIEW 先例）。
+ *   未持 DOMAIN:VIEW（无授予起点死锁），已补入 businessGrants（沿同类页面门禁类型的固定图授予先例）。
  *
  * - `SYSTEM_CONFIG:VIEW` / `SYSTEM_CONFIG:MANAGE`（资源类型 SYSTEM_CONFIG，复用）—— domain-config 子区 +
  *   biz-domain 写操作门禁：

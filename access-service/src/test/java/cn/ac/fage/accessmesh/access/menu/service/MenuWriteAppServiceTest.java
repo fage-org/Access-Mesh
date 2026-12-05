@@ -11,7 +11,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import com.mybatisflex.core.update.UpdateWrapper;
@@ -55,7 +54,6 @@ class MenuWriteAppServiceTest {
     @Mock private MenuDomainService menuDomainService;
     @Mock private AdminPermissionValidator permissionValidator;
     @Mock private LocalProjectionDomainService localProjectionDomainService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
 
     private MenuWriteAppServiceImpl service;
@@ -66,7 +64,6 @@ class MenuWriteAppServiceTest {
             menuDomainService,
             permissionValidator,
             localProjectionDomainService,
-            auditDomainService,
             treeWriteLockSupport
         );
         TenantContextHolder.setTenantId(TENANT);
@@ -109,7 +106,6 @@ class MenuWriteAppServiceTest {
         verify(localProjectionDomainService).upsertAdminMenu(
             anyLong(), isNull(), eq("菜单X"), anyLong(), any());
         verify(localProjectionDomainService, never()).deleteAdminMenu(anyLong(), anyLong());
-        verify(auditDomainService).recordChangeLog(any(), any());
     }
 
     @Test
@@ -464,13 +460,11 @@ class MenuWriteAppServiceTest {
     void deleteCleansProjectionWithResourceId() {
         when(menuDomainService.selectValidById(TENANT, MENU_ID)).thenReturn(menu("HIDDEN"));
         when(menuDomainService.hasChildren(TENANT, MENU_ID)).thenReturn(false);
-        when(localProjectionDomainService.findAdminMenuResourceId(TENANT, MENU_ID)).thenReturn(300L);
 
         service.deleteMenu(MENU_ID);
 
         verify(menuDomainService).softDeleteBatch(TENANT, java.util.List.of(MENU_ID));
         verify(localProjectionDomainService).deleteAdminMenu(TENANT, MENU_ID);
-        verify(auditDomainService).recordChangeLog(any(), any());
     }
 
     @Test
@@ -509,7 +503,6 @@ class MenuWriteAppServiceTest {
     void deleteAcquiresTreeWriteLockBeforeFirstEntityRead() {
         when(menuDomainService.selectValidById(TENANT, MENU_ID)).thenReturn(menu("HIDDEN"));
         when(menuDomainService.hasChildren(TENANT, MENU_ID)).thenReturn(false);
-        when(localProjectionDomainService.findAdminMenuResourceId(TENANT, MENU_ID)).thenReturn(300L);
 
         service.deleteMenu(MENU_ID);
 

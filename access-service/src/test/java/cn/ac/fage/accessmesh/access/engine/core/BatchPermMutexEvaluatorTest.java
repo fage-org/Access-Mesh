@@ -6,7 +6,6 @@ import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.rule.entity.PermissionConflictRule;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.BatchPermMutexEvaluator;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
@@ -30,11 +29,12 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import cn.ac.fage.accessmesh.access.rule.service.domain.impl.PermissionConflictDomainServiceImpl;
+import cn.ac.fage.accessmesh.access.support.LogCapture;
 
 /**
  * {@link BatchPermMutexEvaluator}（T-PERM-061 请求级批量互斥评估器）单元测试。
  * <p>
- * 锁计算零通知（互斥命中审计由新引擎按 ConflictEvidence 受控提交，T-PERM-088）、
+ * 锁计算零通知（互斥命中证据日志由新引擎按 ConflictEvidence 受控输出，T-PERM-088）、
  * 静态数据共享装载（规则一次、操作索引按 distinct 类型一次）与集合语义
  * （两端同场才冲突且两端全丢）。
  * </p>
@@ -49,7 +49,6 @@ class BatchPermMutexEvaluatorTest {
 
     @Mock private PermissionConflictRuleMapper conflictRuleMapper;
     @Mock private CacheService cacheService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private OperationPermissionDomainService operationPermissionMapper;
     @Mock private cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService subjectDomainService;
 
@@ -58,7 +57,7 @@ class BatchPermMutexEvaluatorTest {
     @BeforeEach
     void setUp() {
         service = new PermissionConflictDomainServiceImpl(conflictRuleMapper, cacheService,
-            JsonMapper.builder().configureForJackson2().build(), auditDomainService, operationPermissionMapper,
+            JsonMapper.builder().configureForJackson2().build(), operationPermissionMapper,
             subjectDomainService);
     }
 
@@ -97,12 +96,12 @@ class BatchPermMutexEvaluatorTest {
         stubOperations(VIEW_BIT, UPDATE_BIT);
 
         BatchPermMutexEvaluator evaluator = service.openBatchMutexEvaluator(TENANT);
-        evaluator.compute(List.of(entry(VIEW_BIT), entry(UPDATE_BIT)));
-        evaluator.compute(List.of(entry(VIEW_BIT)));
-
-        // 计算不通知（解耦，T-ACCESS-152 起证据两入口都不得触达）；规则请求级装载一次
-        verify(auditDomainService, never()).asyncRecordLog(any());
-        verify(auditDomainService, never()).asyncRecordQueryEvidence(any());
+        try (var logs = LogCapture.warn(PermissionConflictDomainServiceImpl.class)) {
+            evaluator.compute(List.of(entry(VIEW_BIT), entry(UPDATE_BIT)));
+            evaluator.compute(List.of(entry(VIEW_BIT)));
+            // 计算不通知（解耦，T-ACCESS-152 起证据由新引擎根级输出）：compute 不得输出冲突日志
+            assertTrue(logs.linesStartingWith("CONFLICT_DETECTED").isEmpty());
+        }
         verify(conflictRuleMapper, times(1)).selectByConflictType(eq(TENANT), eq("PERM_MUTEX"));
         // 操作索引按 distinct 类型装载一次
         verify(operationPermissionMapper, times(1)).selectByTenantAndResourceTypes(TENANT, java.util.Set.of(TYPE));

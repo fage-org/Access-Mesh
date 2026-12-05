@@ -54,20 +54,4 @@ class MicrometerQueryEngineMetricsTest {
         assertThat(registry.find("access.query.execution").tag("outcome", "TECHNICAL_FAILURE").timer())
             .as("未打点的终态不注册 meter（零计数）").isNull();
     }
-
-    @Test
-    @DisplayName("证据提交失败按类别计数（不带 ID 标签）")
-    void shouldRecordEvidenceSubmissionFailureByKind() {
-        SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        MicrometerQueryEngineMetrics metrics = new MicrometerQueryEngineMetrics(registry);
-
-        metrics.evidenceSubmissionFailed(QueryEngineMetrics.EvidenceKind.PERM_RULE);
-        metrics.evidenceSubmissionFailed(QueryEngineMetrics.EvidenceKind.PERM_RULE);
-        metrics.evidenceSubmissionFailed(QueryEngineMetrics.EvidenceKind.ROLE_PAIR);
-
-        assertThat(registry.get("access.query.evidence.failed").tag("kind", "PERM_RULE").counter().count())
-            .isEqualTo(2.0);
-        assertThat(registry.get("access.query.evidence.failed").tag("kind", "ROLE_PAIR").counter().count())
-            .isEqualTo(1.0);
-    }
 }

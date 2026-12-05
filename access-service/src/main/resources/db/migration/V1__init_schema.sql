@@ -12,14 +12,12 @@
 --   system_config = sys_config + 原 system_config（字段取超集；tenant_id+config_key 唯一；
 --                   键使用 admin.*/permission.*/access.* 命名空间；存量种子键已迁移至 admin.* 前缀
 --                   （T-ACCESS-007），见下方 INSERT 种子，新增键经 upsert 入口 fail-closed 校验前缀）
---   operation_log  = sys_audit_log + 原 operation_log（字段取超集；target_id 使用字符串；
---                   模块标识 ADMIN/PERMISSION/ACCESS；request_body 停用恒 NULL，T-ACCESS-025 参数序列化收敛）
 --
 -- 软删约定（与旧库一致）：
 --   delete_flag BIGINT：0 = 未删除，删除时填本行 id（确保唯一约束不冲突）
 --   deleted_at TIMESTAMPTZ：纯审计字段，记录删除时间，不参与索引条件
 --   租户业务唯一索引和业务查询使用 WHERE delete_flag = 0；sys_tenant.code 全局唯一且不复用
---   例外：sys_login_log、operation_log、sys_job_log、permission_change_log、platform_audit_log 不做软删除
+--   例外：sys_job_log、platform_audit_log 不做软删除
 --
 -- 本地投影所有权（access-service-architecture §4.2）：
 --   abstract_user / abstract_role / user_role 增加可空列 owner_service_code：
@@ -33,7 +31,7 @@
 --   sys_oauth2_client：不预置客户端，各租户经管理入口自行注册。
 --   type_definition：user_type/role_type/resource_type 三组；type_value 为权威数值，按
 --     T-ACCESS-016 §13 定稿重编（T-ACCESS-018 落地）；代码不硬编码数值，运行时经
---     TypeResolutionService 动态解析；退役值 16/17/18/19/22/28 不复用
+--     TypeResolutionService 动态解析；退役值 16/17/18/19/22/28/30/31 不复用
 --   operation_permission：三组——①全部静态 resource_type 各预置 CRUD 四操作（CREATE bit=1/
 --     VIEW bit=2/UPDATE bit=4 继承2/DELETE bit=8 继承2，CROSS JOIN 派生，DDL 直接种入的类型
 --     不会触发运行时生成必须在初始化阶段种入）；②非预置扩展操作（ORG 六码同名同 bit 迁移自
@@ -66,13 +64,11 @@
 --     RESOURCE=7 / SERVICE=8 / DOMAIN=9 / TYPE_DEFINITION=10 / SYSTEM_CONFIG=11 /
 --     OPERATION=12 / CONDITION=13 / CONFLICT_RULE=14 / DEPENDENCY=15 / ADMIN_DICT=20 /
 --     ADMIN_DICT_DATA=21 / ADMIN_OAUTH2_CLIENT=23 / ADMIN_NOTICE=24 / ADMIN_FILE=25 /
---     ADMIN_JOB=26 / ADMIN_ORG_TREE_CONFIG=27 / ORG=29（新值，退役值 17 不复用）/
---     OPERATION_LOG=30（操作日志查询门禁，T-PERM-025 审计分离）、
---     PERMISSION_CHANGE_LOG=31（权限变更日志查询门禁，T-PERM-032 审计分离）
+--     ADMIN_JOB=26 / ADMIN_ORG_TREE_CONFIG=27 / ORG=29（新值，退役值 17 不复用）
 --   收敛映射：ADMIN_USER(16)→USER(6)、ADMIN_ROLE(18)→ROLE(5)、ADMIN_MENU(19)→MENU(1)、
 --     ADMIN_CONFIG(22)→SYSTEM_CONFIG(11)、ADMIN_ORG(17)→ORG(29)；ADMIN_SYNC_TASK(28) 删除；
---     退役段 16/17/18/19/22/28 不复用；ADMIN_DICT/ADMIN_DICT_DATA/ADMIN_OAUTH2_CLIENT/
---     ADMIN_NOTICE/ADMIN_FILE/ADMIN_JOB/ADMIN_ORG_TREE_CONFIG 无重复对象不改名
+--     退役段 16/17/18/19/22/28/30/31 不复用（30/31 为随 T-ACCESS-164 移除的租户审计日志查询门禁类型）；
+--     ADMIN_DICT/ADMIN_DICT_DATA/ADMIN_OAUTH2_CLIENT/ADMIN_NOTICE/ADMIN_FILE/ADMIN_JOB/ADMIN_ORG_TREE_CONFIG 无重复对象不改名
 --   扩展操作归属与 bit 终值（uk_operation_permission_typed_bit 要求同类型 code/bit 均唯一）：
 --     ADMIN_USER:ENABLE bit16→USER:ENABLE bit32（USER 下 16 曾被 MANAGE 占用，该码随
 --     T-ACCESS-034 退役后位空闲不复用）；
@@ -130,30 +126,6 @@ COMMENT ON COLUMN sys_oauth2_client.delete_flag IS '逻辑删除：0=未删除�
 
 -- 预置客户端数据
 -- OAuth2 客户端由各租户自行注册，不随建表或开通预置。
-
--- -----------------------------------------------------------------------------
--- 2. sys_login_log - 登录日志（不软删除，默认永久保留；可配置期限清理）
--- -----------------------------------------------------------------------------
-CREATE TABLE sys_login_log (
-    id          BIGSERIAL PRIMARY KEY,
-    tenant_id   BIGINT NOT NULL,
-    user_id     BIGINT,
-    username    VARCHAR(64),
-    login_type  VARCHAR(32) NOT NULL,
-    client_id   VARCHAR(128),
-    ip_address  VARCHAR(64),
-    user_agent  VARCHAR(512),
-    status      SMALLINT NOT NULL DEFAULT 0,
-    fail_reason VARCHAR(256),
-    login_at    TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_login_log_tenant_time ON sys_login_log (tenant_id, login_at DESC);
-CREATE INDEX idx_login_log_username ON sys_login_log (tenant_id, username);
-
-COMMENT ON TABLE sys_login_log IS '登录日志，不软删除，默认永久保留；可配置期限清理';
-COMMENT ON COLUMN sys_login_log.login_type IS '登录方式：PASSWORD/SMS/OAUTH2';
-COMMENT ON COLUMN sys_login_log.status IS '结果：0=失败，1=成功';
 
 -- -----------------------------------------------------------------------------
 -- 3. sys_user - 用户表（管理面事实源，投影到权限面 abstract_user）
@@ -487,9 +459,6 @@ CREATE TABLE sys_job (
     delete_flag     BIGINT NOT NULL DEFAULT 0
 );
 
-CREATE UNIQUE INDEX uk_job_audit_retention ON sys_job (tenant_id, invoke_target)
-    WHERE delete_flag = 0 AND invoke_target = 'auditRetentionTask.cleanup';
-
 CREATE INDEX idx_job_tenant_status ON sys_job (tenant_id, status) WHERE delete_flag = 0;
 
 COMMENT ON TABLE sys_job IS '定时任务配置';
@@ -557,50 +526,6 @@ COMMENT ON COLUMN system_config.delete_flag IS '逻辑删除：0=未删除，删
 
 -- 预置配置项（原 sys_config 种子，T-ACCESS-007 迁移至 admin.* 命名空间）
 -- 基础种子统一见文件末尾 initialize_tenant_baseline(p_tenant_id)。
-
--- -----------------------------------------------------------------------------
--- 16. operation_log - 操作日志（合并 sys_audit_log + 原 operation_log，字段取超集；
---     不做软删除；target_id 使用字符串；request_body 停用恒 NULL（T-ACCESS-025 参数序列化收敛）；
---     module 三值枚举 ADMIN/PERMISSION/ACCESS，T-ACCESS-007 收敛）
--- -----------------------------------------------------------------------------
-CREATE TABLE operation_log (
-    id             BIGSERIAL PRIMARY KEY,
-    tenant_id      BIGINT NOT NULL,
-    module         VARCHAR(64) NOT NULL,   -- 模块标识三值枚举：ADMIN/PERMISSION/ACCESS（按事务边界判定）
-    action         VARCHAR(64) NOT NULL,
-    target_type    VARCHAR(64),
-    target_id      VARCHAR(256),           -- 字符串（合并口径，原 permission 为 BIGINT；256 覆盖 configKey 128 / roleExternalId 256 等业务键上限）
-    summary        VARCHAR(512),
-    operator_id    BIGINT,                 -- 原 permission operation_log
-    operator_name  VARCHAR(256),           -- 原 permission operation_log（user_id/username 旧 admin 双轨列已删，T-ACCESS-007 切面只写 operator 字段）
-    ip_address     VARCHAR(64),
-    request_id     VARCHAR(64) NOT NULL,    -- 请求 ID：Gateway X-Request-Id 或 access-service 直连兜底 UUID；无请求上下文写入由审计落点合成（T-PERM-021 F1.d 收紧）
-    request_url    VARCHAR(256),           -- 原 admin sys_audit_log
-    request_body   VARCHAR(4000),          -- 停用恒 NULL（T-ACCESS-025：方法参数不再序列化入库）
-    response_code  INT,                    -- 原 admin sys_audit_log
-    cost_time      INT,                    -- 原 admin sys_audit_log
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_operation_log_tenant_time ON operation_log (tenant_id, created_at DESC);    -- 原 permission idx_operation_log_tenant_time = 原 admin idx_audit_log_tenant_time，合并
-CREATE INDEX idx_operation_log_operator ON operation_log (tenant_id, operator_id, created_at DESC);  -- 原 permission
-CREATE INDEX idx_operation_log_target ON operation_log (tenant_id, target_type, target_id);   -- 原 permission
-CREATE INDEX idx_operation_log_tenant_module_time ON operation_log (tenant_id, module, created_at DESC);  -- T-ACCESS-007：module 三值化后按模块边界分页过滤
-CREATE INDEX idx_operation_log_request ON operation_log (request_id);  -- 原 permission（T-PERM-021 F1.d：列 NOT NULL 后谓词冗余去除）
-
-COMMENT ON TABLE operation_log IS '操作日志：轻量全量记录所有写操作，不软删除，默认永久保留，可配置期限清理；与 permission_change_log 区分：本表记所有操作，permission_change_log 只记权限变更详情';
-COMMENT ON COLUMN operation_log.module IS '所属模块，模块标识约定：ADMIN=管理面写 / PERMISSION=权限面写 / ACCESS=跨面写编排（T-ACCESS-041 措辞，枚举值不变）';
-COMMENT ON COLUMN operation_log.action IS '操作类型，`{业务对象}_{动作}` 大写事件码，如 USER_CREATE / CONFIG_UPDATE / ROLE_RESOURCE_PERMISSION_GRANT 等（各业务 @OperationLog 维护）';
-COMMENT ON COLUMN operation_log.target_type IS '操作目标类型';
-COMMENT ON COLUMN operation_log.target_id IS '操作目标ID（字符串，兼容业务键与数值 ID）';
-COMMENT ON COLUMN operation_log.summary IS '操作摘要';
-COMMENT ON COLUMN operation_log.operator_id IS '操作人ID（permission 侧语义）';
-COMMENT ON COLUMN operation_log.operator_name IS '操作人名称（permission 侧语义）';
-COMMENT ON COLUMN operation_log.request_url IS '请求URL（admin 侧语义）';
-COMMENT ON COLUMN operation_log.request_body IS '停用恒 NULL（T-ACCESS-025 操作日志参数序列化收敛；列保留兼容既有数据）';
-COMMENT ON COLUMN operation_log.response_code IS '公开响应信封 code：成功200、业务失败业务码、安全拒绝403、兜底99999（不等同于HTTP状态码）';
-COMMENT ON COLUMN operation_log.cost_time IS '耗时（毫秒）';
-COMMENT ON COLUMN operation_log.request_id IS '请求 ID（Gateway X-Request-Id 或 access-service 直连兜底生成 UUID；兼作链路追踪 ID——日志 MDC traceId 与网关响应 traceId 字段为同一值，无第二套追踪体系。T-PERM-021 F1.d 定案 2026-09-12：全链路单 ID 语义收敛 + NOT NULL 收紧，无请求上下文写入由审计落点合成 UUID）';
 
 -- -----------------------------------------------------------------------------
 -- 17. type_definition - 类型定义表（预置 + 租户可扩展，is_system 区分）
@@ -1366,43 +1291,6 @@ COMMENT ON COLUMN permission_conflict_rule.first_abstract_role_id IS '互斥角�
 COMMENT ON COLUMN permission_conflict_rule.second_abstract_role_id IS '互斥角色二（ROLE_MUTEX 时使用）';
 
 -- -----------------------------------------------------------------------------
--- 32. permission_change_log - 权限变更记录表（详细权限变更 diff）
--- -----------------------------------------------------------------------------
-CREATE TABLE permission_change_log (
-    id                         BIGSERIAL PRIMARY KEY,
-    tenant_id                  BIGINT NOT NULL,
-    entity_type                VARCHAR(64) NOT NULL,
-    entity_id                  BIGINT,
-    operation                  VARCHAR(16) NOT NULL,
-    old_snapshot               JSONB,
-    new_snapshot               JSONB,
-    diff_snapshot              JSONB,
-    affected_abstract_user_ids BIGINT[] DEFAULT '{}',
-    affected_abstract_role_ids BIGINT[] DEFAULT '{}',
-    change_reason              VARCHAR(512),
-    change_source              VARCHAR(32) NOT NULL,
-    request_id                 VARCHAR(64) NOT NULL,   -- 与 operation_log.request_id 同语义（T-PERM-021 F1.d 收紧）
-    created_by                 BIGINT,
-    created_at                 TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_change_log_tenant_users ON permission_change_log USING GIN (affected_abstract_user_ids);
-CREATE INDEX idx_change_log_tenant_roles ON permission_change_log USING GIN (affected_abstract_role_ids);
-CREATE INDEX idx_change_log_tenant_time ON permission_change_log (tenant_id, created_at DESC);
-CREATE INDEX idx_change_log_entity ON permission_change_log (tenant_id, entity_type, entity_id);
-CREATE INDEX idx_change_log_request_id ON permission_change_log (request_id);  -- T-PERM-021 F1.d：列 NOT NULL 后谓词冗余去除
-CREATE INDEX idx_change_log_event_time ON permission_change_log (tenant_id, (diff_snapshot->>'eventType'), created_at DESC) WHERE diff_snapshot IS NOT NULL;
-
-COMMENT ON TABLE permission_change_log IS '权限变更记录：详细记录权限相关变更的 before/after/diff，方便排查用户因配置问题导致权限失效';
-COMMENT ON COLUMN permission_change_log.entity_type IS '变更实体类型：user_role/role_resource_permission/abstract_user/abstract_role 等';
-COMMENT ON COLUMN permission_change_log.operation IS '操作：INSERT/UPDATE/DELETE/BATCH_DELETE/BATCH_REMOVE（后两者为 entityId=0 批量聚合行专用）';
-COMMENT ON COLUMN permission_change_log.old_snapshot IS '变更前快照(JSON)';
-COMMENT ON COLUMN permission_change_log.new_snapshot IS '变更后快照(JSON)';
-COMMENT ON COLUMN permission_change_log.diff_snapshot IS '结构化变更摘要(JSON)，用于权限排查展示和筛选。顶层包含 eventType + items[]，eventType/changeType 使用契约固定枚举；只描述本次写操作直接改变了什么，不计算用户最终有效权限 diff';
-COMMENT ON COLUMN permission_change_log.change_source IS '变更来源：MANUAL/SERVICE_SYNC（复用 PermConstants.MaintainSource）';
-COMMENT ON COLUMN permission_change_log.request_id IS '请求 ID（Gateway X-Request-Id 或 access-service 直连兜底生成 UUID；兼作链路追踪 ID——日志 MDC traceId 与网关响应 traceId 字段为同一值，无第二套追踪体系。T-PERM-021 F1.d 定案 2026-09-12：全链路单 ID 语义收敛 + NOT NULL 收紧，无请求上下文写入由审计落点合成 UUID）。同一次操作的多条记录通过此关联，并与当次 operation_log.request_id 同值——JOIN 复原完整审计链';
-
--- -----------------------------------------------------------------------------
 -- 33. sys_task_execution - 任务执行表（T-ACCESS-009 任务租约预建）
 --     多实例任务协调（access-service-architecture §8.1）：
 --       同一计划触发使用稳定 execution_key + 唯一约束，数据库原子抢占保证同一时刻
@@ -1576,9 +1464,8 @@ INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, i
     (p_tenant_id, 'role_type', 'GROUP_ROLE', 5, '分组角色', true, 5, 0, now(), now()),
     (p_tenant_id, 'role_type', 'BASIC_ROLE', 6, '基本角色', true, 6, 0, now(), now()),
     -- resource_type（T-ACCESS-016 §13.1 终态：五组管理类型已并入 USER/ROLE/MENU/
-    --   SYSTEM_CONFIG/ORG，ADMIN_SYNC_TASK 删除；T-PERM-025 增 OPERATION_LOG=30、
---   T-PERM-032 增 PERMISSION_CHANGE_LOG=31；
-    --   退役值 16/17/18/19/22/28 不复用；全表见文件头部终值分配表）
+    --   SYSTEM_CONFIG/ORG，ADMIN_SYNC_TASK 删除；
+    --   退役值 16/17/18/19/22/28/30/31 不复用；全表见文件头部终值分配表）
     (p_tenant_id, 'resource_type', 'MENU',                1,  '菜单',         true,  1, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'BUTTON',              2,  '按钮',         true,  2, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'API',                 3,  'API接口',      true,  3, 0, now(), now()),
@@ -1601,9 +1488,7 @@ INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, i
     (p_tenant_id, 'resource_type', 'ADMIN_FILE',         25,  '文件管理',     true, 25, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'ADMIN_JOB',          26,  '定时任务',     true, 26, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'ADMIN_ORG_TREE_CONFIG', 27, '组织树配置', true, 27, 0, now(), now()),
-    (p_tenant_id, 'resource_type', 'ORG',                29, '组织管理',     true, 29, 0, now(), now()),
-    (p_tenant_id, 'resource_type', 'OPERATION_LOG',      30, '操作日志',     true, 30, 0, now(), now()),
-    (p_tenant_id, 'resource_type', 'PERMISSION_CHANGE_LOG', 31, '权限变更日志', true, 31, 0, now(), now());
+    (p_tenant_id, 'resource_type', 'ORG',                29, '组织管理',     true, 29, 0, now(), now());
 
 UPDATE type_definition
 SET extra = '{"managedMode":"SYNC","syncSourceService":"access-service"}'

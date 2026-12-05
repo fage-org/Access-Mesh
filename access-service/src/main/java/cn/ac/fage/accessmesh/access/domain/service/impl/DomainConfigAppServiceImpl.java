@@ -1,8 +1,6 @@
 package cn.ac.fage.accessmesh.access.domain.service.impl;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.domain.dto.req.DomainConfigReq;
 import cn.ac.fage.accessmesh.access.domain.dto.resp.DomainConfigResp;
@@ -85,7 +83,6 @@ public class DomainConfigAppServiceImpl implements DomainConfigAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "DOMAIN_CONFIG_UPSERT", targetType = "domain_config", targetId = "#result.id()", summary = "'upsert domain config ' + #req.domainCode() + ':' + #req.configType()")
     public DomainConfigResp upsertDomainConfig(Long tenantId, DomainConfigReq req) {
         Long operatorId = OperatorContext.getOperatorId();
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.SYSTEM_CONFIG, null, OperationCode.MANAGE)) {
@@ -218,7 +215,6 @@ public class DomainConfigAppServiceImpl implements DomainConfigAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "DOMAIN_CONFIG_REMOVE", targetType = "domain_config", targetId = "", summary = "'batch remove domain configs'")
     public void deleteDomainConfigsByIds(Long tenantId, List<Long> ids, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -227,7 +223,6 @@ public class DomainConfigAppServiceImpl implements DomainConfigAppService {
         }
 
         if (ids == null || ids.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -236,14 +231,12 @@ public class DomainConfigAppServiceImpl implements DomainConfigAppService {
             .collect(Collectors.toSet());
 
         if (validInputIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
         List<DomainConfig> entities = domainConfigMapper.selectValidByIds(tenantId, validInputIds);
 
         if (entities.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -253,7 +246,6 @@ public class DomainConfigAppServiceImpl implements DomainConfigAppService {
 
         LocalDateTime now = LocalDateTime.now();
         domainConfigMapper.softDeleteBatch(tenantId, new java.util.ArrayList<>(validIds), now);
-        OperationLogRuntimeContext.setSummary("soft-deleted " + validIds.size() + " domain_config row(s)");
     }
 
     /**

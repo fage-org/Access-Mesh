@@ -42,7 +42,7 @@
 
 ## 待实施方案
 
-原[架构边界修复与维护复杂度收敛计划](../archive/2026-12-04/architecture-boundary-remediation-plan.md)跟踪的[操作目录统一](access-service-architecture.md#operation-catalog-consistency)、[查询规模与时间观测](access-service-architecture.md#query-observation-boundary)、[判定证据专属提交](access-service-architecture.md#query-evidence-submission)等已交付目标保持现役有效；该计划及另两份暂停计划已于 2026-12-04 随 39 张任务卡统一归档至[归档批次](../archive/2026-12-04/README.md)，后续演进由下方重构方案与分阶段计划承接。
+原[架构边界修复与维护复杂度收敛计划](../archive/2026-12-04/architecture-boundary-remediation-plan.md)跟踪的[操作目录统一](access-service-architecture.md#operation-catalog-consistency)、[查询规模与时间观测](access-service-architecture.md#query-observation-boundary)等已交付目标保持现役有效（原「判定证据专属提交」目标已随 T-ACCESS-164 与证据落库一并退役，[退役说明](access-service-architecture.md#query-evidence-submission)）；该计划及另两份暂停计划已于 2026-12-04 随 39 张任务卡统一归档至[归档批次](../archive/2026-12-04/README.md)，后续演进由下方重构方案与分阶段计划承接。
 
 | 文档 | 状态 | 关联计划 |
 |---|---|---|
@@ -116,7 +116,7 @@ Claude 按需技能位于 `.claude/skills/`。
 
 [候选独立部署与首次接入验收](../archive/2026-10-18/candidate-deployment-acceptance-plan.md)已完成；[最终证据](../archive/2026-10-18/tasks/evidence/candidate-deployment/verification.md)覆盖实际本地预览、同版本恢复与完整回归。当前架构、接入和示例设计已回写边界，不代表生产认证或正式发布。
 
-[登录审计事务边界](access-service-architecture.md#login-audit-transaction-boundary)已由 T-ACCESS-117 实施，验证见[2026-10-18 归档](../archive/2026-10-18/tasks/evidence/T-ACCESS-117/verification.md)。
+[登录审计事务边界](access-service-architecture.md#login-audit-transaction-boundary)已由 T-ACCESS-117 实施，验证见[2026-10-18 归档](../archive/2026-10-18/tasks/evidence/T-ACCESS-117/verification.md)。租户登录日志表移除后的失败留痕口径（`LOGIN_FAILED`）见同一节与[契约总册 §16.2](access-service-api-contract.md#contract-section-16-2)。
 
 [2026-10-18 批次](../archive/2026-10-18/README.md)包含服务凭证验收与 T-ACCESS-097 补归档；Q-069 已收敛。T-PERM-036、快照与内部任务均已完成；[2026-10-20 批次](../archive/2026-10-20/README.md)保存完整权限演示计划与验收。
 

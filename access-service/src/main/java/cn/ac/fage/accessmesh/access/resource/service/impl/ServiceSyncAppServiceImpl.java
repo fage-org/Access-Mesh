@@ -1,7 +1,6 @@
 package cn.ac.fage.accessmesh.access.resource.service.impl;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
@@ -81,8 +80,6 @@ public class ServiceSyncAppServiceImpl implements ServiceSyncAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "SERVICE_INTERFACE_SYNC_V2", targetType = "service_config",
-        targetId = "#req.serviceCode()", summary = "'sync operation admission declarations for ' + #req.serviceCode()")
     public ServiceConfigSyncResp syncInterfacesV2(Long tenantId, ServiceConfigSyncV2Req req) {
         return sync(tenantId, InterfaceSyncDefinition.from(req));
     }

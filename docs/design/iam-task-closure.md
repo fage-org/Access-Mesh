@@ -3,7 +3,7 @@ doc_type: design
 title: IAM 核心正确性与用户任务闭环方案
 status: draft
 domain: cross-service
-last_reviewed: 2026-11-25
+last_reviewed: 2026-12-05（失败留痕与同步事务说明随租户旧审计移除同步）；此前 2026-11-25
 ---
 
 # IAM 核心正确性与用户任务闭环方案
@@ -45,14 +45,14 @@ last_reviewed: 2026-11-25
 <a id="oauth"></a>
 ### 2.2 授权码与原客户端绑定（F002，T-ADMIN-028；✅ 已实施 2026-09-22）
 
-**实施口径**：`tokenByAuthorizationCode` 在授权码加载并登记租户上下文后、redirect/PKCE 校验前比对 `codeData.clientId` 与已认证客户端（clientId+secret），不匹配拒绝 `OAUTH2_CODE_INVALID`（10905，沿用既有授权码错误信封）；失败消费授权码，与 redirect/PKCE 校验失败的一次性口径一致（消费时点不变，未新增读-判-删两步）；失败审计沿 `recordOauth2Failure` 写 status=0，租户取授权码登记租户。redirect URI、PKCE、scope、audience与租户校验继续保留，各自不能替代客户端关联。
+**实施口径**：`tokenByAuthorizationCode` 在授权码加载并登记租户上下文后、redirect/PKCE 校验前比对 `codeData.clientId` 与已认证客户端（clientId+secret），不匹配拒绝 `OAUTH2_CODE_INVALID`（10905，沿用既有授权码错误信封）；失败消费授权码，与 redirect/PKCE 校验失败的一次性口径一致（消费时点不变，未新增读-判-删两步）；失败留痕沿 `recordOauth2Failure` 输出 `OAUTH2_FAILED` WARN 日志（T-ACCESS-164 起不再写登录日志表），租户取授权码登记租户。redirect URI、PKCE、scope、audience与租户校验继续保留，各自不能替代客户端关联。
 
 A的scope=read、audience=aud-a，B的scope=other、audience=aud-b：A的合法授权码不能组合B的认证结果签发令牌。正常A兑换、错误客户端、已有PKCE／过期／重复兑换场景经本地测试夹具验证——跨客户端兑换拒绝与关联保持以 `OAuth2AuthCodeClientBindingTest` 断言为准（同租户/跨租户/反向负向兑换用例旧实现下实证红），redirect/PKCE/未知过期码/重放与失败消费语义以 `OAuth2CodeExchangeNegativeTest` 断言为准（两类载体均系本任务新增——上述负向分支此前全仓零行为锁）。日志与错误中不包含secret或code。技术取舍未触发真实消费者影响，无用户决策项。
 
 <a id="sync"></a>
 ### 2.3 同步版本只随事实成功消费（F003，T-PERM-074）
 
-**实施口径（T-PERM-074）**：把可恢复依赖／归属／互斥检查放到版本应用之前，并在同一现有事务与锁边界内完成原子版本比较、事实写入、审计和失效标记。若版本写入后仍可能出现业务失败，不得以普通错误返回提交版本；按现有事务模型回滚该项的全部修改。避免先在无锁区验证、进入锁后直接使用过期结果。
+**实施口径（T-PERM-074）**：把可恢复依赖／归属／互斥检查放到版本应用之前，并在同一现有事务与锁边界内完成原子版本比较、事实写入和失效标记（变更日志已随 T-ACCESS-164 移除）。若版本写入后仍可能出现业务失败，不得以普通错误返回提交版本；按现有事务模型回滚该项的全部修改。避免先在无锁区验证、进入锁后直接使用过期结果。
 
 单条和 full-sync 共用事实应用逻辑。现有 full-sync 为入口单事务：逐项流程以 ItemResult 返回的业务拒绝不写该项事实或版本；成功项与缺失集清理共同提交；入口预检拒绝不进入处理，抛出的异常（包括本地投影不可变等业务异常）整批回滚。成员同步在批量解析前复用 ABSTRACT_ROLE 树写锁，锁到事务完成后释放，避免同期单条/full-sync 使用旧预加载关系。旧版本只读预判不消费版本，最终写入仍由 PostgreSQL 原子比较兜底；不引入独立 item 事务、savepoint 框架或补偿队列。
 

@@ -14,8 +14,8 @@ import java.lang.annotation.Target;
  *   <li>业务方法体内通过 {@code PermissionChangeContext.mark*} 登记受影响范围</li>
  *   <li>事务提交后（afterCommit）统一 flush：evict 相关缓存 + 广播 {@code PermInvalidateEvent}</li>
  * </ol>
- * 与 {@link OperationLog} 并存，二者职责分离：{@code @OperationLog} 记入口审计，
- * {@code @PermissionChange} 驱动缓存失效与广播。
+ * 与 {@code @OperationLog}（平台写方法的失败/PENDING 审计切面入口）并存，二者职责分离：
+ * {@code @PermissionChange} 只驱动缓存失效与广播。
  * </p>
  * <p>
  * <b>铁律 P1-B</b>：标注本注解的方法体内禁止手写 {@code TransactionSynchronizationManager}，

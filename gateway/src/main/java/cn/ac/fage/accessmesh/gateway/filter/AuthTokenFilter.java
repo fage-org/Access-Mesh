@@ -153,7 +153,7 @@ public class AuthTokenFilter implements GlobalFilter, Ordered {
             }
             exchange.getAttributes().put(SUBJECT_TYPE_CODE_ATTR, subjectTypeCode.toString());
 
-            // access-service 会话键为 operatorName（@OperationLog 操作者回填）；
+            // access-service 登录时写入的会话键 operatorName（供 X-User-Name 头透传）；
             // 缺失不阻断（历史会话/旧版本兼容），仅不设置 userName 属性
             Object operatorName = session != null ? session.get("operatorName") : null;
             if (operatorName != null) {

@@ -9,7 +9,7 @@ import java.util.Set;
  * 按 execution＋实际内部 item＋stage＋ruleRef 聚合的最小证据单元：重复输入的不同 key
  * 各自成证（不按 entity 误去重），同规则跨 scope／instance 阶段按 stage 维分别成证；
  * 共享父被多项引用为一条父证据关联全部受影响根项，不虚构多次父冲突。根 execute 统一
- * 受控提交一次；纯规则计算与父项自身不发日志。{@code stage=null} 表示主体解析阶段的
+ * 受控输出一次；纯规则计算与父项自身不发日志。{@code stage=null} 表示主体解析阶段的
  * 角色互斥命中（此时 {@code affectedRootItemKeys} 为全部根项 key）。内部模型，
  * 不未经版本化扩散到普通 SDK（外部错误映射在适配层保持）。
  * </p>
@@ -29,7 +29,7 @@ public record ConflictEvidence(String executionId, RuleRef ruleRef, String evalu
     public ConflictEvidence {
         ruleRef = java.util.Objects.requireNonNull(ruleRef);
         affectedRootItemKeys = affectedRootItemKeys == null ? List.of() : List.copyOf(affectedRootItemKeys);
-        // LinkedHashSet 保插入序：两端操作/受影响键的审计摘要确定可断言（Set.copyOf 顺序不定）
+        // LinkedHashSet 保插入序：两端操作/受影响键的证据摘要确定可断言（Set.copyOf 顺序不定）
         actualConflictingOperationIds = actualConflictingOperationIds == null || actualConflictingOperationIds.isEmpty()
             ? Set.of() : java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(actualConflictingOperationIds));
         java.util.Objects.requireNonNull(completion);
@@ -38,7 +38,7 @@ public record ConflictEvidence(String executionId, RuleRef ruleRef, String evalu
     /** 提交时执行完成度（§6.1）。 */
     public enum Completion {
 
-        /** 执行完整完成后的受控提交。 */
+        /** 执行完整完成后的受控输出。 */
         COMPLETE,
 
         /** 执行中途技术失败，仅提交此前已确认阶段的证据（不覆盖主异常）。 */

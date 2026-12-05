@@ -18,7 +18,6 @@ import cn.ac.fage.accessmesh.access.org.service.domain.OrgTreeConfigDomainServic
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.PageUtil;
@@ -89,8 +88,6 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ADMIN", action = "ORG_TREE_CONFIG_CREATE", targetType = "sys_org_tree_config",
-        targetId = "#result", summary = "'create org tree config'")
     public Long createOrgTreeConfig(OrgTreeConfigCreateReq req) {
         PermissionChangeContext.markVisibility(TenantContextHolder.getTenantId());
         Long tenantId = TenantContextHolder.getTenantId();
@@ -128,8 +125,6 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ADMIN", action = "ORG_TREE_CONFIG_UPDATE", targetType = "sys_org_tree_config",
-        targetId = "#req.id()", summary = "'update org tree config ' + #req.id()")
     public void updateOrgTreeConfig(OrgTreeConfigUpdateReq req) {
         PermissionChangeContext.markVisibility(TenantContextHolder.getTenantId());
         Long tenantId = TenantContextHolder.getTenantId();
@@ -184,8 +179,6 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ADMIN", action = "ORG_TREE_CONFIG_DELETE", targetType = "sys_org_tree_config",
-        targetId = "", summary = "'batch delete org tree configs'")
     public void deleteOrgTreeConfigs(IdsReq req) {
         PermissionChangeContext.markVisibility(TenantContextHolder.getTenantId());
         if (req.ids() == null || req.ids().isEmpty()) {
@@ -235,8 +228,6 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ADMIN", action = "ORG_TREE_CONFIG_SET_DEFAULT", targetType = "sys_org_tree_config",
-        targetId = "#id", summary = "'set default org tree config ' + #id")
     public void setDefault(Long id) {
         PermissionChangeContext.markVisibility(TenantContextHolder.getTenantId());
         Long tenantId = TenantContextHolder.getTenantId();
@@ -288,7 +279,7 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
     @Override
     public PageResp<OrgTreeConfigResp> pageOrgTreeConfigs(PageReq pageReq) {
         // 兜底访问器（null → 1/20）：本方法曾用 canonical accessor 裸拆箱，分页参数缺省
-        // 提交即 NPE→500（2026-10-06 逐任务评审修——全仓唯一裸拆箱点，对齐 LoginLog 等先例）
+        // 提交即 NPE→500（2026-10-06 逐任务评审修——全仓唯一裸拆箱点，对齐其他分页入口先例）
         int pageNum = pageReq.getPageNum();
         int pageSize = pageReq.getPageSize();
         int offset = PageUtil.offset(pageNum, pageSize);

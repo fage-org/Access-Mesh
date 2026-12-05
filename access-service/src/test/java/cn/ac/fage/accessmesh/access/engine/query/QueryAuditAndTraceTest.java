@@ -2,7 +2,6 @@ package cn.ac.fage.accessmesh.access.engine.query;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.engine.util.RolePermEntryMapper;
@@ -18,10 +17,12 @@ import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConditionMapper;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
 import cn.ac.fage.accessmesh.access.rule.service.domain.impl.PermissionConditionDomainServiceImpl;
 import cn.ac.fage.accessmesh.access.rule.service.domain.impl.PermissionConflictDomainServiceImpl;
+import cn.ac.fage.accessmesh.access.support.FailingAppender;
+import cn.ac.fage.accessmesh.access.support.LogCapture;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
-import tools.jackson.databind.ObjectMapper;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -32,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,18 +45,16 @@ import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 根级受控证据提交、技术故障边界与 TRACE 输出（T-PERM-088，A01~A05/X01/X02）。
+ * 根级受控冲突证据输出、技术故障边界与执行摘要（T-PERM-088，A01~A05/X01/X02；T-ACCESS-164 后证据
+ * 不再落库，改为 {@code CONFLICT_DETECTED} WARN 日志，本类以 logger appender 捕获）。
  * <p>
- * 真实 execute + 读取/条件/互斥部件（域服务真实现），只有存储边界与审计落库被替换：
- * 旧通知入口零调用（引擎直用 computeRoleMutex 纯计算；filterPermMutex/notifyHits 已随
- * T-PERM-092 裁剪删除）——所有 CONFLICT_DETECTED 行均来自新核心受控提交
- * （A03 不重复通知的判定基础）。
+ * 真实 execute + 读取/条件/互斥部件（域服务真实现），只有存储边界被替换：引擎直用
+ * computeRoleMutex 纯计算（filterPermMutex/notifyHits 已随 T-PERM-092 裁剪删除）——所有
+ * CONFLICT_DETECTED 行均来自新核心根级受控输出（A03 不重复输出的判定基础）。
  * </p>
  */
 class QueryAuditAndTraceTest {
@@ -71,7 +71,6 @@ class QueryAuditAndTraceTest {
     private final PermissionConditionMapper conditionMapper = mock(PermissionConditionMapper.class);
     private final SubjectDomainService subjects = mock(SubjectDomainService.class);
     private final CacheService cache = mock(CacheService.class);
-    private AuditDomainService audit = mock(AuditDomainService.class);
     private final RecordingMetrics metrics = new RecordingMetrics();
     private final List<OperationPermission> definitions = new ArrayList<>();
     private final List<RoleResourcePermission> scopeRows = new ArrayList<>();
@@ -111,16 +110,18 @@ class QueryAuditAndTraceTest {
     QueryExecutionEngine newEngine(QueryEngineMetrics metricsImpl, EngineLimits limits) {
         var conditions = new PermissionConditionDomainServiceImpl(conditionMapper,
             mock(RoleResourcePermissionDomainService.class), JsonMapper.builder().configureForJackson2().build(), cache);
-        var conflicts = new PermissionConflictDomainServiceImpl(rules, cache, JsonMapper.builder().configureForJackson2().build(), audit, operations, subjects);
+        var conflicts = new PermissionConflictDomainServiceImpl(rules, cache,
+            JsonMapper.builder().configureForJackson2().build(), operations, subjects);
         return new QueryExecutionEngine(clock,
             new QueryReadSupport(types, operations, resources, roleMapper, grants, cache, new RolePermEntryMapper(), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class)),
-            subjects, conditions, conflicts, resourceMapper, new QueryAuditCollector(audit, metricsImpl),
+            subjects, conditions, conflicts, resourceMapper, new QueryAuditCollector(),
             metricsImpl, true, limits);
     }
 
     /** 新核心直连的互斥评估器（describeRules 契约锁用）。 */
     cn.ac.fage.accessmesh.access.engine.core.BatchPermMutexEvaluator mutexEvaluator() {
-        var conflicts = new PermissionConflictDomainServiceImpl(rules, cache, JsonMapper.builder().configureForJackson2().build(), audit, operations, subjects);
+        var conflicts = new PermissionConflictDomainServiceImpl(rules, cache,
+            JsonMapper.builder().configureForJackson2().build(), operations, subjects);
         return conflicts.openBatchMutexEvaluator(1L, requested -> definitions.stream()
             .filter(op -> requested.contains(op.getResourceType())).toList());
     }
@@ -176,20 +177,19 @@ class QueryAuditAndTraceTest {
             ReadOptions.defaults(), List.of(items)));
     }
 
-    /** 全量提取审计 sink 收到的 CONFLICT_DETECTED 摘要（含旧通知入口混入时的全量面）。 */
-    List<String> auditSummaries() {
-        return org.mockito.Mockito.mockingDetails(audit).getInvocations().stream()
-            .filter(invocation -> invocation.getMethod().getName().equals("asyncRecordQueryEvidence"))
-            .map(invocation -> (AuditDomainService.OperationLogEntry) invocation.getArgument(0))
-            .map(AuditDomainService.OperationLogEntry::summary)
-            .toList();
+    /** 一次执行与其输出的 CONFLICT_DETECTED 日志行（证据不落库，T-ACCESS-164）。 */
+    private record Evidence(QueryResult result, List<String> lines) { }
+
+    private Evidence executeWithEvidence(Supplier<QueryResult> execution) {
+        try (var logs = LogCapture.warn(QueryAuditCollector.class)) {
+            return new Evidence(execution.get(), logs.linesStartingWith("CONFLICT_DETECTED"));
+        }
     }
 
     /** 记录式指标 fake：维度值全部来自固定枚举（低基数结构性锁定的消费面）。 */
     static final class RecordingMetrics implements QueryEngineMetrics {
         final List<String> events = new ArrayList<>();
         final List<Long> executionNanos = new ArrayList<>();
-        final List<QueryEngineMetrics.EvidenceKind> submissionFailures = new ArrayList<>();
         @Override public void itemStage(SelectionKind selection, Stage stage, StageOutcome outcome) {
             events.add("stage:" + selection + ":" + stage + ":" + outcome);
         }
@@ -197,39 +197,22 @@ class QueryAuditAndTraceTest {
             events.add("execution:" + outcome);
             executionNanos.add(durationNanos);
         }
-        @Override public void evidenceSubmissionFailed(EvidenceKind evidenceKind) {
-            submissionFailures.add(evidenceKind);
-        }
     }
 
     // ===== A01：未触发规则不进证据 =====
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-    void shouldPersistOriginalRequestAndJudgementSubject(boolean userSubject) {
-        var mapper = mock(cn.ac.fage.accessmesh.access.audit.mapper.OperationLogMapper.class);
-        audit = new cn.ac.fage.accessmesh.access.audit.service.domain.impl.AuditDomainServiceImpl(
-            mock(cn.ac.fage.accessmesh.access.audit.mapper.PermissionChangeLogMapper.class), mapper);
-        engine = newEngine(metrics);
+    void should_logJudgementSubjectInEvidenceLine(boolean userSubject) {
         permMutexRules(permRule(90L, 11L, 12L));
         instanceRows.add(grant(101, 1, 100L, 2));
         instanceRows.add(grant(102, 1, 100L, 4));
         if (userSubject) when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L));
-        try (var context = org.mockito.Mockito.mockStatic(cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext.class)) {
-            context.when(cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext::getRequestId)
-                .thenReturn("request-conflict-112");
-            var item = QueryItem.decision("a", target(clause(100)), OutputSpec.minimal());
-            if (userSubject) executeAsUser(500L, item); else execute(item);
-        }
-        var captor = org.mockito.ArgumentCaptor.forClass(cn.ac.fage.accessmesh.access.audit.entity.OperationLog.class);
-        verify(mapper).insert(captor.capture());
-        assertThat(captor.getValue().getRequestId()).isEqualTo("request-conflict-112");
-        assertThat(captor.getValue().getOperatorId()).isNull();
-        if (userSubject) {
-            assertThat(captor.getValue().getSummary()).contains("subjectUserId=500");
-        } else {
-            assertThat(captor.getValue().getSummary()).contains("subject=ROLES").doesNotContain("subjectUserId");
-        }
+        var item = QueryItem.decision("a", target(clause(100)), OutputSpec.minimal());
+        var evidence = executeWithEvidence(() -> userSubject ? executeAsUser(500L, item) : execute(item));
+        assertThat(evidence.lines()).singleElement().asString()
+            .startsWith("CONFLICT_DETECTED tenantId=1 " + (userSubject ? "subjectUserId=500" : "subject=ROLES")
+                + ", Perm conflict evidence: ");
     }
 
     @Test
@@ -237,11 +220,10 @@ class QueryAuditAndTraceTest {
         permMutexRules(permRule(90L, 11L, 12L), permRule(91L, 11L, 21L));
         instanceRows.add(grant(101, 1, 100L, 2));
         instanceRows.add(grant(102, 1, 100L, 4));
-        var result = execute(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
-        assertThat(((DecisionResult) result.orderedResults().get(0)).outcome())
+        var evidence = executeWithEvidence(() -> execute(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())));
+        assertThat(((DecisionResult) evidence.result().orderedResults().get(0)).outcome())
             .isEqualTo(DecisionResult.Decision.DENY);
-        var summaries = auditSummaries();
-        assertThat(summaries).singleElement().satisfies(summary -> {
+        assertThat(evidence.lines()).singleElement().satisfies(summary -> {
             assertThat(summary).contains("rule=90").contains("stage=INSTANCE").contains("item=a");
             assertThat(summary).doesNotContain("rule=91").as("A-C 未触发不进证据（A01）");
         });
@@ -257,10 +239,9 @@ class QueryAuditAndTraceTest {
         instanceRows.add(grant(101, 1, 100L, 2));
         instanceRows.add(grant(102, 1, 100L, 4));
         var fallback = new TargetSet(List.of(clause(100)), Inheritance.SELF, TypeFallback.ALLOW, null);
-        execute(QueryItem.decision("key-a", fallback, OutputSpec.minimal()),
-            QueryItem.decision("key-b", fallback, OutputSpec.minimal()));
-        var summaries = auditSummaries();
-        assertThat(summaries).as("重复 key 各自成证、scope/instance 同规则按 stage 分列（A02，不按 entity 去重）")
+        var evidence = executeWithEvidence(() -> execute(QueryItem.decision("key-a", fallback, OutputSpec.minimal()),
+            QueryItem.decision("key-b", fallback, OutputSpec.minimal())));
+        assertThat(evidence.lines()).as("重复 key 各自成证、scope/instance 同规则按 stage 分列（A02，不按 entity 去重）")
             .hasSize(4)
             .anySatisfy(s -> assertThat(s).contains("item=key-a").contains("stage=TYPE_GRANT"))
             .anySatisfy(s -> assertThat(s).contains("item=key-a").contains("stage=INSTANCE"))
@@ -269,10 +250,10 @@ class QueryAuditAndTraceTest {
             .allSatisfy(s -> assertThat(s).contains("rule=90").contains("ops=[11, 12]"));
     }
 
-    // ===== A03：父、角色、主阶段证据一次受控提交，无重复通知 =====
+    // ===== A03：父、角色、主阶段证据一次受控输出，无重复 =====
 
     @Test
-    void should_submitRoleMainStageAndParentEvidenceInOneControlledSubmission() {
+    void should_outputRoleMainStageAndParentEvidenceInOneControlledSubmission() {
         permMutexRules(permRule(90L, 11L, 12L));
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
@@ -286,12 +267,12 @@ class QueryAuditAndTraceTest {
         instanceRows.get(3).setDependOn(900L);
         instanceRows.add(grant(105, 1, 100L, 4));
         var parent = new ParentRequirement("REPORT", new ByEntityId(900L), Set.of("VIEW", "UPDATE"));
-        var result = executeAsUser(500L, QueryItem.decision("root",
+        var evidence = executeWithEvidence(() -> executeAsUser(500L, QueryItem.decision("root",
             new TargetSet(List.of(clause(100)), Inheritance.SELF, TypeFallback.DISALLOW, parent),
-            OutputSpec.minimal()));
-        assertThat(result.orderedResults()).hasSize(1);
-        var summaries = auditSummaries();
-        assertThat(summaries).as("角色对＋根项阶段＋共享父各一条，全部来自根级一次提交（A03）").hasSize(3);
+            OutputSpec.minimal())));
+        assertThat(evidence.result().orderedResults()).hasSize(1);
+        var summaries = evidence.lines();
+        assertThat(summaries).as("角色对＋根项阶段＋共享父各一条，全部来自根级一次输出（A03）").hasSize(3);
         assertThat(summaries).anySatisfy(s -> assertThat(s).contains("Role mutex evidence")
             .contains("pair=10 vs 20").contains("affected=[root]").contains("completion=COMPLETE"));
         assertThat(summaries).anySatisfy(s -> assertThat(s).contains("Perm conflict evidence")
@@ -311,15 +292,16 @@ class QueryAuditAndTraceTest {
         when(grants.selectInstancePermsByBitsBatch(eq(1L), anySet(), anySet(), anyList()))
             .thenThrow(new IllegalStateException("instance database down"));
         var fallback = new TargetSet(List.of(clause(100)), Inheritance.SELF, TypeFallback.ALLOW, null);
-        assertThatThrownBy(() -> execute(QueryItem.decision("a", fallback, OutputSpec.minimal())))
-            .isInstanceOf(QueryExecutionException.class)
-            .hasRootCauseMessage("instance database down");
-        var summaries = auditSummaries();
-        assertThat(summaries).singleElement().satisfies(summary -> {
-            assertThat(summary).contains("item=a").contains("stage=TYPE_GRANT").contains("rule=90");
-            assertThat(summary).as("已确认阶段证据标执行未完成（A04）")
-                .contains("completion=EXECUTION_ERROR_AFTER_CONFIRMED_STAGE");
-        });
+        try (var logs = LogCapture.warn(QueryAuditCollector.class)) {
+            assertThatThrownBy(() -> execute(QueryItem.decision("a", fallback, OutputSpec.minimal())))
+                .isInstanceOf(QueryExecutionException.class)
+                .hasRootCauseMessage("instance database down");
+            assertThat(logs.linesStartingWith("CONFLICT_DETECTED")).singleElement().satisfies(summary -> {
+                assertThat(summary).contains("item=a").contains("stage=TYPE_GRANT").contains("rule=90");
+                assertThat(summary).as("已确认阶段证据标执行未完成（A04）")
+                    .contains("completion=EXECUTION_ERROR_AFTER_CONFIRMED_STAGE");
+            });
+        }
         assertThat(metrics.events).contains("execution:TECHNICAL_FAILURE");
     }
 
@@ -329,11 +311,13 @@ class QueryAuditAndTraceTest {
     void should_wrapRuleLoadingFailureAsTechnicalException_notPlainDenyOrEmptyList() {
         when(rules.selectByConflictType(eq(1L), eq("PERM_MUTEX"))).thenThrow(new IllegalStateException("rule db down"));
         instanceRows.add(grant(101, 1, 100L, 2));
-        assertThatThrownBy(() -> execute(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())))
-            .as("X01：规则装载故障=技术异常，不是 DENY")
-            .isInstanceOf(QueryExecutionException.class)
-            .hasRootCauseMessage("rule db down");
-        verify(audit, never()).asyncRecordQueryEvidence(any());
+        try (var logs = LogCapture.warn(QueryAuditCollector.class)) {
+            assertThatThrownBy(() -> execute(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())))
+                .as("X01：规则装载故障=技术异常，不是 DENY")
+                .isInstanceOf(QueryExecutionException.class)
+                .hasRootCauseMessage("rule db down");
+            assertThat(logs.linesStartingWith("CONFLICT_DETECTED")).isEmpty();
+        }
         assertThat(metrics.events).contains("execution:TECHNICAL_FAILURE");
     }
 
@@ -381,7 +365,7 @@ class QueryAuditAndTraceTest {
             scopeRows.add(grant(101, 1, null, 2));
             execute(QueryItem.decision("a", new TargetSet(List.of(clause(100)), Inheritance.SELF,
                 TypeFallback.ALLOW, null), OutputSpec.minimal()));
-            var summaries = appender.events().stream().filter(e -> e.getLevel() == org.apache.logging.log4j.Level.DEBUG
+            var summaries = appender.events().stream().filter(e -> e.getLevel() == Level.DEBUG
                 && e.getMessage().getFormattedMessage().contains("query execution summary")).toList();
             assertThat(summaries).hasSize(1);
             var text = summaries.getFirst().getMessage().getFormattedMessage();
@@ -403,12 +387,12 @@ class QueryAuditAndTraceTest {
             // 授权读取量 2 跨过观测线 1：继续完整执行，同次仅一条 WARN（不再 DEBUG、不再失败）
             execute(QueryItem.decision("a", new TargetSet(List.of(clause(100)), Inheritance.SELF,
                 TypeFallback.ALLOW, null), OutputSpec.minimal()));
-            var warns = appender.events().stream().filter(e -> e.getLevel() == org.apache.logging.log4j.Level.WARN
+            var warns = appender.events().stream().filter(e -> e.getLevel() == Level.WARN
                 && e.getMessage().getFormattedMessage().contains("exceeded observation thresholds")).toList();
             assertThat(warns).hasSize(1);
             assertThat(warns.getFirst().getMessage().getFormattedMessage()).contains("triggered=[GRANT_ROWS]")
                 .contains("grantRows=2").contains("outcome=SUCCESS");
-            var debugs = appender.events().stream().filter(e -> e.getLevel() == org.apache.logging.log4j.Level.DEBUG
+            var debugs = appender.events().stream().filter(e -> e.getLevel() == Level.DEBUG
                 && e.getMessage().getFormattedMessage().contains("query execution summary")).toList();
             assertThat(debugs).isEmpty();
         } finally {
@@ -437,7 +421,7 @@ class QueryAuditAndTraceTest {
         var appender = new RecordingAppender();
         appender.start();
         logger.addAppender(appender);
-        logger.setLevel(org.apache.logging.log4j.Level.DEBUG);
+        logger.setLevel(Level.DEBUG);
         return appender;
     }
 
@@ -451,7 +435,7 @@ class QueryAuditAndTraceTest {
     // ===== 角色对证据跨请求 1h 去重沿旧口径；PERM 规则证据不去重 =====
 
     @Test
-    void should_deduplicateRolePairEvidenceAcrossRequests_butAlwaysSubmitPermRuleEvidence() {
+    void should_deduplicateRolePairEvidenceAcrossRequests_butAlwaysOutputPermRuleEvidence() {
         permMutexRules(permRule(90L, 11L, 12L));
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
@@ -459,78 +443,87 @@ class QueryAuditAndTraceTest {
         instanceRows.add(grant(102, 1, 100L, 4));
         var request = new QueryRequest(1L, new User(500L), CallerContext.of(null), ReadOptions.defaults(),
             List.of(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())));
-        engine.execute(request);
-        assertThat(auditSummaries()).hasSize(2)
+        assertThat(executeWithEvidence(() -> engine.execute(request)).lines()).hasSize(2)
             .anySatisfy(s -> assertThat(s).contains("Role mutex evidence"))
             .anySatisfy(s -> assertThat(s).contains("Perm conflict evidence"));
-        reset(audit);
-        engine.execute(request);
-        assertThat(auditSummaries()).as("角色对 1h 窗口内去重；PERM 规则证据如实重报（沿旧口径拍板）")
+        assertThat(executeWithEvidence(() -> engine.execute(request)).lines())
+            .as("角色对 1h 窗口内去重；PERM 规则证据如实重报（沿旧口径拍板）")
             .singleElement().satisfies(s -> assertThat(s).contains("Perm conflict evidence"));
     }
 
-    // ===== T-ACCESS-151 核对：角色对证据提交失败回滚去重标记，窗口内允许重试 =====
+    // ===== T-ACCESS-151 核对：角色对证据输出失败回滚去重标记，窗口内允许重试 =====
 
     @Test
-    void should_resubmitRolePairEvidence_withinDedupWindow_afterFailureRolledBackMark() {
+    void should_resubmitRolePairEvidence_withinDedupWindow_afterOutputFailureRolledBackMark() {
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
         instanceRows.add(grant(101, 1, 100L, 2));
-        org.mockito.Mockito.doThrow(new org.springframework.core.task.TaskRejectedException(
-            "query evidence executor rejected: pool full or shutdown")).doNothing()
-            .when(audit).asyncRecordQueryEvidence(any());
-        executeAsUser(500L, QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
-        assertThat(metrics.submissionFailures).singleElement()
-            .isEqualTo(QueryEngineMetrics.EvidenceKind.ROLE_PAIR);
-        reset(audit);
-        executeAsUser(500L, QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
-        assertThat(auditSummaries()).as("首次提交失败已回滚去重标记：第二次执行在 1h 窗口内重新提交角色对证据（T-ACCESS-151 核对去重标记）")
-            .singleElement().satisfies(s -> assertThat(s).contains("Role mutex evidence"));
-        assertThat(metrics.submissionFailures).as("重试成功不再计失败").hasSize(1);
+        var recorder = new RecordingAppender();
+        var failing = new FailingAppender(1);
+        attachEvidenceAppenders(recorder, failing);
+        try {
+            executeAsUser(500L, QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
+            assertThat(evidenceLinesOf(recorder)).as("首次输出失败：无证据行").isEmpty();
+            recorder.events().clear();
+            executeAsUser(500L, QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
+            assertThat(evidenceLinesOf(recorder))
+                .as("首次输出失败已回滚去重标记：第二次执行在 1h 窗口内重新输出角色对证据（T-ACCESS-151 核对去重标记）")
+                .singleElement().satisfies(s -> assertThat(s).contains("Role mutex evidence"));
+        } finally {
+            detachEvidenceAppenders(recorder, failing);
+        }
     }
 
-    // ===== NO_ROLE 全删仍提交角色对证据（早退不吞证据） =====
+    // ===== NO_ROLE 全删仍输出角色对证据（早退不吞证据） =====
 
     @Test
-    void should_submitRolePairEvidence_whenAllRolesRemovedByMutexLeadsToNoRole() {
+    void should_outputRolePairEvidence_whenAllRolesRemovedByMutexLeadsToNoRole() {
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L));
-        var result = engine.execute(new QueryRequest(1L, new User(500L), CallerContext.of(null),
-            ReadOptions.defaults(), List.of(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()))));
-        assertThat(((DecisionResult) result.orderedResults().get(0)).reason())
+        var evidence = executeWithEvidence(() -> engine.execute(new QueryRequest(1L, new User(500L),
+            CallerContext.of(null), ReadOptions.defaults(),
+            List.of(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())))));
+        assertThat(((DecisionResult) evidence.result().orderedResults().get(0)).reason())
             .isEqualTo(DecisionResult.Reason.NO_ROLE);
-        assertThat(auditSummaries()).singleElement().satisfies(summary ->
+        assertThat(evidence.lines()).singleElement().satisfies(summary ->
             assertThat(summary).contains("Role mutex evidence").contains("pair=10 vs 20"));
     }
 
-    // ===== 空请求审计零调用（C01 审计半边） =====
+    // ===== 空请求零证据零指标（C01 审计半边） =====
 
     @Test
-    void should_notTouchAuditNorMetricsEvents_whenItemsEmpty() {
-        var result = engine.execute(new QueryRequest(1L, new Roles(Set.of(10L)), CallerContext.of(null),
-            ReadOptions.defaults(), List.of()));
-        assertThat(result.orderedResults()).isEmpty();
-        verifyNoInteractions(audit);
+    void should_notOutputEvidenceNorMetricEvents_whenItemsEmpty() {
+        var evidence = executeWithEvidence(() -> engine.execute(new QueryRequest(1L, new Roles(Set.of(10L)),
+            CallerContext.of(null), ReadOptions.defaults(), List.of())));
+        assertThat(evidence.result().orderedResults()).isEmpty();
+        assertThat(evidence.lines()).isEmpty();
         assertThat(metrics.events).isEmpty();
-        assertThat(metrics.submissionFailures).isEmpty();
     }
 
-    // ===== 提交失败只记技术日志与指标，不覆盖主结果/主异常 =====
+    // ===== 证据输出失败只记技术日志，不覆盖主结果 =====
 
     @Test
-    void should_swallowSubmissionFailure_andCountMetric_whenAuditSinkRejects() {
+    void should_isolateEvidenceOutputFailure_fromQueryOutcome() {
         permMutexRules(permRule(90L, 11L, 12L));
         instanceRows.add(grant(101, 1, 100L, 2));
         instanceRows.add(grant(102, 1, 100L, 4));
-        org.mockito.Mockito.doThrow(new org.springframework.core.task.TaskRejectedException(
-            "query evidence executor rejected: pool full or shutdown")).when(audit).asyncRecordQueryEvidence(any());
-        var result = execute(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
-        assertThat(((DecisionResult) result.orderedResults().get(0)).outcome())
-            .as("提交失败不影响查询结果（非阻塞提交）")
-            .isEqualTo(DecisionResult.Decision.DENY);
-        assertThat(metrics.submissionFailures)
-            .singleElement().isEqualTo(QueryEngineMetrics.EvidenceKind.PERM_RULE);
-        assertThat(metrics.events).contains("execution:SUCCESS");
+        var recorder = new RecordingAppender();
+        // 仅证据 WARN 那一次输出失败：后续 ERROR 技术日志可正常落到记录器（日志后端自身故障的
+        // 兜底隔离由收集器内层 try 保证，不在此构造）
+        var failing = new FailingAppender(1);
+        attachEvidenceAppenders(recorder, failing);
+        try {
+            var result = execute(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()));
+            assertThat(((DecisionResult) result.orderedResults().get(0)).outcome())
+                .as("证据输出失败不影响查询结果（输出在 finally 内被隔离）")
+                .isEqualTo(DecisionResult.Decision.DENY);
+            assertThat(metrics.events).contains("execution:SUCCESS");
+            assertThat(recorder.events()).extracting(org.apache.logging.log4j.core.LogEvent::getLevel)
+                .as("输出失败只留一条 ERROR 技术日志")
+                .filteredOn(level -> level == Level.ERROR).hasSize(1);
+        } finally {
+            detachEvidenceAppenders(recorder, failing);
+        }
     }
 
     // ===== TRACE：真实执行解释、不重评条件、敏感 ID 在块内可见（门禁暂缓拍板） =====
@@ -608,7 +601,7 @@ class QueryAuditAndTraceTest {
     // ===== 外评 P3 回归锁：打点失败不得放大为查询故障或覆盖主异常 =====
 
     @Test
-    void should_isolateMetricFailures_fromQueryOutcomeAndEvidenceSubmission() {
+    void should_isolateMetricFailures_fromQueryOutcomeAndEvidenceOutput() {
         QueryEngineMetrics throwing = new QueryEngineMetrics() {
             @Override public void itemStage(SelectionKind selection, Stage stage, StageOutcome outcome) {
                 throw new IllegalStateException("metric backend down");
@@ -616,42 +609,16 @@ class QueryAuditAndTraceTest {
             @Override public void executionCompleted(ExecutionOutcome outcome, long durationNanos) {
                 throw new IllegalStateException("metric backend down");
             }
-            @Override public void evidenceSubmissionFailed(EvidenceKind evidenceKind) {
-                throw new IllegalStateException("metric backend down");
-            }
         };
         var safeEngine = newEngine(throwing);
         instanceRows.add(grant(101, 1, 100L, 2));
-        var result = safeEngine.execute(new QueryRequest(1L, new Roles(Set.of(10L)), CallerContext.of(null),
-            ReadOptions.defaults(), List.of(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()))));
-        assertThat(((DecisionResult) result.orderedResults().get(0)).outcome())
+        var evidence = executeWithEvidence(() -> safeEngine.execute(new QueryRequest(1L, new Roles(Set.of(10L)),
+            CallerContext.of(null), ReadOptions.defaults(),
+            List.of(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())))));
+        assertThat(((DecisionResult) evidence.result().orderedResults().get(0)).outcome())
             .as("打点实现抛异常不改变查询结果、不外抛（观测故障不放大为查询故障）")
             .isEqualTo(DecisionResult.Decision.ALLOW);
-        verify(audit, never()).asyncRecordQueryEvidence(any());
-    }
-
-    // ===== T-PERM-094 复评 P3 回归锁：收集器侧打点失败不得逃出 finally（跳过终态上报/释放） =====
-
-    @Test
-    void should_isolateCollectorMetricFailure_whenEvidenceFailureReportingThrows() {
-        permMutexRules(permRule(90L, 11L, 12L));
-        instanceRows.add(grant(101, 1, 100L, 2));
-        instanceRows.add(grant(102, 1, 100L, 4));
-        org.mockito.Mockito.doThrow(new org.springframework.core.task.TaskRejectedException(
-            "query evidence executor rejected: pool full or shutdown")).when(audit).asyncRecordQueryEvidence(any());
-        QueryEngineMetrics throwingEvidence = new QueryEngineMetrics() {
-            @Override public void itemStage(SelectionKind selection, Stage stage, StageOutcome outcome) { }
-            @Override public void executionCompleted(ExecutionOutcome outcome, long durationNanos) { }
-            @Override public void evidenceSubmissionFailed(EvidenceKind evidenceKind) {
-                throw new IllegalStateException("metric backend down");
-            }
-        };
-        var safeEngine = newEngine(throwingEvidence);
-        var result = safeEngine.execute(new QueryRequest(1L, new Roles(Set.of(10L)), CallerContext.of(null),
-            ReadOptions.defaults(), List.of(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal()))));
-        assertThat(((DecisionResult) result.orderedResults().get(0)).outcome())
-            .as("证据提交失败打点自身抛异常：不得逃出 finally 覆盖查询结果/跳过终态上报与释放")
-            .isEqualTo(DecisionResult.Decision.DENY);
+        assertThat(evidence.lines()).isEmpty();
     }
 
     // ===== 外评 P3 回归锁：describeRules 对端点缺失规则不 NPE（与 compute AND 判定同守卫） =====
@@ -684,11 +651,42 @@ class QueryAuditAndTraceTest {
         for (int i = 1; i <= 9; i++) {
             items.add(QueryItem.decision("key-" + i, target(clause(100)), OutputSpec.minimal()));
         }
-        executeAsUser(500L, items.toArray(QueryItem[]::new));
-        assertThat(auditSummaries()).singleElement().satisfies(summary -> {
+        var evidence = executeWithEvidence(() -> executeAsUser(500L, items.toArray(QueryItem[]::new)));
+        assertThat(evidence.lines()).singleElement().satisfies(summary -> {
             assertThat(summary).contains("key-1").contains("key-9")
                 .as("9 个根项仍逐一列出（不折叠为计数）且 completion 在 affected 前")
                 .matches(s -> s.indexOf("completion=COMPLETE") < s.indexOf("affected="));
         });
+    }
+
+    // ===== 证据 logger appender 工具 =====
+
+    private static org.apache.logging.log4j.core.Logger evidenceLogger() {
+        return (org.apache.logging.log4j.core.Logger) org.apache.logging.log4j.LogManager.getLogger(QueryAuditCollector.class);
+    }
+
+    /** 失败 appender 先于记录器注册：抛异常时记录器收不到该事件。 */
+    private static void attachEvidenceAppenders(RecordingAppender recorder, FailingAppender failing) {
+        var logger = evidenceLogger();
+        failing.start();
+        recorder.start();
+        logger.addAppender(failing);
+        logger.addAppender(recorder);
+        logger.setLevel(Level.WARN);
+    }
+
+    private static void detachEvidenceAppenders(RecordingAppender recorder, FailingAppender failing) {
+        var logger = evidenceLogger();
+        logger.removeAppender(failing);
+        logger.removeAppender(recorder);
+        logger.setLevel(null);
+        failing.stop();
+        recorder.stop();
+    }
+
+    private static List<String> evidenceLinesOf(RecordingAppender appender) {
+        return appender.events().stream().filter(e -> e.getLevel() == Level.WARN)
+            .map(e -> e.getMessage().getFormattedMessage())
+            .filter(message -> message.startsWith("CONFLICT_DETECTED")).toList();
     }
 }

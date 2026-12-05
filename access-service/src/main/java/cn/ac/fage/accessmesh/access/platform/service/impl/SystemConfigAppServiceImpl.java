@@ -2,7 +2,6 @@ package cn.ac.fage.accessmesh.access.platform.service.impl;
 
 import com.mybatisflex.core.util.UpdateEntity;
 
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.platform.dto.req.SystemConfigReq;
 import cn.ac.fage.accessmesh.access.platform.dto.resp.SystemConfigResp;
@@ -71,7 +70,6 @@ public class SystemConfigAppServiceImpl implements SystemConfigAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "SYSTEM_CONFIG_UPSERT", targetType = "system_config", targetId = "#req.configKey()", summary = "'upsert system config ' + #req.configKey()")
     public SystemConfigResp upsertSystemConfig(Long tenantId, SystemConfigReq req) {
         Long operatorId = OperatorContext.getOperatorId();
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.SYSTEM_CONFIG, null, OperationCode.MANAGE)) {

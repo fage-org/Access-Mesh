@@ -7,7 +7,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.task.TaskExecutionDomainServi
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.infrastructure.task.SysTaskExecution;
 import cn.ac.fage.accessmesh.access.infrastructure.task.TaskExecutionContext;
 import cn.ac.fage.accessmesh.access.platform.dto.resp.JobLogResp;
@@ -207,13 +206,10 @@ public class JobAppServiceImpl implements JobAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "JOB_CREATE", targetType = "sys_job",
-        targetId = "#result", summary = "'create job'")
     public Long createJob(JobCreateReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
 
         permissionValidator.checkTypeLevel(ResourceTypeCode.ADMIN_JOB, OperationCode.CREATE);
-        requireTenantManaged(req.invokeTarget());
         validateCron(req.cronExpression());
 
         SysJob job = new SysJob();
@@ -249,8 +245,6 @@ public class JobAppServiceImpl implements JobAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "JOB_UPDATE", targetType = "sys_job",
-        targetId = "#req.id()", summary = "'update job ' + #req.id()")
     public void updateJob(JobUpdateReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 权限检查 — 实例级 UPDATE。先门禁后存在（T-ACCESS-054 双轨评审处置，T-ADMIN-029
@@ -261,8 +255,6 @@ public class JobAppServiceImpl implements JobAppService {
             throw new BizException(AccessErrorCode.JOB_NOT_FOUND.getCode(), AccessErrorCode.JOB_NOT_FOUND.getMessage());
         }
 
-        requireTenantManaged(existing.getInvokeTarget());
-        requireTenantManaged(req.invokeTarget());
         if (req.cronExpression() != null) {
             validateCron(req.cronExpression());
         }
@@ -309,8 +301,6 @@ public class JobAppServiceImpl implements JobAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "JOB_DELETE", targetType = "sys_job",
-        targetId = "", summary = "'batch delete jobs'")
     public void deleteJobs(IdsReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
 
@@ -319,7 +309,6 @@ public class JobAppServiceImpl implements JobAppService {
         permissionValidator.checkBatchInstanceLevel(ResourceTypeCode.ADMIN_JOB, resourceCodes, OperationCode.DELETE);
 
         List<SysJob> jobs = jobMapper.selectValidByIds(tenantId, req.ids());
-        jobs.forEach(job -> requireTenantManaged(job.getInvokeTarget()));
         for (Long id : req.ids()) unscheduleJob(id);
 
         // 批量软删除（性能优化：单次 SQL 替代循环）
@@ -344,8 +333,6 @@ public class JobAppServiceImpl implements JobAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "JOB_TOGGLE", targetType = "sys_job",
-        targetId = "#id", summary = "'toggle job ' + #id")
     public void toggleJobStatus(Long id, Integer status) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 权限检查 — 实例级 ENABLE（启用/禁用共用，toggle 语义，v1.4 合并）。
@@ -356,7 +343,6 @@ public class JobAppServiceImpl implements JobAppService {
             throw new BizException(AccessErrorCode.JOB_NOT_FOUND.getCode(), AccessErrorCode.JOB_NOT_FOUND.getMessage());
         }
 
-        requireTenantManaged(job.getInvokeTarget());
         job.setStatus(status);
         job.setUpdatedAt(LocalDateTime.now());
         SysJob patch = com.mybatisflex.core.util.UpdateEntity.of(SysJob.class);
@@ -382,8 +368,6 @@ public class JobAppServiceImpl implements JobAppService {
      * @throws BizException 任务不存在
      */
     @Override
-    @OperationLog(module = "ADMIN", action = "JOB_TRIGGER", targetType = "sys_job",
-        targetId = "#id", summary = "'trigger job ' + #id")
     public void triggerJob(Long id) {
         // 权限检查 — 实例级 TRIGGER
         permissionValidator.checkInstanceLevel(ResourceTypeCode.ADMIN_JOB, id.toString(), OperationCode.TRIGGER);
@@ -393,7 +377,6 @@ public class JobAppServiceImpl implements JobAppService {
         if (job == null) {
             throw new BizException(AccessErrorCode.JOB_NOT_FOUND.getCode(), AccessErrorCode.JOB_NOT_FOUND.getMessage());
         }
-        requireTenantManaged(job.getInvokeTarget());
         executeJob(job, null);
     }
 
@@ -835,11 +818,6 @@ public class JobAppServiceImpl implements JobAppService {
         /** 本轮计划触发时间（统一 UTC 表示；极端情况下未被调用时返回 null 走手动键） */
         LocalDateTime lastComputedFireTime() {
             return lastComputed;
-        }
-    }
-    private void requireTenantManaged(String target) {
-        if (cn.ac.fage.accessmesh.access.infrastructure.task.DeploymentJobTargets.isManaged(target)) {
-            throw new BizException(AccessErrorCode.DEPLOYMENT_JOB_READONLY.getCode(), AccessErrorCode.DEPLOYMENT_JOB_READONLY.getMessage());
         }
     }
 }

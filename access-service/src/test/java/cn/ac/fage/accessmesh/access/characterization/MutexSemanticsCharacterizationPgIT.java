@@ -20,18 +20,17 @@ import cn.ac.fage.accessmesh.perm.common.dto.req.AuthCheckReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.BatchAuthCheckReq;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
+import cn.ac.fage.accessmesh.access.engine.query.QueryEvidenceCapture;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -45,9 +44,6 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-
 /**
  * 互斥语义特征测试（T-PERM-081，真实 PostgreSQL + Redis）。
  * <p>
@@ -57,7 +53,7 @@ import static org.mockito.Mockito.verify;
  * 断言与事实集保留）；批量对照极经 batchCheck 服务面（生产消费者）；
  * D02 共同集合锚直构 TargetSet 多 clause 单 item（check 族多编码目标的
  * 共同集合形态——checkInterface 共同集合语义〔T-PERM-090〕的引擎契约先锚）；
- * ⑧ 审计锁按新引擎 ConflictEvidence 形态改写（按 execution＋item＋stage＋ruleRef 聚合，
+ * ⑧ 互斥证据日志锁按新引擎 ConflictEvidence 形态改写（按 execution＋item＋stage＋ruleRef 聚合，
  * 独立目标分别计影响——不再合并为旧 (组,ruleId) 单行）。
  * </p>
  * <ul>
@@ -115,8 +111,13 @@ class MutexSemanticsCharacterizationPgIT {
     @Autowired private PermissionCheckAppService checkAppService;
     @Autowired private PermissionConflictDomainService conflictDomainService;
     @Autowired private JdbcTemplate jdbc;
-    /** 引擎级互斥审计锁（新引擎受控提交面需要可捕获的审计桩；QueryAuditCollector 消费本服务） */
-    @MockitoBean private AuditDomainService auditDomainService;
+    /** 执行一段判定并返回其输出的 CONFLICT_DETECTED 证据行（证据不落库，T-ACCESS-164）。 */
+    private static List<String> evidenceOf(Runnable judgement) {
+        try (var logs = QueryEvidenceCapture.open()) {
+            judgement.run();
+            return logs.linesStartingWith("CONFLICT_DETECTED");
+        }
+    }
 
     private R2BaselineFixture fixture() {
         return new R2BaselineFixture(jdbc);
@@ -244,10 +245,10 @@ class MutexSemanticsCharacterizationPgIT {
             .isFalse();
     }
 
-    // ===== getDenied* 互斥审计锁（T-PERM-089 起按新引擎 ConflictEvidence 形态） =====
+    // ===== getDenied* 互斥证据日志锁（T-PERM-089 起按新引擎 ConflictEvidence 形态） =====
 
     @Test
-    @DisplayName("getDenied 审计锁：两目标各自两端同场触发同规则 → 两条 item 级 CONFLICT_DETECTED 证据行（同规则、affected 各自目标）；未触发规则不出现")
+    @DisplayName("getDenied 证据日志锁：两目标各自两端同场触发同规则 → 两条 item 级 CONFLICT_DETECTED 证据行（同规则、affected 各自目标）；未触发规则不出现")
     void getDeniedMutexAuditMustAggregatePerRuleAcrossTargets() {
         R2BaselineFixture fx = fixture();
         fx.newType(TYPE_D04, CODE_D04);
@@ -267,20 +268,17 @@ class MutexSemanticsCharacterizationPgIT {
         fx.insertPermRow(role, TYPE_D04, entityB, VIEW_BIT, false, null);
         fx.insertPermRow(role, TYPE_D04, entityB, UPDATE_BIT, false, null);
 
-        Set<Long> denied = queryGate.getDeniedEntityIds(R2BaselineFixture.TENANT, user, CODE_D04,
-            Set.of(entityA, entityB), "VIEW");
-        assertThat(denied)
+        AtomicReference<Set<Long>> deniedRef = new AtomicReference<>();
+        List<String> summaries = evidenceOf(() -> deniedRef.set(queryGate.getDeniedEntityIds(R2BaselineFixture.TENANT, user, CODE_D04,
+            Set.of(entityA, entityB), "VIEW")));
+        assertThat(deniedRef.get())
             .as("两目标各自两端同场：逐目标判拒（D03 语义×2，修复后不变）")
             .containsExactlyInAnyOrder(entityA, entityB);
 
-        // 新引擎受控提交（T-PERM-088）：按 execution＋item＋stage＋ruleRef 聚合——独立目标
+        // 新引擎受控证据输出（T-PERM-088 聚合口径；T-ACCESS-164 起为日志）：按 execution＋item＋stage＋ruleRef 聚合——独立目标
         // key 不同应分别计影响（设计 §6.1），两目标同规则 = 两条证据行（旧 (组,ruleId) 跨目标
         // 合并单行形态随旧执行体退场；「hitItemCount=2」聚合语义由 item 级两行分别承载）。
-        ArgumentCaptor<AuditDomainService.OperationLogEntry> captor =
-            ArgumentCaptor.forClass(AuditDomainService.OperationLogEntry.class);
-        verify(auditDomainService, times(2)).asyncRecordQueryEvidence(captor.capture());
-        List<String> summaries = captor.getAllValues().stream()
-            .map(entry -> String.valueOf(entry.summary())).toList();
+        assertThat(summaries).as("两目标同规则 = 两条证据行").hasSize(2);
         assertThat(summaries)
             .allSatisfy(summary -> assertThat(summary)
                 .contains("rule=" + triggeredRuleId)

@@ -4,7 +4,7 @@ title: 权限依赖声明与自动授权（简化方案）
 status: adopted
 domain: access-service
 supersedes: docs/archive/2026-09-20/dependency-auto-grant-path-design.md
-last_reviewed: 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
+last_reviewed: 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
 ---
 
 # 权限依赖声明与自动授权（简化方案）
@@ -234,7 +234,7 @@ INLINE 维持“一个 MANUAL 属主 + 多个系统派生引用”，用户不�
 
 解释时同一函数收集逻辑事实间的直接推导边与显式种子，构成共享 DAG。节点由逻辑事实键定位，不依赖物理 AUTO_DEP ID，以支持显式种子及 desired/actual 漂移诊断；不再构造覆盖压制节点。根来源与条件变体不能丢失。写时不保存完整路径，不引入等价替身表。
 
-取消 support 不取消授权 diff 审计、事务、锁或引用回收。完整历史推导回放不在解释承诺内，历史变更继续使用既有审计。
+取消 support 不取消事务、锁或引用回收。完整历史推导回放不在解释承诺内；授权 diff 的变更日志已随 T-ACCESS-164 移除，历史变更的审计读取面归阶段五重做（[Q-060](../pending-problems.md#q-060)）。
 
 <a id="triggers"></a>
 ## 7. 完整触发面
@@ -275,7 +275,7 @@ TypeDefinitionAppServiceImpl.deleteTypesByIds 的混合 resource_type/role_type 
 
 | 写入口族 | 共同锁前置位置 | 本事务闭环 |
 |---|---|---|
-| apply-grant-plan / 系统种子及显式授权清理 | 读取被改授权与推导输入之前；已有高序树锁按全序先取 | MANUAL 改动、AUTO_DEP diff、条件孤儿回收、审计与 afterCommit 标记 |
+| apply-grant-plan / 系统种子及显式授权清理 | 读取被改授权与推导输入之前；已有高序树锁按全序先取 | MANUAL 改动、AUTO_DEP diff、条件孤儿回收与 afterCommit 标记 |
 | manifest FULL / 资源 sync、FULL、资源移除 | 代次/所有权复核与声明、资源、图装载之前 | 版本状态、编译聚合、受影响角色完整重算 |
 | 资源类型/操作/所有权变更 | 锁内重绑类型身份，读取依赖/授权引用之前 | 引用拒绝或重编译与重算；类型授权根按既有生命周期处理 |
 | 角色/主体/组织/菜单删除及本地投影级联 | 先取得入口需要的 SYS_ORG/ABSTRACT_ROLE/SYS_MENU，再取得 RESOURCE_ENTITY；随后读取授权和依赖引用 | 被删角色不重建自动行，其余受影响角色完整重算 |

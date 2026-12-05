@@ -3,7 +3,7 @@ doc_type: design
 title: Gateway 服务设计
 status: adopted
 domain: gateway
-last_reviewed: 2026-11-17
+last_reviewed: 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
 ---
 
 # Gateway 服务设计
@@ -25,7 +25,7 @@ last_reviewed: 2026-11-17
 3. 清洗客户端伪造的安全 Header（含 IP 转发头，见下节 T-GW-008），再注入可信 `X-Tenant-Id`、`X-Request-Id`、`traceId`、主体标识等上下文。
 4. **租户即时门禁**：`TenantGateFilter`（-65）在查询权限快照前经响应式 Redis Lua 读取共享门禁，无正向 L1。租户停用拒绝 403/11112、旧会话代次或 Redis 进程不匹配拒绝 401、Redis 故障或未知状态拒绝 503/11113；强制改密用户不能进入业务链。已透传的会话自助、OAuth2、M2M 入口由后端执行同一门禁。
 5. **准入快照鉴权**（T-ACCESS-059）：按 `(tenantId, subjectTypeCode, userId, serviceCode)` 查本地准入快照缓存——命中则本地四态判定；未命中在 5 秒全链路硬截止内回源拉取 `interface-admission-snapshot` 快照后缓存再判定。
-6. 允许时转发到目标服务；权限拒绝为统一 403，认证和门禁故障分别保留其状态码。
+6. 允许时转发到目标服务；权限拒绝为统一 403，认证和门禁故障分别保留其状态码。拒绝时在网关本地输出一条 `GATEWAY_DENY` WARN 结构化日志（requestId 与 403 响应体同值，另有 tenantId/userId/serviceCode/method/path/reason/clientIp，身份不可解析时为 null；T-ACCESS-164），不再同步调用下游审计接口，拒绝响应不因日志而延迟。
 
 ## 认证通道汇总矩阵（T-ACCESS-154，2026-11-17）
 
@@ -48,7 +48,7 @@ last_reviewed: 2026-11-17
 
 - **清洗（`HeaderCleanFilter`，order -90）**：`gateway.header.clean` 列表加入 `X-Forwarded-For` / `X-Real-IP`，外部传入一律删除；另扩列 `X-Forwarded-Host/Port/Proto/Prefix` 与 `Forwarded`（RFC 7239）——同属外部可伪造转发声明，当前三服务零消费，配合下条启动护栏防未来任一服务消费转发声明时伪造面复活（注意：清洗对 `forward-headers-strategy=framework` 场景**不生效**——Spring 的 ForwardedHeaderTransformer 在全部过滤器之前消费转发头，须靠护栏拒绝）。匹配按 HTTP 头名大小写不敏感（RFC 7230），小写变体（`x-forwarded-for`）一并清除——变体缝隙曾对整个清洗列表有效（含 clean 列表既有全部内部头）。
 - **forward-headers-strategy 启动护栏（`ForwardHeadersStrategyGuard`，codex 外评 P1 处置 2026-09-10）**：`server.forward-headers-strategy=framework` 时 Spring Boot（ReactiveWebServerFactoryAutoConfiguration 条件注册）会启用 ForwardedHeaderTransformer，其在 `HttpWebHandlerAdapter.handle` 首指令（全部 WebFilter 之前）把外部 `X-Forwarded-For` 解析进 `request.getRemoteAddress()` 并删除转发头——清洗来不及参与，`resolveClientIp` 直用 remoteAddr 与 XFF 重建消费的都是伪造 IP（spring-web 6.1.5 + spring-boot 3.2.4 字节码实证）。护栏启动校验：`framework`/`native` 一律拒绝启动（native 在 WebFlux 下无 transformer 不污染，同拒防语义混淆），允许缺省/`none`（Spring Boot 默认）；回归锁钉五分支（缺省/none/NONE 放行，framework/FRAMEWORK/native 拒启）。
-- **重建（单一可信来源）**：HeaderCleanFilter 清洗后以 Gateway 自身观测的 `remoteAddr` 重建 `X-Forwarded-For: <remoteAddr>`。Gateway 5 在未启用 trusted-proxies 时还会在出站阶段删除转发头，因此 `ClientIpHeadersFilter` 在框架头过滤链末位再次仅按 socket 对端重建单值 XFF；不读取客户端转发声明，也不启用代理信任。access-service 门禁条件评估（PermEvalContext clientIp）、操作/登录日志（HttpRequestUtils）消费该值，网关快照条件重评直接使用 remoteAddr。remoteAddr 不可得时移除 XFF（下游按自身 remoteAddr 兜底）；其他转发声明保持清除。`GatewayApplicationConfigTest` 驱动实际装配的完整出站头过滤链，覆盖伪造多值头及无对端地址两种形态。
+- **重建（单一可信来源）**：HeaderCleanFilter 清洗后以 Gateway 自身观测的 `remoteAddr` 重建 `X-Forwarded-For: <remoteAddr>`。Gateway 5 在未启用 trusted-proxies 时还会在出站阶段删除转发头，因此 `ClientIpHeadersFilter` 在框架头过滤链末位再次仅按 socket 对端重建单值 XFF；不读取客户端转发声明，也不启用代理信任。access-service 门禁条件评估（PermEvalContext clientIp）、失败留痕日志（HttpRequestUtils）消费该值，网关快照条件重评直接使用 remoteAddr。remoteAddr 不可得时移除 XFF（下游按自身 remoteAddr 兜底）；其他转发声明保持清除。`GatewayApplicationConfigTest` 驱动实际装配的完整出站头过滤链，覆盖伪造多值头及无对端地址两种形态。
 - **网关自身条件重评直用 remoteAddr**（`PermissionFilter.resolveClientIp`）：不读任何请求头——即使清洗配置被误删，网关侧评估也不采信可伪造头；下游消费重建 XFF（值同为该观测值）。
 - **实现约束（存量缺陷修复）**：清洗必须走 `headers(h -> h.remove(...))` 显式删除，**禁止**「构建干净头副本再 `putAll`」——`ServerHttpRequest.Builder#headers` 的 consumer 收到的是原请求头的可写视图，`putAll` 为叠加语义，清洗项不会被移除（归并起旧实现即因此从未真正删除过头，仅靠下游注入 filter 的 set 覆盖兜底；T-GW-008 实测修正并以回归锁钉住）。重建用 `set`（替换）——清洗配置误删时外部任意 XFF 值/多值也被覆盖为单值观测值。
 - **部署前提（多层 LB / nginx / CDN 拓扑）**：Gateway 观测到的是**代理出口 IP**，按真实客户端 IP 的黑白名单在此类拓扑下不工作（所有客户端同呈一个代理 IP）。要么接受白名单只配到代理出口段（粒度变粗），要么把 IP 过滤上移到能看见真实客户端 IP 的最外层可信设施（nginx/WAF）；如需 Gateway 层精确采信真实客户端 IP，须重新评估已弃的 trusted-proxies 方向（另立项）。详见 `.claude/rules/security-standards.md` §7 与 `access-service-rebuild-runbook.md`。

@@ -8,7 +8,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.PermInvalidationPublisher;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.common.exception.SystemException;
 import org.junit.jupiter.api.AfterEach;
@@ -40,13 +39,14 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * T-ACCESS-005 验收「故障注入证明管理事实、权限投影和 permission_change_log 任一步失败都会整体回滚」
+ * T-ACCESS-005 验收「故障注入证明管理事实与权限投影任一步失败都会整体回滚」
  * 与「缓存失效只在事务成功提交后发生，回滚不发布变更」的真实事务验证。
  * <p>
  * 对比纯 Mock 单测（{@link UserWriteAppServiceFaultInjectionTest}）：
  * 本测试经 Spring 事务代理调用真实 {@code UserWriteAppServiceImpl}（@Transactional 生效），
- * 真实 PostgreSQL（Testcontainers）落库，用 @MockitoSpyBean 在投影/审计步骤注入故障，
- * 断言管理事实表、投影表、change_log 表全部无残留，且回滚不触发 {@link PermInvalidationPublisher}。
+ * 真实 PostgreSQL（Testcontainers）落库，用 @MockitoSpyBean 在投影步骤注入故障，
+ * 断言管理事实表、投影表全部无残留，且回滚不触发 {@link PermInvalidationPublisher}
+ * （租户侧变更日志已随 T-ACCESS-164 移除）。
  * Docker 不可用时由 Testcontainers 自动跳过（与既有 17 个 PG 测试一致）。
  * </p>
  */
@@ -87,10 +87,6 @@ class UserWriteAppServiceFaultInjectionIT {
     @MockitoSpyBean
     private LocalProjectionDomainService localProjectionDomainService;
 
-    /** 审计层 spy：change_log 注入故障。 */
-    @MockitoSpyBean
-    private AuditDomainService auditDomainService;
-
     /** 失效广播 mock：断言「回滚不发布变更」。 */
     @MockitoBean
     private PermInvalidationPublisher publisher;
@@ -106,7 +102,6 @@ class UserWriteAppServiceFaultInjectionIT {
         TenantContextHolder.setTenantId(TENANT);
         AccessRequestContext.bind(RequestContext.user(TENANT, OPERATOR));
         // 清理上个用例残留（成功用例会真实落库；测试间不共享断言状态）
-        jdbcTemplate.execute("DELETE FROM permission_change_log WHERE tenant_id = " + TENANT);
         jdbcTemplate.execute("DELETE FROM user_role WHERE tenant_id = " + TENANT);
         jdbcTemplate.execute(
             "DELETE FROM resource_entity WHERE tenant_id = " + TENANT + " AND owner_service_code = 'access-service'");
@@ -125,8 +120,8 @@ class UserWriteAppServiceFaultInjectionIT {
     }
 
     @Test
-    @DisplayName("投影失败：管理事实回滚（sys_user 无残留）、change_log 无记录、不发布缓存失效")
-    void projectionFailureRollsBackFactAndChangeLog() {
+    @DisplayName("投影失败：管理事实回滚（sys_user 无残留）、不发布缓存失效")
+    void projectionFailureRollsBackFact() {
         doThrow(new SystemException(90001, "projection failed"))
             .when(localProjectionDomainService)
             .createLocalUserSubject(anyLong(), anyString(), anyBoolean());
@@ -138,30 +133,12 @@ class UserWriteAppServiceFaultInjectionIT {
         assertThat(countRows("sys_user")).isZero();
         assertThat(countRows("abstract_user")).isZero();
         assertThat(countRows("resource_entity")).isZero();
-        assertThat(countRows("permission_change_log")).isZero();
         // 回滚：afterCommit 不执行 → 缓存失效不发布
         verify(publisher, never()).publish(anyLong(), any(), any(), any());
     }
 
     @Test
-    @DisplayName("change_log 失败：事实与投影整体回滚，不发布缓存失效")
-    void changeLogFailureRollsBackFactAndProjection() {
-        doThrow(new SystemException(90001, "change log failed"))
-            .when(auditDomainService).recordChangeLog(any(), any());
-
-        assertThatThrownBy(() -> userWriteAppService.createUser(createReq()))
-            .isInstanceOf(SystemException.class)
-            .hasMessageContaining("change log failed");
-
-        assertThat(countRows("sys_user")).isZero();
-        assertThat(countRows("abstract_user")).isZero();
-        assertThat(countRows("resource_entity")).isZero();
-        assertThat(countRows("permission_change_log")).isZero();
-        verify(publisher, never()).publish(anyLong(), any(), any(), any());
-    }
-
-    @Test
-    @DisplayName("成功路径：事实/投影/change_log 落库，事务提交后发布缓存失效")
+    @DisplayName("成功路径：事实/投影落库，事务提交后发布缓存失效")
     void successPathCommitsAllAndPublishesInvalidation() {
         UserCreateResp resp = userWriteAppService.createUser(createReq());
 
@@ -169,7 +146,6 @@ class UserWriteAppServiceFaultInjectionIT {
         assertThat(countRows("sys_user")).isEqualTo(1);
         assertThat(countRows("abstract_user")).isEqualTo(1);
         assertThat(countRows("resource_entity")).isEqualTo(1);
-        assertThat(countRows("permission_change_log")).isEqualTo(1);
         // 提交后 @PermissionChange afterCommit flush → 广播失效
         verify(publisher, atLeastOnce()).publish(anyLong(), any(), any(), any());
     }

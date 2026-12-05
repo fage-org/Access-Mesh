@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -34,7 +34,7 @@ last_reviewed: 2026-11-28
 ```
 Controller ──► AppService（调度层） ──► DomainService（领域层） ──► Mapper（数据访问）
                                          ├── QueryGate / QueryExecutionEngine（统一鉴权引擎）
-                                         └── AOP（@OperationLog 自动记录入口日志）
+                                         └── AOP（@OperationLog：平台写入口的失败/PENDING 审计切面）
 ```
 
 ### 1.2 包结构
@@ -42,13 +42,10 @@ Controller ──► AppService（调度层） ──► DomainService（领域�
 ```
 cn.ac.fage.accessmesh.permission
 ├── aop
-│   ├── OperationLog                  ← 注解
-│   ├── OperationLogAspect            ← 切面
-│   └── OperationLogRuntimeContext    ← ThreadLocal 上下文
 ├── cache                             ← CacheService 缓存目录
 ├── config                            ← 配置类
 ├── constant                          ← 常量（OperationCode 等）
-├── controller (22)
+├── controller (21)
 │   ├── AbstractRoleSyncController
 │   ├── AbstractUserSyncController
 │   ├── AuthController
@@ -56,7 +53,6 @@ cn.ac.fage.accessmesh.permission
 │   ├── ConditionController
 │   ├── ConflictRuleController
 │   ├── DomainConfigController
-│   ├── LogQueryController
 │   ├── OperationController
 │   ├── PermissionGrantController
 │   ├── PermissionViewController
@@ -72,7 +68,7 @@ cn.ac.fage.accessmesh.permission
 │   ├── UserRoleController
 │   └── UserRoleSyncController
 ├── service
-│   ├── impl (22 AppService 实现；GroupRoleAppServiceImpl 随 T-PERM-043 写入口删除)
+│   ├── impl (21 AppService 实现；GroupRoleAppServiceImpl 随 T-PERM-043 写入口删除)
 │   │   ├── AbstractRoleSyncAppServiceImpl
 │   │   ├── AbstractUserSyncAppServiceImpl
 │   │   ├── BizDomainAppServiceImpl
@@ -80,7 +76,6 @@ cn.ac.fage.accessmesh.permission
 │   │   ├── ConflictRuleAppServiceImpl
 │   │   ├── DependencyAppServiceImpl
 │   │   ├── DomainConfigAppServiceImpl
-│   │   ├── LogQueryAppServiceImpl
 │   │   ├── OperationAppServiceImpl
 │   │   ├── PermissionCheckAppServiceImpl
 │   │   ├── PermissionGrantAppServiceImpl
@@ -96,7 +91,6 @@ cn.ac.fage.accessmesh.permission
 │   │   ├── UserManageAppServiceImpl
 │   │   └── UserRoleSyncAppServiceImpl
 │   └── domain（领域服务接口 + 实现，另含同步策略、守卫与批量评估器；个数不在此维护）
-│       ├── AuditDomainService / *Impl
 │       ├── DomainClassifyService / *Impl
 │       ├── MappingSyncHandler / *Impl
 │       ├── PermissionConditionDomainService / *Impl
@@ -107,14 +101,12 @@ cn.ac.fage.accessmesh.permission
 │       ├── SubjectDomainService / *Impl              ← 角色解析+用户查询合并
 │       ├── SyncMetadataDomainService / *Impl
 │       ├── TypeResolutionService / *Impl
-├── mapper (18)
+├── mapper (16)
 │   ├── AbstractRoleMapper
 │   ├── AbstractUserMapper
 │   ├── BizDomainMapper
 │   ├── DomainConfigMapper
-│   ├── OperationLogMapper
 │   ├── OperationPermissionMapper
-│   ├── PermissionChangeLogMapper
 │   ├── PermissionConditionMapper
 │   ├── PermissionConflictRuleMapper
 │   ├── ResourceApiMappingMapper
@@ -190,34 +182,17 @@ public interface SubjectDomainService {
 
 ---
 
-### 2.3 `AuditDomainService` — 审计领域（合并 PermissionChangeDomainService + OperationLogDomainService）
+### 2.3 审计领域（原 `AuditDomainService`，已随 T-ACCESS-164 移除）
 
-```java
-public interface AuditDomainService {
-
-    // 变更日志记录（与业务写事务同库同事务聚合提交）
-    void recordChangeLog(ChangeLogContext context, List<ChangeLogEntry> changes);
-
-    // 操作日志记录（异步，共享审计池 accessAsyncExecutor，饱和 CallerRuns）
-    void asyncRecordLog(OperationLogEntry entry);
-
-    // 判定证据提交（异步，专属小型有界池 queryEvidenceExecutor + REQUIRES_NEW；
-    // 池满/停机同步抛回提交方计失败指标，不在鉴权线程落库——T-ACCESS-152）
-    void asyncRecordQueryEvidence(OperationLogEntry entry);
-
-}
-```
-
-> 提交通道分级（T-ACCESS-152 终态）：变更日志与业务提交绑定（同事务）；入口操作日志/内部动态日志走共享池尽力异步（饱和时 CallerRuns，可靠性不降级）；查询引擎冲突判定证据走专属有界池尽力提交（饱和/停机放弃并告警计失败）。通道细节见 [服务架构 #query-evidence-submission](../access-service-architecture.md#query-evidence-submission)。
+原 `AuditDomainService`（变更日志同事务聚合、入口操作日志与判定证据异步提交）及其全部调用点已随租户旧审计移除（[重构方案 §11.1](../iam-architecture-refactoring-design.md#s11-1-audit-boundary)）。引擎侧的冲突证据改为 `QueryAuditCollector` 在判定线程内输出 `CONFLICT_DETECTED` WARN 日志（§3.5），不再有审计领域服务、异步提交池与 `REQUIRES_NEW` 独立事务；平台审计由独立的 `PlatformAuditDomainService` 承担，不属于引擎。
 
 ---
-
 ### 2.4 `PermissionConflictDomainService` — 冲突规则
 
 ```java
 public interface PermissionConflictDomainService {
-    // 运行时双删原语；双删命中记 CONFLICT_DETECTED
-    // 操作日志（T-PERM-063，每「租户×用户×规则对」每 JVM 1 小时至多一条，Caffeine 去重限流）
+    // 运行时双删原语；双删命中输出 CONFLICT_DETECTED WARN 日志（T-ACCESS-164 起不落库；
+    // T-PERM-063，每「租户×用户×规则对」每 JVM 1 小时至多一条，Caffeine 去重限流）
     Set<Long> filterRoleMutex(Long tenantId, Long userId, Set<Long> effectiveRoleIds);
     // T-PERM-075 共同判定语义唯一入口（2026-09-22 定案，取代 2026-09-09「角色互斥不归引擎」）：
     // = resolveEffectiveRoles（有效期窗口+启用）叠加 filterRoleMutex。
@@ -405,7 +380,7 @@ clientIp 从当前请求自动装配（无请求上下文时 IP 类条件 fail-c
 | 调用方 | `CallerContext` / `CallerContext.fromCallerMap` | SDK context Map 的受信解析（clientIp 键提取；顶层 evaluatedAt/timestamp 结构拒绝 400） |
 | 执行 | `QueryExecutionEngine` / `RunState` / `QueryReadSupport` / `CandidateSelector` / `CandidateEvaluator` / `QueryProjector` | 规范化→共享装载→分集合评估→投影；读来源记忆与空集守卫在 ReadSupport |
 | 结果 | `QueryResult` / `ItemResult` / `DecisionResult` / `GrantSetResult` / `GrantFact` / `StageFacts` / `ResultDetails` / `PresentationEntry` / `EvaluationCoverage` / `ResultForm` | 三结果形态（判定/授权集合/准入）；raw/retained 分阶段事实 |
-| 故障/审计 | `QueryExecutionException` / `QueryValidationException` / `QueryAuditCollector` / `ConflictEvidence` / `QueryEngineMetrics` | X01/X02 统一包装；根 execute finally 一次受控提交（execution＋item＋stage＋ruleRef 聚合，单行单规则结构化摘要） |
+| 故障/证据 | `QueryExecutionException` / `QueryValidationException` / `QueryAuditCollector` / `ConflictEvidence` / `QueryEngineMetrics` | X01/X02 统一包装；根 execute finally 一次受控输出（execution＋item＋stage＋ruleRef 聚合，单行单规则结构化摘要；T-ACCESS-164 起为本地 WARN 日志） |
 | 装配 | `QueryEngineConfiguration` / `ScopeCoverageProjector` / `OperationDefinition` | Bean 装配（构造器包私有）；范围四态纯投影 |
 
 `RolePermEntry`（`engine.vo`）为 `ROLE_PERM_SNAPSHOT` 缓存载荷的**边界例外保留对象**
@@ -529,15 +504,11 @@ scopeAll 条目不参与展开；query-resources 的树扩展（原 `expandResou
   整个 IP 条件不满足（前置全量校验、合法项先命中不短路；黑名单不因「无匹配→反转」放行非法配置）。
   合法 /0（全族）与单地址用途保持。
 - **审计证据（T-PERM-088）**：`ConflictEvidence` 按 execution＋item＋stage＋ruleRef 聚合，根 execute
-  finally 一次受控提交（`QueryAuditCollector`：非阻塞、幂等闸、提交/聚合期异常不覆盖主异常、
-  A04 标 EXECUTION_ERROR_AFTER_CONFIRMED_STAGE）；单行单规则结构化摘要（远低于列上限；旧单条
-  多规则拼接截断形态未进入）；角色对证据沿旧 1h 去重、PERM 规则不去重；指标走
-  `QueryEngineMetrics` 端口（低基数结构性锁定；Micrometer 绑定与超限细分见 §3.11）。
-  提交饱和与事务连接占用的实测结论、CallerRuns 双连接风险量化与已知边界（含饱和失败首例的
-  异常翻译双段等待）归[服务架构·判定证据专属提交目标](../access-service-architecture.md#query-evidence-submission)
-  （T-ACCESS-151，2026-11-04 实测收口）；T-ACCESS-152（2026-11-09）起查询证据经
-  `asyncRecordQueryEvidence` 专属池提交（饱和/停机拒绝抛回本提交器 catch 承接），
-  专属通道用途/容量/拒绝语义以该锚点为准。
+  finally 一次受控输出（`QueryAuditCollector`：幂等闸、输出/聚合期异常不覆盖主异常、
+  A04 标 EXECUTION_ERROR_AFTER_CONFIRMED_STAGE）；单行单规则结构化摘要（截断到 512 字符）；角色对
+  证据沿旧 1h 去重、PERM 规则不去重。T-ACCESS-164 起证据不再落库，改为判定线程内同步输出的
+  `CONFLICT_DETECTED` WARN 日志，无异步池与独立事务；输出失败回滚该条去重标记。证据通道的
+  退役范围见[服务架构·判定证据提交目标](../access-service-architecture.md#query-evidence-submission)。
 
 **操作准入（T-ACCESS-057）**：准入固定跳过 PERM_MUTEX，父行只核同租户、同角色、未软删和单层主行结构；不评父条件、不执行父目标检查。`GrantFact.admissionCandidateKind()` 区分 ALL、INSTANCE 与 CONTEXT_DEFERRED，父运行时判断延后业务。在线与 FACTS 共用新鲜操作目录和候选查询，不读普通长 TTL 掩码或 GRANT_LIST 结果。准入 FACTS 批量核条件四态及顶层逻辑/结构，坏条件排除并记诊断，不按当前环境筛除有效规则。在线成功可逻辑短路，拒绝必须穷尽；`requestedSelectionComplete` 如实反映是否穷尽，FACTS 完整收集。条件参数的实际求值仍复用既有领域算法；读取故障整体抛技术异常。协议与审计范围见[契约总册 §25.3](../access-service-api-contract.md#operation-admission-protocol)。
 
@@ -627,8 +598,8 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 - **共享装载**：类型/操作解析、scopeAll/实例 SQL、条件装载全部请求级合并（②计数锁：N=10/100 下
   mapper 调用次数不变）；条件快照=请求级增量四态（同 conditionId 跨段至多回源一次，⑪锁；
   仅 OK 入正缓存、失败态 fail-close，⑨锁）。
-- **逐 item 互斥语义**：各 item 候选集合独立评估（⑤真锁）；审计证据按 item 独立成行
-  （⑧锁：两 item 同规则冲突=两条 CONFLICT_DETECTED 证据行，单行单规则结构化摘要——旧 (组,ruleId)
+- **逐 item 互斥语义**：各 item 候选集合独立评估（⑤真锁）；冲突证据按 item 独立成行
+  （⑧锁：两 item 同规则冲突=两条 CONFLICT_DETECTED 证据日志行，单行单规则结构化摘要——旧 (组,ruleId)
   合并单行 hitItemCount=2 形态随旧执行体退场）。
 - **reason 双轨**：无目标 TYPE_LEVEL 原因（scopeAll 条件清空→CONDITION_NOT_MET，实际权限互斥命中且最终拒绝→PERMISSION_CONFLICT /
   NO_PERMISSION）；有目标 INSTANCE 优先级（PERMISSION_CONFLICT ＞ CONDITION_NOT_MET ＞ DEPENDENT_NOT_IN_PARENT_CONTEXT ＞
@@ -640,16 +611,15 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 
 ### 3.11 观测落地与上线门槛（T-PERM-094，2026-10-01）
 
-**已采纳目标与当前实现差异**：普通操作目录、查询计算预算转日志、判定证据提交的目标分别见[目录一致性](../access-service-architecture.md#operation-catalog-consistency)、[查询观测边界](../access-service-architecture.md#query-observation-boundary)、[证据提交](../access-service-architecture.md#query-evidence-submission)。其中普通操作目录统一已随 T-PERM-113、查询计算预算转日志已随 T-PERM-115（均 2026-11-02）、判定证据专属提交已随 T-ACCESS-152（2026-11-09）实施完毕。具体退役与保留边界按所链主题及其任务验收执行。
+**已采纳目标与当前实现差异**：普通操作目录、查询计算预算转日志、判定证据提交的目标分别见[目录一致性](../access-service-architecture.md#operation-catalog-consistency)、[查询观测边界](../access-service-architecture.md#query-observation-boundary)、[证据提交](../access-service-architecture.md#query-evidence-submission)。其中普通操作目录统一已随 T-PERM-113、查询计算预算转日志已随 T-PERM-115（均 2026-11-02）、判定证据专属提交曾随 T-ACCESS-152（2026-11-09）实施，后随 T-ACCESS-164 与证据落库一并退役（证据改为本地 WARN 日志）。具体退役与保留边界按所链主题及其任务验收执行。
 
 - **指标面（Micrometer 绑定已落地）**：`MicrometerQueryEngineMetrics`（engine.query 包）把
   `QueryEngineMetrics` 端口接入 MeterRegistry——`access.query.stage`（Counter，selection/stage/outcome；
   scopeAll 短路率与无角色短路率观测载体）、`access.query.execution`（Timer，outcome，直方图开启，
-  P50/P95/P99；`BUDGET_EXCEEDED` 单列容量信号与其余技术故障分开告警）、`access.query.evidence.failed`
-  （Counter，kind）。打点失败由 `GuardedQueryEngineMetrics` 防御包装吞掉（warn 不放大为查询故障；
-  引擎与审计收集器两消费点在各自构造器统一接入，直连构造路径同覆盖——T-PERM-094）。
+  P50/P95/P99；`BUDGET_EXCEEDED` 单列容量信号与其余技术故障分开告警）。打点失败由 `GuardedQueryEngineMetrics` 防御包装吞掉（warn 不放大为查询故障；
+  引擎在构造器统一接入，直连构造路径同覆盖——T-PERM-094）。
   端口低基数锁（枚举+布尔+long 时长标量白名单）=`QueryAuditAndTraceTest` 结构锁；超限细分观测锁同册。
-- **监控口径承载分配（§10.5 五类面的落位）**：阶段终态/执行终态与时长/审计失败=引擎指标（上）；
+- **监控口径承载分配（§10.5 五类面的落位）**：阶段终态/执行终态与时长=引擎指标（上；证据提交失败指标已随 T-ACCESS-164 退役）；
   回源失败、fail-closed 兜底与准入技术故障=网关既有指标（`gateway.perm.unreachable/fallback` 族）；
   阶段级延迟拆分与定义缺失分布不新增指标（2026-10-01 拍板「计数+执行时长+超限细分」档），由
   执行时长＋阶段短路率计数与拒绝 reason 日志承载；「准入成功而业务拒绝」为预期分层行为，
@@ -676,11 +646,11 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
   - `maxClosureEntries`：`add(CLOSURE_ENTRIES)`——`ancestorClosures`/`descendantClosures`（missing 计数+逐项累计）、`associationAncestors`/`associationDescendants`（合计）。
   - `maxCandidatePairs`：`add(CANDIDATE_PAIRS)`×3——TYPE_GRANT/INSTANCE/ADMISSION 阶段选择后。
   - `maxOutputEntries`：`add(OUTPUT_ENTRIES)`×5——`QueryProjector` 描述装载/有效操作合计/逐项×3、`prepareExclusiveScopes` 行数；**`Budget.outputReadLimit()` 与 `ResourceAssociationDomainService.exclusiveScope(int limit)` 参数整体移除（SQL LIMIT 同批去除，真实范围全量读）**；`add` 内 `Long.MAX_VALUE` 溢出防御保留现抛出形态（理论不可达）。
-  - `maxAuditEvidence`：`add(AUDIT_EVIDENCE)`（互斥 triggeredRules）拒绝移除；证据提交饱和策略归 T-ACCESS-151/152 专属通道。
+  - `maxAuditEvidence`：`add(AUDIT_EVIDENCE)`（互斥 triggeredRules）拒绝移除；证据自 T-ACCESS-164 起为进程内 WARN 日志，无提交饱和策略。
   - `deadline`：`checkpoint()`×10（execute 主链 4、阶段循环 3、Projector 2、`readMemory()` 首行）抛异常移除；`Budget.started` 计时保留供摘要耗时。
 - **保留字段**（零改动）：`maxContextDepth/Nodes/Characters`（`Budget.input` 上下文遍历）、`maxSnapshotRoutes/Bytes`（`EngineLimits.snapshotRoutes/Bytes` + `InterfaceAdmissionSnapshotAssembler.checkPayloadSize`）——继续抛 `QueryBudgetExceededException`（对外 500+99999）。
 - **异常/指标**：`QueryEngineMetrics.ExecutionOutcome.BUDGET_EXCEEDED` 语义收窄为仅保留边界超限（接口与 Micrometer Javadoc 同步订正）；`QueryBudgetExceededException` 仅保留边界抛出，退役字段超阈不再是失败终态。
-- **观测摘要**：`QueryExecutionEngine.execute` 的 finally（证据提交后、`metrics.executionCompleted` 同点）输出结构化单行：`executionId`、`tenantId`、`items`、`selections`、`grantRows`、`closureEntries`、`candidatePairs`、`outputEntries`、`evidence`、`elapsedMillis`、`outcome`；任一观测线触发→同次仅一条 WARN（含触发字段清单）替代 DEBUG；成功与失败执行各一条；日志/计数失败不得改变查询结果（Guarded 防御形态）。
+- **观测摘要**：`QueryExecutionEngine.execute` 的 finally（冲突证据日志输出之后、`metrics.executionCompleted` 同点）输出结构化单行：`executionId`、`tenantId`、`items`、`selections`、`grantRows`、`closureEntries`、`candidatePairs`、`outputEntries`、`evidence`、`elapsedMillis`、`outcome`；任一观测线触发→同次仅一条 WARN（含触发字段清单）替代 DEBUG；成功与失败执行各一条；日志/计数失败不得改变查询结果（Guarded 防御形态）。
 - **测试去向**：`EngineLimitsTest` 拒绝类用例改观测断言（context 深度/负数配置保留）；`QueryStagesTest` `budgetLimits` 超限失败用例改观测或移除（B 组上下文用例保留）；`QueryAuditAndTraceTest` BUDGET_EXCEEDED 分类用例收窄为保留边界形态；`InterfaceAdmissionSnapshotLimitsTest`/`InterfaceAdmissionHeavyPgIT` 保留不动；新增摘要日志字段/单条 WARN/失败摘要单测。
 - **契约随实施订正**：§18.1 执行容量（预算超限→上下文边界+观测说明，锚点由 superseded 册改指本清单）、§12.6 专属范围预算句（计数/超阈不再拒绝）、§25.6 快照容量段锚点同批改指现行册。
 
@@ -695,7 +665,7 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 
 **SUB_PERM 共享策略对象（复审实现建议采纳，复审补公开入口）**：从 `assertSubPermissionAllowed` 抽取不可变策略对象 `SubPermissionPolicy { mode, reason, allowedTypeCodes, allows(childTypeCode) }`，**唯一公开解析入口 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy(tenantId, parentResourceTypeCode)`**——读接口（`sub-perm-allowed-types`）由 AppService 映射其结果直接序列化；写链路 `prevalidate` 内部复用同一解析器（`policy.allows(childTypeCode)`），**禁止在 AppService/Controller 另行编写 SUB_PERM 判断（读写同源）**；顶层通配、全量结构校验（任一 allowed 项非法 -> CONFIG_INVALID）、并集去重、大小写不敏感与错误原因均在策略内统一组装，读写不再各自编排判断（顶层通配当前经真实 jsonb 链路暂不可达——已知缺陷登记见总册 §11.5 判定步骤 1，2026-09-02；ALLOW_ALL 以嵌套通配替代）。**校验顺序**：先按主/子记录分类（子权限 create 非 null/false -> 20043、子权限 update -> 20043），主权限再评估 20041（条件不可转授）→ 20042（条件启用状态）→ 20033 → 其他。
 
-> **落地状态（T-PERM-034 收口，2026-08-30）**：策略对象/端点/校验顺序均已实现（判定优先级 0-6 单测全分支覆盖）；20043 预检先于 20041（update 目标为子权限与两种 create 形态均拒），并补齐「向 AUTO_DEP 父挂子权限 → 20034」遗漏不变量；diff_snapshot 按总册 §16.4 diff_snapshot 规范聚合形状写侧落地（级联删除子权限同记 REMOVE 快照）；`GoldenFixturePgIT`（真库引擎级比对）落地并顺带修复引擎缺口——`resolveBitMasks` 此前不计全局操作位（授权侧允许的全局位运行时被忽略），已改为按类型合并「专属优先、全局回退」（`selectGlobal` mapper + OPERATION_PERMISSIONS_BY_TYPE 缓存合并，与写链路 mergeGlobalFallback 同源）；当时实现还保证：多类型查询的目标位按该类型合并结果中**同码实际生效定义**取值（同码专属取代全局后，全局定义的 binaryBit 属于另一位空间——uk_operation_permission_typed_bit 按 tenant+resource_type 隔离位值，沿用会双向出错），冷缓存回源改批量口径（getBatch 收集 miss 类型 → 1 次全局 + 1 次批量专属 IN → putBatch 分组回填）。**全局操作概念整体退役（2026-08-30 设计定案，T-PERM-049）**：上述全局位合并与同码覆盖目标位解析逻辑随概念一并简化——`resolveBitMasks` 回归纯类型专属位（冷缓存批量口径保留），`resolveOperationId`/`batchResolveOperationIds` 删除全局回退，`OperationResolutionDomainService`（mergeGlobalFallback）与 `selectGlobal*` mapper 删除，DDL 补 `ck_operation_permission_resource_type_required` CHECK 在数据层焊死（授权行只存 resource_type+granted_bits，全局位与专属位同值时授权身份不可区分——外部复审 P1 越权结论的根治）。
+> **落地状态（T-PERM-034 收口，2026-08-30）**：策略对象/端点/校验顺序均已实现（判定优先级 0-6 单测全分支覆盖）；20043 预检先于 20041（update 目标为子权限与两种 create 形态均拒），并补齐「向 AUTO_DEP 父挂子权限 → 20034」遗漏不变量；diff_snapshot 写侧聚合曾按总册旧 §16.4 规范落地（已随 T-ACCESS-164 移除）；`GoldenFixturePgIT`（真库引擎级比对）落地并顺带修复引擎缺口——`resolveBitMasks` 此前不计全局操作位（授权侧允许的全局位运行时被忽略），已改为按类型合并「专属优先、全局回退」（`selectGlobal` mapper + OPERATION_PERMISSIONS_BY_TYPE 缓存合并，与写链路 mergeGlobalFallback 同源）；当时实现还保证：多类型查询的目标位按该类型合并结果中**同码实际生效定义**取值（同码专属取代全局后，全局定义的 binaryBit 属于另一位空间——uk_operation_permission_typed_bit 按 tenant+resource_type 隔离位值，沿用会双向出错），冷缓存回源改批量口径（getBatch 收集 miss 类型 → 1 次全局 + 1 次批量专属 IN → putBatch 分组回填）。**全局操作概念整体退役（2026-08-30 设计定案，T-PERM-049）**：上述全局位合并与同码覆盖目标位解析逻辑随概念一并简化——`resolveBitMasks` 回归纯类型专属位（冷缓存批量口径保留），`resolveOperationId`/`batchResolveOperationIds` 删除全局回退，`OperationResolutionDomainService`（mergeGlobalFallback）与 `selectGlobal*` mapper 删除，DDL 补 `ck_operation_permission_resource_type_required` CHECK 在数据层焊死（授权行只存 resource_type+granted_bits，全局位与专属位同值时授权身份不可区分——外部复审 P1 越权结论的根治）。
 
 | 接口         | 路径                                                             | 说明                                             |
 | ------------ | ---------------------------------------------------------------- | ------------------------------------------------ |
@@ -744,7 +714,7 @@ public record ApplyGrantPlanResp(
 4. 唯一预检 `prevalidate`：`prepare` 加内联条件物化。
 5. `apply`：软删 `removes` 并级联软删子权限，更新属性，插入 `creates` 及其子权限，回收引用归零的内联条件。受影响行数与计划不符返回 20036，唯一约束冲突返回 20033。
 6. 同事务重算该角色的 `AUTO_DEP`，与现有行做差异后落库。
-7. 登记缓存失效范围，写一条聚合变更日志（`diff_snapshot` 的业务键在预检期装配）。
+7. 登记缓存失效范围。
 8. 重新查询角色权限行并组装响应。事务提交后由 `@PermissionChange` 统一失效缓存并广播。
 
 预览入口 `previewGrantPlan` 使用相同的门禁与角色有效性检查，在只读事务（`REPEATABLE_READ`）内调用 `AutoGrantInsightDomainService.previewGrantPlan`：`prepare` 加三次共享推导，不取写锁、不写数据（契约 §11.4.1）。
@@ -758,12 +728,12 @@ public record ApplyGrantPlanResp(
 | 1 计划形状 | `creates` 的 API 类型拒绝；空计划；`updates`、`removes` 各自不得重复；同一 id 不得同时出现在 `updates` 与 `removes` | 20044、20002、20027 |
 | 2 既有行与引用 | 装载角色现有授权行；被触达的 API 类型行拒绝；被引用的权限 id 必须存在；墓碑孪生行、`AUTO_DEP`、授权根、平台种子行只读；子权限不可更新 | 20044、20009、20036、20075、20034、20061、20074、20043 |
 | 3 新建项的键 | 挂父的子权限不得再带子权限；父权限必须是主权限且不在本次删除中；子权限不带条件与再授予；键的形状 | 20027、20009、20010、20043、20012、20006 |
-| 4 身份解析 | 资源类型值与资源实例的批量解析；装载级联子权限后按类型集合读取操作定义；条件码（引用轨只接受管理页条件）的存在性；新建项内联条件规则的校验；装载被更新行与被删除行的现绑定条件 | 20007、20006、20060、20031 |
-| 5 构建新建行 | 按 `creates` 顺序逐项判定，子权限在主权限之后：操作码适用性、资源实例存在性、属性不变量（条件不可转授、条件必须启用）；收集委托键、审计键与待物化的内联条件 | 20005、20004、20041、20042 |
+| 4 身份解析 | 资源类型值与资源实例的批量解析；按类型集合读取操作定义（新建项解析出的类型值加被更新行的类型）；条件码（引用轨只接受管理页条件）的存在性；新建项内联条件规则的校验；装载被更新行与被删除行的现绑定条件 | 20007、20006、20060、20031 |
+| 5 构建新建行 | 按 `creates` 顺序逐项判定，子权限在主权限之后：操作码适用性、资源实例存在性、属性不变量（条件不可转授、条件必须启用）；收集委托键与待物化的内联条件 | 20005、20004、20041、20042 |
 | 6 唯一性与子权限 | 直接授权唯一性，按本请求 `removes` 生效后的状态查重；子权限类型策略；资源关联绑定 | 20033、20011 |
-| 7 删除相关 | 解析被更新行、被删除行与级联子权限的类型码、资源实例与操作位 | — |
+| 7 更新行定义解析 | 被更新行的类型码、资源实例与操作位（「权限定义已变更」守卫与委托键解析用） | — |
 | 8 构建更新行 | 至少改一项；条件二选一；属性不变量；操作定义或资源已不存在时拒绝 | 20027、20041、20042、20036 |
-| 9 删除审计 | 被删除行与级联子权限的审计键，悬挂引用降级为空字段；内联回收候选 | — |
+| 9 内联回收候选 | 被更新行换绑或清除、被删除行删除后失去引用的原绑定条件（来源过滤在回收侧）；原「删除审计」已随 T-ACCESS-164 移除 | — |
 | 10 委托校验 | `creates` 与 `updates` 的委托键同批校验 | 20040 |
 
 `creates` 的校验先于 `updates`，委托校验最后。`creates` 内部按请求顺序逐项判定，一项的操作码适用性、资源实例存在性与属性不变量全部通过后才判定下一项。契约只规定了 20041 → 20042 → 20033 的先后和子权限规则的优先，`creates` 与 `updates` 之间的先后由本表决定。
@@ -774,12 +744,12 @@ public record ApplyGrantPlanResp(
 
 T-PERM-119 定向、2026-11-26 用户确认，[T-PERM-125](../../archive/2026-12-04/tasks/T-PERM-125.md) 实施。授权计划预检、角色权限列表与保存后的响应组装、来源解释的目标解析都经 `OperationPermissionDomainService.selectByTenantAndResourceTypes` 按资源类型集合读取操作定义，不再装载全租户操作定义。
 
-- 预检的类型集合是新建项解析出的类型值，加上被更新行、被删除行与级联子权限的 `resource_type`（非空）。级联子权限在读取之前装载；该查询只读，提前不改变任何返回结果。类型集合为空时不产生 SQL。
+- 预检的类型集合是新建项解析出的类型值加上被更新行的 `resource_type`（非空）。删除项与级联子权限自 T-ACCESS-164 起不再参与操作定义读取（原用于装配变更日志审计键），预检不再装载级联子权限；类型集合为空时不产生 SQL。
 - 新建项的操作码在该类型下没有同码定义时返回 20005，判定位置不变；不再区分操作码是否存在于其他资源类型，20008 已退役。
-- 被更新行按操作位反查操作码、被删除行与级联子权限生成审计键，使用同一份读取结果。操作定义缺失时的行为不变：被更新行拒绝 20036，删除审计键的操作码降级为空。
+- 被更新行按操作位反查操作码；操作定义缺失时被更新行拒绝 20036（删除项不再读取操作定义）。
 - 角色权限列表与保存后的响应组装按权限行的类型值集合读取；来源解释只读取目标类型的操作定义，没有同码定义返回 20005。
 
-- **写入口五项清单（定案，写入口必须齐全）**：① `@Transactional(rollbackFor=Exception.class)` 单事务原子 ② `@OperationLog` 入口级操作日志 ③ `@PermissionChange` 缓存失效 AOP（afterCommit flush markRoles -> 广播 + evict）④ `auditDomainService.recordChangeLog` 同事务聚合 permission_change_log ⑤ `PermissionChangeContext.markRoles` 登记影响范围。缺任一项会导致审计缺失或缓存失效遗漏（markRoles 未绑上下文时 no-op）。
+- **写入口三项清单（定案，写入口必须齐全）**：① `@Transactional(rollbackFor=Exception.class)` 单事务原子 ② `@PermissionChange` 缓存失效 AOP（afterCommit flush markRoles -> 广播 + evict）③ `PermissionChangeContext.markRoles` 登记影响范围。缺任一项会导致缓存失效遗漏（markRoles 未绑上下文时 no-op）。原「`@OperationLog` 入口级操作日志」与「`auditDomainService.recordChangeLog` 同事务聚合变更日志」两项已随 T-ACCESS-164 移除。
 - **无 CAS / 无幂等表 / 无 clientRequestId**（收窄）：前端 saving 期间按钮 disabled 防重复点击；超时提示刷新确认；后端靠单事务原子 + uk 约束 + 受影响行数断言保证不重复/不部分成功。
 - **受影响行数断言（问题 5 修复）**：`updates`/`removes` 执行后核对实际影响行数，少于预期（并发删除/修改）-> 20036 整体回滚；plan 至少含一项变更，update 至少改 canGrant/conditionCode，拒绝重复 ID 与 update/remove 交叉 ID。
 - **hasPermissionByCode 显式判断**：`queryGate.hasPermissionByCode()` 返回 boolean 不自动抛异常（判定面纯查询），必须 `if(!...) throw SecurityException`，否则 ROLE:MANAGE 门禁失效。
@@ -915,10 +885,7 @@ record RolePermEntry(Long roleId, Long resourceEntityId, Long operationPermissio
 record RolePermSnapshot(Set<Long> roleIds, Map<Long, RolePermBitmap> permBitmaps) {}
 record RolePermBitmap(Map<Long, Long> resourceEffectiveBits) {}
 
-// 审计上下文/条目类型直接引用 AuditDomainService.ChangeLogContext / ChangeLogEntry
-// 真实签名以代码为准（5 参数 Context：tenantId/operatorId/requestId/changeSource/changeReason；
-// 8 参数 Entry：entityType/entityId/operation/oldSnapshot/newSnapshot/diffSnapshot/affectedUserIds[]/affectedRoleIds[]，
-// 快照为 String、affected*Ids 为 Long[]），本文不重复声明，避免与代码漂移
+// 原 AuditDomainService.ChangeLogContext / ChangeLogEntry 已随 T-ACCESS-164 移除
 ```
 
 ---

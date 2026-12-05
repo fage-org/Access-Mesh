@@ -21,7 +21,7 @@ import cn.ac.fage.accessmesh.access.engine.query.EvaluationCoverage.SubjectResol
  * <p>
  * 一次 execute 一个实例：固定评估时刻（注入 Clock）、主体解析结果与已读记忆的宿主。
  * 禁止单例字段、ThreadLocal、跨请求/跨写复用（I07：同一事务先写后新 execute 创建新运行态）。
- * 持有读取记忆、共享条件/互斥评估器、父结果及分项阶段事实；根级受控证据提交在释放前由
+ * 持有读取记忆、共享条件/互斥评估器、父结果及分项阶段事实；根级受控证据输出在释放前由
  * QueryAuditCollector 消费本运行态（T-PERM-088）。
  * </p>
  */
@@ -107,7 +107,7 @@ final class RunState {
         return "parent#" + ++parentSequence;
     }
 
-    /** 根级受控提交幂等闸（一次 execute 至多一次提交）。 */
+    /** 根级受控输出幂等闸（一次 execute 至多一次输出）。 */
     boolean markEvidenceSubmitted() {
         if (evidenceSubmitted) {
             return false;
@@ -116,7 +116,7 @@ final class RunState {
         return true;
     }
 
-    /** 证据随请求保留（T-PERM-088）：阶段互斥命中携带规则引用，供根审计与 TRACE 消费。 */
+    /** 证据随请求保留（T-PERM-088）：阶段互斥命中携带规则引用，供根级证据输出与 TRACE 消费。 */
     static final class ItemExecution {
         final Map<Stage, StageFacts> stages = new LinkedHashMap<>();
         final Map<Stage, List<BatchPermMutexEvaluator.MutexRuleRef>> mutexHits = new LinkedHashMap<>();
@@ -133,7 +133,7 @@ final class RunState {
         boolean hadRaw() { return stages.values().stream().anyMatch(s -> !s.rawAfterContext().isEmpty()); }
     }
 
-    /** 一个实际父判定及其全部根项引用；父阶段证据保留一次，供根审计消费。 */
+    /** 一个实际父判定及其全部根项引用；父阶段证据保留一次，供根级证据输出消费。 */
     static final class ParentExecution {
         /** 父项内部证据标识（父项不占调用方 key 空间；序号在本次执行内唯一）。 */
         final String evidenceItemId;
@@ -177,7 +177,7 @@ final class RunState {
         this.subjectResolution = resolution;
     }
 
-    /** 释放可清理引用（execute 完成后调用；运行态不跨请求存活——证据提交先于释放）。 */
+    /** 释放可清理引用（execute 完成后调用；运行态不跨请求存活——证据输出先于释放）。 */
     void release() {
         this.roles = null;
         this.subjectResolution = null;

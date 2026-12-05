@@ -60,7 +60,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 由 compose 手动 runbook 段覆盖。
  *
  * <p><b>令牌契约</b>：所有令牌经真实 /auth/captcha + /auth/login（租户编码由开通链建立、
- * clientId 仅作审计来源标签、目标用户使用 UserCreateResp.initialPassword）取得；验证码为真实签发与校验，仅答案由测试
+ * clientId 仅作登录失败留痕标签、目标用户使用 UserCreateResp.initialPassword）取得；验证码为真实签发与校验，仅答案由测试
  * 从 Redis 按 captchaId 只读取出（2026-08-24 用户决策，T-ACCESS-020 验收同款）。测试不直接
  * 签发或注入令牌，不旁路平台超管。
  *
@@ -446,10 +446,10 @@ class BasicRoleGrantVerticalSliceE2EIT {
 
     @Test
     @Order(9)
-    @DisplayName("管理界面三入口经 Gateway 可用：凭证签发/停用/删除、登录日志、同步状态")
+    @DisplayName("管理界面入口经 Gateway 可用：凭证签发/停用/删除、同步状态")
     void managementPagesUseGatewayRoutes() {
         JsonNode menus = postForData(gateway() + "/api/access/auth/user-menu", adminToken, JSON.createObjectNode());
-        assertThat(menus.toString()).contains("/system/service-credential", "/system/login-log", "/system/sync-status");
+        assertThat(menus.toString()).contains("/system/service-credential", "/system/sync-status");
         postForData(gateway() + "/api/access/service-config/save", adminToken,
             JSON.createObjectNode().put("serviceCode", "e2e-credential-service").put("name", "凭证测试服务").put("status", 1));
         JsonNode issued = postForData(gateway() + "/api/access/service-credential/create", adminToken,
@@ -462,8 +462,6 @@ class BasicRoleGrantVerticalSliceE2EIT {
         postForData(gateway() + "/api/access/service-credential/update", adminToken,
             JSON.createObjectNode().put("id", id).put("status", 0));
         postForData(gateway() + "/api/access/service-credential/remove", adminToken, JSON.createObjectNode().put("id", id));
-        assertThat(postForData(gateway() + "/api/access/login-log/page", adminToken,
-            JSON.createObjectNode().put("pageNum", 1).put("pageSize", 20)).path("total").asLong()).isPositive();
         assertThat(postForData(gateway() + "/api/access/sync-status/list", adminToken,
             JSON.createObjectNode().put("pageNum", 1).put("pageSize", 20)).path("items").isArray()).isTrue();
     }

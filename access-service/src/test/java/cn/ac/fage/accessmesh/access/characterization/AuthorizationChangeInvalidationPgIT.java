@@ -1,6 +1,5 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
-import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
@@ -168,8 +167,8 @@ class AuthorizationChangeInvalidationPgIT {
     }
 
     @Test
-    @DisplayName("端到端场景 1（成功提交）：权限事实落库 + 恰好一条 §5.8 diff_snapshot 规范聚合（原 §6.8） permission_change_log + 缓存失效")
-    void applyGrantPlanSuccessShouldPersistFactsAndSingleAggregateChangeLog() throws Exception {
+    @DisplayName("端到端场景 1（成功提交）：权限事实落库 + 缓存失效")
+    void applyGrantPlanSuccessShouldPersistFactsAndInvalidateCache() throws Exception {
         Long operatorSubject = insertAbstractUserWithId(920011L, "特征测试-成功提交操作者");
         Long operatorRole = insertAbstractRole("op-role-920111", "特征测试-成功提交操作者角色");
         insertUserRole(operatorSubject, "ROLE", operatorRole);
@@ -218,26 +217,6 @@ class AuthorizationChangeInvalidationPgIT {
             "SELECT can_grant FROM role_resource_permission WHERE id = ?", Boolean.class, updatedPermId);
         assertThat(updatedCanGrant).isTrue();
 
-        // 恰好一条 §5.8 diff_snapshot 规范聚合（原 §6.8） permission_change_log（eventType + items[].permission/role）
-        Integer logCount = jdbc.queryForObject(
-            "SELECT count(*) FROM permission_change_log WHERE tenant_id = ? AND entity_id = ?",
-            Integer.class, TENANT, targetRole);
-        assertThat(logCount).isEqualTo(1);
-        String diff = jdbc.queryForObject(
-            "SELECT diff_snapshot FROM permission_change_log WHERE tenant_id = ? AND entity_id = ?",
-            String.class, TENANT, targetRole);
-        tools.jackson.databind.JsonNode snapshot =
-            JsonMapper.builder().configureForJackson2().build().readTree(diff);
-        assertThat(snapshot.path("eventType").asText()).isEqualTo("ROLE_PERMISSION_CHANGE");
-        assertThat(snapshot.path("items").size()).isEqualTo(2);
-        assertThat(snapshot.path("items")).anyMatch(item ->
-            "ADD".equals(item.path("changeType").asText())
-                && "ROLE".equals(item.path("permission").path("resourceTypeCode").asText())
-                && "ALL".equals(item.path("permission").path("scopeMode").asText()));
-        assertThat(snapshot.path("items")).anyMatch(item ->
-            "UPDATE".equals(item.path("changeType").asText())
-                && "target-role-920211".equals(item.path("role").path("roleExternalId").asText()));
-
         // afterCommit 缓存失效
         assertThat(cacheService.getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, TENANT, Set.of(affectedUser)))
             .doesNotContainKey(affectedUser);
@@ -246,8 +225,8 @@ class AuthorizationChangeInvalidationPgIT {
     }
 
     @Test
-    @DisplayName("端到端场景 2（执行失败）：已完成写入后异常 → 事实与变更日志全部回滚 + 不触发缓存失效")
-    void applyGrantPlanFailureShouldRollbackFactsAndSkipChangeLogAndInvalidation() {
+    @DisplayName("端到端场景 2（执行失败）：已完成写入后异常 → 事实全部回滚 + 不触发缓存失效")
+    void applyGrantPlanFailureShouldRollbackFactsAndSkipInvalidation() {
         Long operatorSubject = insertAbstractUserWithId(920021L, "特征测试-失败回滚操作者");
         Long operatorRole = insertAbstractRole("op-role-920121", "特征测试-失败回滚操作者角色");
         insertUserRole(operatorSubject, "ROLE", operatorRole);
@@ -306,11 +285,6 @@ class AuthorizationChangeInvalidationPgIT {
                 "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                     + "AND delete_flag = 0", Integer.class, TENANT, targetRole);
             assertThat(rowsAfter).isEqualTo(rowsBefore);
-            // 审计表无部分状态
-            Integer logCount = jdbc.queryForObject(
-                "SELECT count(*) FROM permission_change_log WHERE tenant_id = ? AND entity_id = ?",
-                Integer.class, TENANT, targetRole);
-            assertThat(logCount).isZero();
             // 失败不触发缓存失效（仍命中预热值）
             assertThat(cacheService.getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, TENANT, Set.of(affectedUser)))
                 .containsKey(affectedUser);

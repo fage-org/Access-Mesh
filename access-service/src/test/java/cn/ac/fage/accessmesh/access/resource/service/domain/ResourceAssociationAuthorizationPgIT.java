@@ -62,7 +62,6 @@ class ResourceAssociationAuthorizationPgIT {
         cache.evictAll(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, 1L);
         jdbc.execute("""
             DELETE FROM resource_association;
-            DELETE FROM permission_change_log WHERE change_reason='resource-association-cleanup';
             DELETE FROM role_resource_permission WHERE abstract_role_id IN (62001,62002);
             DELETE FROM user_role WHERE abstract_user_id IN (61001,61002);
             DELETE FROM abstract_user WHERE id IN (61001,61002);
@@ -183,7 +182,6 @@ class ResourceAssociationAuthorizationPgIT {
             status.setRollbackOnly();
         });
         assertThat(active(scoped)).isTrue(); assertThat(active(scopedAll)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM permission_change_log WHERE change_reason='resource-association-cleanup'",Long.class)).isZero();
         publishReferences(List.of(),1);
         assertThat(active(scoped)).isFalse(); assertThat(active(scopedAll)).isFalse();
         assertThat(List.of(other,sharedParent,direct,broad,field)).allSatisfy(id -> assertThat(active(id)).isTrue());
@@ -191,8 +189,6 @@ class ResourceAssociationAuthorizationPgIT {
         publishReferences(List.of(SCOPE),2);
         assertThat(active(scoped)).isFalse(); assertThat(active(scopedAll)).isFalse();
         assertThat(scope(A,SCOPE).scopeMode()).isEqualTo(ScopeMode.ALL);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM permission_change_log WHERE change_reason='resource-association-cleanup'",Long.class)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT jsonb_array_length(diff_snapshot::jsonb->'removedPermissionIds') FROM permission_change_log WHERE change_reason='resource-association-cleanup'",Integer.class)).isEqualTo(2);
     }
 
     @Test void shouldKeepNoParentItemsIndependentInMixedRequests() {

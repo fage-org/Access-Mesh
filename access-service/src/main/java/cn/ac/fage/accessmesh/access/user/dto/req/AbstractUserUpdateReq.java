@@ -28,7 +28,7 @@ public record AbstractUserUpdateReq(
 ) {
     /**
      * 至少一个业务字段（T-ACCESS-034）：空 patch（仅 userId）在旧实现会无门禁落点地
-     * 走完写库/投影/审计/缓存失效全链路（无条件写副作用），经 Bean Validation 在
+     * 走完写库/投影/缓存失效全链路（无条件写副作用），经 Bean Validation 在
      * Controller 层拒绝（MethodArgumentNotValidException → 90001，HTTP 400）。
      * extraClear=true 是合法业务载荷（T-API-004），计入业务字段。
      */

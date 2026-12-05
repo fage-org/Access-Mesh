@@ -104,7 +104,7 @@ final class CandidateEvaluator {
             var computed = mutex.compute(adapted);
             adapted = computed.filtered();
             hits = Set.copyOf(computed.triggeredRuleIds());
-            // 证据规则引用复用请求级已装载规则（零额外 I/O；收集责任在根审计，见 §6.1）
+            // 证据规则引用复用请求级已装载规则（零额外 I/O；收集责任在根级证据输出，见 §6.1）
             triggeredRules = mutex.describeRules(hits);
         }
         Set<Long> retainedIds = new LinkedHashSet<>();

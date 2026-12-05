@@ -3,8 +3,6 @@ package cn.ac.fage.accessmesh.access.rule.service.impl;
 import com.mybatisflex.core.util.UpdateEntity;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionCreateReq;
@@ -99,7 +97,6 @@ public class ConditionAppServiceImpl implements ConditionAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "PERMISSION_CONDITION_CREATE", targetType = "permission_condition", targetId = "#result.id()", summary = "'create permission condition ' + #req.code()")
     public ConditionResp createCondition(Long tenantId, ConditionCreateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.CONDITION, null, OperationCode.CREATE)) {
@@ -174,7 +171,6 @@ public class ConditionAppServiceImpl implements ConditionAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "PERMISSION_CONDITION_UPDATE", targetType = "permission_condition", targetId = "#req.code()", summary = "'update permission condition ' + #req.code()")
     @PermissionChange
     public ConditionResp updateCondition(Long tenantId, ConditionUpdateReq req, Long operatorId) {
         // 业务键 code 定位（T-PERM-029 从内部主键切换；selectValidByCode 已含租户 + delete_flag=0 过滤）
@@ -268,13 +264,11 @@ public class ConditionAppServiceImpl implements ConditionAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "PERMISSION_CONDITION_REMOVE", targetType = "permission_condition", targetId = "", summary = "'batch remove permission conditions by code'")
     @PermissionChange
     public void deleteConditionsByCodes(Long tenantId, List<String> codes, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
         if (codes == null || codes.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -282,13 +276,11 @@ public class ConditionAppServiceImpl implements ConditionAppService {
             .filter(code -> code != null && !code.isBlank())
             .collect(Collectors.toCollection(LinkedHashSet::new));
         if (validInputCodes.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
         List<PermissionCondition> entities = conditionMapper.selectValidByCodes(tenantId, validInputCodes);
         if (entities.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -335,7 +327,6 @@ public class ConditionAppServiceImpl implements ConditionAppService {
         conditionMapper.softDeleteBatch(tenantId, new ArrayList<>(validIds), now);
         // 投影行同事务软删（引用守卫保证投影行下无有效授权行，级联面收敛为投影行本身）
         localProjectionDomainService.softDeleteConditionResources(tenantId, validCodes);
-        OperationLogRuntimeContext.setSummary("soft-deleted " + validIds.size() + " permission_condition row(s)");
 
         // 登记受影响条件，afterCommit 失效与广播由 @PermissionChange AOP 统一处理（铁律 P1-B）。
         // T-ACCESS-060（N19）：条件→服务反查由 AOP flush 的 markConditions 通道统一承载，本入口不再自行反查

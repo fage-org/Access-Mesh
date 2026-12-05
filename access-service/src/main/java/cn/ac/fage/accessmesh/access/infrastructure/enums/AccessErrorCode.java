@@ -27,7 +27,8 @@ import lombok.Getter;
  *   <li>10301-10399：字典相关错误</li>
  *   <li>10401-10499：通知相关错误</li>
  *   <li>10501-10599：文件相关错误</li>
- *   <li>10601-10699：定时任务相关错误</li>
+ *   <li>10601-10699：定时任务相关错误；10603 已退役（部署方管理任务只读守卫随 T-ACCESS-164 移除，
+ *       码值不复用，退役登记见 ErrorCodeContractTest）</li>
  *   <li>10701-10799：系统配置相关错误；10701/10702 已退役（原 admin /config 端点错误，
  *       入口整链删除后码值不复用，退役登记见 ErrorCodeContractTest）</li>
  *   <li>10801-10899：OAuth2客户端相关错误</li>
@@ -35,7 +36,8 @@ import lombok.Getter;
  *   <li>11001-11099：组织树配置相关错误</li>
  *   <li>11101-11199：平台运营与租户生命周期错误；11114 事务锁等待超时（树写锁并发繁忙，
  *       跨管理面/权限面的公共并发拒绝，随 11113「请稍后重试」同族落本段）</li>
- *   <li>11201-11299：审计日志交付相关错误</li>
+ *   <li>11201-11299：审计日志交付相关错误；11201 已退役（租户审计日志导出随 T-ACCESS-164 移除，
+ *       码值不复用，退役登记见 ErrorCodeContractTest）</li>
  *   <li>20001-29999：权限域（角色/授权/资源/类型/条件/域/同步投影等）错误；
  *       20070-20079 操作准入协议 OPERATION_ADMISSION（契约总册 §25，T-ACCESS-056）</li>
  * </ul>
@@ -60,8 +62,6 @@ public enum AccessErrorCode {
      */
     LOCK_BUSY(11114, "数据正在被其他请求处理，请稍后重试"),
 
-
-    AUDIT_EXPORT_LIMIT_EXCEEDED(11201, "导出超过行数或文件大小上限，请缩小筛选范围"),
 
     // ===== 管理段 1xxxx（原 AdminErrorCode 平移；三组碰撞常量带 ADMIN_ 前缀） =====
 
@@ -279,9 +279,6 @@ public enum AccessErrorCode {
     JOB_NOT_FOUND(10601, "定时任务不存在"),
 
     JOB_CRON_INVALID(10602, "Cron表达式无效"),
-
-    DEPLOYMENT_JOB_READONLY(10603, "部署方管理的任务不可通过租户接口修改或触发"),
-
 
     // ===== OAuth2客户端相关错误（10801-10899） =====
 

@@ -3,7 +3,7 @@ doc_type: design
 title: 浏览器 HttpOnly 会话认证改造
 status: adopted
 domain: auth
-last_reviewed: 2026-10-18
+last_reviewed: 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-10-18
 ---
 
 # 浏览器 HttpOnly 会话认证改造
@@ -55,7 +55,7 @@ HttpOnly 不等于全部脚本注入风险已解决，也不允许保留同一�
 - **保留跨标签保证**：请求创建时固定对应会话标记；发送前和响应回写前仍检查页面代际；服务端再校核请求标记与实际 Cookie 会话。换账号后不能将旧请求的标记替换成最新标记后重发，也不能自动重放业务写请求。登录响应的 Cookie 已由浏览器处理时，迟到响应仍不得把旧用户资料写回新页面。
 - **U2 的退出隔离**：租户与平台各用固定名称 Cookie。注销请求固定原页面会话标记，服务端必须核对实际 Cookie 所对应的标记；若浏览器已携带新账号 Cookie，则拒绝旧请求，不回退为注销当前账号。注销响应不写 Set-Cookie；前端立即清除可读会话元数据与旧 UI，刷新只按现有本地活动会话恢复，不凭残留 Cookie 自动恢复旧身份。
 - **下游与直连边界**：Gateway 与 access-service 均需处理凭据混用和来源校核，不能只在网页检查。Gateway 需要按目标服务清理无关的浏览器认证 Cookie，尤其不能把平台 Cookie 随租户业务请求传给 example-service。不能把 Gateway 内部适配出的认证信息误判为用户混用，也不能提供客户端可伪造的“已校验”头绕过校核。
-- **既有调用兼容**：Cookie 处理不扩大标准 OAuth2、服务凭证或内部接口的白名单；新的网页入口复用账号、验证码、登录失败计数、租户门禁和审计链。继续保持 Sa-Token 的通用 Cookie 自动读取关闭，通过明确的浏览器适配处理新 Cookie，避免接受遗留 `Authorization` Cookie。
+- **既有调用兼容**：Cookie 处理不扩大标准 OAuth2、服务凭证或内部接口的白名单；新的网页入口复用账号、验证码、登录失败计数、租户门禁和失败留痕日志（`LOGIN_FAILED`）。继续保持 Sa-Token 的通用 Cookie 自动读取关闭，通过明确的浏览器适配处理新 Cookie，避免接受遗留 `Authorization` Cookie。
 
 浏览器属性依据：[MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)。CSRF 校核依据：[OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。本项目的接线与浏览器验收见下方任务入口；资料依据不替代实测。
 

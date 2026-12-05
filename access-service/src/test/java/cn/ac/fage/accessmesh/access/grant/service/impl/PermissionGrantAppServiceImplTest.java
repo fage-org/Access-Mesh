@@ -1,15 +1,11 @@
 package cn.ac.fage.accessmesh.access.grant.service.impl;
 
-import tools.jackson.databind.json.JsonMapper;
-
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
-import cn.ac.fage.accessmesh.access.infrastructure.util.PermissionConstants;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.dto.req.RolePermissionListReq;
 import cn.ac.fage.accessmesh.access.grant.dto.req.SubPermAllowedTypesReq;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemResp;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.SubPermAllowedTypesResp;
-import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
@@ -17,7 +13,6 @@ import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
@@ -26,13 +21,10 @@ import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomai
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
-import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -57,8 +49,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * T-PERM-034 AppService 层收口用例：sub-perm-allowed-types 门禁与策略映射（契约 §11.5——
- * 角色定位失败 20001、无 ROLE:VIEW 抛 SecurityException、策略结果直接序列化）、
- * apply-grant-plan 变更日志 §5.8 diff_snapshot 规范聚合（原 §6.8）形状（eventType/items[].permission 6 字段业务键/role 摘要）。
+ * 角色定位失败 20001、无 ROLE:VIEW 抛 SecurityException、策略结果直接序列化）。
  */
 @ExtendWith(MockitoExtension.class)
 class PermissionGrantAppServiceImplTest {
@@ -70,7 +61,6 @@ class PermissionGrantAppServiceImplTest {
     @Mock private OperationPermissionDomainService operationPermissionMapper;
     @Mock private RoleResourcePermissionMapper rolePermMapper;
     @Mock private PermissionGrantPlanDomainService permissionGrantPlanDomainService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private TypeResolutionService typeResolutionService;
     @Mock private QueryGate engine;
     @Mock private SubjectDomainService subjectDomainService;
@@ -88,7 +78,7 @@ class PermissionGrantAppServiceImplTest {
         service = new PermissionGrantAppServiceImpl(
             operationPermissionMapper,
             rolePermMapper, conditionDomainService, permissionGrantPlanDomainService,
-            auditDomainService, typeResolutionService, engine, JsonMapper.builder().configureForJackson2().build(),
+            typeResolutionService, engine,
             subjectDomainService, resourceEntityDomainService,
             treeWriteLockSupport, autoGrantMaterializationDomainService, autoGrantInsightDomainService,
             associations);
@@ -171,64 +161,6 @@ class PermissionGrantAppServiceImplTest {
             assertEquals("PARENT_NOT_CONFIGURED", resp.reason());
             assertEquals(List.of(), resp.allowedChildResourceTypeCodes());
         }
-    }
-
-    // ========== apply-grant-plan 变更日志 §5.8 diff_snapshot 规范聚合（原 §6.8）形状 ==========
-
-    @Test
-    void shouldWriteAggregateDiffSnapshot() throws Exception {
-        when(typeResolutionService.resolveRoleId(TENANT, "BASIC_ROLE", "role_editor", "example"))
-            .thenReturn(ROLE_ID);
-        AbstractRole role = new AbstractRole();
-        role.setId(ROLE_ID);
-        role.setTenantId(TENANT);
-        role.setName("报表编辑员");
-        role.setStatus(PermissionConstants.ENABLED_STATUS);
-        when(subjectDomainService.selectValidRoleById(TENANT, ROLE_ID)).thenReturn(role);
-        PermissionGrantPlanDomainService.PreparedGrantPlan prepared =
-            new PermissionGrantPlanDomainService.PreparedGrantPlan(
-                TENANT, ROLE_ID, List.of(), List.of(), List.of(5L), java.util.Set.of(),
-                List.of(new PermissionGrantPlanDomainService.AuditPermissionKey(
-                    "REMOVE", "REPORT", "report:sales", "default", "VIEW", ScopeMode.INSTANCE),
-                    new PermissionGrantPlanDomainService.AuditPermissionKey(
-                        "ADD", "REPORT", "report:hr", "default", "DATA_EDIT", ScopeMode.ALL)),
-                java.util.Set.of());
-        when(permissionGrantPlanDomainService.prevalidate(eq(TENANT), eq(OPERATOR), eq(ROLE_ID),
-            eq("example"), any(ApplyGrantPlanReq.GrantPlan.class))).thenReturn(prepared);
-        when(rolePermMapper.selectValidByRoleId(TENANT, ROLE_ID)).thenReturn(List.of());
-
-        ApplyGrantPlanReq req = new ApplyGrantPlanReq("example", "BASIC_ROLE", "role_editor",
-            new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(5L)));
-
-        try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
-            opCtx.when(OperatorContext::getOperatorId).thenReturn(OPERATOR);
-            when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
-                String.valueOf(ROLE_ID), OperationCode.MANAGE)).thenReturn(true);
-
-            service.applyGrantPlan(TENANT, req);
-        }
-
-        // 捕获 diff_snapshot 并断言 §5.8 diff_snapshot 规范聚合（原 §6.8）形状（一条聚合日志）
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<AuditDomainService.ChangeLogEntry>> captor =
-            ArgumentCaptor.forClass(List.class);
-        verify(auditDomainService).recordChangeLog(any(), captor.capture());
-        assertEquals(1, captor.getValue().size());
-        JsonNode snapshot = JsonMapper.builder().configureForJackson2().build().readTree(captor.getValue().get(0).diffSnapshot());
-        assertEquals("ROLE_PERMISSION_CHANGE", snapshot.path("eventType").asText());
-        assertEquals(2, snapshot.path("items").size());
-        JsonNode first = snapshot.path("items").get(0);
-        assertEquals("REMOVE", first.path("changeType").asText());
-        assertEquals("example", first.path("permission").path("domainCode").asText());
-        assertEquals("REPORT", first.path("permission").path("resourceTypeCode").asText());
-        assertEquals("report:sales", first.path("permission").path("resourceCode").asText());
-        assertEquals("default", first.path("permission").path("codeType").asText());
-        assertEquals("VIEW", first.path("permission").path("operationCode").asText());
-        assertEquals("INSTANCE", first.path("permission").path("scopeMode").asText());
-        assertEquals("role_editor", first.path("role").path("roleExternalId").asText());
-        assertEquals("报表编辑员", first.path("role").path("roleName").asText());
-        assertEquals("ADD", snapshot.path("items").get(1).path("changeType").asText());
-        assertEquals("ALL", snapshot.path("items").get(1).path("permission").path("scopeMode").asText());
     }
 
     @Test

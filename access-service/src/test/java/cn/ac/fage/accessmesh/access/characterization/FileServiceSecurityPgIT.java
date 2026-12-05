@@ -489,7 +489,7 @@ class FileServiceSecurityPgIT {
     }
 
     @Test
-    @DisplayName("upload：本夹实例 CREATE 放行；无投影新文件夹对无类型级授权者 fail-closed 403 且不留痕")
+    @DisplayName("upload：本夹实例 CREATE 放行；无投影新文件夹对无类型级授权者 fail-closed 403，不登记投影与元数据")
     void uploadGatesOnTargetFolderInstance() throws Exception {
         long userId = insertFolderUser("文件夹-仅本夹CREATE", Map.of("ug-mine", List.of(BIT_CREATE)));
         String token = login(userId);

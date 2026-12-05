@@ -57,14 +57,8 @@ class ResourceManageAppServiceImplTest {
 
     private ResourceManageAppServiceImpl service;
 
-    @org.junit.jupiter.api.AfterEach
-    void clearOperationLogContext() {
-        cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext.clear();
-    }
-
     @BeforeEach
     void setUp() {
-        cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext.clear();
         // 测试简化：投影主体 = 传入 operatorId
         service = new ResourceManageAppServiceImpl(
             resourceEntityMapper,
@@ -1094,7 +1088,6 @@ class ResourceManageAppServiceImplTest {
         assertThrows(SecurityException.class, () -> service.deleteResources(1L, List.of(
             new cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq("DATA", "report", null)), 99L));
         verify(resourceEntityDomainService, org.mockito.Mockito.never()).softDeleteBatch(anyLong(), any(), any());
-        org.assertj.core.api.Assertions.assertThat(cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext.snapshot().skip()).isFalse();
     }
 
     @Test

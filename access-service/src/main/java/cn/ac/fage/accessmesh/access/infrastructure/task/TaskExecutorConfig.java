@@ -13,9 +13,8 @@ import java.time.Duration;
 /**
  * 任务执行专用线程资源配置（T-ACCESS-009 用户决策：专用任务执行器）
  * <p>
- * {@code sys_job} 业务执行使用独立的有界命名执行器 {@code accessTaskExecutor}，
- * 与审计异步（{@code accessAsyncExecutor}，T-ACCESS-007）容量隔离：
- * 长任务阻塞不得挤压审计日志写入。容量参数唯一来源为 application.yml
+ * {@code sys_job} 业务执行使用独立的有界命名执行器 {@code accessTaskExecutor}。
+ * 容量参数唯一来源为 application.yml
  * {@code access.task.executor.*}（运维可调），代码不设硬编码容量。
  * </p>
  * <p>

@@ -4,11 +4,7 @@ import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomai
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService;
 
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
-import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
@@ -56,14 +52,12 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
     private final RoleResourcePermissionDomainService grants;
     private final PermissionConditionDomainService conditions;
     private final AutoGrantMaterializationDomainService autoGrants;
-    private final AuditDomainService audit;
 
     public ResourceAssociationDomainServiceImpl(ResourceAssociationMapper relations, ResourceEntityMapper resources,
             TypeDefinitionDomainService types, ServiceConfigDomainService services, ResourceTypeOwnershipGuard ownership,
             TreeWriteLockSupport locks, ObjectMapper json, RoleResourcePermissionDomainService grants,
             PermissionConditionDomainService conditions,
-            AutoGrantMaterializationDomainService autoGrants,
-            AuditDomainService audit) {
+            AutoGrantMaterializationDomainService autoGrants) {
         this.relations = relations;
         this.resources = resources;
         this.types = types;
@@ -74,7 +68,6 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         this.grants = grants;
         this.conditions = conditions;
         this.autoGrants = autoGrants;
-        this.audit = audit;
     }
 
     private List<ResourceAssociation> findByPrimaryIds(Long tenantId, Collection<Long> primaryIds) {
@@ -160,7 +153,7 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
             .map(ResourceEntity::getId).collect(Collectors.toSet());
         SqlBatches.forEach(new ArrayList<>(resourceIds), ids -> relations.softDeleteByResourceIds(tenantId, ids, actorId, now));
         var removed = grants.selectAssociationGrants(tenantId, associationIds, true);
-        removeGrants(tenantId, removed, now, "RESOURCE_DELETED");
+        removeGrants(tenantId, removed, now);
         if (!removed.isEmpty()) PermissionChangeContext.markRoles(tenantId,
             autoGrants.recompute(tenantId, removed.stream().map(RoleResourcePermissionDomainService.AssociationGrant::roleId).collect(Collectors.toSet()), Set.of()));
         recycleConditions(tenantId, removed);
@@ -336,29 +329,15 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         if (plan.createOwnership()) relations.insertExclusive(tenantId, plan.ownerId(), resourceId, actorId, now);
         if (!plan.removedTypeIds().isEmpty()) relations.softDeleteShared(tenantId, resourceId, plan.removedTypeIds(), actorId, now);
         if (!plan.addedTypeIds().isEmpty()) relations.insertShared(tenantId, resourceId, plan.addedTypeIds(), actorId, now);
-        removeGrants(tenantId, plan.removedGrants(), now, "SHARED_TYPE_UNLINKED");
+        removeGrants(tenantId, plan.removedGrants(), now);
     }
 
-    private void removeGrants(Long tenantId, List<RoleResourcePermissionDomainService.AssociationGrant> rows, LocalDateTime now, String cause) {
+    private void removeGrants(Long tenantId, List<RoleResourcePermissionDomainService.AssociationGrant> rows, LocalDateTime now) {
         if (rows.isEmpty()) return;
         PermissionChangeContext.markRoles(tenantId,
             rows.stream().map(RoleResourcePermissionDomainService.AssociationGrant::roleId).collect(Collectors.toSet()));
         SqlBatches.forEach(rows.stream().map(RoleResourcePermissionDomainService.AssociationGrant::id).toList(),
             ids -> grants.softDeleteBatch(tenantId, ids, now));
-        List<AuditDomainService.ChangeLogEntry> changes = new ArrayList<>();
-        rows.stream().collect(Collectors.groupingBy(RoleResourcePermissionDomainService.AssociationGrant::roleId)).forEach((roleId, removed) -> {
-            var snapshot = json.createObjectNode();
-            snapshot.put("eventType", "RESOURCE_ASSOCIATION_GRANT_CLEANUP");
-            snapshot.put("cause", cause);
-            var ids = snapshot.putArray("removedPermissionIds");
-            removed.forEach(row -> ids.add(row.id()));
-            changes.add(new AuditDomainService.ChangeLogEntry("role_resource_permission", roleId, "ASSOC_CLEANUP",
-                null, null, snapshot.toString(), new Long[0], new Long[]{roleId}));
-        });
-        audit.recordChangeLog(new AuditDomainService.ChangeLogContext(tenantId, AccessRequestContext.getOperatorId(),
-            OperatorContext.getRequestId(), AccessRequestContext.getServiceCode() == null
-                ? PermConstants.MaintainSource.MANUAL : PermConstants.MaintainSource.SERVICE_SYNC,
-            "resource-association-cleanup"), changes);
     }
 
     private void recycleConditions(Long tenantId, List<RoleResourcePermissionDomainService.AssociationGrant> rows) {

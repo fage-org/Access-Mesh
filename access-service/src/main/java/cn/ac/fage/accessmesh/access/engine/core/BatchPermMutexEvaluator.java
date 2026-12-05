@@ -17,8 +17,8 @@ import java.util.Set;
  *   <li><b>只共享装载，不共享计算</b>：PERM_MUTEX 规则请求级装载一次；操作索引按 distinct
  *       类型 O(K) 惰性扩——计算仍按传入条目集合作（集合语义：对子集整体算 opIds、
  *       规则两端同场才冲突且两端全丢，合并评估必不等价）；</li>
- *   <li><b>计算不通知</b>：{@link #compute} 仅返回过滤结果与命中规则 ID——互斥命中审计由
- *       新引擎按 ConflictEvidence 受控提交（T-PERM-088，execution＋item＋stage＋ruleRef 聚合；
+ *   <li><b>计算不通知</b>：{@link #compute} 仅返回过滤结果与命中规则 ID——互斥命中证据由
+ *       新引擎按 ConflictEvidence 受控输出 WARN 日志（T-PERM-088，execution＋item＋stage＋ruleRef 聚合；
  *       旧 (组, ruleId) ledger 聚合通知口随旧执行体 T-PERM-092 删除）。</li>
  * </ul>
  */

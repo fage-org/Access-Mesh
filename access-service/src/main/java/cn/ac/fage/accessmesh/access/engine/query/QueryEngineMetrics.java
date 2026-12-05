@@ -4,7 +4,7 @@ package cn.ac.fage.accessmesh.access.engine.query;
  * 引擎观测端口（T-PERM-088，设计 §6.1 指标低基数约束）。
  * <p>
  * 只接受枚举与布尔参数——标签维度在类型上限定为固定枚举集（选择类型／阶段／
- * 阶段终态／执行终态／证据类别），结构上排除 resourceCode、permissionId、itemKey
+ * 阶段终态／执行终态），结构上排除 resourceCode、permissionId、itemKey
  * 等高基数标签进入指标。T-PERM-094 起 Micrometer 绑定落地
  * （{@code MicrometerQueryEngineMetrics}，2026-10-01 拍板「计数＋执行时长＋超限细分」档）；
  * 阶段级延迟拆分与定义缺失分布不新增指标，由执行时长＋阶段短路率计数与拒绝 reason 日志承载。
@@ -19,9 +19,6 @@ public interface QueryEngineMetrics {
     /** 一次 execute 终态与执行时长（T-PERM-094：P50/P95/P99 观测；失败不含任何目标标识维度）。 */
     void executionCompleted(ExecutionOutcome outcome, long durationNanos);
 
-    /** 证据受控提交失败：按证据类别计数（仅类别，不带 ID 标签）。 */
-    void evidenceSubmissionFailed(EvidenceKind evidenceKind);
-
     /** 选择类型（Selection 具体形态）。 */
     enum SelectionKind { TYPE_LEVEL, TARGET_SET, GRANT_LIST, OPERATION_ADMISSION }
 
@@ -32,15 +29,11 @@ public interface QueryEngineMetrics {
      *  内部计算规模与引擎时限预算已随 T-PERM-115 退役为观测，超阈仅 WARN 不再构成失败终态）。 */
     enum ExecutionOutcome { SUCCESS, BUDGET_EXCEEDED, TECHNICAL_FAILURE }
 
-    /** 证据类别。 */
-    enum EvidenceKind { PERM_RULE, ROLE_PAIR }
-
     /** 不打点实现（缺省形态）。 */
     static QueryEngineMetrics noop() {
         return new QueryEngineMetrics() {
             @Override public void itemStage(SelectionKind selection, Stage stage, StageOutcome outcome) {}
             @Override public void executionCompleted(ExecutionOutcome outcome, long durationNanos) {}
-            @Override public void evidenceSubmissionFailed(EvidenceKind evidenceKind) {}
         };
     }
 }

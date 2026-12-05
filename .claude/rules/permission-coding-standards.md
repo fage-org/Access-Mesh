@@ -7,7 +7,8 @@ description: >-
   原独立 permission-center 模块经 T-ACCESS-001~012 归并、又经 T-ACCESS-033 能力包融合，
   「permission 域」口径已随 T-ACCESS-041 重写为能力+引擎口径).
   Covers: layered architecture, QueryGate/QueryExecutionEngine, naming conventions, transaction boundaries,
-  batch loading, operation logging, domain classification, type resolution.
+  batch loading, platform audit annotation boundary (tenant-side operation logging removed, T-ACCESS-164),
+  domain classification, type resolution.
 origin: project
 metadata:
   project: AccessMesh
@@ -70,7 +71,7 @@ public R<RoleResp> create(@RequestBody RoleCreateReq req) {
 `QueryBoundaryArchitectureTest` 断言主源码不得再现）——**禁止引用或恢复**；
 check 族 `inheritMode` 线格式解析收编于 `PermissionCheckAppServiceImpl.inheritClosureOf`。
 
-**仅**管理查询/日志查询可直查 Mapper（如 `listResources`, `listRoles`, `listChangeLogs`）。
+**仅**管理查询可直查 Mapper（如 `listResources`, `listRoles`）。
 
 判定面角色集一律经 `PermissionConflictDomainService.resolveJudgementRoleIds`（互斥过滤后集合，T-PERM-075 共同判定语义——引擎/菜单/快照收口同源；新引擎 User 主体内部等价解析）；用户-角色写入口的互斥守卫经 `SubjectDomainService.batchResolveRawHoldings`（原始持有窗口，写时看原始候选）。
 
@@ -86,7 +87,6 @@ if (!denied.isEmpty()) {
 
 // ✅ 正确 — 管理查询可直查 Mapper（不涉及权限判定）
 List<ResourceEntity> resources = resourceEntityMapper.selectResourceListPaged(tenantId, resourceType, matchNone, offset, limit);
-List<PermissionChangeLog> logs = permissionChangeLogMapper.selectPageByCondition(tenantId, entityType, entityId, null, null, null, null, null, null, offset, limit);
 
 // ❌ 禁止 — 直接查 DB 做权限判定
 rolePermMapper.selectListByQuery(QueryWrapper.create().where(ROLE_RESOURCE_PERMISSION.ABSTRACT_ROLE_ID.in(roleIds))...)
@@ -158,8 +158,8 @@ try {
 | ------------------ | ---------------------- | ----------------------------------------------------------- |
 | AppService 接口    | `XxxAppService`        | `RoleManageAppService`, `PermissionGrantAppService`         |
 | AppService 实现    | `XxxAppServiceImpl`    | `RoleManageAppServiceImpl`, `PermissionGrantAppServiceImpl` |
-| DomainService 接口 | `XxxDomainService`     | `SubjectDomainService`, `AuditDomainService`                |
-| DomainService 实现 | `XxxDomainServiceImpl` | `SubjectDomainServiceImpl`, `AuditDomainServiceImpl`        |
+| DomainService 接口 | `XxxDomainService`     | `SubjectDomainService`, `TypeResolutionService`                |
+| DomainService 实现 | `XxxDomainServiceImpl` | `SubjectDomainServiceImpl`, `TypeResolutionServiceImpl`        |
 
 ### Controller 层
 
@@ -188,7 +188,7 @@ public class UserManageController { }
 
 并发写入必须遵守[工程规范 §9.4](../../docs/design/project-rules.md#backend-concurrency)与[公共 Redis 事务锁规范](../../docs/design/redis-transaction-locks.md)：按业务不变量选择共同保障，已有业务锁门面优先复用，核对真实事务结束点、跨 Redis/PG 锁序和全部竞争入口。
 
-**MUST** 事务边界默认在 AppService 入口声明（写路径单事务原子）。DomainService 默认不声明事务（事务由调用方声明，如 `SyncMetadataDomainService` 契约明示）；确需独立事务语义的领域组件可声明——如 `AuditDomainServiceImpl.asyncRecordLog` 的 `@Async + REQUIRES_NEW` 独立审计短事务、`SubjectDomainServiceImpl` 领域内写事务。禁止的是把编排级事务边界下沉到领域层，而非领域层一律禁事务。
+**MUST** 事务边界默认在 AppService 入口声明（写路径单事务原子）。DomainService 默认不声明事务（事务由调用方声明，如 `SyncMetadataDomainService` 契约明示）；确需独立事务语义的领域组件可声明——如 `JobLogDomainServiceImpl.recordJobLog` 的 `REQUIRES_NEW` 独立短事务、`SubjectDomainServiceImpl` 领域内写事务。禁止的是把编排级事务边界下沉到领域层，而非领域层一律禁事务。
 
 ```java
 // ✅ 正确 — AppService 声明事务
@@ -223,7 +223,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
 // AppService 写方法标注 @PermissionChange，方法体内登记影响范围：
 @Override
 @Transactional(rollbackFor = Exception.class)
-@OperationLog(...)
 @PermissionChange
 public List<RolePermissionItemResp> applyGrantPlan(Long tenantId, ApplyGrantPlanReq req) {
     // ... 业务逻辑 ...
@@ -288,43 +287,21 @@ private Map<Long, OperationPermission> loadOperations(Set<Long> ids) { ... }
 entityBatchLoadDomainService.batchLoadResources(...);  // 类已删除
 ```
 
-## 7. 操作日志
+## 7. 操作日志（平台审计专用）
 
-### 入口级日志
+租户侧入口级操作日志与变更日志已随 T-ACCESS-164 整体移除（[重构方案 §11.1](../../docs/design/iam-architecture-refactoring-design.md#s11-1-audit-boundary)）：
 
-**MUST** 使用 `@OperationLog` AOP 注解记录入口级操作日志。
-
-```java
-// ✅ 正确 — 使用 @OperationLog 注解
-@Override
-@Transactional(rollbackFor = Exception.class)
-@OperationLog(module = "PERMISSION", action = "ROLE_RESOURCE_PERMISSION_APPLY_PLAN", targetType = "abstract_role",
-    targetId = "#req.roleExternalId", summary = "'apply grant plan'")
-public List<RolePermissionItemResp> applyGrantPlan(Long tenantId, ApplyGrantPlanReq req) {
-    // 业务逻辑
-    // 不再需要手动调用 auditDomainService.asyncRecordLog(...) 做入口级日志
-}
-
-// ❌ 禁止 — 在 AppService 中手动调用 asyncRecordLog 做入口级日志
-auditDomainService.asyncRecordLog("perm", "BATCH_GRANT", ...); // 应由 @OperationLog 替代
-```
-
-### 内部动态日志
-
-**MUST** 通过 `AuditDomainService` 显式调用记录内部动态日志（diff 快照、冲突通知、变更记录）。
+- **MUST NOT** 在租户侧方法（权限事实能力包、引擎、user/org 主体与投影轨等）标注 `@OperationLog`，也不得引入变更日志/审计表的写调用。`@OperationLog` 只标注三个平台写入口（`TenantAppServiceImpl`、`PlatformAccountAppServiceImpl`、`PlatformAuthAppServiceImpl`），由切面在主事务结束后补记平台失败/PENDING 审计；回潮由 `AppServiceOperationLogCoverageTest` 拒绝（base 包内其他主代码类零标注）。
+- 需要留痕的安全相关失败（登录失败、OAuth2 令牌兑换/刷新失败、引擎互斥冲突证据）用结构化 WARN 日志（`LOGIN_FAILED`/`OAUTH2_FAILED`/`CONFLICT_DETECTED`），口径与字段见[契约总册 §16.2](../../docs/design/access-service-api-contract.md#contract-section-16-2)；日志不含密码、令牌、验证码，不为留痕新增表或异步落库通道。
+- 引擎冲突证据统一经 `QueryAuditCollector` 在根级 execute 的 finally 输出，业务代码不得另起证据日志出口；角色对 1 小时去重口径不变。
 
 ```java
-// ✅ 正确 — 内部变更日志仍显式调用
-auditDomainService.recordChangeLog(new AuditDomainService.ChangeLogContext(
-    tenantId, operatorId, null, PermConstants.MaintainSource.MANUAL, "abstract-role-batch-remove"),
-    List.of(new AuditDomainService.ChangeLogEntry(
-        "abstract_role", 0L, "BATCH_DELETE", null, null, diffSnapshot,
-        new Long[0], roleArr
-    ))
-);
+// ❌ 禁止 — 租户侧写入口标注 @OperationLog（注解只服务平台审计，T-ACCESS-164）
+@OperationLog(action = "ROLE_REMOVE", targetType = "abstract_role", targetId = "#id")
+public void removeRole(Long tenantId, Long id) { ... }
 
-// ✅ 正确 — 冲突通知仍显式调用（auditDomainService 不通过 AOP 处理）
-auditDomainService.asyncRecordLog(...); // 仅在非入口级场景
+// ❌ 禁止 — 引入审计表写调用（AuditDomainService/recordChangeLog 已删除，不得恢复）
+auditDomainService.recordChangeLog(...);
 ```
 
 ## 8. 同层横向调用边界
@@ -557,7 +534,6 @@ engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), 
 | `TypeDefinition`         | 同上                                                                  |
 | `ResourceApiMapping`     | 同上                                                                  |
 | `PermissionConflictRule` | 同上                                                                  |
-| `PermissionChangeLog`    | 同上                                                                  |
 
 域分类通过 `domain_config` 表的 `CLASSIFY` 配置实现，参见 §9。
 
@@ -582,7 +558,7 @@ engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), 
 |---|--------|------|
 | 7 | 事务边界是否在 AppService 声明？ | §5 事务边界 |
 | 8 | 异常类型是否正确（BizException / SystemException / SecurityException）？ | §2 异常边界 |
-| 9 | 操作日志是否使用 `@OperationLog` AOP（入口级）或 `AuditDomainService`（内部动态）？ | §7 操作日志 |
+| 9 | 租户侧是否零 `@OperationLog` 标注、留痕是否走结构化 WARN 日志而非审计表？ | §7 操作日志 |
 | 10 | 缓存失效是否绑定事务提交后执行（`evictAfterCommit`）？ | §5 事务边界 |
 | 11 | 同层横向调用是否合规（无循环依赖、不重复实现被复用逻辑、能力包 Mapper 边界不新增直读）？ | §8 同层横向调用边界 |
 | 12 | 业务域过滤是否通过 `DomainClassifyService`（而非直查 `bizDomainId`）？ | §9 业务域分类 |

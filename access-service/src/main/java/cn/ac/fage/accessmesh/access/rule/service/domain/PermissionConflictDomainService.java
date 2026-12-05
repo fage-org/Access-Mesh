@@ -41,7 +41,7 @@ public interface PermissionConflictDomainService {
      * S/H-D 纯角色互斥计算（T-PERM-083，不通知）
      * <p>
      * 引擎/新核心消费的「不立即通知的角色判定能力」（设计 §5.1）：纯计算只返回保留集与
-     * 全部命中对，通知责任归调用方受控提交（设计 §6.1 根执行统一提交），避免判定入口
+     * 全部命中对，通知责任归调用方受控输出（设计 §6.1 根执行统一输出冲突证据日志），避免判定入口
      * 先通知、根执行再发一遍。仍在迁移的旧入口（{@link #filterRoleMutex}）内部复用
      * 本计算。命中对证据用 {@link RolePairRef}——角色规则缓存仅存角色对、不虚构 ruleId
      * （uk_conflict_rule_role 唯一约束下角色对↔规则一一对应，配对证据无损）。
@@ -68,7 +68,7 @@ public interface PermissionConflictDomainService {
      *
      * @param tenantId 租户ID
      * @param userId   用户ID
-     * @return 互斥过滤后的有效角色ID集合（双删命中时记录 CONFLICT_DETECTED 审计）
+     * @return 互斥过滤后的有效角色ID集合（双删命中时输出 CONFLICT_DETECTED WARN 日志）
      */
     Set<Long> resolveJudgementRoleIds(Long tenantId, Long userId);
 
@@ -165,8 +165,8 @@ public interface PermissionConflictDomainService {
      * 创建请求级批量互斥评估器（T-PERM-061 A+ 形态：计算与通知解耦 + 静态数据共享装载）。
      * <p>
      * 批量判定路径消费——per-request 实例经方法参数传递；规则请求级一次、操作索引按
-     * distinct 类型惰性扩，计算按传入条目集合（不共享计算）；命中审计由新引擎按
-     * ConflictEvidence 受控提交（T-PERM-088）。见 {@link BatchPermMutexEvaluator}。
+     * distinct 类型惰性扩，计算按传入条目集合（不共享计算）；命中证据由新引擎按
+     * ConflictEvidence 受控输出 WARN 日志（T-PERM-088）。见 {@link BatchPermMutexEvaluator}。
      * </p>
      *
      * @param tenantId 租户ID

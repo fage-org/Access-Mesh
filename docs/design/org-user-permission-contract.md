@@ -3,7 +3,7 @@ doc_type: design
 title: 「组织与用户」融合页 · 权限契约
 status: adopted
 domain: org-user
-last_reviewed: 2026-10-18
+last_reviewed: 2026-12-05（T-ACCESS-164：写门禁实证句去掉已移除的变更日志）；此前 2026-10-18
 ---
 
 # 「组织与用户」融合页 · 权限契约
@@ -53,7 +53,7 @@ permission-center 域（被管理的权限模型，同库）
    组织/岗位 → ORG resource_entity + abstract_role(ORG/POSITION)（业务键，不回填内部 ID）
 ```
 
-> 实证：`AdminPermissionValidatorImpl` 调用本地判定面门面 `QueryGate`（同库，T-ACCESS-005 起不再经 Feign；T-PERM-089 起入口=QueryGate）；各 `*WriteAppService` 在写操作前调用 `permissionValidator.check*Level(...)`，并在同一事务内维护投影与 `permission_change_log`。
+> 实证：`AdminPermissionValidatorImpl` 调用本地判定面门面 `QueryGate`（同库，T-ACCESS-005 起不再经 Feign；T-PERM-089 起入口=QueryGate）；各 `*WriteAppService` 在写操作前调用 `permissionValidator.check*Level(...)`，并在同一事务内维护投影（租户侧变更日志已随 T-ACCESS-164 移除）。
 
 ### 两层「权限」定义（全文沿用）
 

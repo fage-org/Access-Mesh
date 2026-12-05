@@ -103,7 +103,7 @@ public interface LocalProjectionDomainService {
      * @param relationSysOrgId POSITION 时为其所属组织 sys_org.id（ 修复：
      *                         relation 指向岗位所属组织角色，不再回退到岗位角色自身）；
      *                         ORG 或 null 时沿用自身语义
-     * @return user_role.id（投影主键，供变更日志 entityId 使用）
+     * @return user_role.id（投影主键）
      */
     Long bindUserOrg(Long tenantId, Long sysUserId, Long sysOrgId, String roleTypeCode, Long relationSysOrgId);
 
@@ -121,12 +121,9 @@ public interface LocalProjectionDomainService {
      * 一次批量加载 abstract_user / abstract_role / relationRole / user_role 候选，
      * 按 (sysUserId, sysOrgId, roleTypeCode, relationSysOrgId) 匹配后批量 insert/update。
      * 任一 key 缺少 abstract_user / abstract_role / POSITION 所属组织角色投影 → 抛 BizException
-     * （强事务投影 fail-closed，整体回滚）。
-     *
-     * @return key → user_role.id（同批重复三元组的后续 key 为 null——JDBC batch 无法回填，
-     *         新插入行经一次批量回查取得；同批重复仅首个 key 有 id）
+     * （强事务投影 fail-closed，整体回滚）。同批重复三元组幂等跳过。
      */
-    Map<UserOrgBindKey, Long> batchBindUserOrg(Long tenantId, List<UserOrgBindKey> keys);
+    void batchBindUserOrg(Long tenantId, List<UserOrgBindKey> keys);
 
     /**
      * POSITION 移动后迁移成员 user_role.relation_id（旧所属组织角色 → 新所属组织角色）。
@@ -157,7 +154,7 @@ public interface LocalProjectionDomainService {
      * 批量加载已有投影，新行 insertBatch（插入后批量回查主键），已有行更新；
      * 消除启用路径循环单条 upsert 的 N+1。
      *
-     * @return sysUserId → abstractUserId 映射（供缓存失效与变更日志）
+     * @return sysUserId → abstractUserId 映射（供缓存失效登记）
      */
     Map<Long, Long> batchUpsertAdminUsers(Long tenantId, List<UpsertUserKey> keys);
 
@@ -195,11 +192,6 @@ public interface LocalProjectionDomainService {
      * 按 sys_org.id 定位 abstract_role.id，供缓存失效使用。
      */
     Long findAdminOrgRoleId(Long tenantId, Long sysOrgId, String orgType);
-
-    /**
-     * 按 sys_menu.id 定位 resource_entity.id（MENU 投影主键），供变更日志 entityId 使用。
-     */
-    Long findAdminMenuResourceId(Long tenantId, Long sysMenuId);
 
     /**
      * UPSERT resource_entity(ROLE)——permission 域功能角色管理写路径投影（T-ACCESS-019）。

@@ -4,8 +4,6 @@ import cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDom
 import cn.ac.fage.accessmesh.access.infrastructure.dto.BatchDeleteResp;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
@@ -23,7 +21,6 @@ import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
 import cn.ac.fage.accessmesh.access.role.service.RoleManageAppService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
@@ -34,9 +31,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorUtil;
 import cn.ac.fage.accessmesh.access.infrastructure.util.PermissionConstants;
 import cn.ac.fage.accessmesh.access.infrastructure.util.TreeBuilder;
 import cn.ac.fage.accessmesh.access.infrastructure.util.PageUtil;
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 import com.mybatisflex.core.util.UpdateEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,8 +67,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
     private final SubjectDomainService subjectDomainService;
     private final TypeResolutionService typeResolutionService;
     private final DomainClassifyService domainClassifyService;
-    private final ObjectMapper objectMapper;
-    private final AuditDomainService auditDomainService;
     private final LocalProjectionGuard localProjectionGuard;
     private final LocalProjectionDomainService localProjectionDomainService;
     private final cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
@@ -89,8 +81,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
      * @param subjectDomainService         主体领域服务
      * @param typeResolutionService        类型解析服务
      * @param domainClassifyService        域分类服务
-     * @param objectMapper                 JSON解析器
-     * @param auditDomainService           审计领域服务
      * @param localProjectionDomainService 本地投影领域服务（ROLE 资源投影，T-ACCESS-019）
      * @param engine                       权限查询引擎
      */
@@ -98,8 +88,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
                                  SubjectDomainService subjectDomainService,
                                  TypeResolutionService typeResolutionService,
                                  DomainClassifyService domainClassifyService,
-                                 ObjectMapper objectMapper,
-                                 AuditDomainService auditDomainService,
                                  LocalProjectionGuard localProjectionGuard,
                                  LocalProjectionDomainService localProjectionDomainService,
             cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService,
@@ -112,8 +100,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         this.subjectDomainService = subjectDomainService;
         this.typeResolutionService = typeResolutionService;
         this.domainClassifyService = domainClassifyService;
-        this.objectMapper = objectMapper;
-        this.auditDomainService = auditDomainService;
         this.localProjectionGuard = localProjectionGuard;
         this.localProjectionDomainService = localProjectionDomainService;
         this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
@@ -140,7 +126,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "ABSTRACT_ROLE_CREATE", targetType = "abstract_role", targetId = "#result.id()", summary = "'create role ' + #req.externalId()")
     public RoleResp createRole(Long tenantId, RoleCreateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -179,7 +164,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         // 新角色无授权快照与成员，无需 PermissionChange 失效登记
         localProjectionDomainService.upsertRoleResource(
             tenantId, roleId, req.name(), 1, req.parentId());
-        recordProjectionChange(tenantId, operatorId, roleId, "UPSERT");
 
         AbstractRole role = abstractRoleMapper.selectOneById(roleId);
         return toRoleResp(role);
@@ -209,7 +193,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "ABSTRACT_ROLE_UPDATE", targetType = "abstract_role", targetId = "#roleId", summary = "'update role ' + #roleId")
     public RoleResp updateRole(Long tenantId, Long roleId, String name, Integer status, Integer sortOrder, String extra, Boolean extraClear, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -266,7 +249,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         // 登记 markRoles 反查受影响用户失效（afterCommit 由 @PermissionChange AOP 处理）
         localProjectionDomainService.upsertRoleResource(
             tenantId, roleId, role.getName(), role.getStatus(), role.getParentId());
-        recordProjectionChange(tenantId, operatorId, roleId, "UPSERT");
         PermissionChangeContext.markRoles(tenantId, Set.of(roleId));
 
         tenantAdminContinuity.finish(adminBefore);
@@ -276,7 +258,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "ABSTRACT_ROLE_MOVE", targetType = "abstract_role", targetId = "#roleId", summary = "'move role ' + #roleId + ' to ' + #parentId")
     public void moveRole(Long tenantId, Long roleId, Long parentId, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -338,14 +319,12 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         // T-ACCESS-019：ROLE 资源投影同事务镜像父节点
         localProjectionDomainService.upsertRoleResource(
             tenantId, roleId, role.getName(), role.getStatus(), role.getParentId());
-        recordProjectionChange(tenantId, operatorId, roleId, "UPSERT");
         // 移动不改变直接绑定关系，受影响用户即该角色的直接持有者，由 markRoles 反查覆盖
         PermissionChangeContext.markRoles(tenantId, Set.of(roleId));
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "ABSTRACT_ROLE_REMOVE", targetType = "abstract_role", targetId = "", summary = "'batch remove roles'")
     @PermissionChange
     public BatchDeleteResp<Long> deleteRoles(Long tenantId, List<Long> roleIds, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
@@ -357,7 +336,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         var adminBefore = tenantAdminContinuity.begin(tenantId);
 
         if (roleIds == null || roleIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return new BatchDeleteResp<>(List.of(), List.of(), List.of());
         }
 
@@ -366,14 +344,12 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
             .collect(Collectors.toCollection(LinkedHashSet::new));
 
         if (validRoleIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return new BatchDeleteResp<>(List.of(), List.of(), List.of());
         }
 
         List<AbstractRole> roles = subjectDomainService.selectValidRolesByIds(tenantId, validRoleIds);
 
         if (roles.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return new BatchDeleteResp<>(List.of(), List.of(), List.copyOf(validRoleIds));
         }
         roles.forEach(localProjectionGuard::rejectIfLocalRole);
@@ -443,61 +419,9 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         //（MANUAL+AUTO_DEP+AUTHORITY_ROOT——授权根随角色消亡，registry 边界修订）并按引用归零
         // 回收 INLINE 条件；被删角色不做 AUTO_DEP 重算，其余角色不受影响（图与角色无关）
         autoGrantMaterializationDomainService.recycleRoleGrants(tenantId, allIdsToDelete);
-        // 投影软删变更日志（覆盖含级联子孙的全量删除集合，与逐投影写登记口径对齐）
-        List<AuditDomainService.ChangeLogEntry> projectionDeletes = allIdsToDelete.stream()
-            .map(deletedId -> new AuditDomainService.ChangeLogEntry(
-                "abstract_role", deletedId, "DELETE", null, null, null,
-                new Long[0], new Long[]{deletedId}))
-            .collect(Collectors.toList());
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId, OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            projectionDeletes);
-        OperationLogRuntimeContext.setSummary(
-            "soft-deleted " + allIdsToDelete.size() + " role(s), rootPermitted="
-            + permittedIds.size() + ", denied=" + deniedRoleCodes.size()
-        );
-
-        ArrayNode itemsJson = objectMapper.createArrayNode();
-        for (Long roleId : permittedIds) {
-            AbstractRole role = existingRoles.get(roleId);
-            ObjectNode it = objectMapper.createObjectNode();
-            it.put("changeType", "REMOVE");
-            ObjectNode roleNode = it.putObject("role");
-            roleNode.put("roleTypeCode", typeResolutionService.resolveTypeCode(tenantId, "role_type", role.getRoleType()));
-            roleNode.put("roleExternalId", role.getExternalId());
-            roleNode.put("roleName", role.getName() != null ? role.getName() : "");
-            itemsJson.add(it);
-        }
-
         // 受影响用户按事务内预计算集合显式失效，角色权限快照直清照旧（铁律 P1-B）
         PermissionChangeContext.markUsers(tenantId, affectedUserIds);
         PermissionChangeContext.markRoleSnapshots(tenantId, allIdsToDelete);
-
-        ObjectNode diffRoot = objectMapper.createObjectNode();
-        diffRoot.put("eventType", "ROLE_BATCH_DELETE");
-        diffRoot.set("items", itemsJson);
-        String diffSnapshot;
-        try {
-            diffSnapshot = objectMapper.writeValueAsString(diffRoot);
-        } catch (Exception e) {
-            diffSnapshot = "{}";
-        }
-        Long[] roleArr = permittedIds.toArray(Long[]::new);
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId, OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "abstract-role-batch-remove"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "abstract_role",
-                0L,
-                "BATCH_DELETE",
-                null,
-                null,
-                diffSnapshot,
-                new Long[0],
-                roleArr
-            ))
-        );
         tenantAdminContinuity.finish(adminBefore);
         return new BatchDeleteResp<>(
             validRoleIds.stream().filter(allIdsToDelete::contains).toList(),
@@ -662,17 +586,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         return allRoles.stream()
             .filter(r -> allowed.contains(r.getId()))
             .collect(Collectors.toList());
-    }
-
-    /** 投影写变更日志（T-ACCESS-019：ROLE 投影 UPSERT 与角色事实同事务登记）；
-     * 操作者用方法已解析的 operatorId，不重读上下文（显式传参与上下文不一致时记错主体） */
-    private void recordProjectionChange(Long tenantId, Long operatorId, Long roleId, String operation) {
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId, OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "abstract_role", roleId, operation, null, null, null,
-                new Long[0], new Long[]{roleId})));
     }
 
     private RoleTypeFilter resolveRoleTypeFilter(Long tenantId, String roleTypeCode, List<String> roleTypeCodes) {

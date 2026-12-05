@@ -22,7 +22,6 @@ import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.util.PageUtil;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.PageResp;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -79,8 +78,6 @@ public class DictAppServiceImpl implements DictAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "DICT_TYPE_CREATE", targetType = "sys_dict_type",
-        targetId = "#req.dictType()", summary = "'create dict type'")
     public Long createDictType(DictTypeCreateReq req) {
         // 权限检查 — 类型级 CREATE
         permissionValidator.checkTypeLevel(ResourceTypeCode.ADMIN_DICT, OperationCode.CREATE);
@@ -116,8 +113,6 @@ public class DictAppServiceImpl implements DictAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "DICT_TYPE_DELETE", targetType = "sys_dict_type",
-        targetId = "", summary = "'batch delete dict types'")
     public void deleteDictType(IdsReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
 
@@ -254,8 +249,6 @@ public class DictAppServiceImpl implements DictAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "DICT_DATA_CREATE", targetType = "sys_dict_data",
-        targetId = "#result", summary = "'create dict data'")
     public Long createDictData(DictDataCreateReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
 
@@ -299,8 +292,6 @@ public class DictAppServiceImpl implements DictAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "DICT_DATA_UPDATE", targetType = "sys_dict_data",
-        targetId = "#req.id()", summary = "'update dict data ' + #req.id()")
     public void updateDictData(DictDataUpdateReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
 
@@ -358,8 +349,6 @@ public class DictAppServiceImpl implements DictAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "DICT_DATA_DELETE", targetType = "sys_dict_data",
-        targetId = "#req.id()", summary = "'delete dict data ' + #req.id()")
     public void deleteDictData(IdReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
 

@@ -27,7 +27,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.test.context.TestPropertySource;
 
@@ -123,7 +122,6 @@ class AccessServiceApplicationTest {
             org.springframework.boot.autoconfigure.SpringBootApplication.class));
         assertNotNull(AccessServiceApplication.class.getAnnotation(
             org.mybatis.spring.annotation.MapperScan.class));
-        assertNotNull(AccessServiceApplication.class.getAnnotation(EnableAsync.class));
         assertNotNull(AccessServiceApplication.class.getAnnotation(EnableScheduling.class));
     }
 

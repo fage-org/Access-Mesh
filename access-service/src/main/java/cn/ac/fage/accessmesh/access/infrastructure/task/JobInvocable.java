@@ -16,8 +16,8 @@ import java.lang.annotation.Target;
  * <p>
  * 唯一受支持签名：单一 {@link TaskExecutionContext} 参数（用户决策：必须接收
  * 上下文）——幂等执行键对任何任务都有传递通道，满足「外部副作用携带幂等键」
- * 的验收要求。放置于 infrastructure 包：与 {@code @OperationLog} 同理，
- * admin/permission 域任务方法都需要标注，置于某一域包会造成跨域依赖。
+ * 的验收要求。放置于 infrastructure 包：各域能力包的任务方法都需要标注，
+ * 置于某一域包会造成跨域依赖。
  * </p>
  */
 @Target(ElementType.METHOD)

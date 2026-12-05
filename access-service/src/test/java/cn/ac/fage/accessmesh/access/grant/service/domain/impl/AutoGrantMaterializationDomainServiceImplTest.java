@@ -1,8 +1,6 @@
 package cn.ac.fage.accessmesh.access.grant.service.domain.impl;
 
-import tools.jackson.databind.json.JsonMapper;
 
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation;
@@ -49,7 +47,6 @@ class AutoGrantMaterializationDomainServiceImplTest {
     @Mock private ResourceEntityDomainService resourceEntities;
     @Mock private OperationPermissionDomainService operations;
     @Mock private PermissionConditionDomainService conditionDomainService;
-    @Mock private AuditDomainService auditDomainService;
 
     private AutoGrantMaterializationDomainServiceImpl service;
 
@@ -57,7 +54,7 @@ class AutoGrantMaterializationDomainServiceImplTest {
     void setUp() {
         service = new AutoGrantMaterializationDomainServiceImpl(rolePermissionMapper, derivation,
             compilation, subjectDomainService, resourceEntities, operations,
-            conditionDomainService, auditDomainService, JsonMapper.builder().configureForJackson2().build());
+            conditionDomainService);
     }
 
     @Test

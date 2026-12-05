@@ -30,9 +30,10 @@ import java.util.UUID;
  * 新查询唯一执行主体：主体解析→目标阶段或授权清单→事实与展示投影。
  * 自 T-PERM-089 起经 {@link QueryEngineConfiguration} 注册 Bean（check/batchCheck/
  * 管理门禁/getDenied 已切换），终名随 T-PERM-092 确定。
- * 父要求复用目标阶段；输出投影在全部评估后完成。根级受控证据提交与 TRACE
- * 输出已随 T-PERM-088 接入：运行中技术失败统一包装 {@link QueryExecutionException}
- * （不当 DENY/空清单/半批返回），证据在 finally 一次提交且不覆盖主异常。
+ * 父要求复用目标阶段；输出投影在全部评估后完成。根级受控冲突证据输出与 TRACE
+ * 输出已随 T-PERM-088 接入（证据自 T-ACCESS-164 起为本地 WARN 日志、不落库）：运行中
+ * 技术失败统一包装 {@link QueryExecutionException}（不当 DENY/空清单/半批返回），证据在
+ * finally 一次受控输出且不覆盖主异常。
  * 不调用旧完整核心，所有请求状态随 RunState 释放；Clock 沿进程本地时钟语义。
  */
 public final class QueryExecutionEngine {
@@ -70,7 +71,8 @@ public final class QueryExecutionEngine {
         this.indexedCandidates = indexedCandidates;
         this.limits = Objects.requireNonNull(limits);
         // 打点失败不得放大为查询故障或覆盖主异常/跳过 release（外评 P3：Micrometer 绑定 089+ 接线后的防御面；
-        // 统一走 GuardedQueryEngineMetrics 工厂，审计收集器同款防护——T-PERM-094 复评 P3 收口）
+        // 统一走 GuardedQueryEngineMetrics 工厂——T-PERM-094 复评 P3 收口；证据收集器自 T-ACCESS-164
+        // 起只输出日志、不接指标）
         this.metrics = GuardedQueryEngineMetrics.guard(metrics);
     }
 
@@ -117,7 +119,7 @@ public final class QueryExecutionEngine {
             run.recordExecutionFailure(error);
             throw technicalFailure(error);
         } finally {
-            // 证据提交先于释放；提交器内部消化一切提交期异常，不覆盖主异常（§4.1/§6.1）
+            // 证据输出先于释放；收集器内部消化一切输出期异常，不覆盖主异常（§4.1/§6.1）
             audit.submitConfirmedEvidenceOnce(run);
             logExecutionSummary(run, executionOutcome(run));
             metrics.executionCompleted(executionOutcome(run), System.nanoTime() - startedNanos);

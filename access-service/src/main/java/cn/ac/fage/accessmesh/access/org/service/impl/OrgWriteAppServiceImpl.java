@@ -13,18 +13,12 @@ import cn.ac.fage.accessmesh.access.org.service.domain.OrgDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgTreeConfigDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.UserOrgDomainService;
 import cn.ac.fage.accessmesh.access.org.service.OrgWriteAppService;
-import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
-import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.dev33.satoken.stp.StpUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,7 +35,6 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
     private final OrgTreeConfigDomainService orgTreeConfigDomainService;
     private final AdminPermissionValidator permissionValidator;
     private final LocalProjectionDomainService localProjectionDomainService;
-    private final AuditDomainService auditDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
     private final cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
 
@@ -50,7 +43,6 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
                                   OrgTreeConfigDomainService orgTreeConfigDomainService,
                                   AdminPermissionValidator permissionValidator,
                                   LocalProjectionDomainService localProjectionDomainService,
-                                  AuditDomainService auditDomainService,
                                   TreeWriteLockSupport treeWriteLockSupport,
                                    cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService) {
         this.orgDomainService = orgDomainService;
@@ -58,7 +50,6 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
         this.orgTreeConfigDomainService = orgTreeConfigDomainService;
         this.permissionValidator = permissionValidator;
         this.localProjectionDomainService = localProjectionDomainService;
-        this.auditDomainService = auditDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
         this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
     }
@@ -66,8 +57,6 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "ORG_CREATE", targetType = "sys_org",
-        targetId = "#result", summary = "'create org ' + #req.code()")
     public Long createOrg(OrgCreateReq req) {
         // orgType 仅允许 1=组织 / 2=岗位（契约 §4.2.4；未知类型会被操作码/投影按普通组织处理，必须拒绝）
         if (req.orgType() == null || (req.orgType() != 1 && req.orgType() != 2)) {
@@ -129,15 +118,13 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
         org.setUpdatedAt(LocalDateTime.now());
         org.setDeleteFlag(0L);
         orgDomainService.insert(org);
-        projectOrg(tenantId, org, "UPSERT", parent != null ? parent.getOrgType() : null);
+        projectOrg(tenantId, org, parent != null ? parent.getOrgType() : null);
         return org.getId();
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "ORG_UPDATE", targetType = "sys_org",
-        targetId = "#req.id()", summary = "'update org ' + #req.id()")
     public void updateOrg(OrgUpdateReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 树写锁先于首次实体读取并无条件持有（对齐 updateRole/updateResource 位置）：不带
@@ -195,7 +182,7 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
         }
         org.setUpdatedAt(LocalDateTime.now());
         orgDomainService.update(org);
-        projectOrg(tenantId, org, "UPSERT", resolveParentOrgType(tenantId, org));
+        projectOrg(tenantId, org, resolveParentOrgType(tenantId, org));
     }
 
     /**
@@ -309,8 +296,6 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "ORG_DELETE", targetType = "sys_org",
-        targetId = "#id", summary = "'delete org ' + #id")
     public void deleteOrg(Long id) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 三树写锁（codex 五轮 P2-1，锁序同 createOrg/updateOrg）：hasChildren 检查-删除与并发
@@ -386,33 +371,16 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
         if (roleId != null) {
             autoGrantMaterializationDomainService.recycleRoleGrants(tenantId, java.util.Set.of(roleId));
         }
-        // entity_id 记录投影主键；投影缺失时记 null（不再冒用 sys_org.id）
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId(), OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "abstract_role", roleId, "DELETE", null, null, null,
-                new Long[0], roleId == null ? new Long[]{} : new Long[]{roleId})));
         if (roleId != null) {
             PermissionChangeContext.markRoles(tenantId, roleId);
             PermissionChangeContext.markRoleSnapshots(tenantId, Set.of(roleId));
         }
     }
 
-    private void projectOrg(Long tenantId, SysOrg org, String operation, String parentOrgType) {
+    private void projectOrg(Long tenantId, SysOrg org, String parentOrgType) {
         Long roleId = localProjectionDomainService.upsertAdminOrg(
             tenantId, org.getId(), org.getOrgType(), org.getName(), org.getParentId(),
             parentOrgType, org.getStatus());
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId(), OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "abstract_role", roleId, operation, null, null, null, new Long[0], new Long[]{roleId})));
         PermissionChangeContext.markRoles(tenantId, roleId);
-    }
-
-    private static Long operatorId() {
-        Long id = AccessRequestContext.getOperatorId();
-        return id != null ? id : StpUtil.getLoginIdAsLong();
     }
 }

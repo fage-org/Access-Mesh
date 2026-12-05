@@ -3,11 +3,11 @@ package cn.ac.fage.accessmesh.access;
 import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.user.entity.SysUser;
-import cn.ac.fage.accessmesh.access.audit.service.domain.LoginLogDomainService;
-import cn.ac.fage.accessmesh.access.audit.service.domain.LoginLogDomainService.LoginLogEntry;
 import cn.ac.fage.accessmesh.access.auth.service.domain.OAuth2ClientDomainService;
+import cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.UserOrgDomainService;
+import cn.ac.fage.accessmesh.access.support.LogCapture;
 import cn.ac.fage.accessmesh.access.menu.service.UserMenuQueryAppService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -15,7 +15,6 @@ import cn.dev33.satoken.dao.SaTokenDao;
 import cn.dev33.satoken.dao.SaTokenDaoDefaultImpl;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -56,7 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * LoginLockTemporaryPgIT 覆盖）：
  * <ol>
  *   <li>计数达阈值（≥5）→ 拒绝登录（10004），不写 sys_user.status（锁定不再落库），
- *       且补记登录失败日志（failReason=临时锁定）</li>
+ *       且输出登录失败日志（reason=临时锁定）</li>
  *   <li>计数键过期（GET null）→ 可正常登录，登录成功清除计数键</li>
  *   <li>锁定检查只读（GET）：任何路径都不经 increment(key, 0) 产生无 TTL 零值键</li>
  *   <li>阈值未达（计数&lt;5）→ 不拦截，正常走密码校验</li>
@@ -88,22 +87,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthLoginLockTest {
 
     @Test
-    void failedLoginAuditsOutsideTheLoginTransactionButStillLocksInsideIt() throws Exception {
+    void failedLoginIsLoggedAndLockReadStaysInsideTheLoginTransaction() throws Exception {
         stubRedis();
         var lockInTransaction = new java.util.concurrent.atomic.AtomicBoolean();
-        var auditInTransaction = new java.util.concurrent.atomic.AtomicBoolean(true);
         when(userDomainService.lockValidByUsername(1L, USERNAME)).thenAnswer(invocation -> {
             lockInTransaction.set(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
             return enabledUser();
         });
-        org.mockito.Mockito.doAnswer(invocation -> {
-            auditInTransaction.set(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
-            return null;
-        }).when(loginLogDomainService).recordLoginLog(any());
-        assertThat(login("WrongPassword9").path("code").asInt()).isEqualTo(10005);
-        verify(loginLogDomainService).recordLoginLog(any());
+        try (var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
+            assertThat(login("WrongPassword9").path("code").asInt()).isEqualTo(10005);
+            // 每次密码拒绝输出一条 LOGIN_FAILED WARN（T-ACCESS-164）
+            assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+                .startsWith("LOGIN_FAILED tenantId=1 clientId=console username=bob reason=密码错误 clientIp=");
+        }
         assertThat(lockInTransaction).isTrue();
-        assertThat(auditInTransaction).isFalse();
     }
 
     private static final ObjectMapper MAPPER = JsonMapper.builder().configureForJackson2().build();
@@ -124,8 +121,6 @@ class AuthLoginLockTest {
     private UserOrgDomainService userOrgDomainService;
     @MockitoBean
     private OAuth2ClientDomainService oauth2ClientDomainService;
-    @MockitoBean
-    private LoginLogDomainService loginLogDomainService;
     @MockitoBean
     private UserMenuQueryAppService userMenuQueryService;
     @MockitoBean
@@ -200,14 +195,15 @@ class AuthLoginLockTest {
         user.setStatus(0);
         when(userDomainService.lockValidByUsername(1L, USERNAME)).thenReturn(user);
         stubRedis();
-        JsonNode body = login(PASSWORD + "x");
-        assertThat(body.path("code").asInt()).isEqualTo(10005);
+        try (var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
+            JsonNode body = login(PASSWORD + "x");
+            assertThat(body.path("code").asInt()).isEqualTo(10005);
+            // 失败日志 reason 为密码错误：停用状态不再经错误码/日志双面披露
+            assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+                .contains("username=bob reason=密码错误 clientIp=");
+        }
         // 密码失败照常推进计数（旧实现此形态返回 10003 且不计数——红跑实证差异点）
         verify(stringRedisTemplate, times(1)).execute(any(DefaultRedisScript.class), anyList(), any());
-        // 审计 failReason 为密码错误：停用状态不再经错误码/日志双面披露
-        ArgumentCaptor<LoginLogEntry> captor = ArgumentCaptor.forClass(LoginLogEntry.class);
-        verify(loginLogDomainService).recordLoginLog(captor.capture());
-        assertThat(captor.getValue().failReason()).isEqualTo("密码错误");
     }
 
     @Test
@@ -222,20 +218,19 @@ class AuthLoginLockTest {
     }
 
     @Test
-    @DisplayName("验证码失败不计入失败锁（免验证码零成本锁号回退）：拒绝前置+留审计、不动计数键")
+    @DisplayName("验证码失败不计入失败锁（免验证码零成本锁号回退）：拒绝前置+留日志、不动计数键")
     void invalidCaptchaRejectsWithoutLockCountingBeforeUserLookup() throws Exception {
         stubRedis();
         when(stringRedisTemplate.execute(any(DefaultRedisScript.class), anyList())).thenReturn(null);
-        assertThat(login(PASSWORD).path("code").asInt()).isEqualTo(10901);
+        try (var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
+            assertThat(login(PASSWORD).path("code").asInt()).isEqualTo(10901);
+            // 留痕不变：验证码失败仍输出登录失败日志
+            assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+                .startsWith("LOGIN_FAILED tenantId=1 clientId=console username=bob reason=验证码错误 clientIp=");
+        }
         // 失败计数 Lua（3 参 execute）不得被触发——验证码失败不推进锁号（2026-10-06 拍板恢复改前语义）
         verify(stringRedisTemplate, never()).execute(any(DefaultRedisScript.class), anyList(), any());
         verify(userDomainService, never()).lockValidByUsername(anyLong(), anyString());
-        // 留痕不变：验证码失败仍写登录失败日志
-        ArgumentCaptor<LoginLogEntry> captor = ArgumentCaptor.forClass(LoginLogEntry.class);
-        verify(loginLogDomainService).recordLoginLog(captor.capture());
-        assertThat(captor.getValue().failReason()).contains("验证码");
-        assertThat(captor.getValue().status()).isEqualTo(0);
-        assertThat(captor.getValue().userId()).isNull();
     }
 
     @Test
@@ -249,28 +244,27 @@ class AuthLoginLockTest {
     }
 
     @Test
-    @DisplayName("计数达阈值：正确密码也拒绝（10004），status 不被修改，补记临时锁定失败日志")
+    @DisplayName("计数达阈值：正确密码也拒绝（10004），status 不被修改，输出临时锁定失败日志")
     void lockedThresholdRejectsWithoutPersisting() throws Exception {
         SysUser user = enabledUser();
         when(userDomainService.lockValidByUsername(1L, USERNAME)).thenReturn(user);
         ValueOperations<String, String> valueOperations = stubRedis();
         when(valueOperations.get(LOCK_KEY)).thenReturn("5");
 
-        JsonNode body = login(PASSWORD);
+        try (var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
+            JsonNode body = login(PASSWORD);
 
-        assertThat(body.get("code").asInt()).isEqualTo(10004);
-        assertThat(body.get("message").asText()).contains("30分钟").contains("临时锁定");
+            assertThat(body.get("code").asInt()).isEqualTo(10004);
+            assertThat(body.get("message").asText()).contains("30分钟").contains("临时锁定");
+            // 失败日志 reason 表达临时锁定
+            assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+                .contains("username=bob reason=登录失败次数过多，账号临时锁定 clientIp=");
+        }
         // 锁定不再落库：sys_user.status 不被任何路径修改
         verify(userDomainService, never()).update(any(SysUser.class));
         verify(userDomainService, never()).batchUpdateStatus(anyLong(), anyList(), anyInt());
         // 拒绝发生前置，失败计数 Lua（3 参 execute）不应再累加
         verify(stringRedisTemplate, never()).execute(any(DefaultRedisScript.class), anyList(), any());
-        // 补记登录失败日志：failReason 表达临时锁定，userId 回填真实用户
-        ArgumentCaptor<LoginLogEntry> captor = ArgumentCaptor.forClass(LoginLogEntry.class);
-        verify(loginLogDomainService).recordLoginLog(captor.capture());
-        assertThat(captor.getValue().failReason()).contains("临时锁定");
-        assertThat(captor.getValue().status()).isEqualTo(0);
-        assertThat(captor.getValue().userId()).isEqualTo(7L);
     }
 
     @Test
@@ -326,12 +320,13 @@ class AuthLoginLockTest {
         ValueOperations<String, String> valueOperations = stubRedis();
         when(valueOperations.get(LOCK_KEY)).thenReturn("5");
 
-        JsonNode body = login(PASSWORD);
+        try (var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
+            JsonNode body = login(PASSWORD);
 
-        assertThat(body.get("code").asInt()).isEqualTo(10003);
-        ArgumentCaptor<LoginLogEntry> captor = ArgumentCaptor.forClass(LoginLogEntry.class);
-        verify(loginLogDomainService).recordLoginLog(captor.capture());
-        assertThat(captor.getValue().failReason()).isEqualTo("用户已停用");
+            assertThat(body.get("code").asInt()).isEqualTo(10003);
+            assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+                .contains("username=bob reason=用户已停用 clientIp=");
+        }
     }
 
     @Test

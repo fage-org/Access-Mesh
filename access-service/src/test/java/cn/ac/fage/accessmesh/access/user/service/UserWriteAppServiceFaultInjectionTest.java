@@ -12,7 +12,6 @@ import cn.ac.fage.accessmesh.access.user.service.impl.UserWriteAppServiceImpl;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
@@ -37,7 +36,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * T-ACCESS-005 故障注入：管理事实、权限投影、permission_change_log 任一步失败则方法失败。
+ * T-ACCESS-005 故障注入：管理事实、权限投影任一步失败则方法失败。
  * 编排层标注 {@code @Transactional(rollbackFor = Exception.class)}，异常即整体回滚。
  */
 @ExtendWith(MockitoExtension.class)
@@ -53,7 +52,6 @@ class UserWriteAppServiceFaultInjectionTest {
     @Mock private AdminPermissionValidator permissionValidator;
     @Mock private OrgVisibilityQueryAppService orgVisibilityQueryService;
     @Mock private LocalProjectionDomainService localProjectionDomainService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
 
     private UserWriteAppServiceImpl service;
@@ -68,7 +66,6 @@ class UserWriteAppServiceFaultInjectionTest {
             permissionValidator,
             orgVisibilityQueryService,
             localProjectionDomainService,
-            auditDomainService,
             treeWriteLockSupport
         , org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class));
         TenantContextHolder.setTenantId(TENANT);
@@ -82,8 +79,8 @@ class UserWriteAppServiceFaultInjectionTest {
     }
 
     @Test
-    @DisplayName("投影失败时不写 change_log，异常向上抛出以便事务回滚")
-    void projectionFailureStopsChangeLog() {
+    @DisplayName("投影失败时异常向上抛出以便事务回滚")
+    void projectionFailureStopsBeforeFactInsert() {
         when(userDomainService.existsByUsername(TENANT, "alice")).thenReturn(false);
         // T-ORG-001：主体链（预取 + abstract_user + 资源投影）先行，失败时管理事实 insert 不再发生
         when(localProjectionDomainService.createLocalUserSubject(anyLong(), anyString(), anyBoolean()))
@@ -94,24 +91,6 @@ class UserWriteAppServiceFaultInjectionTest {
             .hasMessageContaining("projection failed");
 
         verify(userDomainService, never()).insert(any(SysUser.class));
-        verify(auditDomainService, never()).recordChangeLog(any(), any());
-    }
-
-    @Test
-    @DisplayName("permission_change_log 失败时异常向上抛出以便事务回滚")
-    void changeLogFailurePropagates() {
-        when(userDomainService.existsByUsername(TENANT, "alice")).thenReturn(false);
-        when(localProjectionDomainService.createLocalUserSubject(anyLong(), anyString(), anyBoolean()))
-            .thenReturn(501L);
-        doThrow(new SystemException(90001, "change log failed"))
-            .when(auditDomainService).recordChangeLog(any(), any());
-
-        assertThatThrownBy(() -> service.createUser(createReq()))
-            .isInstanceOf(SystemException.class)
-            .hasMessageContaining("change log failed");
-
-        verify(localProjectionDomainService).createLocalUserSubject(anyLong(), anyString(), anyBoolean());
-        verify(userDomainService).insert(any(SysUser.class));
     }
 
     @Test
@@ -127,7 +106,6 @@ class UserWriteAppServiceFaultInjectionTest {
             .isInstanceOf(BizException.class);
 
         verify(localProjectionDomainService).createLocalUserSubject(anyLong(), anyString(), anyBoolean());
-        verify(auditDomainService, never()).recordChangeLog(any(), any());
     }
 
     private static UserCreateReq createReq() {

@@ -4,7 +4,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
 
+import cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.LogCapture;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -39,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>
  * 固化「计数键即锁」终态：连续失败达阈值（5）后仅凭 Redis 计数键拒绝登录，
  * sys_user.status 全程保持 0/1 不被锁定改写；键过期（DEL 模拟 TTL 到期）自动
- * 恢复可登录；锁定拒绝补记 sys_login_log；/user/update 的 status 仅接纳 0/1。
+ * 恢复可登录；锁定拒绝输出一条登录失败 WARN 日志；/user/update 的 status 仅接纳 0/1。
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  * </p>
  */
@@ -136,7 +138,7 @@ class LoginLockTemporaryPgIT {
     }
 
     @Test
-    @DisplayName("失败 5 次锁拒（10004）不落库；键过期自动恢复；锁定补记登录日志")
+    @DisplayName("失败 5 次锁拒（10004）不落库；键过期自动恢复；锁定拒绝输出失败日志")
     void lockIsTemporaryCountKeyOnlyAndRecoversAfterExpiry() throws Exception {
         long userId = insertUser("特征测试-临时锁定");
         String username = usernameOf(userId);
@@ -153,16 +155,17 @@ class LoginLockTemporaryPgIT {
         assertThat(stringRedisTemplate.getExpire(lockKey, TimeUnit.SECONDS))
             .as("失败计数键应带正 TTL").isPositive();
 
-        // 第 6 次正确密码：凭计数键拒绝（10004），仍不落库，且补记锁定失败日志
-        JsonNode locked = login(username, PASSWORD);
+        // 第 6 次正确密码：凭计数键拒绝（10004），仍不落库，且输出一条锁定失败日志
+        JsonNode locked;
+        try (var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
+            locked = login(username, PASSWORD);
+            assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+                .as("锁定拒绝输出 LOGIN_FAILED WARN，原因表达临时锁定")
+                .contains("username=" + username + " reason=登录失败次数过多，账号临时锁定 clientIp=");
+        }
         assertThat(locked.get("code").asInt()).isEqualTo(10004);
         assertThat(locked.get("message").asText()).contains("30分钟").contains("临时锁定");
         assertThat(dbStatus(userId)).isEqualTo(1);
-        Integer lockLogs = jdbc.queryForObject(
-            "SELECT COUNT(*) FROM sys_login_log WHERE tenant_id = ? AND username = ? "
-                + "AND status = 0 AND fail_reason LIKE '%临时锁定%'",
-            Integer.class, TENANT, username);
-        assertThat(lockLogs).as("锁定拒绝补记 sys_login_log").isEqualTo(1);
 
         // 键过期（DEL 模拟 TTL 到期）→ 正确密码自动恢复可登录，成功后清除计数键
         stringRedisTemplate.delete(lockKey);

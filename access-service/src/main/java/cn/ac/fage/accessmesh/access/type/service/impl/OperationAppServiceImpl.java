@@ -17,8 +17,6 @@ import cn.ac.fage.accessmesh.access.type.mapper.TypeDefinitionMapper;
 import cn.ac.fage.accessmesh.access.type.service.OperationAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService;
@@ -115,7 +113,6 @@ public class OperationAppServiceImpl implements OperationAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "OPERATION_PERMISSION_CREATE", targetType = "operation_permission", targetId = "#result.id()", summary = "'create operation permission ' + #resourceTypeCode + ':' + #code")
     public OperationPermissionResp createOperation(Long tenantId, String resourceTypeCode, String code, String name, Long binaryBit, Long inheritMask, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -280,7 +277,6 @@ public class OperationAppServiceImpl implements OperationAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "OPERATION_PERMISSION_UPDATE", targetType = "operation_permission", targetId = "#req.code()", summary = "'update operation permission ' + #req.resourceTypeCode + ':' + #req.code()")
     public OperationPermissionResp updateOperation(Long tenantId, OperationUpdateReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -356,7 +352,6 @@ public class OperationAppServiceImpl implements OperationAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "OPERATION_PERMISSION_REMOVE", targetType = "operation_permission", targetId = "", summary = "'batch remove operation permissions'")
     public void deleteOperations(Long tenantId, List<OperationKeyReq> keys, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -366,7 +361,6 @@ public class OperationAppServiceImpl implements OperationAppService {
         }
 
         if (keys == null || keys.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -378,7 +372,6 @@ public class OperationAppServiceImpl implements OperationAppService {
         List<OperationPermission> entities = resolveOperationsByKeys(tenantId, keys);
 
         if (entities.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -435,7 +428,6 @@ public class OperationAppServiceImpl implements OperationAppService {
         Set<Long> changedRoles = autoGrantMaterializationDomainService.recomputeByResourceEntities(tenantId, affectedEntities);
         PermissionChangeContext.markRoles(tenantId, changedRoles);
         // T-PERM-113：操作定义缓存目录已退役——判定面每请求新鲜库读，写路径无需缓存失效
-        OperationLogRuntimeContext.setSummary("soft-deleted " + validIds.size() + " operation_permission row(s)");
     }
 
     /** 操作身份只能占一个正数位；继承掩码是位集合，不受此限制。 */

@@ -59,7 +59,7 @@ import java.util.UUID;
  * <p>
  * 同时注入日志 MDC（traceId / userId / tenantId / serviceCode，配合 log4j2 JsonLayout
  * properties=true 输出）与上下文第六要素 requestId（X-Request-Id 头值或兜底 UUID，
- * 与 MDC traceId 单源同值，T-PERM-021 F1.d——审计 request_id 关联取值入口），
+ * 与 MDC traceId 单源同值，T-PERM-021 F1.d——平台审计 request_id 关联取值入口），
  * afterCompletion 统一清理上下文与 MDC，防线程池泄漏。
  * </p>
  */
@@ -563,7 +563,7 @@ public class RequestContextInterceptor implements AsyncHandlerInterceptor {
 
     /**
      * 解析请求 ID（T-PERM-021 F1.d）：X-Request-Id 头值，缺失/空白兜底生成 UUID；
-     * 超长截断 64 对齐审计 request_id 列宽与 MDC 防膨胀口径（评审 P2-4）。
+     * 超长截断 64 对齐平台审计 request_id 列宽与 MDC 防膨胀口径（评审 P2-4）。
      * 返回值恒非 null——上下文第六要素与 MDC traceId 单源同值。
      */
     private static String resolveRequestId(HttpServletRequest request) {

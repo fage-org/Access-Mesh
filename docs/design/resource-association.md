@@ -3,7 +3,7 @@ doc_type: design
 title: 专属资源归属与通用资源引用
 status: adopted
 domain: cross-service
-last_reviewed: 2026-11-29（T-PERM-120 核查：§2 补关联领域服务不拆分的结论）   # 此前 2026-11-09（T-ACCESS-153：§6「ALL 与实例选择」状态标记由「目标待实施」订正为已随 T-ACCESS-148~150 交付）
+last_reviewed: 2026-12-05   # 2026-12-05 清理审计与关系发布审计句随租户旧审计移除同步；此前 此前 2026-11-09（T-ACCESS-153：§6「ALL 与实例选择」状态标记由「目标待实施」订正为已随 T-ACCESS-148~150 交付）
 ---
 
 # 专属资源归属与通用资源引用
@@ -69,11 +69,11 @@ last_reviewed: 2026-11-29（T-PERM-120 核查：§2 补关联领域服务不拆�
 
 专属实例与归属应在同一 IAM 事务内建立，不能先发布无归属字段再依靠人工补齐。主资源不存在时，按定稿的依赖缺失协议处理；不建虚假主资源。业务数据库与 IAM 不构成分布式原子事务，复用现有可靠发布与重试，不在本地数据库事务中调用远端。
 
-通用类型及实例由 IAM 管理，业务系统引用类型业务键并维护自身按实例业务键定位的业务谓词映射；业务侧映射不成为通用实例第二个可编辑权威源。整类引用不接受实例子集；类型下新增有效实例属于其候选目录，但不会仅因成为候选就自动产生用户实例授权。INSTANCE 返回项缺少业务映射时沿现有配置错误拒绝，ALL 保持既有全范围含义，详见 [example 发布接线](example-service-api-contract.md#resource-association-publication)。关系发布复用现有资源 sync/full-sync 的同步版本、身份、审计和失败分类，不新增平行发布基础设施。全量清理只能覆盖调用服务有权维护的主资源及其关系，不得删除通用实例或他方关系。
+通用类型及实例由 IAM 管理，业务系统引用类型业务键并维护自身按实例业务键定位的业务谓词映射；业务侧映射不成为通用实例第二个可编辑权威源。整类引用不接受实例子集；类型下新增有效实例属于其候选目录，但不会仅因成为候选就自动产生用户实例授权。INSTANCE 返回项缺少业务映射时沿现有配置错误拒绝，ALL 保持既有全范围含义，详见 [example 发布接线](example-service-api-contract.md#resource-association-publication)。关系发布复用现有资源 sync/full-sync 的同步版本、身份和失败分类，不新增平行发布基础设施。全量清理只能覆盖调用服务有权维护的主资源及其关系，不得删除通用实例或他方关系。
 
 写入口清单必须包括管理/同步 single 与 FULL、资源树移动、类型与资源删除、服务与租户生命周期、bootstrap/种子、授权计划、自动依赖物化，以及引入的关系入口。按实际触达职责逐项登记适用或不适用及理由，不把管理入口只读当作覆盖其他写者的证明。
 
-并发遵循[工程规范](project-rules.md#backend-concurrency)与[公共锁规范](redis-transaction-locks.md#transaction-lock-contract)：枚举专属双重绑定、关联与主/子删除、关系解除与授权提交、类型模式修改、FULL 与增量竞争；锁内读取最新事实，数据库约束共同保证一致性。复用现有领域锁门面，确需 Redis 互斥才使用公共组件，不另建锁框架。授权授撤、审计与提交后失效按[文档治理写入口清单](project-rules.md#decision-governance)登记。
+并发遵循[工程规范](project-rules.md#backend-concurrency)与[公共锁规范](redis-transaction-locks.md#transaction-lock-contract)：枚举专属双重绑定、关联与主/子删除、关系解除与授权提交、类型模式修改、FULL 与增量竞争；锁内读取最新事实，数据库约束共同保证一致性。复用现有领域锁门面，确需 Redis 互斥才使用公共组件，不另建锁框架。授权授撤与提交后失效按[文档治理写入口清单](project-rules.md#decision-governance)登记。
 
 <a id="authorization"></a>
 ## 6. 配置、保存与运行时边界

@@ -1,7 +1,5 @@
 package cn.ac.fage.accessmesh.access.role.service.impl;
 
-import tools.jackson.databind.json.JsonMapper;
-
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
@@ -10,7 +8,6 @@ import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
 import cn.ac.fage.accessmesh.access.domain.enums.DomainQueryMode;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
@@ -50,7 +47,6 @@ class RoleManageAppServiceImplTest {
     @Mock private SubjectDomainService subjectDomainService;
     @Mock private TypeResolutionService typeResolutionService;
     @Mock private DomainClassifyService domainClassifyService;
-    @Mock private AuditDomainService auditDomainService;
     @Mock private LocalProjectionDomainService localProjectionDomainService;
     @Mock private QueryGate engine;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
@@ -59,21 +55,13 @@ class RoleManageAppServiceImplTest {
 
     private RoleManageAppServiceImpl service;
 
-    @org.junit.jupiter.api.AfterEach
-    void clearOperationLogContext() {
-        cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext.clear();
-    }
-
     @BeforeEach
     void setUp() {
-        cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext.clear();
         service = new RoleManageAppServiceImpl(
             abstractRoleMapper,
             subjectDomainService,
             typeResolutionService,
             domainClassifyService,
-            JsonMapper.builder().configureForJackson2().build(),
-            auditDomainService,
             new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(),
             localProjectionDomainService,
             autoGrantMaterializationDomainService,
@@ -339,8 +327,6 @@ class RoleManageAppServiceImplTest {
             .thenReturn(List.of(456L));
         when(subjectDomainService.findUserIdsByEffectiveRoles(1L, java.util.Set.of(123L, 456L)))
             .thenReturn(java.util.Set.of());
-        when(typeResolutionService.resolveTypeCode(1L, "role_type",
-            cn.ac.fage.accessmesh.access.type.enums.RoleType.BASIC_ROLE.getValue())).thenReturn("BASIC_ROLE");
 
         try (MockedStatic<OperatorContext> operatorContext = mockStatic(OperatorContext.class)) {
             operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
@@ -356,7 +342,7 @@ class RoleManageAppServiceImplTest {
             eq(1L), eq(100L), eq(ResourceTypeCode.ROLE), any(), eq(OperationCode.MANAGE));
     }
 
-    /** T-ACCESS-019：createRole 同事务维护 resource_entity(ROLE) 投影（code=roleId）并登记变更日志。 */
+    /** T-ACCESS-019：createRole 同事务维护 resource_entity(ROLE) 投影（code=roleId）。 */
     @Test
     void shouldProjectRoleResourceOnCreate() {
         RoleCreateReq req = new RoleCreateReq(null, "BASIC_ROLE", "ext-1", "运维角色", null, null);
@@ -381,7 +367,6 @@ class RoleManageAppServiceImplTest {
         }
 
         verify(localProjectionDomainService).upsertRoleResource(1L, 123L, "运维角色", 1, null);
-        verify(auditDomainService).recordChangeLog(any(), any());
     }
 
     /** T-PERM-043：createRole 显式拒绝 GROUP_ROLE（ROLE_TYPE_MISMATCH 20022），不触类型解析与投影。 */
@@ -498,7 +483,6 @@ class RoleManageAppServiceImplTest {
         }
 
         verify(localProjectionDomainService).upsertRoleResource(1L, 123L, "新名", 0, null);
-        verify(auditDomainService).recordChangeLog(any(), any());
     }
 
     /** T-PERM-099（2026-10-03 拍板：硬守卫整批拒绝）：删除集命中类型所有者引用 → 20073 整批回滚，零软删零投影删。 */
@@ -585,7 +569,6 @@ class RoleManageAppServiceImplTest {
             eq(java.util.Set.of("123")), eq(OperationCode.MANAGE))).thenReturn(java.util.Set.of());
         when(subjectDomainService.findUserIdsByEffectiveRoles(1L, java.util.Set.of(123L)))
             .thenReturn(java.util.Set.of(55L));
-        when(typeResolutionService.resolveTypeCode(1L, "role_type", 6)).thenReturn("BASIC_ROLE");
 
         try (MockedStatic<OperatorContext> operatorContext = mockStatic(OperatorContext.class)) {
             operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
@@ -594,8 +577,6 @@ class RoleManageAppServiceImplTest {
         }
 
         verify(localProjectionDomainService).softDeleteRoleResources(1L, java.util.Set.of(123L));
-        // 角色事实 BATCH_DELETE + 投影 DELETE 各一次
-        verify(auditDomainService, org.mockito.Mockito.times(2)).recordChangeLog(any(), any());
     }
 
     @Test
@@ -607,7 +588,6 @@ class RoleManageAppServiceImplTest {
             .thenReturn(java.util.Set.of("123"));
         assertThrows(SecurityException.class, () -> service.deleteRoles(1L, List.of(123L), 100L));
         verify(subjectDomainService, org.mockito.Mockito.never()).softDeleteRoleBatch(any(), any());
-        org.assertj.core.api.Assertions.assertThat(cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext.snapshot().skip()).isFalse();
     }
 
     @Test
@@ -694,7 +674,6 @@ class RoleManageAppServiceImplTest {
         }
 
         verify(localProjectionDomainService).upsertRoleResource(1L, 123L, "运维角色", 1, 200L);
-        verify(auditDomainService).recordChangeLog(any(), any());
     }
 
     /** T-PERM-022：move 父子类型一致校验——跨类型嵌套拒绝 20022（旧实现无此校验，本用例为回归锁）。 */

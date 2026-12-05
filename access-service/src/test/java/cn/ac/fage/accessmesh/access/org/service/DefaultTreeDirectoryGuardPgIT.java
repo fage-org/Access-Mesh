@@ -107,7 +107,6 @@ class DefaultTreeDirectoryGuardPgIT {
     void setUp() {
         TenantContextHolder.setTenantId(TENANT);
         AccessRequestContext.bind(RequestContext.user(TENANT, OPERATOR));
-        jdbcTemplate.execute("DELETE FROM permission_change_log WHERE tenant_id IN (1, 2)");
         jdbcTemplate.execute("DELETE FROM user_role WHERE tenant_id IN (1, 2)");
         jdbcTemplate.execute("DELETE FROM sys_user_org WHERE tenant_id IN (1, 2)");
         jdbcTemplate.execute("DELETE FROM sys_org_tree_config WHERE tenant_id IN (1, 2)");
@@ -264,7 +263,6 @@ class DefaultTreeDirectoryGuardPgIT {
 
         assertThat(validOrgRows(300L)).isEqualTo(1);
         assertThat(count("sys_org_tree_config", "tenant_id = 1 AND delete_flag = 0")).isEqualTo(1);
-        assertThat(count("permission_change_log", "tenant_id = 1")).isZero();
         verify(publisher, never()).publish(anyLong(), any(), any(), any());
     }
 
@@ -281,7 +279,6 @@ class DefaultTreeDirectoryGuardPgIT {
 
         assertThat(validOrgRows(401L)).isEqualTo(1);
         assertThat(count("sys_user_org", "tenant_id = 1 AND org_id = 401 AND delete_flag = 0")).isEqualTo(1);
-        assertThat(count("permission_change_log", "tenant_id = 1")).isZero();
         verify(publisher, never()).publish(anyLong(), any(), any(), any());
     }
 
@@ -351,7 +348,6 @@ class DefaultTreeDirectoryGuardPgIT {
 
             assertThat(validOrgRows(801L)).isEqualTo(1);
             assertThat(count("sys_user_org", "tenant_id = 1 AND org_id = 801 AND delete_flag = 0")).isEqualTo(1);
-            assertThat(count("permission_change_log", "tenant_id = 1")).isZero();
             verify(publisher, never()).publish(anyLong(), any(), any(), any());
         } finally {
             reset(localProjectionDomainService);

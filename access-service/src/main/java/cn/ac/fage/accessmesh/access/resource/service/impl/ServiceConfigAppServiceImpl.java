@@ -4,8 +4,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.credential.service.domain.ServiceCredentialDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ServiceConfigReq;
@@ -109,7 +107,6 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "PERMISSION", action = "SERVICE_CONFIG_SAVE", targetType = "service_config", targetId = "#req.serviceCode()", summary = "'save service config ' + #req.serviceCode()")
     @PermissionChange
     public ServiceConfigResp saveServiceConfig(Long tenantId, ServiceConfigReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
@@ -287,7 +284,6 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "PERMISSION", action = "SERVICE_CONFIG_REMOVE", targetType = "service_config", targetId = "", summary = "'batch remove service configs'")
     public void deleteServiceConfigsByIds(Long tenantId, List<Long> ids, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -298,7 +294,6 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
         locks.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
 
         if (ids == null || ids.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -307,14 +302,12 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
             .collect(Collectors.toSet());
 
         if (validInputIds.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
         List<ServiceConfig> entities = serviceConfigMapper.lockValidByIds(tenantId, validInputIds);
 
         if (entities.isEmpty()) {
-            OperationLogRuntimeContext.markSkip();
             return;
         }
 
@@ -358,10 +351,6 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
 
         // 级联③：Gateway 本地快照失效广播（映射已变，perm 未变不 markRoles）
         PermissionChangeContext.markServiceCodes(tenantId, serviceCodes);
-
-        OperationLogRuntimeContext.setSummary("soft-deleted " + validIds.size() + " service_config row(s), "
-            + mappingIds.size() + " api mapping(s), " + deletedResources + " synced api resource(s), "
-            + retiredCredentials + " service credential(s)");
     }
 
     /**

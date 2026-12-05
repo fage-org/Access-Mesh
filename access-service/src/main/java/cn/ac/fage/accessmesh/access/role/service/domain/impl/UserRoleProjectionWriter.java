@@ -16,10 +16,8 @@ import com.mybatisflex.core.query.QueryWrapper;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -107,10 +105,10 @@ public class UserRoleProjectionWriter {
         return null;
     }
 
-    public Map<LocalProjectionDomainService.UserOrgBindKey, Long> batchBindUserOrg(
+    public void batchBindUserOrg(
         Long tenantId, List<LocalProjectionDomainService.UserOrgBindKey> keys) {
         if (keys == null || keys.isEmpty()) {
-            return Map.of();
+            return;
         }
         Integer orgRoleType = requireType(tenantId, "role_type", LocalProjectionOwner.ROLE_ORG);
         Integer roleTypePosition = requireType(tenantId, "role_type", LocalProjectionOwner.ROLE_POSITION);
@@ -157,9 +155,6 @@ public class UserRoleProjectionWriter {
         LocalDateTime now = LocalDateTime.now();
         List<UserRole> toInsert = new ArrayList<>();
         List<Long> toUpdateIds = new ArrayList<>();
-        Map<LocalProjectionDomainService.UserOrgBindKey, Long> result = new LinkedHashMap<>();
-        // 本批新插入三元组 → key（insert 后按三元组批量回查 id；同批重复仅首个 key 记录）
-        Map<LocalProjectionDomainService.UserOrgBindKey, String> pendingInsertKeys = new LinkedHashMap<>();
         Set<String> pendingTriples = new HashSet<>();
         for (LocalProjectionDomainService.UserOrgBindKey key : keys) {
             Long userId = userIdsByExt.get(String.valueOf(key.sysUserId()));
@@ -181,7 +176,6 @@ public class UserRoleProjectionWriter {
             UserRole existing = candidatesByKey.get(tripleKey);
             if (existing != null) {
                 toUpdateIds.add(existing.getId());
-                result.put(key, existing.getId());
             } else if (!pendingTriples.contains(tripleKey)) {
                 UserRole ur = new UserRole();
                 ur.setTenantId(tenantId);
@@ -194,26 +188,17 @@ public class UserRoleProjectionWriter {
                 ur.setUpdatedAt(now);
                 ur.setDeleteFlag(0L);
                 toInsert.add(ur);
-                pendingInsertKeys.put(key, tripleKey);
                 pendingTriples.add(tripleKey);
-            } else {
-                // 同批重复三元组：幂等跳过（首个 key 插入后回查 id），本 key 记 null
-                result.put(key, null);
             }
+            // 同批重复三元组：幂等跳过（首个 key 已入插入集）
         }
         if (!toInsert.isEmpty()) {
             userRoleMapper.insertBatch(toInsert);
-            // JDBC batch 无法回填 generated keys：按三元组批量回查新插入行的 id
-            Map<String, Long> insertedIds = queryUserRoleIdsByTriples(tenantId, pendingInsertKeys.values());
-            for (Map.Entry<LocalProjectionDomainService.UserOrgBindKey, String> entry : pendingInsertKeys.entrySet()) {
-                result.put(entry.getKey(), insertedIds.get(entry.getValue()));
-            }
         }
         // 已有行统一刷新 owner/updatedAt（单条 SQL，替代循环 update）
         if (!toUpdateIds.isEmpty()) {
             userRoleMapper.batchRefreshOwner(tenantId, LocalProjectionOwner.SERVICE_CODE, toUpdateIds, now);
         }
-        return result;
     }
 
     public void batchUnbindUserOrg(Long tenantId, List<LocalProjectionDomainService.UserOrgBindKey> keys) {
@@ -333,30 +318,6 @@ public class UserRoleProjectionWriter {
             userRoleMapper.batchUpdateRelationByIds(tenantId, newRelation.getId(), toMigrateIds, now);
         }
         return affected;
-    }
-
-    /** 按三元组批量回查 user_role.id（batchBind 新插入行主键回查，一次批量查询）。 */
-    private Map<String, Long> queryUserRoleIdsByTriples(Long tenantId, Collection<String> triples) {
-        if (triples == null || triples.isEmpty()) {
-            return Map.of();
-        }
-        Set<Long> userIds = new HashSet<>();
-        Set<Long> targetIds = new HashSet<>();
-        Set<Long> relationIds = new HashSet<>();
-        for (String triple : triples) {
-            String[] parts = triple.split("\\|");
-            if (parts.length == 3) {
-                userIds.add(Long.valueOf(parts[0]));
-                targetIds.add(Long.valueOf(parts[1]));
-                relationIds.add(Long.valueOf(parts[2]));
-            }
-        }
-        Map<String, Long> result = new HashMap<>();
-        for (UserRole ur : userRoleMapper.selectValidByUserTargetRelation(
-            tenantId, userIds, targetIds, relationIds, ResourceTypeCode.ROLE)) {
-            result.put(BusinessKeyUtil.userRoleTripleKey(ur.getAbstractUserId(), ur.getTargetId(), ur.getRelationId()), ur.getId());
-        }
-        return result;
     }
 
     /**

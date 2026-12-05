@@ -3,7 +3,7 @@ doc_type: design
 title: 登录页 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-05（clientId 说明改为登录失败留痕标签）；此前 2026-11-24
 ---
 
 # 登录页 前端设计（T-FE-041 真实登录链路）
@@ -29,7 +29,7 @@ pure-admin 模板登录布局不变（背景插画 + 右侧登录框 + 主题切
 | 字段 | 来源 | 说明 |
 |---|---|---|
 | `tenantCode` | 用户输入 | 不可变租户编码，严格小写字母开头，允许数字与连字符，最长 64 |
-| `clientId` | 前端不发送 | 后端可选审计来源字段，普通登录不依赖 OAuth2 客户端 |
+| `clientId` | 前端不发送 | 后端可选的登录失败留痕标签字段，普通登录不依赖 OAuth2 客户端 |
 | `username` / `password` | 表单 | — |
 | `captchaId` / `captchaCode` | 页面 ref + 表单 | 后端一次性消费 |
 

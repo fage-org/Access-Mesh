@@ -263,7 +263,8 @@ class PermissionGrantPlanDomainServiceImplTest {
     }
 
     /** 只含 updates/removes 的计划基线：既有行均为 DATA(4)。类型解析以空类型码集合调用并返回空——
-     *  操作定义读取的类型集合只能来自既有行，宽泛的 anySet 桩会让「只读新建项类型」的错误实现漏检 */
+     *  操作定义读取的类型集合只能来自被更新行（删除项自 T-ACCESS-164 起不参与读取，见
+     *  OperationDefinitionReadScope），宽泛的 anySet 桩会让「只读新建项类型」的错误实现漏检 */
     private void stubUpdateRemoveBase(RoleResourcePermission... existingRows) {
         when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(existingRows));
         when(typeResolutionService.batchResolveTypeValues(TENANT, "resource_type", java.util.Set.of()))
@@ -317,10 +318,6 @@ class PermissionGrantPlanDomainServiceImplTest {
 
             assertEquals(1, prepared.creates().size());
             assertTrue(prepared.creates().get(0).children().isEmpty());
-            assertEquals(1, prepared.auditKeys().size());
-            assertEquals("ADD", prepared.auditKeys().get(0).changeType());
-            assertEquals("report:sales", prepared.auditKeys().get(0).resourceCode());
-            assertEquals(ScopeMode.INSTANCE, prepared.auditKeys().get(0).scopeMode());
         }
 
         @Test
@@ -335,7 +332,6 @@ class PermissionGrantPlanDomainServiceImplTest {
             assertEquals(1, prepared.creates().size());
             assertEquals(1, prepared.creates().get(0).children().size());
             assertEquals(2, prepared.delegationKeys().size());
-            assertEquals(2, prepared.auditKeys().size());
         }
 
         @Test
@@ -360,8 +356,6 @@ class PermissionGrantPlanDomainServiceImplTest {
                     List.of(), List.of()));
 
             assertEquals(5L, prepared.creates().get(0).permission().getDependOn());
-            assertEquals(1, prepared.auditKeys().size());
-            assertEquals("ADD", prepared.auditKeys().get(0).changeType());
         }
 
         @Test
@@ -377,11 +371,6 @@ class PermissionGrantPlanDomainServiceImplTest {
                     List.of(new ApplyGrantPlanReq.UpdateItem(5L, Boolean.TRUE, null, null)), List.of()));
 
             assertEquals(1, prepared.updates().size());
-            assertEquals(1, prepared.auditKeys().size());
-            assertEquals("UPDATE", prepared.auditKeys().get(0).changeType());
-            assertEquals("DATA", prepared.auditKeys().get(0).resourceTypeCode());
-            assertEquals("report:sales", prepared.auditKeys().get(0).resourceCode());
-            assertEquals("VIEW", prepared.auditKeys().get(0).operationCode());
         }
 
         @Test
@@ -419,82 +408,25 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
 
         @Test
-        void shouldPrepareChildRemoveWithBusinessKeySnapshot() {
-            stubUpdateRemoveBase(existing(6L, 5L, "MANUAL"));
+        void shouldPrepareChildRemove() {
+            // 只删不改不建：删除项不参与操作定义/类型码/资源读取（T-ACCESS-164），基线桩不适用
+            when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE))
+                .thenReturn(List.of(existing(6L, 5L, "MANUAL")));
+            when(typeResolutionService.batchResolveTypeValues(TENANT, "resource_type", java.util.Set.of()))
+                .thenReturn(Map.of());
 
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared = service.prevalidate(
                 TENANT, SUBJECT, ROLE, null,
                 new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(6L)));
 
             assertEquals(List.of(6L), prepared.removes());
-            assertEquals(1, prepared.auditKeys().size());
-            // removes 业务键快照在预检期装配（行随后被软删，事后不可回查）
-            assertEquals("REMOVE", prepared.auditKeys().get(0).changeType());
-            assertEquals("report:sales", prepared.auditKeys().get(0).resourceCode());
-            assertEquals("VIEW", prepared.auditKeys().get(0).operationCode());
-        }
-
-        @Test
-        void shouldSnapshotCascadedChildrenOnMainPermissionRemove() {
-            when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE))
-                .thenReturn(List.of(existing(5L, null, "MANUAL")));
-            when(typeResolutionService.batchResolveTypeValues(TENANT, "resource_type", java.util.Set.of()))
-                .thenReturn(Map.of());
-            when(typeResolutionService.batchResolveTypeCodes(eq(TENANT), eq("resource_type"), anySet()))
-                .thenReturn(Map.of(4, "DATA"));
-            when(resourceEntityDomainService.selectValidByIds(eq(TENANT), anySet()))
-                .thenReturn(List.of(resource(101L, "report:sales"), resource(102L, "city:shanghai")));
-            when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, java.util.Set.of(4)))
-                .thenReturn(List.of(dataView()));
-            RoleResourcePermission cascadedChild = existing(6L, 5L, "MANUAL");
-            cascadedChild.setResourceEntityId(102L);
-            when(rolePermissionMapper.selectValidByDependOns(TENANT, java.util.Set.of(5L)))
-                .thenReturn(List.of(cascadedChild));
-
-            PermissionGrantPlanDomainService.PreparedGrantPlan prepared = service.prevalidate(
-                TENANT, SUBJECT, ROLE, null,
-                new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(5L)));
-
-            assertEquals(List.of(5L), prepared.removes());
-            // 主权限 + 级联删除的子权限都进 diff_snapshot（实际被删除的行可按业务键检索本次变更）
-            assertEquals(2, prepared.auditKeys().size());
-            assertTrue(prepared.auditKeys().stream().allMatch(key -> "REMOVE".equals(key.changeType())));
-            assertTrue(prepared.auditKeys().stream().anyMatch(key -> "report:sales".equals(key.resourceCode())));
-            assertTrue(prepared.auditKeys().stream().anyMatch(key -> "city:shanghai".equals(key.resourceCode())));
-            // 主权限与级联子权限的操作码都取自按类型读取的定义（T-PERM-125：级联子权限的类型在读取入参内）
-            assertTrue(prepared.auditKeys().stream().allMatch(key -> "VIEW".equals(key.operationCode())));
-            verify(rolePermissionMapper).selectValidByDependOns(TENANT, java.util.Set.of(5L));
-        }
-
-        @Test
-        void shouldNotDuplicateChildAlreadyRemovedExplicitly() {
-            when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE))
-                .thenReturn(List.of(existing(5L, null, "MANUAL"), existing(6L, 5L, "MANUAL")));
-            when(typeResolutionService.batchResolveTypeValues(TENANT, "resource_type", java.util.Set.of()))
-                .thenReturn(Map.of());
-            when(typeResolutionService.batchResolveTypeCodes(eq(TENANT), eq("resource_type"), anySet()))
-                .thenReturn(Map.of(4, "DATA"));
-            when(resourceEntityDomainService.selectValidByIds(eq(TENANT), anySet()))
-                .thenReturn(List.of(resource(101L, "report:sales")));
-            when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, java.util.Set.of(4)))
-                .thenReturn(List.of(dataView()));
-            // 级联查询同样命中子权限 6（depend_on=5），但其已在显式 removes 中：业务键只快照一次
-            when(rolePermissionMapper.selectValidByDependOns(TENANT, java.util.Set.of(5L, 6L)))
-                .thenReturn(List.of(existing(6L, 5L, "MANUAL")));
-
-            PermissionGrantPlanDomainService.PreparedGrantPlan prepared = service.prevalidate(
-                TENANT, SUBJECT, ROLE, null,
-                new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(5L, 6L)));
-
-            assertEquals(2, prepared.auditKeys().size());
-            assertTrue(prepared.auditKeys().stream().allMatch(key -> "REMOVE".equals(key.changeType())));
         }
 
         @Test
         void shouldCascadeSoftDeleteChildrenOnMainPermissionRemove() {
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared =
                 new PermissionGrantPlanDomainService.PreparedGrantPlan(
-                    TENANT, ROLE, List.of(), List.of(), List.of(5L), java.util.Set.of(), List.of(), java.util.Set.of());
+                    TENANT, ROLE, List.of(), List.of(), List.of(5L), java.util.Set.of(), java.util.Set.of());
             when(rolePermissionMapper.softDeleteBatch(eq(TENANT), eq(List.of(5L)), any()))
                 .thenReturn(1);
 
@@ -981,22 +913,19 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
 
         @Test
-        void shouldReadOperationsOfCreateUpdateRemoveAndCascadedTypes() {
-            // 读取入参 = 新建项的类型 DATA(4) + 被更新行 USER(7) + 被删除行 ROLE(5) + 级联子权限 MENU(21)。
-            // 只读新建项的类型时，被更新行按操作位反查不到、被 20036 误拒，删除审计键丢失操作码
+        void shouldReadOperationsOfCreateAndUpdateTypes() {
+            // 读取入参 = 新建项的类型 DATA(4) + 被更新行 USER(7)。
+            // 只读新建项的类型时，被更新行按操作位反查不到、被 20036 误拒（T-PERM-125）
             when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE))
                 .thenReturn(List.of(scopeAllRow(5L, 7), scopeAllRow(6L, 5)));
             when(typeResolutionService.batchResolveTypeValues(TENANT, "resource_type", java.util.Set.of("DATA")))
                 .thenReturn(Map.of("DATA", 4));
             when(typeResolutionService.batchResolveResourceIds(eq(TENANT), any()))
                 .thenReturn(Map.of(new ResourceResolveKey("DATA", "report:sales", "default", null), 101L));
-            when(rolePermissionMapper.selectValidByDependOns(TENANT, java.util.Set.of(6L)))
-                .thenReturn(List.of(scopeAllRow(7L, 21)));
-            when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, java.util.Set.of(4, 5, 7, 21)))
-                .thenReturn(List.of(dataView(), typedOp(7, "VIEW", 2L), typedOp(5, "VIEW", 2L),
-                    typedOp(21, "VIEW", 2L)));
-            when(typeResolutionService.batchResolveTypeCodes(TENANT, "resource_type", java.util.Set.of(5, 7, 21)))
-                .thenReturn(Map.of(5, "ROLE", 7, "USER", 21, "MENU"));
+            when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, java.util.Set.of(4, 7)))
+                .thenReturn(List.of(dataView(), typedOp(7, "VIEW", 2L)));
+            when(typeResolutionService.batchResolveTypeCodes(TENANT, "resource_type", java.util.Set.of(7)))
+                .thenReturn(Map.of(7, "USER"));
             stubDelegationAllowed();
 
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared = service.prevalidate(
@@ -1006,30 +935,25 @@ class PermissionGrantPlanDomainServiceImplTest {
                         key("report:sales", ScopeMode.INSTANCE, null, false), null, List.of())),
                     List.of(new ApplyGrantPlanReq.UpdateItem(5L, Boolean.TRUE, null, null)), List.of(6L)));
 
-            // 四类行的操作码都取自同一份按类型读取的结果（审计键顺序：新建、更新、显式删除、级联子权限）
-            assertEquals(
-                List.of("ADD DATA/VIEW", "UPDATE USER/VIEW", "REMOVE ROLE/VIEW", "REMOVE MENU/VIEW"),
-                prepared.auditKeys().stream()
-                    .map(auditKey -> auditKey.changeType() + " " + auditKey.resourceTypeCode()
-                        + "/" + auditKey.operationCode())
-                    .toList());
-            verify(operationPermissionMapper).selectByTenantAndResourceTypes(TENANT, java.util.Set.of(4, 5, 7, 21));
+            assertEquals(1, prepared.updates().size());
+            verify(operationPermissionMapper).selectByTenantAndResourceTypes(TENANT, java.util.Set.of(4, 7));
         }
 
         @Test
-        void shouldReadWithEmptyTypeSetWhenNoRowCarriesResourceType() {
-            // 类型集合为空（只删一行，且该行资源类型为空）时以空集合调用读取——领域服务对空集合短路、
-            // 不产生 SQL；删除审计键的操作码降级为 null，删除不被阻塞
-            RoleResourcePermission legacy = existing(6L, null, "MANUAL");
-            legacy.setResourceType(null);
-            when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(legacy));
+        void shouldNotReadDefinitionsForRemovedRows() {
+            // 只删一行（DATA(4)）：删除项不参与操作定义/类型码/资源读取（T-ACCESS-164 起不再为删除项
+            // 装配业务键）——操作定义读取以空集合调用（领域服务对空集合短路、不产生 SQL），资源读取
+            // 不被调用；删除不被阻塞
+            when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE))
+                .thenReturn(List.of(existing(6L, null, "MANUAL")));
 
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared = service.prevalidate(
                 TENANT, SUBJECT, ROLE, null,
                 new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(6L)));
 
-            assertNull(prepared.auditKeys().get(0).operationCode());
+            assertEquals(List.of(6L), prepared.removes());
             verify(operationPermissionMapper).selectByTenantAndResourceTypes(TENANT, java.util.Set.of());
+            verify(resourceEntityDomainService, never()).selectValidByIds(any(), anySet());
         }
     }
 
@@ -1172,7 +1096,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         void shouldRejectRemoveWhenAffectedRowCountChanges() {
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared =
                 new PermissionGrantPlanDomainService.PreparedGrantPlan(
-                    TENANT, ROLE, List.of(), List.of(), List.of(99L), java.util.Set.of(), List.of(), java.util.Set.of());
+                    TENANT, ROLE, List.of(), List.of(), List.of(99L), java.util.Set.of(), java.util.Set.of());
             when(rolePermissionMapper.softDeleteBatch(eq(TENANT), eq(List.of(99L)), any()))
                 .thenReturn(0);
 
@@ -1238,7 +1162,6 @@ class PermissionGrantPlanDomainServiceImplTest {
                     List.of(), List.of()));
 
             assertEquals(1, prepared.creates().get(0).children().size());
-            assertEquals(ScopeMode.ALL, prepared.auditKeys().get(1).scopeMode());
         }
 
         @Test
@@ -1564,7 +1487,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         void shouldRecycleOrphanInlineConditionsOnApply() {
             // apply 末段：removes/updates 落库后判定引用归零回收（旧实现无回收面=孤儿累积）
             var prepared = new PermissionGrantPlanDomainService.PreparedGrantPlan(
-                TENANT, ROLE, List.of(), List.of(), List.of(5L), java.util.Set.of(), List.of(),
+                TENANT, ROLE, List.of(), List.of(), List.of(5L), java.util.Set.of(),
                 java.util.Set.of(99L));
             when(rolePermissionMapper.softDeleteBatch(eq(TENANT), eq(List.of(5L)), any()))
                 .thenReturn(1);

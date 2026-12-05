@@ -1,14 +1,11 @@
 package cn.ac.fage.accessmesh.access.user.service.domain;
 
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionOwner;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
-import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.access.role.entity.UserRole;
 import cn.ac.fage.accessmesh.access.user.entity.SysUser;
 import cn.ac.fage.accessmesh.access.user.mapper.AbstractUserMapper;
@@ -16,7 +13,6 @@ import cn.ac.fage.accessmesh.access.user.mapper.SysUserMapper;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.util.Comparator;
@@ -24,7 +20,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** 原生账号与内置角色成员的持久化连续性守卫；不替代 QueryGate 操作者门禁。 */
@@ -33,18 +28,13 @@ public class TenantAdminContinuityDomainService {
     private final SysUserMapper users;
     private final AbstractUserMapper subjects;
     private final SubjectDomainService roles;
-    private final AuditDomainService audit;
-    private final ObjectMapper json;
     private final TypeResolutionService types;
 
     public TenantAdminContinuityDomainService(SysUserMapper users, AbstractUserMapper subjects,
-                                       SubjectDomainService roles, AuditDomainService audit, ObjectMapper json,
-                                       TypeResolutionService types) {
+                                       SubjectDomainService roles, TypeResolutionService types) {
         this.users = users;
         this.subjects = subjects;
         this.roles = roles;
-        this.audit = audit;
-        this.json = json;
         this.types = types;
     }
 
@@ -108,44 +98,5 @@ public class TenantAdminContinuityDomainService {
             throw new BizException(AccessErrorCode.TENANT_LAST_ADMIN.getCode(), AccessErrorCode.TENANT_LAST_ADMIN.getMessage());
         }
         return after;
-    }
-
-    /** 分配入口尚无关系明细日志；撤回入口复用自身既有聚合日志，避免重复记账。 */
-    public void finishMemberChange(Snapshot before) {
-        Snapshot after = finish(before);
-        if (!before.members().equals(after.members())) recordChanges(before, after);
-    }
-
-    private void recordChanges(Snapshot before, Snapshot after) {
-        Map<Long, Member> oldRows = before.members().stream().collect(Collectors.toMap(Member::bindingId, Function.identity()));
-        Map<Long, Member> newRows = after.members().stream().collect(Collectors.toMap(Member::bindingId, Function.identity()));
-        Set<Long> ids = new java.util.TreeSet<>(oldRows.keySet());
-        ids.addAll(newRows.keySet());
-        var diff = json.createObjectNode();
-        diff.put("eventType", "USER_ROLE_CHANGE");
-        var items = diff.putArray("items");
-        Set<Long> affected = new java.util.LinkedHashSet<>();
-        for (Long id : ids) {
-            Member oldRow = oldRows.get(id);
-            Member newRow = newRows.get(id);
-            if (Objects.equals(oldRow, newRow)) continue;
-            Member member = newRow == null ? oldRow : newRow;
-            affected.add(member.userId());
-            var item = items.addObject();
-            item.put("changeType", oldRow == null ? "ADD" : newRow == null ? "REMOVE" : "UPDATE");
-            item.put("userId", member.userId());
-            item.put("bindingId", id);
-            var role = item.putObject("role");
-            role.put("roleTypeCode", "BASIC_ROLE");
-            role.put("roleExternalId", BootstrapGraphDefinition.ADMIN_ROLE_EXTERNAL_ID);
-            item.set("before", json.valueToTree(oldRow));
-            item.set("after", json.valueToTree(newRow));
-        }
-        Long roleId = after.roleId() == null ? before.roleId() : after.roleId();
-        audit.recordChangeLog(new AuditDomainService.ChangeLogContext(before.tenantId(), OperatorContext.getOperatorId(),
-            OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "tenant-admin-membership"),
-            List.of(new AuditDomainService.ChangeLogEntry("user_role", 0L, "UPDATE",
-                json.writeValueAsString(before.members()), json.writeValueAsString(after.members()),
-                json.writeValueAsString(diff), affected.toArray(Long[]::new), new Long[]{roleId})));
     }
 }

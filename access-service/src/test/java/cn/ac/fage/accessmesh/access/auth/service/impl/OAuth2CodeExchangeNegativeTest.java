@@ -6,7 +6,6 @@ import cn.ac.fage.accessmesh.access.support.OAuth2CredentialFixtures;
 import cn.ac.fage.accessmesh.access.auth.dto.TokenReq;
 import cn.ac.fage.accessmesh.access.auth.dto.TokenResp;
 import cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client;
-import cn.ac.fage.accessmesh.access.audit.service.domain.LoginLogDomainService;
 import cn.ac.fage.accessmesh.access.auth.service.domain.OAuth2ClientDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
@@ -56,8 +55,6 @@ class OAuth2CodeExchangeNegativeTest {
     @Mock
     private UserDomainService userDomainService;
     @Mock
-    private LoginLogDomainService loginLogDomainService;
-    @Mock
     private StringRedisTemplate redisTemplate;
     @Mock
     private ValueOperations<String, String> valueOperations;
@@ -68,7 +65,7 @@ class OAuth2CodeExchangeNegativeTest {
     @BeforeEach
     void setUp() {
         service = new OAuth2AppServiceImpl(oauth2ClientDomainService, userDomainService,
-            loginLogDomainService, redisTemplate, objectMapper, cn.ac.fage.accessmesh.access.it.TenantTestSupport.activeGuard());
+            redisTemplate, objectMapper, cn.ac.fage.accessmesh.access.it.TenantTestSupport.activeGuard());
         ReflectionTestUtils.setField(service, "jwtSecretKey",
             "test-jwt-secret-for-code-negative-0123456789abcd");
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);

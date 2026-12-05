@@ -7,7 +7,6 @@ import cn.ac.fage.accessmesh.access.auth.dto.AuthorizeResp;
 import cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
-import cn.ac.fage.accessmesh.access.audit.service.domain.LoginLogDomainService;
 import cn.ac.fage.accessmesh.access.auth.service.domain.OAuth2ClientDomainService;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
 import cn.dev33.satoken.stp.StpUtil;
@@ -50,8 +49,6 @@ class OAuth2RedirectDotSegmentTest {
     @Mock
     private UserDomainService userDomainService;
     @Mock
-    private LoginLogDomainService loginLogDomainService;
-    @Mock
     private StringRedisTemplate redisTemplate;
     @Mock
     private ValueOperations<String, String> valueOperations;
@@ -62,7 +59,7 @@ class OAuth2RedirectDotSegmentTest {
     @BeforeEach
     void setUp() {
         service = new OAuth2AppServiceImpl(oauth2ClientDomainService, userDomainService,
-            loginLogDomainService, redisTemplate, objectMapper, cn.ac.fage.accessmesh.access.it.TenantTestSupport.activeGuard());
+            redisTemplate, objectMapper, cn.ac.fage.accessmesh.access.it.TenantTestSupport.activeGuard());
         ReflectionTestUtils.setField(service, "jwtSecretKey", "redirect-dot-segment-test-0123456789");
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
 

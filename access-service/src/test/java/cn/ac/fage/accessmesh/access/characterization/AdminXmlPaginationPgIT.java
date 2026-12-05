@@ -4,7 +4,6 @@ import cn.ac.fage.accessmesh.access.platform.mapper.SysDictTypeMapper;
 import cn.ac.fage.accessmesh.access.platform.mapper.SysFileMapper;
 import cn.ac.fage.accessmesh.access.platform.mapper.SysJobLogMapper;
 import cn.ac.fage.accessmesh.access.platform.mapper.SysJobMapper;
-import cn.ac.fage.accessmesh.access.audit.mapper.SysLoginLogMapper;
 import cn.ac.fage.accessmesh.access.platform.mapper.SysNoticeMapper;
 import cn.ac.fage.accessmesh.access.auth.mapper.SysOauth2ClientMapper;
 import cn.ac.fage.accessmesh.access.org.mapper.SysOrgMapper;
@@ -76,7 +75,7 @@ class AdminXmlPaginationPgIT {
     @ImportAutoConfiguration({DataSourceAutoConfiguration.class, DataSourceTransactionManagerAutoConfiguration.class,
         JdbcTemplateAutoConfiguration.class, TransactionAutoConfiguration.class, MybatisFlexAutoConfiguration.class})
     @Import({MybatisFlexTenantConfig.class, MybatisFlexTypeHandlerConfig.class})
-    @MapperScan(basePackageClasses = {SysOauth2ClientMapper.class, SysDictTypeMapper.class, SysLoginLogMapper.class,
+    @MapperScan(basePackageClasses = {SysOauth2ClientMapper.class, SysDictTypeMapper.class,
         SysOrgMapper.class, SysUserMapper.class, AbstractRoleMapper.class})
     static class MapperContext {}
 
@@ -97,8 +96,6 @@ class AdminXmlPaginationPgIT {
     private SysJobMapper jobMapper;
     @Autowired
     private SysJobLogMapper jobLogMapper;
-    @Autowired
-    private SysLoginLogMapper loginLogMapper;
     @Autowired
     private SysNoticeMapper noticeMapper;
     @Autowired
@@ -221,21 +218,6 @@ class AdminXmlPaginationPgIT {
         assertThat(jobLogMapper.countJobLogsByCondition(tenant, 888L)).isEqualTo(2L);
         assertThat(jobLogMapper.selectJobLogsByCondition(tenant, 777L, 0, 2)).hasSize(2);
         assertThat(jobLogMapper.selectJobLogsByCondition(tenant, 777L, 2, 2)).hasSize(1);
-    }
-
-    @Test
-    @DisplayName("login-log：分页切片 + count（日志表无 delete_flag）")
-    void shouldPageLoginLogsByTenant() {
-        Long tenant = 426108L;
-        for (int i = 1; i <= 5; i++) {
-            jdbc.update("INSERT INTO sys_login_log (tenant_id, login_type, login_at) "
-                + "VALUES (?, 'PASSWORD', now() - interval '" + (i * 10) + " minutes')", tenant);
-        }
-
-        assertThat(loginLogMapper.countByTenantId(tenant, null, null)).isEqualTo(5L);
-        assertThat(loginLogMapper.selectByTenantIdPaged(tenant, 0, 2, null, null)).hasSize(2);
-        assertThat(loginLogMapper.selectByTenantIdPaged(tenant, 4, 2, null, null)).hasSize(1);
-        assertThat(loginLogMapper.selectByTenantIdPaged(tenant, 6, 2, null, null)).isEmpty();
     }
 
     @Test

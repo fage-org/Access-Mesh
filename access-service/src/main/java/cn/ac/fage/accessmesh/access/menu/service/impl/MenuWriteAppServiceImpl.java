@@ -11,18 +11,12 @@ import cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.menu.service.domain.MenuDomainService;
 import cn.ac.fage.accessmesh.access.menu.service.MenuWriteAppService;
-import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionOwner;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
-import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.dev33.satoken.stp.StpUtil;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,26 +46,21 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
     private final MenuDomainService menuDomainService;
     private final AdminPermissionValidator permissionValidator;
     private final LocalProjectionDomainService localProjectionDomainService;
-    private final AuditDomainService auditDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
 
     public MenuWriteAppServiceImpl(MenuDomainService menuDomainService,
                                    AdminPermissionValidator permissionValidator,
                                    LocalProjectionDomainService localProjectionDomainService,
-                                   AuditDomainService auditDomainService,
                                    TreeWriteLockSupport treeWriteLockSupport) {
         this.menuDomainService = menuDomainService;
         this.permissionValidator = permissionValidator;
         this.localProjectionDomainService = localProjectionDomainService;
-        this.auditDomainService = auditDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "MENU_CREATE", targetType = "sys_menu",
-        targetId = "#result", summary = "'create menu ' + #req.displayName()")
     public Long createMenu(MenuCreateReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 树写锁先于门禁与首次树读取（T-ADMIN-031 补，对齐 updateMenu 与 §17.1 锁序约束）：
@@ -120,8 +109,6 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "MENU_UPDATE", targetType = "sys_menu",
-        targetId = "#req.id()", summary = "'update menu ' + #req.id()")
     public void updateMenu(MenuUpdateReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 树写锁先于首次实体读取并无条件持有（对齐 updateRole/updateResource 位置）：不带
@@ -220,8 +207,6 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    @OperationLog(module = "ACCESS", action = "MENU_DELETE", targetType = "sys_menu",
-        targetId = "#id", summary = "'delete menu ' + #id")
     public void deleteMenu(Long id) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 树写锁先于门禁与首次实体读取（T-ADMIN-031 补，对齐 updateMenu 与 §17.1 锁序约束）：
@@ -240,14 +225,7 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
                 AccessErrorCode.MENU_HAS_CHILDREN.getMessage());
         }
         menuDomainService.softDeleteBatch(tenantId, List.of(id));
-        // entityId 用 MENU 投影主键（resource_entity.id），不再用 sys_menu.id
-        Long resourceId = localProjectionDomainService.findAdminMenuResourceId(tenantId, id);
         localProjectionDomainService.deleteAdminMenu(tenantId, id);
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId(), OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "resource_entity", resourceId, "DELETE", null, null, null, new Long[0], new Long[0])));
     }
 
     /**
@@ -290,14 +268,9 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
      * MENU 投影全量维护（v3.5 五值枚举无 BUTTON 短路）。
      */
     private void projectMenu(Long tenantId, SysMenu menu) {
-        Long resourceId = localProjectionDomainService.upsertAdminMenu(
+        localProjectionDomainService.upsertAdminMenu(
             tenantId, menu.getId(), menu.getDisplayName(), menu.getParentId(),
             menu.getStatus());
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                tenantId, operatorId(), OperatorContext.getRequestId(), PermConstants.MaintainSource.MANUAL, "local-projection"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "resource_entity", resourceId, "UPSERT", null, null, null, new Long[0], new Long[0])));
     }
 
     /**
@@ -333,10 +306,5 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
      */
     private static String normalize(String value) {
         return value == null || value.isBlank() ? null : value;
-    }
-
-    private static Long operatorId() {
-        Long id = AccessRequestContext.getOperatorId();
-        return id != null ? id : StpUtil.getLoginIdAsLong();
     }
 }

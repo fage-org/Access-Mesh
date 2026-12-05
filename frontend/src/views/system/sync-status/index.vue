@@ -2,8 +2,6 @@
 import { onMounted, ref } from "vue";
 import { listSyncStatus, type SyncStatus } from "@/api/sync-status";
 import { usePagedList } from "@/utils/list-load";
-import { hasPerms } from "@/utils/auth";
-import { PERMISSION_CODE } from "@/constants/access";
 defineOptions({ name: "SystemSyncStatus" });
 const sourceService = ref("");
 const kinds: Record<string, string> = {
@@ -39,7 +37,7 @@ onMounted(loadTable);
     <template #header>同步已应用状态</template>
     <el-alert
       title="这里展示已写入的状态，不代表最近一次尝试成功"
-      description="失败、被拒绝和回滚的尝试不会更新此列表；没有记录不能说明从未同步。请凭调用响应中的请求编号，到操作日志排查失败。"
+      description="失败、被拒绝和回滚的尝试不会更新此列表；没有记录不能说明从未同步。同步失败请以调用响应为准，必要时联系平台运维查看服务日志。"
       type="info"
       :closable="false"
       show-icon
@@ -55,11 +53,6 @@ onMounted(loadTable);
       <el-form-item
         ><el-button type="primary" :loading="loading" @click="onSearch"
           >查询</el-button
-        ></el-form-item
-      >
-      <el-form-item v-if="hasPerms(PERMISSION_CODE.OPERATION_LOG_VIEW)"
-        ><router-link to="/system/operation-log"
-          ><el-button>查看操作日志</el-button></router-link
         ></el-form-item
       >
     </el-form>

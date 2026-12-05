@@ -3,7 +3,6 @@ package cn.ac.fage.accessmesh.access.platform.service.impl;
 import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
@@ -91,8 +90,6 @@ public class NoticeAppServiceImpl implements NoticeAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "NOTICE_CREATE", targetType = "sys_notice",
-        targetId = "#result", summary = "'create notice'")
     public Long createNotice(NoticeCreateReq req) {
         permissionValidator.checkTypeLevel(ResourceTypeCode.ADMIN_NOTICE, OperationCode.CREATE);
 
@@ -124,8 +121,6 @@ public class NoticeAppServiceImpl implements NoticeAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "NOTICE_UPDATE", targetType = "sys_notice",
-        targetId = "#req.id()", summary = "'update notice ' + #req.id()")
     public void updateNotice(NoticeUpdateReq req) {
         // 门禁先于存在性查询（与 create/delete/detail/page 同序——先查后判权的差异形态可被用于探测公告 id 存在性）
         permissionValidator.checkTypeLevel(ResourceTypeCode.ADMIN_NOTICE, OperationCode.UPDATE);
@@ -158,8 +153,6 @@ public class NoticeAppServiceImpl implements NoticeAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "NOTICE_DELETE", targetType = "sys_notice",
-        targetId = "", summary = "'batch delete notices'")
     public void deleteNotice(IdsReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
 
@@ -220,8 +213,6 @@ public class NoticeAppServiceImpl implements NoticeAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "NOTICE_PUBLISH", targetType = "sys_notice",
-        targetId = "#id", summary = "'publish notice ' + #id")
     public void publishNotice(Long id) {
         permissionValidator.checkTypeLevel(ResourceTypeCode.ADMIN_NOTICE, OperationCode.PUBLISH);
 
@@ -247,8 +238,6 @@ public class NoticeAppServiceImpl implements NoticeAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "NOTICE_REVOKE", targetType = "sys_notice",
-        targetId = "#id", summary = "'revoke notice ' + #id")
     public void revokeNotice(Long id) {
         permissionValidator.checkTypeLevel(ResourceTypeCode.ADMIN_NOTICE, OperationCode.PUBLISH);
 
@@ -271,9 +260,8 @@ public class NoticeAppServiceImpl implements NoticeAppService {
      * 草稿/已撤回/非受众/不存在均 10401，不泄露公告存在性。
      * </p>
      * <p>
-     * 审计口径：用户自操作的轻量已读标记，写 sys_user_notice 状态位，不标注
-     * @OperationLog——高频低价值操作，审计追踪价值低，与 admin 域管理写操作区分；
-     * 已读事件可通过 sys_user_notice.read_at 列追踪。
+     * 用户自操作的轻量已读标记，写 sys_user_notice 状态位；已读事件可通过
+     * sys_user_notice.read_at 列追踪。
      * </p>
      */
     @Override

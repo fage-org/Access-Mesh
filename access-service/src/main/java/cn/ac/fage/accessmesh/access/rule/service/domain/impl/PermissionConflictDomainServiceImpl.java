@@ -8,9 +8,7 @@ import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
 import cn.ac.fage.accessmesh.access.engine.core.BatchPermMutexEvaluator;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
-import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import cn.ac.fage.accessmesh.common.cache.CacheReadToken;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
@@ -42,8 +40,8 @@ import java.util.stream.Collectors;
  * 角色面纯计算（{@link #computeRoleMutex}）与通知解耦：
  * 判定入口包装叠加去重通知，新核心消费纯计算自管通知（设计 §5.1/§6.1）。
  * 角色互斥规则通过统一 CacheService 缓存提高查询性能。
- * 检测到权限冲突时，记录操作日志并发出通知（日志写入经 AuditDomainService
- * 有界线程池异步执行，不阻塞主流程）。
+ * 判定入口检测到角色互斥双删时输出一条去重的 WARN 日志（可按 CONFLICT_DETECTED 检索；
+ * 租户侧操作日志已随 T-ACCESS-164 移除，不落库）。
  * </p>
  */
 @Service
@@ -54,7 +52,6 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
     private final PermissionConflictRuleMapper conflictRuleMapper;
     private final CacheService cacheService;
     private final ObjectMapper objectMapper;
-    private final AuditDomainService auditDomainService;
     private final OperationPermissionDomainService operationPermissionDomainService;
     private final SubjectDomainService subjectDomainService;
 
@@ -74,20 +71,17 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
      * @param conflictRuleMapper        权限冲突规则数据访问层
      * @param cacheService              统一缓存服务，用于缓存角色互斥规则
      * @param objectMapper              JSON解析器
-     * @param auditDomainService        审计领域服务，用于记录冲突通知
      * @param operationPermissionDomainService 操作定义事实领域服务，用于查找冲突操作权限（Q-009 收敛注入）
      * @param subjectDomainService      主体领域服务，用于按角色反查用户与有效角色解析（存量双持判定与运行时同源）
      */
     public PermissionConflictDomainServiceImpl(PermissionConflictRuleMapper conflictRuleMapper,
                                                 CacheService cacheService,
                                                 ObjectMapper objectMapper,
-                                                AuditDomainService auditDomainService,
                                                 OperationPermissionDomainService operationPermissionDomainService,
                                                 SubjectDomainService subjectDomainService) {
         this.conflictRuleMapper = conflictRuleMapper;
         this.cacheService = cacheService;
         this.objectMapper = objectMapper;
-        this.auditDomainService = auditDomainService;
         this.operationPermissionDomainService = operationPermissionDomainService;
         this.subjectDomainService = subjectDomainService;
     }
@@ -167,7 +161,7 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
      * 共同判定语义入口（T-PERM-075）：有效角色解析 + 互斥双删一次完成。
      * <p>
      * check / batch-check / validate / scope / 快照 / 菜单视图的统一消费点；
-     * 双删审计语义沿 {@link #filterRoleMutex}（去重限流同表）。
+     * 双删日志语义沿 {@link #filterRoleMutex}（去重限流）。
      * </p>
      */
     @Override
@@ -180,10 +174,11 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
     }
 
     /**
-     * 双删日志（T-PERM-063）：异步记录 CONFLICT_DETECTED，去重限流。
+     * 双删日志（T-PERM-063）：输出一条以 CONFLICT_DETECTED 开头的 WARN 日志，去重限流。
      * <p>
-     * 审计写入经 {@link AuditDomainService#asyncRecordLog} 有界线程池异步执行，不阻塞快照链路。
+     * 租户侧操作日志已随 T-ACCESS-164 移除，不落库。
      * 证据=角色对（{@link RolePairRef}，缓存仅存角色对不虚构 ruleId，T-PERM-083）。
+     * 输出失败回滚去重标记（窗口内允许重试），异常不外抛，不改变判定结果。
      * </p>
      */
     private void notifyRoleMutexDrop(Long tenantId, Long userId, RolePairRef pair) {
@@ -193,19 +188,12 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
         }
         mutexDropNotified.put(dedupKey, Boolean.TRUE);
         try {
-            auditDomainService.asyncRecordLog(new AuditDomainService.OperationLogEntry(
-                tenantId, "PERMISSION", "CONFLICT_DETECTED", "permission_conflict_rule", null,
-                String.format("Role mutex dropped: tenantId=%d, userId=%d, roles=%d vs %d "
+            log.warn("CONFLICT_DETECTED Role mutex dropped: tenantId={}, userId={}, roles={} vs {} "
                     + "(both roles removed from effective set at judgement, T-PERM-075 unified entries)",
-                    tenantId, userId, pair.firstRoleId(), pair.secondRoleId()),
-                null, null, null, OperatorContext.getRequestId(), null, null, null
-            ));
-        } catch (Exception e) {
-            // 仅提交期异常（如线程池拒绝）回滚去重标记允许窗口内重试（外评 P3 补充口径）；
-            // asyncRecordLog 经 @Async 代理立即返回，异步线程内的落库失败不经此 catch，
-            // 由 AsyncUncaughtExceptionHandler 告警通道兜底——去重标记维持，窗口后自然重试
+                tenantId, userId, pair.firstRoleId(), pair.secondRoleId());
+        } catch (RuntimeException outputError) {
+            // 日志后端故障不得打断判定；去重标记随输出失败回滚（契约 §16.2）
             mutexDropNotified.invalidate(dedupKey);
-            log.error("Failed to record role mutex drop notification: tenantId={}, userId={}", tenantId, userId, e);
         }
     }
 
@@ -388,8 +376,8 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
      * <p>
      * 规则惰性装载一次、操作索引按 distinct 类型惰性扩；剔除语义＝条目 grantedBits 经
      * (resourceType, binaryBit) 精确查表解析操作、规则两端都在条目操作 ID 集合中时
-     * 两端全部剔除（真实 triggeredRuleIds 由 AND 判定直返），不通知——互斥命中审计
-     * 由新引擎按 ConflictEvidence 受控提交（T-PERM-088）。
+     * 两端全部剔除（真实 triggeredRuleIds 由 AND 判定直返），不通知——互斥命中证据
+     * 由新引擎按 ConflictEvidence 受控输出日志（T-PERM-088）。
      * </p>
      */
     private final class BatchPermMutexEvaluatorImpl implements BatchPermMutexEvaluator {

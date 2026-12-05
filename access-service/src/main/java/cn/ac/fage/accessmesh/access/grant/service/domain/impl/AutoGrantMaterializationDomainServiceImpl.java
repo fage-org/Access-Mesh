@@ -1,6 +1,5 @@
 package cn.ac.fage.accessmesh.access.grant.service.domain.impl;
 
-import cn.ac.fage.accessmesh.access.audit.service.domain.AuditDomainService;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
 import cn.ac.fage.accessmesh.access.grant.enums.GrantSource;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
@@ -10,10 +9,7 @@ import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.Dep
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.Fact;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
-import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
-import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
@@ -22,9 +18,6 @@ import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.grant.util.DatabaseExceptionSupport;
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -68,14 +61,11 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
     private final ResourceEntityDomainService resourceEntities;
     private final OperationPermissionDomainService operations;
     private final PermissionConditionDomainService conditionDomainService;
-    private final AuditDomainService auditDomainService;
-    private final ObjectMapper objectMapper;
 
     public AutoGrantMaterializationDomainServiceImpl(RoleResourcePermissionMapper rolePermissionMapper,
             AutoGrantDerivation derivation, DependencyCompilationDomainService compilation, SubjectDomainService subjectDomainService,
             ResourceEntityDomainService resourceEntities, OperationPermissionDomainService operations,
-            PermissionConditionDomainService conditionDomainService, AuditDomainService auditDomainService,
-            ObjectMapper objectMapper) {
+            PermissionConditionDomainService conditionDomainService) {
         this.rolePermissionMapper = rolePermissionMapper;
         this.derivation = derivation;
         this.compilation = compilation;
@@ -83,8 +73,6 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         this.resourceEntities = resourceEntities;
         this.operations = operations;
         this.conditionDomainService = conditionDomainService;
-        this.auditDomainService = auditDomainService;
-        this.objectMapper = objectMapper;
     }
 
     @Override
@@ -188,7 +176,6 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
             insertBatch(tenantId, toInsert);
             softDeleteBatch(tenantId, toDeleteIds, now);
             candidates.addAll(toDeleteConditions);
-            recordRecomputeAudit(tenantId, roleId, toInsert, actual, desired);
         }
 
         recycleQuietly(tenantId, candidates);
@@ -276,46 +263,6 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
                     "AUTO_DEP remove count does not match the derived plan");
             }
         });
-    }
-
-    private void recordRecomputeAudit(Long tenantId, Long roleId, List<RoleResourcePermission> inserted,
-                                      Map<Fact, RoleResourcePermission> actual, Set<Fact> desired) {
-        ObjectNode diffRoot = objectMapper.createObjectNode();
-        diffRoot.put("eventType", "AUTO_DEP_DIFF");
-        diffRoot.put("roleId", roleId);
-        ArrayNode insertedNode = diffRoot.putArray("inserted");
-        inserted.forEach(row -> insertedNode.add(factNode(row.getResourceEntityId(), row.getGrantedBits(), row.getConditionId())));
-        ArrayNode removedNode = diffRoot.putArray("removed");
-        actual.entrySet().stream()
-            .filter(entry -> !desired.contains(entry.getKey()))
-            .forEach(entry -> removedNode.add(factNode(entry.getKey().resourceEntityId(),
-                entry.getKey().operationBit(), entry.getKey().conditionId())));
-        String diffSnapshot;
-        try {
-            diffSnapshot = objectMapper.writeValueAsString(diffRoot);
-        } catch (Exception e) {
-            diffSnapshot = "{}";
-        }
-        auditDomainService.recordChangeLog(
-            new AuditDomainService.ChangeLogContext(
-                // 服务身份触发的重算（资源/manifest 通道）无用户操作者，取可空读取（getOperatorId 会 fail-closed 拒绝）；
-                // changeSource 按触发上下文区分：SERVICE 上下文=SERVICE_SYNC，用户操作入口=MANUAL
-                tenantId, AccessRequestContext.getOperatorId(), OperatorContext.getRequestId(),
-                AccessRequestContext.getServiceCode() != null
-                    ? PermConstants.MaintainSource.SERVICE_SYNC : PermConstants.MaintainSource.MANUAL,
-                "auto-grant-materialization"),
-            List.of(new AuditDomainService.ChangeLogEntry(
-                "role_resource_permission", roleId, "AUTO_DEP_DIFF", null, null, diffSnapshot,
-                new Long[0], new Long[] {roleId})));
-    }
-
-    private ObjectNode factNode(long resourceEntityId, long grantedBits, Long conditionId) {
-        ObjectNode node = objectMapper.createObjectNode();
-        node.put("resourceEntityId", resourceEntityId);
-        node.put("grantedBits", grantedBits);
-        if (conditionId != null) node.put("conditionId", conditionId);
-        else node.putNull("conditionId");
-        return node;
     }
 
     private void recycleQuietly(Long tenantId, Set<Long> candidates) {

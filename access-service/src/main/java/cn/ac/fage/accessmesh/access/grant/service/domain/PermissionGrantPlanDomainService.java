@@ -3,7 +3,6 @@ package cn.ac.fage.accessmesh.access.grant.service.domain;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
 import cn.ac.fage.accessmesh.access.rule.entity.PermissionCondition;
-import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
 
 import java.util.List;
 import java.util.Map;
@@ -93,19 +92,6 @@ public interface PermissionGrantPlanDomainService {
         List<RoleResourcePermission> children
     ) {}
 
-    /**
-     * 变更日志业务键快照（§5.8 diff_snapshot 规范聚合（原 §6.8）形状）：prevalidate 期装配，
-     * 供 AppService 组装 diff_snapshot 的 items[]（removes 行随后被软删，事后不可回查）。
-     */
-    record AuditPermissionKey(
-        String changeType,
-        String resourceTypeCode,
-        String resourceCode,
-        String codeType,
-        String operationCode,
-        ScopeMode scopeMode
-    ) {}
-
     record PreparedGrantPlan(
         Long tenantId,
         Long roleId,
@@ -113,7 +99,6 @@ public interface PermissionGrantPlanDomainService {
         List<RoleResourcePermission> updates,
         List<Long> removes,
         Set<PermissionGrantDomainService.GrantCheckKey> delegationKeys,
-        List<AuditPermissionKey> auditKeys,
         /** 内联回收候选（T-PERM-048）：随换绑/清除/删行失去引用的原条件 id，apply 末段判定归零回收 */
         Set<Long> inlineRecycleCandidates
     ) {}
@@ -137,7 +122,6 @@ public interface PermissionGrantPlanDomainService {
         List<RoleResourcePermission> updates,
         List<Long> removes,
         Set<PermissionGrantDomainService.GrantCheckKey> delegationKeys,
-        List<AuditPermissionKey> auditKeys,
         Set<Long> inlineRecycleCandidates,
         List<PendingInlineCreate> inlineCreates,
         List<PendingInlineUpdate> inlineUpdates,
@@ -148,7 +132,7 @@ public interface PermissionGrantPlanDomainService {
         /** 抽出INLINE物化后的保存形态（合成 ID 已全部替换为真实 ID）。 */
         public PreparedGrantPlan toPrepared() {
             return new PreparedGrantPlan(tenantId, roleId, creates, updates, removes,
-                delegationKeys, auditKeys, inlineRecycleCandidates);
+                delegationKeys, inlineRecycleCandidates);
         }
     }
 

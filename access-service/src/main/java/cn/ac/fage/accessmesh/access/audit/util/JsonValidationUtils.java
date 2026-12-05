@@ -30,7 +30,7 @@ public final class JsonValidationUtils {
         }
     }
 
-    /** 内部审计聚合快照：只校验语法，不施加外部字段长度限制。 */
+    /** 服务端内部聚合的 JSON 快照：只校验语法，不施加外部字段长度限制。 */
     public static void validateSnapshot(String value) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException("JSON 值不能为空");

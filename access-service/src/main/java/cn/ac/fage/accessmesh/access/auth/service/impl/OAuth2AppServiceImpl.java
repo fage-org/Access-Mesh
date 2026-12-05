@@ -7,13 +7,12 @@ import cn.ac.fage.accessmesh.access.user.entity.SysUser;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.auth.service.OAuth2AppService;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
-import cn.ac.fage.accessmesh.access.audit.service.domain.LoginLogDomainService;
 import cn.ac.fage.accessmesh.access.auth.service.domain.OAuth2ClientDomainService;
+import cn.ac.fage.accessmesh.access.tenant.service.TenantAccessDeniedException;
 import cn.ac.fage.accessmesh.access.tenant.service.TenantAccessGuard;
+import cn.ac.fage.accessmesh.access.tenant.service.TenantGateUnavailableException;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
-import cn.ac.fage.accessmesh.access.infrastructure.util.HttpRequestUtils;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
+import cn.ac.fage.accessmesh.access.auth.security.AuthFailureLog;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import lombok.Getter;
 import lombok.Setter;
@@ -57,8 +56,6 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
     private static final String AUTH_CODE_PREFIX = "oauth2:code:";
     private static final String REFRESH_TOKEN_PREFIX = "oauth2:refresh:";
     private static final int AUTH_CODE_TTL_SECONDS = 300;
-    /** OAuth2 登录方式（sys_login_log.login_type 注释对齐） */
-    private static final String LOGIN_TYPE_OAUTH2 = "OAUTH2";
 
     /**
      * Lua脚本：GET + DEL 合并为原子操作
@@ -75,7 +72,6 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
 
     private final OAuth2ClientDomainService oauth2ClientDomainService;
     private final UserDomainService userDomainService;
-    private final LoginLogDomainService loginLogDomainService;
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final TenantAccessGuard tenantAccess;
@@ -102,19 +98,16 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
      *
      * @param oauth2ClientDomainService OAuth2客户端领域服务
      * @param userDomainService 用户领域服务
-     * @param loginLogDomainService 登录日志领域服务（OAUTH2 令牌签发审计）
      * @param redisTemplate Redis操作模板，用于存储授权码和刷新令牌
      * @param objectMapper JSON序列化工具
      */
     public OAuth2AppServiceImpl(OAuth2ClientDomainService oauth2ClientDomainService,
                              UserDomainService userDomainService,
-                             LoginLogDomainService loginLogDomainService,
                              StringRedisTemplate redisTemplate,
                              ObjectMapper objectMapper,
                              TenantAccessGuard tenantAccess) {
         this.oauth2ClientDomainService = oauth2ClientDomainService;
         this.userDomainService = userDomainService;
-        this.loginLogDomainService = loginLogDomainService;
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.tenantAccess = tenantAccess;
@@ -140,8 +133,6 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "OAUTH2_AUTHORIZE", targetType = "sys_oauth2_client",
-        targetId = "#req.clientId()", summary = "'oauth2 authorize client ' + #req.clientId()")
     public AuthorizeResp authorize(AuthorizeReq req) {
         PreparedAuthorization prepared = prepareAuthorization(req, true);
         SysOauth2Client client = prepared.client();
@@ -277,13 +268,12 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
      * @throws BizException 授权类型不支持
      */
     @Override
-    @OperationLog(module = "ADMIN", action = "OAUTH2_TOKEN_ISSUE", targetType = "oauth2_token",
-        targetId = "#req.clientId()", summary = "'oauth2 token issued by client ' + #req.clientId()")
     public TokenResp token(TokenReq req) {
         try {
             if ("authorization_code".equals(req.grantType())) {
                 return tokenByAuthorizationCode(req);
             } else {
+                recordOauth2Failure(req.clientId(), "grant type not supported");
                 throw new BizException(AccessErrorCode.OAUTH2_GRANT_TYPE_NOT_SUPPORTED.getCode(),
                     AccessErrorCode.OAUTH2_GRANT_TYPE_NOT_SUPPORTED.getMessage());
             }
@@ -309,8 +299,6 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
      * @throws BizException 刷新令牌无效、客户端不匹配等
      */
     @Override
-    @OperationLog(module = "ADMIN", action = "OAUTH2_TOKEN_REFRESH", targetType = "oauth2_token",
-        targetId = "#clientId", summary = "'oauth2 token refresh by client ' + #clientId")
     public TokenResp refreshToken(String refreshToken, String clientId) {
         try {
             if (refreshToken == null || refreshToken.isBlank()) {
@@ -323,6 +311,7 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
             // 跨租户启用列表做存在性判定，租户行由刷新令牌记录选出）
             List<SysOauth2Client> candidates = oauth2ClientDomainService.findActiveListByClientId(clientId);
             if (candidates.isEmpty()) {
+                recordOauth2Failure(clientId, "client unknown or disabled");
                 throw new BizException(AccessErrorCode.OAUTH2_CLIENT_INVALID.getCode(),
                     AccessErrorCode.OAUTH2_CLIENT_INVALID.getMessage());
             }
@@ -346,10 +335,8 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
             }
 
             // 从 refresh token 设置租户上下文（预读成功即已知租户，提前至消费前：
-            // 后续失败审计与操作日志切面按令牌租户归属）
+            // 后续失败日志按令牌租户归属）
             TenantContextHolder.setTenantId(preview.getTenantId());
-            // 审计租户登记：匿名端点 finally 会 clear holder，运行时 override 供 @OperationLog 切面解析
-            OperationLogRuntimeContext.setTenantId(preview.getTenantId());
 
             // 按令牌记录租户从候选列表选行（选不出=该租户下无此 clientId 启用客户端；
             // 令牌未被消费）
@@ -392,7 +379,7 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
 
             // 令牌租户与客户端行租户的一致性由上方选行保证（T-ACCESS-097），
             // 消费后不再重复比对；epoch/用户/凭据代际校验保持
-            tenantAccess.requireEpoch(refreshTokenData.getTenantId(), refreshTokenData.getTenantEpoch());
+            requireTenantEpoch(refreshTokenData.getTenantId(), refreshTokenData.getTenantEpoch(), clientId);
             SysUser user = requireActiveUser(refreshTokenData.getTenantId(), refreshTokenData.getUserId(),
                 AccessErrorCode.OAUTH2_TOKEN_INVALID, clientId);
             int remaining = requireCurrentCredential(user, refreshTokenData.getPasswordFingerprint(),
@@ -429,9 +416,6 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
                 throw new BizException(AccessErrorCode.OAUTH2_CLIENT_INVALID.getCode(), "刷新令牌生成失败");
             }
 
-            // OAuth2 刷新令牌成功：记录 OAUTH2 登录日志（匿名端点，审计由 sys_login_log 承载）
-            recordOauth2Login(refreshTokenData.getTenantId(), refreshTokenData.getUserId(), clientId, 1, null);
-
             return new TokenResp(accessToken, "Bearer", accessTokenTtl, newRefreshToken, refreshTokenData.getScope());
         } finally {
             TenantContextHolder.clear();
@@ -448,8 +432,6 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
      * @param accessToken 访问令牌
      */
     @Override
-    @OperationLog(module = "ADMIN", action = "OAUTH2_TOKEN_REVOKE", targetType = "oauth2_token",
-        targetId = "", summary = "'oauth2 revoke token'")
     public void revokeToken(String accessToken) {
         // 撤销前必须验签（签名 + loginType + 有效期），
         // 非法令牌不得写 Redis——原实现对任意字符串直接写 oauth2:blacklist:* 键
@@ -470,12 +452,6 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
         if (jti == null || jti.toString().isBlank()) {
             log.warn("revoke ignored oauth2 jwt without jti");
             return;
-        }
-        // 审计租户登记：revoke 为匿名端点（拦截器仅绑 ANONYMOUS），从 JWT 载荷解析 tenant_id
-        // 供 @OperationLog 切面租户解析（否则切面因租户为空跳过该条撤销审计）。
-        Long tenantId = parseTenantId(payloads.get("tenant_id"));
-        if (tenantId != null) {
-            OperationLogRuntimeContext.setTenantId(tenantId);
         }
         // 实际剩余有效期按已验签载荷的 eff 毫秒时间戳计算
         long ttl = OAuth2JwtSupport.getTimeout(accessToken, OAuth2JwtSupport.LOGIN_TYPE, jwtSecretKey);
@@ -539,6 +515,7 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
         }
         List<SysOauth2Client> candidates = oauth2ClientDomainService.findActiveListByClientId(req.clientId());
         if (candidates.isEmpty()) {
+            recordOauth2Failure(req.clientId(), "client unknown or disabled");
             throw new BizException(AccessErrorCode.OAUTH2_CLIENT_INVALID.getCode(),
                 AccessErrorCode.OAUTH2_CLIENT_INVALID.getMessage());
         }
@@ -563,10 +540,8 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
         }
 
         // 从授权码设置租户上下文（预读成功即已知租户，提前至消费前：后续失败
-        // 审计与操作日志切面按码租户归属）
+        // 日志按码租户归属）
         TenantContextHolder.setTenantId(preview.getTenantId());
-        // 审计租户登记：token 匿名端点 finally 会 clear holder，运行时 override 供 @OperationLog 切面解析
-        OperationLogRuntimeContext.setTenantId(preview.getTenantId());
 
         // 3. 按码记录租户从候选列表选行（选不出=码租户下无该 clientId 启用客户端，
         // 含跨租户同名客户端误兑；凭据未被消费）
@@ -620,8 +595,8 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
         // 不能替代该关联——他客户端凭自身合法凭据可原样回传原 redirectUri，无 PKCE 授权码无需 verifier。
         // 失败时授权码已被 Lua GET+DEL 消费，与 redirect/PKCE 校验失败的既有一次性口径一致。
         if (!req.clientId().equals(codeData.getClientId())) {
-            // 失败原因携带签发方 clientId（非敏感值，落库层 256 截断）——码已被消费且失败行
-            // user_id 为 null，取证需从失败行自证「这张码本来签发给谁」（claude 外评 P3-2 拍板）
+            // 失败原因携带签发方 clientId（非敏感值）——码已被消费且日志无用户标识，
+            // 取证需从失败日志自证「这张码本来签发给谁」（claude 外评 P3-2 拍板）
             recordOauth2Failure(req.clientId(),
                 "authorization code client mismatch (issued to " + codeData.getClientId() + ")");
             throw new BizException(AccessErrorCode.OAUTH2_CODE_INVALID.getCode(),
@@ -659,7 +634,7 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
 
         // 码租户与客户端行租户的一致性由步骤 3 选行保证（T-ACCESS-097），
         // 消费后不再重复比对；epoch/用户/凭据代际校验保持
-        tenantAccess.requireEpoch(codeData.getTenantId(), codeData.getTenantEpoch());
+        requireTenantEpoch(codeData.getTenantId(), codeData.getTenantEpoch(), req.clientId());
         SysUser user = requireActiveUser(codeData.getTenantId(), codeData.getUserId(), AccessErrorCode.OAUTH2_CODE_INVALID,
             req.clientId());
         int remaining = requireCurrentCredential(user, codeData.getPasswordFingerprint(),
@@ -695,9 +670,6 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
             recordOauth2Failure(req.clientId(), "refresh token generation failed");
             throw new BizException(AccessErrorCode.OAUTH2_CLIENT_INVALID.getCode(), "刷新令牌生成失败");
         }
-
-        // OAuth2 授权码换取令牌成功：记录 OAUTH2 登录日志（匿名端点，审计由 sys_login_log 承载）
-        recordOauth2Login(codeData.getTenantId(), codeData.getUserId(), req.clientId(), 1, null);
 
         return new TokenResp(accessToken, "Bearer", accessTokenTtl, refreshToken, scope);
     }
@@ -784,101 +756,45 @@ public class OAuth2AppServiceImpl implements OAuth2AppService {
     }
 
     /**
-     * 从 JWT 载荷解析租户ID（generateAccessToken 以 {@code String.valueOf(tenantId)} 写入，
-     * 无租户时为 "0"）。
-     *
-     * @param value 载荷中的 tenant_id 值（可为 null 或 "0"）
-     * @return 正租户ID；不可解析或非正数返回 null
-     */
-    private static Long parseTenantId(Object value) {
-        if (value == null) {
-            return null;
-        }
-        try {
-            long tenantId = Long.parseLong(value.toString().trim());
-            return tenantId > 0 ? tenantId : null;
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
-    /**
-     * 记录 OAuth2 令牌流程/刷新失败的安全审计（status=0，login_type=OAUTH2）。
+     * 记录 OAuth2 令牌兑换/刷新失败的安全日志。
      * <p>
      * 失败原因（非法客户端/凭据错误/授权码无效/回调或 PKCE 不匹配/刷新令牌无效等）均为
-     * 可被对端操控的尝试，需持久化以支撑安全审计；与成功路径统一落 sys_login_log。
-     * 租户解析优先已登记的运行时 override / 可信上下文（授权码或刷新令牌加载后即已知），
-     * 否则回退按 clientId 查启用客户端：T-ACCESS-097 租户内唯一后同名跨租户多行时
-     * 归属不唯一，恰一行取该行租户、多行跳过并告警；解析不出租户（如完全未知的
-     * clientId、或早期缺参）时跳过并告警——不写 tenant_id=null（NOT NULL）。
+     * 可被对端操控的尝试。租户登录日志表已随 T-ACCESS-164 移除：失败尝试改记一条以
+     * OAUTH2_FAILED 开头的 WARN 日志，成功签发/刷新不输出。tenantId 取已登记的可信上下文
+     * （授权码或刷新令牌加载后即已知），早期失败可能为空；不按 clientId 反查租户，
+     * 未知 clientId 的尝试同样留痕。不记录令牌、授权码、密钥或客户端 secret。
      * </p>
      *
      * @param clientId   OAuth2客户端ID（可 null）
-     * @param failReason 失败原因（写 fail_reason，对齐列上限由落库层截断）
+     * @param failReason 失败原因；含签发方 clientId 等登记值，输出前同样压成单行并截断
      */
     private void recordOauth2Failure(String clientId, String failReason) {
-        Long resolvedTenant = TenantContextHolder.getTenantId();
-        if (resolvedTenant == null && clientId != null && !clientId.isBlank()) {
-            try {
-                List<SysOauth2Client> clients = oauth2ClientDomainService.findActiveListByClientId(clientId);
-                if (clients.size() == 1) {
-                    resolvedTenant = clients.get(0).getTenantId();
-                }
-            } catch (Exception e) {
-                log.debug("OAuth2 失败租户解析异常（按未知客户端跳过审计）: clientId={}", clientId);
-                resolvedTenant = null;
-            }
-        }
-        if (resolvedTenant == null) {
-            log.warn("OAuth2 失败尝试无可解析租户，跳过登录日志（不写 tenant_id=null）: clientId={}, reason={}",
-                clientId, failReason);
-            return;
-        }
-        recordOauth2Login(resolvedTenant, null, clientId, 0, failReason);
+        log.warn("OAUTH2_FAILED tenantId={} clientId={} reason={} clientIp={} userAgent={}",
+            TenantContextHolder.getTenantId(), AuthFailureLog.safe(clientId, AuthFailureLog.IDENTIFIER_MAX_LEN),
+            AuthFailureLog.safe(failReason, AuthFailureLog.REASON_MAX_LEN),
+            AuthFailureLog.clientIp(), AuthFailureLog.userAgent());
     }
 
     /**
-     * 记录 OAUTH2 登录日志成功（调用方兜底，失败仅告警不影响令牌流程）。
-     * <p>
-     * OAuth2 令牌签发/刷新端点为匿名公开端点，无操作者身份；其审计由
-     * sys_login_log 承载（login_type=OAUTH2），用户名回填自用户库避免外键 ID 入库。
-     * </p>
-     *
-     * @param tenantId 租户ID（可能为 null，同匿名端点语义）
-     * @param userId   登录用户ID
-     * @param clientId OAuth2客户端ID
-     * @param status   登录状态（1=成功）
-     * @param failReason 失败原因（成功为 null）
+     * 消费后的租户门禁校验：拒绝前留痕再原样抛出。此时授权码/刷新令牌已被一次性消费，
+     * 不留痕则这次失效凭据的使用无从追踪；拒绝形态（租户停用、会话代次失效、门禁不可用）
+     * 以异常类名写入原因。
      */
-    private void recordOauth2Login(Long tenantId, Long userId, String clientId,
-                                   Integer status, String failReason) {
-        Long resolvedTenant = tenantId;
-        String username = null;
+    private void requireTenantEpoch(Long tenantId, Long epoch, String clientId) {
         try {
-            // 用户名回填查询置于 try 内：DB 故障时仅告警降级，不得中断令牌签发/刷新主流程
-            if (resolvedTenant != null && userId != null) {
-                SysUser user = userDomainService.selectValidById(resolvedTenant, userId);
-                if (user != null) {
-                    username = user.getUsername();
-                }
-            }
-            loginLogDomainService.recordLoginLog(new LoginLogDomainService.LoginLogEntry(
-                resolvedTenant, userId, username, LOGIN_TYPE_OAUTH2, clientId,
-                HttpRequestUtils.getClientIp(HttpRequestUtils.currentRequest()),
-                HttpRequestUtils.getUserAgent(HttpRequestUtils.currentRequest()),
-                status, failReason));
-        } catch (Exception e) {
-            log.warn("记录 OAUTH2 登录日志失败（已隔离，不影响令牌流程）: tenantId={}, userId={}, clientId={}, error={}",
-                resolvedTenant, userId, clientId, e.getMessage());
+            tenantAccess.requireEpoch(tenantId, epoch);
+        } catch (TenantAccessDeniedException | TenantGateUnavailableException rejected) {
+            recordOauth2Failure(clientId, "tenant gate rejected (" + rejected.getClass().getSimpleName() + ")");
+            throw rejected;
         }
     }
 
     /**
      * 同源检查用户仍属于本租户、未删除且活跃，技术故障不降级。
      * <p>
-     * 匿名兑换/刷新入口传 failureClientId：拒绝前记失败审计——此时码/刷新记录可能已被
-     * 一次性消费，无审计则该次失效凭据使用不可追踪（服务架构 §8.2）；authorize 为平台
-     * 会话态，传 null（会话入口失败另有审计面）。
+     * 匿名兑换/刷新入口传 failureClientId：拒绝前记失败日志——此时码/刷新记录可能已被
+     * 一次性消费，无日志则该次失效凭据使用不可追踪；authorize 为租户会话入口，传 null
+     * （按 T-ACCESS-164 口径只对令牌兑换/刷新失败留痕，会话入口的拒绝不输出该日志）。
      * </p>
      */
     private SysUser requireActiveUser(Long tenantId, Long userId, AccessErrorCode error, String failureClientId) {

@@ -489,7 +489,7 @@ describe("cross-tab HTTP ownership", () => {
           response: { status: 409, data: body, config, headers: {} }
         })
       );
-    const request = http.post("/api/access/log/operation/export", {
+    const request = http.post("/api/access/demo/export", {
       responseType: "blob"
     });
     const rejected = expect(request).rejects.toThrow("登录状态已改变");

@@ -2,7 +2,6 @@ package cn.ac.fage.accessmesh.access.user.service.impl;
 
 import cn.ac.fage.accessmesh.access.infrastructure.PasswordResetLockSupport;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLog;
 import cn.ac.fage.accessmesh.access.infrastructure.dto.IdsReq;
 import cn.ac.fage.accessmesh.access.user.dto.req.MemberCandidatesReq;
 import cn.ac.fage.accessmesh.access.user.dto.req.UserCreateReq;
@@ -52,8 +51,8 @@ import java.util.stream.Collectors;
  * 用户管理服务实现类
  * <p>
  * 提供用户的CRUD操作、批量操作、密码重置、状态管理等功能。
- * 写操作委托 {@code UserWriteAppService} 同一事务维护本地权限投影（管理事实、投影与
- * permission_change_log 同一事务，不再有跨服务同步任务）。
+ * 写操作委托 {@code UserWriteAppService} 同一事务维护本地权限投影（管理事实与投影
+ * 同一事务，不再有跨服务同步任务）。
  * 用户修改自己的档案字段（name/phone/email）无需权限校验（T-PERM-067 Q-002 收窄：
  * 档案豁免保留）；启停/删除不豁免，改密自身路径为自助通道，其他操作需要相应权限。
  * 使用BCrypt进行密码哈希，SecureRandom生成随机密码。
@@ -350,8 +349,6 @@ public class UserAppServiceImpl implements UserAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @OperationLog(module = "ADMIN", action = "USER_PASSWORD_RESET", targetType = "sys_user",
-        targetId = "#userId", summary = "'reset password for user ' + #userId")
     public ResetPasswordResp resetPassword(Long userId, String newPassword) {
         Long currentUserId = StpUtil.getLoginIdAsLong();
 

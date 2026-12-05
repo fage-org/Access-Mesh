@@ -1,7 +1,6 @@
 package cn.ac.fage.accessmesh.access.rule.service.impl;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.access.audit.aop.OperationLogRuntimeContext;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConflictRuleDetectReq;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConflictRuleReq;
@@ -510,27 +509,22 @@ class ConflictRuleAppServiceImplTest {
         }
 
         @Test
-        void shouldMarkSkip_whenAllIdsGhost() {
-            OperationLogRuntimeContext.clear();
+        void shouldSkipSilently_whenAllIdsGhost() {
             when(conflictRuleMapper.selectValidByIds(eq(TENANT_ID), anySet())).thenReturn(List.of());
 
             service.deleteConflictRulesByIds(TENANT_ID, List.of(999L), OPERATOR_ID);
 
             verify(engine, never()).hasPermissionByCode(anyLong(), anyLong(), any(), any(), any());
             verify(conflictRuleMapper, never()).softDeleteBatch(anyLong(), anyList(), any());
-            // markSkip 分支行为锁定（否则删掉 markSkip 调用测试仍绿）
-            assertThat(OperationLogRuntimeContext.snapshot().skip()).isTrue();
         }
 
         @Test
-        void shouldMarkSkip_whenIdsNullOrEmpty() {
-            OperationLogRuntimeContext.clear();
+        void shouldSkipSilently_whenIdsNullOrEmpty() {
             service.deleteConflictRulesByIds(TENANT_ID, null, OPERATOR_ID);
             service.deleteConflictRulesByIds(TENANT_ID, List.of(), OPERATOR_ID);
 
             verify(conflictRuleMapper, never()).selectValidByIds(anyLong(), anySet());
             verify(conflictRuleMapper, never()).softDeleteBatch(anyLong(), anyList(), any());
-            assertThat(OperationLogRuntimeContext.snapshot().skip()).isTrue();
         }
     }
 
