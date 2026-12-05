@@ -32,6 +32,19 @@ spring:
     hikari:
       maximum-pool-size: 10
       connection-timeout: 30000
+  # T-ACCESS-163：Flyway 唯一权威 DDL 编辑源。应用启动自动迁移——连接空库即一次建成全部表、
+  # 索引、约束与 initialize_tenant_baseline 基线函数（迁移不创建租户/平台账号/OAuth2 客户端）。
+  # validate-on-migrate：每次启动校验已应用迁移的 checksum（默认 true，按任务口径显式写出）。
+  # baseline-on-migrate=false：非空但无 flyway_schema_history 的库（切换前的旧库、手建局部表的
+  # 测试库）一律 fail-fast，不自动收编——旧库按 access-service-rebuild-runbook 清库重建。
+  # locations=classpath:db/migration 即打包进 jar 的迁移脚本目录（Boot 默认值，显式写出）。
+  # 连接池上限须 ≥2：Flyway 启动时同时持有主连接与迁移连接（当前 flyway-core 版本固定两条，
+  # 无单连接模式），池上限为 1 的实例启动失败；默认 10 不受影响。
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-on-migrate: true
+    baseline-on-migrate: false
   data:
     redis:
       # T-ACCESS-047：REDIS_HOST/REDIS_PORT 占位符化（对齐 gateway 既有形态，默认值不变）

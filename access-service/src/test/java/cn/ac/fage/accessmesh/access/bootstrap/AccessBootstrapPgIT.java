@@ -793,7 +793,7 @@ class AccessBootstrapPgIT {
 
     @Test
     @Order(15)
-    @DisplayName("类型种子缺失（DDL 未完整执行）→ 显式 fail-fast 指向权威 DDL")
+    @DisplayName("类型种子缺失 → 显式 fail-fast 指向 Flyway 迁移与租户基线")
     void missingTypeSeedFailsFastWithDdlHint() {
         jdbc.update("DELETE FROM type_definition WHERE tenant_id = 1 AND type_key = 'resource_type' "
             + "AND type_code = 'API'");
@@ -801,7 +801,9 @@ class AccessBootstrapPgIT {
         assertThatThrownBy(() -> initializer.initialize(1L, BOOTSTRAP_PASSWORD))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("type_definition 种子缺失")
-            .hasMessageContaining("access-service.sql");
+            .hasMessageContaining("Flyway 迁移已完整执行")
+            .hasMessageContaining("V1__init_schema.sql")
+            .hasMessageContaining("租户基线已初始化");
     }
 
     /** 固定图相关表的行数快照（no-op 前后对比；user_role 已在 Order(4) 破坏，快照自洽即可）。 */

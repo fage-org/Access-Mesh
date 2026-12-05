@@ -182,7 +182,7 @@ docs(tasks): design-audit-followup 设计体检批次建卡与定案回写
 | access-service API 契约总册 | `docs/design/access-service-api-contract.md` |
 | 引擎子系统核心流程  | `docs/design/engine/core-flows.md`     |
 | 引擎子系统实现设计  | `docs/design/engine/implementation.md` |
-| 表结构            | `docs/design/schema/*.sql`                        |
+| 表结构            | Flyway 迁移脚本 `access-service/src/main/resources/db/migration/*.sql`（唯一 DDL 编辑源） |
 
 ## 使用建议
 

@@ -12,7 +12,7 @@ last_reviewed: 2026-11-28
 
 > 本文档是 `overview.md` 的**实现层补充**，聚焦于鉴权查询和权限授权管理两大核心模块的执行链路设计。
 > 本文档不定义对外 API 路径、请求体、响应体或错误原因；这些内容以 [`access-service-api-contract.md`](../access-service-api-contract.md)（契约总册）为准。
-> 阅读本文档前请先阅读 `overview.md` 了解业务概念；表结构以 `../schema/access-service.sql` 为准（唯一权威 DDL；文中「permission-center」按权限面理解（引擎子系统 + 权限事实能力包），见 overview.md 术语注记（T-ACCESS-041 更新））。
+> 阅读本文档前请先阅读 `overview.md` 了解业务概念；表结构以 Flyway 迁移脚本 `access-service/src/main/resources/db/migration/V1__init_schema.sql` 为准（唯一权威 DDL 编辑源；文中「permission-center」按权限面理解（引擎子系统 + 权限事实能力包），见 overview.md 术语注记（T-ACCESS-041 更新））。
 
 ---
 

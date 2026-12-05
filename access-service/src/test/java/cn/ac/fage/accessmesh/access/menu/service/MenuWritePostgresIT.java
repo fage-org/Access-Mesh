@@ -42,7 +42,7 @@ import static org.mockito.Mockito.doReturn;
  * 菜单 CRUD 写链路真实 PostgreSQL 验证（T-ACCESS-015，Testcontainers，
  * Docker 可用时执行）。
  * <p>
- * 原样执行权威 DDL（docs/design/schema/access-service.sql，v3.5 菜单零权限化
+ * 在 Flyway 建成的权威结构上（db/migration/V1__init_schema.sql，v3.5 菜单零权限化
  * 终态：display_name / menu_type 五值枚举 / resource link，无 perm_code /
  * component / visible 列），验证：
  * </p>

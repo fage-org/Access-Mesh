@@ -6,9 +6,10 @@
 #           ②cp .env.example .env 并填齐密钥（必填项见模板注释；缺失时对应服务容器内 fail-fast）。
 #
 # 端口仅绑定回环地址（127.0.0.1）——本地开发/预览边界，不暴露到外部网络接口。
-# PostgreSQL 首次启动（空数据卷）时自动执行唯一权威 DDL（挂载至 initdb.d），
-# 建库 access_db 并写入类型种子；重复 up 不会重复执行（仅空数据目录首启触发）。
-# 库表重建（开发期 DDL 变更后）见 docs/design/access-service-rebuild-runbook.md。
+# PostgreSQL 只提供空库 access_db，不挂载 initdb 脚本：表结构由 access-service 启动时的
+# Flyway 自动迁移建成（唯一权威 DDL 打包在服务 jar 内，T-ACCESS-163），重复启动只校验迁移历史。
+# 切换前建成的旧库（有表、无 flyway_schema_history）启动会 fail-fast，须先按
+# docs/design/access-service-rebuild-runbook.md 清库重建；重写 V1 后的库表重建同见该手册。
 #
 # 两档均须在 .env 配置 DB_PASSWORD 与 REDIS_PASSWORD；不提供公开默认密码。
 
@@ -26,9 +27,6 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - accessmesh-pgdata:/var/lib/postgresql/data
-      # 唯一权威 DDL：仅空数据目录首启自动执行（建表 + 租户 1 类型种子，无管理员账号——
-      # 首管理员由 access-service bootstrap 提供，见 README.md「快速开始」）
-      - ./docs/design/schema/access-service.sql:/docker-entrypoint-initdb.d/01-access-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d access_db"]
       interval: 5s

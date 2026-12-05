@@ -25,7 +25,7 @@ last_reviewed: 2026-11-25
 
 ### 1.2 现役依据
 
-接口／错误码以[契约总册](access-service-api-contract.md)为唯一详细来源，表约束以[DDL](schema/access-service.sql)为准；本稿描述目标语义、算法边界与候选取舍，不复制正式字段表。实现采用前，将实际签名／字段／错误码写入总册。基础设计继续复用[默认组织树](default-org-tree-user-lifecycle.md)、[组织权限](org-user-permission-contract.md)、[引擎](engine/implementation.md)、[服务认证](service-authentication.md)及[扩展指南](extension-guide.md)。
+接口／错误码以[契约总册](access-service-api-contract.md)为唯一详细来源，表约束以[DDL](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)为准；本稿描述目标语义、算法边界与候选取舍，不复制正式字段表。实现采用前，将实际签名／字段／错误码写入总册。基础设计继续复用[默认组织树](default-org-tree-user-lifecycle.md)、[组织权限](org-user-permission-contract.md)、[引擎](engine/implementation.md)、[服务认证](service-authentication.md)及[扩展指南](extension-guide.md)。
 
 ## 2. 核心正确性
 

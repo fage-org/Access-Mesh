@@ -193,7 +193,7 @@ Phase 1 不改后端，🔧❌ 项登记为 Phase 2 后端任务 T-PERM-022。**
 1. **`/detail` 用内部主键而非业务键**
    - 现状：`PermRoleController.getRole` 用 `IdReq{id}`（内部主键）。
    - 期望：用业务键二元组 `roleTypeCode + externalId` 定位（tenantId 走上下文，**不含 domainCode**）。
-   - 依据：schema 唯一索引 `uk_abstract_role_external (tenant_id, role_type, external_id)`（access-service.sql `abstract_role` 节）已保证租户内 `(role_type, external_id)` 唯一；`abstract_role` 表无 domain 字段（编码规范 §18，bizDomainId 已删）；`external_id` 列注释明示「按 tenant_id + role_type + external_id 定位」。
+   - 依据：schema 唯一索引 `uk_abstract_role_external (tenant_id, role_type, external_id)`（V1__init_schema.sql `abstract_role` 节）已保证租户内 `(role_type, external_id)` 唯一；`abstract_role` 表无 domain 字段（编码规范 §18，bizDomainId 已删）；`external_id` 列注释明示「按 tenant_id + role_type + external_id 定位」。
    - 前端可行性：✅ 角色树 `RoleTreeNode` 已返回 `roleTypeCode` + `externalId`（RoleTreeResp.java），前端可直接取用，前提满足。
    - 旧 DTO 处置：**废弃 `RoleDetailReq.java`**（带 domainCode，bizDomainId 旧时代遗留，零引用，与 schema/编码规范 §18 矛盾）；T-PERM-022 新建正确的二元组请求体。
    - 影响：Phase 1 mock 用树节点 id 工作正常；Phase 3 联调（T-FE-016）需后端切换。

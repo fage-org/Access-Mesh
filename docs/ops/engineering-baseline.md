@@ -10,6 +10,8 @@
 
 本地构建改动上游 API 时使用 `pwsh -File tools/build.ps1 access-service`（PowerShell），或在仓库根执行 `mvn install -pl access-service -am -DskipTests`。目标模块及全部 reactor 上游一起 install，后续局部启动不会拿到旧 SNAPSHOT；`mvn compile -pl access-service` 不满足这一点。脚本参数是模块相对目录，拒绝仓外路径和无 pom 的目录。测试仍按 AGENTS.md 的单测/收口轨道分别运行。
 
+表结构唯一编辑源是 Flyway 迁移脚本 `access-service/src/main/resources/db/migration/V1__init_schema.sql`（T-ACCESS-163）：access-service 启动自动迁移并校验 checksum，Flyway 版本由 Spring Boot BOM 托管。DDL 改动必须定向运行 `AccessServiceSchemaPostgresTest` 与 `FlywayEmptyDatabaseBootPgIT` 并确认实际执行、零 skip——Docker 不可用时二者被跳过，不构成验证；H2 上下文测试以 `spring.flyway.enabled=false` 关闭自动迁移。重写 V1 后本机已有库启动 fail-fast，按[重建手册](../design/access-service-rebuild-runbook.md)清库重建。
+
 CI 为后端单测与收口测试记录实际耗时到 job summary，失败仍保持 Maven 退出码；目前不自动比较阈值。PR/手动触发跑完整容器与 E2E，push 保留单测并新增前端全部门禁。此安排避免同一次 push + PR 重复执行长容器组；若需要受保护分支的逐提交完整验证，再根据实际漏检事件或发布要求调整触发规则，本次不增加重复 job。
 
 ## 当前测量

@@ -30,7 +30,7 @@ docker compose --profile app up -d --build frontend gateway access-service
 
 `.env` 必填项：`DB_PASSWORD`、`REDIS_PASSWORD`（仅基建也必填）、`ACCESS_PLATFORM_ADMIN_PASSWORD`（平台初始管理员密码）、`JWT_SECRET_KEY`（≥32 字符）、`ACCESSMESH_SIGNATURE_SECRET`（gateway/access-service/example-service 三处同值）、`PERM_INTERNAL_SECRET`（仅 gateway 与 access-service 同值）——分发范围详见模板注释。
 
-首次启动时 PostgreSQL 空数据卷自动执行唯一权威 DDL 建库建表；access-service 仅初始化平台账号 `admin`（密码=你填的值，已有账号时重启不重置），不会自动创建租户。
+首次启动时 access-service 连接空库 `access_db`，由 Flyway 自动执行唯一权威迁移建成全部表结构（PostgreSQL 容器本身只提供空库，不挂载初始化脚本）；access-service 仅初始化平台账号 `admin`（密码=你填的值，已有账号时重启不重置），不会自动创建租户。
 
 就绪后访问：
 
@@ -109,7 +109,7 @@ cd frontend && pnpm install && pnpm dev
 | 404，JSON 信封 `code=404`（message 为 `No static resource` 类路由文案，无 `requestId`） | 路径或路由不对（`/api` 前缀被改写、`VITE_PROXY_TARGET` 指错目标） | 核对请求路径（应为 `/api/<服务命名空间>/**`）与代理目标（Gateway 8080） |
 | 400 提示租户缺失 | 请求绕过了 Gateway 直连 access-service（租户头由 Gateway 注入） | 前端必须经 vite 代理（dev）或 nginx（http://127.0.0.1/）/Gateway 8080 访问，不要直连 9100 |
 | 401/403，响应体是 JSON 信封（有 `code` 字段） | 已过 Gateway 且 CORS 放行，是会话/权限问题 | 401=令牌缺失/过期重新登录；403=无权限（核对角色授权与接口声明） |
-| DDL 变更后想重建库 | 开发期销毁重建（无迁移框架，`down -v` 会清掉数据卷，勿对有数据的库使用） | `docker compose --profile app down -v` 后重来；细节见 [rebuild runbook](design/access-service-rebuild-runbook.md) |
+| DDL（Flyway 迁移脚本）变更后想重建库 | 首个正式版本前允许重写 V1，重写后已有库启动校验 checksum 失败（`down -v` 会清掉数据卷，勿对有数据的库使用） | `docker compose --profile app down -v` 后重来；细节见 [rebuild runbook](design/access-service-rebuild-runbook.md) |
 
 ## 下一步
 

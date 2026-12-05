@@ -10,7 +10,7 @@ last_reviewed: 2026-11-25（T-PERM-118 核查收口：角色模型节的 PERSONA
 
 > **迁位注记（2026-09-13，T-ACCESS-040）**：本文档自 `docs/design/permission-center/` 迁至 `docs/design/engine/`（permission-center 目录解散，引擎子系统文档位），内容与章节锚点原样保留；API 契约引用已重挂 [access-service-api-contract.md](../access-service-api-contract.md) 契约总册。
 
-本文档只描述权限中心的核心模型和关键规则。API 路径、请求体、响应体以 [access-service-api-contract.md](../access-service-api-contract.md) 为准（契约总册，T-ACCESS-040 两册合一）；表字段、索引、约束以 [../schema/access-service.sql](../schema/access-service.sql) 为准（唯一权威 DDL）；端到端调用链路见 [core-flows.md](core-flows.md)；实现细节和类清单见 [implementation.md](implementation.md)。
+本文档只描述权限中心的核心模型和关键规则。API 路径、请求体、响应体以 [access-service-api-contract.md](../access-service-api-contract.md) 为准（契约总册，T-ACCESS-040 两册合一）；表字段、索引、约束以 [V1__init_schema.sql](../../../access-service/src/main/resources/db/migration/V1__init_schema.sql) 为准（Flyway 迁移脚本，唯一权威 DDL 编辑源）；端到端调用链路见 [core-flows.md](core-flows.md)；实现细节和类清单见 [implementation.md](implementation.md)。
 
 > **术语（T-ACCESS-012，2026-08-22；T-ACCESS-041 更新，2026-09-14）**：原独立服务 `permission-center` 已归并为 access-service，其「permission 域」称谓又已随能力包融合（T-ACCESS-033）退役。本文及引擎系列文档中「permission-center / 权限中心」按**权限面**理解（引擎子系统 + 权限事实能力包，同进程同库，经 Gateway 以 `/api/access/**` 对外），「admin-service / admin」按**管理面**理解（管理能力包）；不再存在跨服务同步链路。
 
@@ -18,7 +18,7 @@ last_reviewed: 2026-11-25（T-PERM-118 核查收口：角色模型节的 PERSONA
 
 - 权限中心是通用权限事实与鉴权引擎，不读取业务服务私有表。
 - 所有数据按 `tenant_id` 隔离，运行时租户来自 `X-Tenant-Id` 或安全上下文，请求体不承载 `tenantId`。
-- 所有关联默认使用逻辑 ID，不使用数据库外键，一致性由应用服务保证；唯一例外是 `resource_association` 以 `(tenant_id, id)` 复合外键校验同租户身份（见 [schema 唯一权威](../schema/access-service.sql)与[资源关系设计](../resource-association.md)）。
+- 所有关联默认使用逻辑 ID，不使用数据库外键，一致性由应用服务保证；唯一例外是 `resource_association` 以 `(tenant_id, id)` 复合外键校验同租户身份（见 [V1__init_schema.sql](../../../access-service/src/main/resources/db/migration/V1__init_schema.sql)与[资源关系设计](../resource-association.md)）。
 - 所有表使用软删除，`delete_flag=0` 表示有效数据。
 - API 统一使用 `POST + JSON Body`，路径统一在 `/api/access/*` 命名空间下。
 - 运行时接口使用稳定业务键，不要求调用方传权限中心内部主键。
@@ -184,7 +184,7 @@ Set<Long> deniedEntityIds = queryGate.getDeniedEntityIds(tenantId, subjectId,
 | [core-flows.md](core-flows.md)                                                                       | 核心场景端到端调用链路                   |
 | [implementation.md](implementation.md)                                                               | 分层架构、类清单、关键机制实现细节       |
 | [../../archive/2026-05-30/service-layer-review.md](../../archive/2026-05-30/service-layer-review.md) | Service 层重构分析（Phase 1-5 完成总结） |
-| [../schema/access-service.sql](../schema/access-service.sql)                                         | 表结构 DDL（唯一权威）                   |
+| [V1__init_schema.sql](../../../access-service/src/main/resources/db/migration/V1__init_schema.sql)                                         | 表结构 DDL（Flyway 迁移脚本，唯一权威编辑源）                   |
 
 ## 非权威内容
 

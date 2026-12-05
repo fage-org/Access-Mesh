@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * T-PERM-026 回归锁（真实 PostgreSQL，权威 DDL 原样执行）：
+ * T-PERM-026 回归锁（真实 PostgreSQL，Flyway 迁移建成的权威结构）：
  * <ol>
  * <li><b>P0 列名修复</b>：{@code BizDomainMapper.selectByCode/selectByCodes} 原写成
  *     {@code domain_code} 列（DDL 列名为 {@code code}），真库必报 42703——该查询是

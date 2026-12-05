@@ -111,7 +111,7 @@ public final class R2BaselineFixture {
     public static final long OP_T2_VIEW = 9_649_011L;
     public static final long OP_T3_VIEW = 9_649_021L;
 
-    /** API 类型种子值与 ACCESS 位（docs/design/schema/access-service.sql 预置） */
+    /** API 类型种子值与 ACCESS 位（db/migration/V1__init_schema.sql 预置） */
     public static final int TYPE_API = 3;
     public static final long API_ACCESS_BIT = 16L;
 

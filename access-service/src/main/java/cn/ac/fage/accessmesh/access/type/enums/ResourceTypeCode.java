@@ -3,7 +3,7 @@ package cn.ac.fage.accessmesh.access.type.enums;
 /**
  * 资源类型编码常量类（唯一常量源，T-ACCESS-016 §13.4 / T-ACCESS-018 合一）。
  * <p>
- * 终态 23 个资源类型码与 {@code docs/design/schema/access-service.sql} 文件头
+ * 终态资源类型码与 {@code db/migration/V1__init_schema.sql} 文件头
  * type_value 终值分配表一一对应；原管理门禁常量类 {@code AdminResourceType}
  * （ADMIN_USER/ADMIN_ORG/ADMIN_ROLE/ADMIN_MENU/ADMIN_CONFIG）已随类型收敛删除，
  * 五组管理类型并入 USER/ORG/ROLE/MENU/SYSTEM_CONFIG，权限引擎与管理门禁共用本类。

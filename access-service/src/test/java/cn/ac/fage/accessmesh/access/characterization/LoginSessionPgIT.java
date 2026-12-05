@@ -63,6 +63,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "spring.datasource.hikari.maximum-pool-size=1",
     "spring.datasource.hikari.minimum-idle=1",
     "spring.datasource.hikari.connection-timeout=500",
+    // 连接池钉死 1 条以证明登录链路不借第二条连接；Flyway 启动校验要同时持有主连接与迁移连接
+    // （两条），故本上下文关闭应用侧自动迁移——库来自 ItInfra 模板克隆，已含迁移历史
+    "spring.flyway.enabled=false",
 })
 class LoginSessionPgIT {
     @org.junit.jupiter.api.BeforeEach

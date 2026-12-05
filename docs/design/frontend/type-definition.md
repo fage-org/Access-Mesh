@@ -18,7 +18,7 @@ last_reviewed: 2026-11-29（T-FE-088：§4.3 所有者角色补清空选择的�
 
 类型定义页管理 `type_definition` 表的**多组枚举字典**：按 `type_key` 分组，每条是 `(typeCode 对外稳定编码, typeValue 内部值, name, isSystem, sortOrder, extra)` 的 code↔value 映射。
 
-- **4 个 typeKey 分组**：`user_type`（用户/主体类型）、`role_type`（角色类型）、`resource_type`（资源类型）、`group_type`（分组类型）。对齐 schema `access-service.sql` `type_definition` 表注释。
+- **4 个 typeKey 分组**：`user_type`（用户/主体类型）、`role_type`（角色类型）、`resource_type`（资源类型）、`group_type`（分组类型）。对齐 schema `V1__init_schema.sql` `type_definition` 表注释。
 - **系统预置项（isSystem=true）**：租户初始化自动写入，**不可删改**（schema:47 注释）——前端隐藏编辑/删除按钮（业务约束，非权限），后端亦跳过删除。
 - **租户自定义项（isSystem=false）**：可 CRUD。
 - **无 status 字段**：`type_definition` 表无启停概念（与 `abstract_role` 不同），本页无启停列/启停按钮。

@@ -78,7 +78,6 @@ class BasicRoleGrantVerticalSliceE2EIT {
     // 常量：固定链路键（bootstrap 固定图对齐 BootstrapGraphDefinition）
     // ------------------------------------------------------------------
 
-    private static final Path DDL_PATH = Path.of("..", "docs", "design", "schema", "access-service.sql");
     /**
      * reactor 布局下 access-service 生产 classes（本地仓库 jar 为 fat jar，不可 -cp 加载）。
      * 必须绝对路径——子进程 cwd 在 target/e2e/&lt;name&gt; 下，相对路径无法解析。
@@ -152,13 +151,9 @@ class BasicRoleGrantVerticalSliceE2EIT {
 
     @BeforeAll
     static void bootStack() throws Exception {
-        // 权威 DDL 一次性执行（空 schema）
-        String ddl = Files.readString(DDL_PATH, StandardCharsets.UTF_8);
-        try (var conn = java.sql.DriverManager.getConnection(
-            postgres.getJdbcUrl() + "?stringtype=unspecified", postgres.getUsername(), postgres.getPassword());
-             var st = conn.createStatement()) {
-            st.execute(ddl);
-        }
+        // 权威迁移在空库执行一次（与应用子进程同版本、同 classpath:db/migration 脚本）；
+        // 子进程启动时 Flyway 只校验迁移历史
+        E2eAccessSchema.migrate(postgres);
 
         int accessPort = freePort();
         int gatewayPort = freePort();

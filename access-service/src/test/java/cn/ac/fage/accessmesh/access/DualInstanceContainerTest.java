@@ -160,7 +160,9 @@ class DualInstanceContainerTest {
             "--spring.data.redis.port=" + ItInfra.redisPort(),
             "--spring.data.redis.password=" + ItInfra.REDIS_TEST_PASSWORD,
             // 实例 B 必须与实例 A 同 Redis 逻辑库索引：双实例共享键空间是本测试的前提
-            "--spring.data.redis.database=" + ItInfra.redisDatabase(DualInstanceContainerTest.class));
+            "--spring.data.redis.database=" + ItInfra.redisDatabase(DualInstanceContainerTest.class),
+            // 与实例 A 的空库自建局部表通道一致：库内只有手建表、无迁移历史，关闭应用侧 Flyway
+            "--spring.flyway.enabled=false");
     }
 
     @AfterAll

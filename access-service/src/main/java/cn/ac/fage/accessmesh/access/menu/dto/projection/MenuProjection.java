@@ -3,7 +3,7 @@ package cn.ac.fage.accessmesh.access.menu.dto.projection;
 /**
  * 菜单投影（跨域只读查询用）。
  * <p>
- * 对应权威 schema（access-service.sql）sys_menu 的列，菜单树构建所需字段；
+ * 对应权威 schema（V1__init_schema.sql）sys_menu 的列，菜单树构建所需字段；
  * 不暴露领域实体。注意：schema 菜单列收敛后（display_name/DIR-MENU 枚举）已无
  * component/visible/perm_code 等旧列，服务层构建菜单树时对缺失字段取默认值
  * （见 UserMenuQueryAppServiceImpl 构建说明）。

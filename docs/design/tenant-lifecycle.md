@@ -114,7 +114,7 @@ last_reviewed: 2026-10-18
 <a id="platform-data-boundary"></a>
 ## 平台身份与数据接入边界
 
-平台账号 `platform_account` 与租户注册表 `sys_tenant` 是平台主数据，不含所属 tenant_id；平台审计 `platform_audit_log` 的 target_tenant_id 表达被操作租户，不表达操作者所属租户。表结构唯一权威仍为 [schema](schema/access-service.sql)。上述主数据是独立平台身份的范围性例外，不改变租户业务表必须带 tenant_id 的规则。
+平台账号 `platform_account` 与租户注册表 `sys_tenant` 是平台主数据，不含所属 tenant_id；平台审计 `platform_audit_log` 的 target_tenant_id 表达被操作租户，不表达操作者所属租户。表结构唯一权威仍为 Flyway 迁移脚本 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)。上述主数据是独立平台身份的范围性例外，不改变租户业务表必须带 tenant_id 的规则。
 
 平台身份采用独立认证域，不能复用租户用户编号或其权限投影。平台端点只接受已认证、仍启用、凭据代次匹配的平台账号，强制改密账号仅可访问自身认证和改密入口；同权平台账号无需租户 QueryGate 计算，租户业务端点仍完整执行既有 QueryGate 门禁。平台端点清单必须显式登记，租户会话、OAuth2 委托令牌、服务凭证与内部密钥均不能代替平台账号认证。
 
@@ -162,13 +162,13 @@ last_reviewed: 2026-10-18
 
 | 主题 | 当前事实 | 代码或规范入口 |
 |---|---|---|
-| 租户登记 | 业务表带 tenant_id，没有租户注册表 | [权威 schema](schema/access-service.sql)、[双租户隔离验证](../../access-service/src/test/java/cn/ac/fage/accessmesh/access/characterization/DualTenantSameCodeIsolationPgIT.java) |
+| 租户登记 | 业务表带 tenant_id，没有租户注册表 | [权威 schema](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)、[双租户隔离验证](../../access-service/src/test/java/cn/ac/fage/accessmesh/access/characterization/DualTenantSameCodeIsolationPgIT.java) |
 | 初始化 | Java bootstrap 固定租户 1；类型、操作与配置有种子，OAuth2 客户端不预置（各租户经管理入口自行注册） | [初始化设计](access-service-architecture.md#142-载体终态)、[固定图定义](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/bootstrap/BootstrapGraphDefinition.java) |
 | 登录 | tenantId 字符串解析为数字；租户内用户创建 Sa-Token 会话 | [登录实现](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/auth/service/impl/AuthAppServiceImpl.java) |
 | 首管理员密码 | bootstrap 从环境变量接收密码，BCrypt 落库，当前固定图设置 forceResetPwd=false | [初始化实现](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/bootstrap/AccessBootstrapInitializer.java) |
 | 会话身份 | 请求租户来自会话、签名或服务凭证；不得通过自报请求头跨租户 | [请求上下文](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/RequestContextInterceptor.java)、[服务认证](service-authentication.md) |
 | 前端草稿 | 按租户与用户分区，缺 tenantId 时仍回落固定租户 1 | [草稿存储](../../frontend/src/views/perm/grant/utils/draft-storage.ts) |
-| OAuth2 客户端 | client_id 租户内唯一（`(tenant_id, client_id)` 复合唯一，T-ACCESS-097）：跨租户可同名，认证链按凭据记录租户（授权码/刷新记录、JWT 载荷 claim）解析，互不可见、不误绑；同租户重复注册提示已存在，不泄露他租户占用 | [权威 schema](schema/access-service.sql) |
+| OAuth2 客户端 | client_id 租户内唯一（`(tenant_id, client_id)` 复合唯一，T-ACCESS-097）：跨租户可同名，认证链按凭据记录租户（授权码/刷新记录、JWT 载荷 claim）解析，互不可见、不误绑；同租户重复注册提示已存在，不泄露他租户占用 | [权威 schema](../../access-service/src/main/resources/db/migration/V1__init_schema.sql) |
 
 ## 实施与验收
 

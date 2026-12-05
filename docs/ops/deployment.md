@@ -71,8 +71,9 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 
 浏览器 HttpOnly 切换（T-ACCESS-109）：协调部署 gateway、access-service 和前端，避免新页面访问旧认证入口实现。新版网页清除旧版脚本可读认证存储，租户与平台分别重新登录一次；没有自动会话迁移，也不批量吊销工具的 Bearer 会话。原登录接口保留。尚未加载新版的旧标签页不会仅因发布而在服务器端强制下线，仍受原过期与门禁约束。同一浏览器已建立新 Cookie 后，旧页面的 Bearer 请求会因 T1 混用规则被拒绝，应刷新到新版；这不等于批量吊销旧 Bearer 令牌。
 
-- 唯一权威 DDL：`docs/design/schema/access-service.sql`；**当前无 migration 框架**。DDL 及 bootstrap 固定图加行可能令旧库启动 fail-fast；可重建环境先按 §8 备份、演练恢复，再按 [重建手册](../design/access-service-rebuild-runbook.md) 单独重建业务库。备份用于恢复旧版本，不能把旧全库 dump 灌入新 DDL 当作升级。持有不可丢数据的环境须停在升级前，不自动执行销毁。避免 `docker compose down -v` 连带删除 Redis/Nacos 卷。
-- 空库首启顺序：DDL → access-service（bootstrap 建首管理员与固定图）→ gateway → 注册服务/签发凭证 → 配置业务服务并启动。
+- 唯一权威 DDL 编辑源：Flyway 迁移脚本 `access-service/src/main/resources/db/migration/V1__init_schema.sql`（T-ACCESS-163；`docs/design/schema/access-service.sql` 仅为索引）。access-service 启动时自动迁移并校验 checksum：空库一次建成全部结构；非空但无 `flyway_schema_history` 的库（切换前手工执行 DDL 的旧库）或 checksum 不一致（重写 V1）一律启动 fail-fast，**不要开启 `spring.flyway.baseline-on-migrate` 收编**——可重建环境先按 §8 备份、演练恢复，再按 [重建手册](../design/access-service-rebuild-runbook.md) 单独重建业务库。bootstrap 固定图加行同样可能令旧库 fail-fast。备份用于恢复旧版本，不能把旧全库 dump 灌入新 DDL 当作升级。持有不可丢数据的环境须停在升级前，不自动执行销毁。避免 `docker compose down -v` 连带删除 Redis/Nacos 卷。
+- 空库首启顺序：空 PostgreSQL（容器不挂载 initdb 脚本）→ access-service（启动时 Flyway 建表；bootstrap 建首管理员与固定图）→ gateway → 注册服务/签发凭证 → 配置业务服务并启动。
+- 数据库账号权限（T-ACCESS-163 起的前置）：建表由应用启动时的 Flyway 执行，access-service 的运行账号不能只有对既有表的 DML 权限——首次启动与后续迁移需要目标 schema（默认 `public`）上的 `CREATE` 权限，`flyway_schema_history` 也建在该 schema。PostgreSQL 16 的 `public` schema 归数据库属主，属主账号天然具备；独立最小权限账号须显式 `GRANT CREATE ON SCHEMA public`。迁移脚本不含 `CREATE EXTENSION`、`CREATE SCHEMA`、`GRANT`，无需超级用户。权限不足时启动报 `permission denied for schema public`，处置见[重建手册](../design/access-service-rebuild-runbook.md)常见问题表。
 - 文件存储（ADMIN_FILE）落在 access-service 本机 `${user.home}/accessmesh-files`——**单实例限制**，多实例需保持单写者（共享存储为非目标）。容器化部署须挂载持久卷：全栈预览档已固定 `FILE_STORAGE_PATH=/var/lib/accessmesh/files` 并挂命名卷 `accessmesh-files`（T-ACCESS-099）——常规 `--profile app up -d --build` 重建容器后既有文件仍可下载；备份见 §8（含该卷），`down -v` 会连带删除该卷。
 
 ### 标准文件能力（T-ACCESS-116 / T-FE-078）
@@ -159,7 +160,7 @@ docker compose exec -T postgresql rm "$tmp_restore"
 
 T-ACCESS-134 已使用固定候选应用，在停止全部应用写入后成套备份 PostgreSQL 与文件卷，并恢复到另一套独立 PG/Redis/Nacos/文件卷及网络。恢复端显式配置 `SPRING_DATASOURCE_URL=jdbc:postgresql://postgresql:5432/access_restore`；除配置核对，还用 `pg_stat_activity` 将 JDBC 会话的库名、客户端地址与恢复应用容器对应，防止误连源库。完整命令、备份摘要与耗时见[验收记录](../archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-134/verification.md)。
 
-复用仓库 Compose 创建恢复 PostgreSQL 时，须移除空库自动执行 schema 的 initdb 挂载，先创建专用空恢复库，再用 `pg_restore --exit-on-error --single-transaction --no-owner` 恢复完整 dump；不在已灌 schema 的库上叠加全库恢复，也不自动删除同名库。应用启动前比较备份与恢复端全部表数据及序列，文件目录核对哈希；启动后以新登录重验允许、拒绝及文件下载。数据库备份、文件、匹配镜像版本和密钥配置须一起保管；Windows 本地备份目录本次使用当前用户/SYSTEM 专用 ACL，未制作离机副本。
+复用仓库 Compose 创建恢复 PostgreSQL 时，先创建专用空恢复库（仓库 Compose 的 PostgreSQL 不挂载 initdb 脚本，空卷首启只有空库），再用 `pg_restore --exit-on-error --single-transaction --no-owner` 恢复完整 dump；不在已灌 schema 的库上叠加全库恢复，也不自动删除同名库。恢复完成前不得让任何 access-service 实例连入恢复库：应用启动时的 Flyway 会在空库自动建表，随后的全库恢复即因对象已存在而失败。同版本 dump 自带 `flyway_schema_history`，恢复后应用启动照常校验通过。应用启动前比较备份与恢复端全部表数据及序列，文件目录核对哈希；启动后以新登录重验允许、拒绝及文件下载。数据库备份、文件、匹配镜像版本和密钥配置须一起保管；Windows 本地备份目录本次使用当前用户/SYSTEM 专用 ACL，未制作离机副本。
 
 恢复 Redis 使用全新专用卷，不复制源会话或授权缓存；旧源会话被拒绝后，再通过正常验证码和密码登录。源 Nacos 没有配置项，本次保留其冷备份但恢复端使用全新注册中心重新注册服务；这不等同于验证非空 Nacos 配置恢复。example-service 的运行期业务报表在内存中，重启不会保留；数据库中的身份、授权、服务登记和文件元数据及持久文件内容属于本次已验证范围。该演练为同版本匹配数据恢复，不证明跨版本升级、生产容量、RPO/RTO 或自动灾备切换。
 
@@ -234,7 +235,7 @@ OAuth2 链签发时间容忍窗 `access.oauth2.clock-skew-tolerance-seconds`（�
 
 | 资源 | 当前基线 | 调整入口与关注点 |
 |---|---|---|
-| access-service HikariCP | 未覆盖 HikariCP 默认最大 10 连接 | `spring.datasource.hikari.maximum-pool-size/minimum-idle/connection-timeout`；结合 PG max_connections、事务时长和等待指标设置 |
+| access-service HikariCP | 未覆盖 HikariCP 默认最大 10 连接 | `spring.datasource.hikari.maximum-pool-size/minimum-idle/connection-timeout`；结合 PG max_connections、事务时长和等待指标设置。上限须 ≥2：应用启动时 Flyway 同时持有主连接与迁移连接，上限为 1 的实例启动失败（T-ACCESS-163） |
 | 审计异步执行器 | core 4 / max 16 / queue 1000，keep-alive 60s | `spring.task.execution.pool.*`；满时调用者执行，会增加原请求耗时；停机丢弃会告警 |
 | 业务作业执行器 | core 2 / max 4 / queue 100，keep-alive 60s | `access.task.executor.*`；满时拒绝并记录失败，租约接管按既有规则重试 |
 | 共享调度器 | 2 线程 | `spring.task.scheduling.pool.size`，承载 cron 与扫描；扫描数据库 IO 可能占用线程 |
@@ -254,4 +255,4 @@ OAuth2 链签发时间容忍窗 `access.oauth2.clock-skew-tolerance-seconds`（�
 
 配置在启动时读取，变更后统一更新并重启所有 access-service 实例；旧实例停止前仍可按旧期限执行。清理会直接永久删除在线记录，启用前按部署方需要完成备份。默认每天 UTC 18:00 执行；停用租户暂停，恢复后下一次执行处理已到期历史数据。任务执行、失败和删除计数沿用既有任务日志，部署任务不允许从租户任务接口编辑或手动触发。
 
-本版本按当前权威 DDL 备份/重建升级；`sys_login_log.location` 已退出，不提供原地迁移脚本。代码与测试的实施不会自动修改既有业务库。
+本版本按当前权威 DDL（Flyway 迁移脚本）备份/重建升级；`sys_login_log.location` 已退出，不提供原地迁移脚本。代码与测试的实施不会直接改写既有业务数据；但 access-service 启动会对所连数据库执行或校验 Flyway 迁移——空库自动建表，旧库或 checksum 不一致 fail-fast（见 §6）。

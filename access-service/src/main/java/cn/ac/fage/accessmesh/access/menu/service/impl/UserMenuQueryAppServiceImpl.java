@@ -48,7 +48,7 @@ import java.util.stream.Collectors;
  * EXTERNAL/IFRAME → 派生同 MENU(业务)。
  * </p>
  * <p>
- * 菜单树构建按权威 schema（access-service.sql）：sys_menu 已收敛为 UI 路由元数据 + 资源 link
+ * 菜单树构建按权威 schema（V1__init_schema.sql）：sys_menu 已收敛为 UI 路由元数据 + 资源 link
  * （display_name/DIR-MENU 枚举），无 component/visible/perm_code 等旧列，缺失字段统一取默认值
  * （component=null、showLink=true、keepAlive=false、auths=null）。存量 DDL-实体漂移（菜单 CRUD
  * 写路径仍使用旧实体字段）登记于 T-ACCESS-006 完成记录，由 T-ACCESS-012 统一收口。

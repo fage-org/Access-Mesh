@@ -4,7 +4,7 @@ title: access-service 目标架构与归并约束
 status: adopted
 domain: cross-service
 supersedes: docs/archive/2026-08-15/admin-permission-sync.md
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-05
 ---
 
 # access-service 目标架构与归并约束
@@ -151,11 +151,11 @@ cn.ac.fage.accessmesh.access
 ### 5.1 单库单 schema
 
 - 所有表物理归并到 `access_db.public`。
-- 最终 DDL 的唯一权威文件为 `docs/design/schema/access-service.sql`。
+- 最终 DDL 的唯一权威编辑源为 Flyway 迁移脚本 `access-service/src/main/resources/db/migration/V1__init_schema.sql`（应用启动自动迁移并校验 checksum，T-ACCESS-163）；`docs/design/schema/access-service.sql` 仅为索引，不再承载 DDL。
 - 最终 DDL 必须同时包含 §8.1 所需的任务执行键、唯一约束、租约、状态与幂等持久化结构，不允许运行时临时建表补齐。
 - `admin-service.sql` 和 `permission-center.sql` 已随 T-ACCESS-012 物理归档至 `docs/archive/2026-08-22/schema/`，不再作为实现依据。
 - 因无部署和历史数据，不提供旧库搬迁、兼容视图或升级脚本。
-- 本阶段不引入数据库迁移框架；本地和 CI 必须能够从空 PostgreSQL 完整执行最终 DDL。
+- 数据库迁移由 Flyway 承担：应用连接空 PostgreSQL 启动即完整建成最终 DDL，测试基建（ItInfra、AccessServiceSchemaPostgresTest）与 E2E 走同一迁移脚本；首个正式版本发布前允许重写 V1，发布后只新增 `V<n>` 脚本（重构方案 §8.3）。
 
 ### 5.2 表合并边界
 
@@ -387,7 +387,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 **落地实现（T-ACCESS-007）**：
 
 - **module 三值化判定（按事务边界）**：`ACCESS` = 能力写编排（原 application 包 Write 服务形态，现为 user/org/menu 能力包 Write AppService）在单事务内同时写管理事实与权限投影（跨面编排，如用户创建连带权限投影）；`PERMISSION` = 权限面本体写（角色/资源/服务/条件/类型等）；`ADMIN` = 纯管理事实写（字典/配置/任务/通知/文件/机构等）。事件码统一大写 `{业务对象}_{动作}`（如 `USER_PASSWORD_RESET`、`SYSTEM_CONFIG_UPSERT`）。
-- **唯一入口**：入口级操作日志统一由 `@OperationLog` AOP 切面记录（必填 `module`/`action`/`targetType`/`targetId`/`summary` 五属性；`targetType` 小写物理表名，批量操作用对应业务表名（如 `abstract_role`）且 `targetId=""`；逻辑对象码例外显式登记——`oauth2_token` 以 JWT（jti）+ Redis 黑名单存储、无物理表，`OAUTH2_TOKEN_REVOKE` 用该码标识；`summary` 必须为合法 SpEL，纯文本用单引号包裹）。**覆盖范围**：权限面 4 个 `*SyncAppServiceImpl`（AbstractRole/AbstractUser/ResourceEntity/UserRole）的 sync/fullSync 共 8 个写入口同样标注——module=PERMISSION（SYNC 边界）、action 大写事件码（如 `ABSTRACT_ROLE_SYNC`）、单条 sync targetId 用业务键（roleExternalId/subjectExternalId/resourceCode）、fullSync 留空、summary 记 `from {sourceService}`。**覆盖不再测试强制（T-ACCESS-025 收敛）**：原「public `@Transactional` 非 readOnly 方法必须标注」的包扫描强制断言与豁免登记机制（`EXEMPT_WRITE_METHODS`）已删除——写方法是否标注由写入口通用清单（project-rules §写入口通用清单）规范指导，存量注解不强制新增；`AppServiceOperationLogCoverageTest` 保留全域**已标注方法契约校验**（module 三值化/action 大写事件码/targetType ∈ 物理表名白名单（access-service.sql 33 表）∪ 登记例外/summary 与 targetId 合法 SpEL），不再阻断未标注方法。注解 `@OperationLog`、切面 `OperationLogAspect` 与运行时上下文 `OperationLogRuntimeContext` 均位于 `audit.aop`（审计能力包，T-ACCESS-033 终态；原「注解 infrastructure.aop + 切面 permission.aop 分置」及其域边界论证已随能力包重组消失）。**切面定序**：`OperationLogAspect` 设 `@Order(Ordered.LOWEST_PRECEDENCE - 1)` 位于事务切面（默认 LOWEST_PRECEDENCE）外层——主事务提交成功后才记录，回滚时在外层 finally 记录失败并原样上抛；response_code 取公开信封 code，失败不伪记为成功 200。**operatorName 会话回填**：`AuthServiceImpl` 登录成功写 `operatorName` 到 Sa-Token 会话，切面读取回填；无会话调用（SERVICE/TASK/ANONYMOUS）为 null。**审计口径**：`NoticeAppServiceImpl.markNoticeAsRead`（用户自操作高频低价值已读标记，写 `sys_user_notice` 状态位）不标注 `@OperationLog`，已读事件经 `read_at` 列追踪。原 `@AuditLog` 切面及 `AuditLogController`（`/audit-log/**`，前端零引用）随收敛删除。内部动态日志（diff 快照、冲突通知）仍由 `AuditDomainService` 显式调用。
+- **唯一入口**：入口级操作日志统一由 `@OperationLog` AOP 切面记录（必填 `module`/`action`/`targetType`/`targetId`/`summary` 五属性；`targetType` 小写物理表名，批量操作用对应业务表名（如 `abstract_role`）且 `targetId=""`；逻辑对象码例外显式登记——`oauth2_token` 以 JWT（jti）+ Redis 黑名单存储、无物理表，`OAUTH2_TOKEN_REVOKE` 用该码标识；`summary` 必须为合法 SpEL，纯文本用单引号包裹）。**覆盖范围**：权限面 4 个 `*SyncAppServiceImpl`（AbstractRole/AbstractUser/ResourceEntity/UserRole）的 sync/fullSync 共 8 个写入口同样标注——module=PERMISSION（SYNC 边界）、action 大写事件码（如 `ABSTRACT_ROLE_SYNC`）、单条 sync targetId 用业务键（roleExternalId/subjectExternalId/resourceCode）、fullSync 留空、summary 记 `from {sourceService}`。**覆盖不再测试强制（T-ACCESS-025 收敛）**：原「public `@Transactional` 非 readOnly 方法必须标注」的包扫描强制断言与豁免登记机制（`EXEMPT_WRITE_METHODS`）已删除——写方法是否标注由写入口通用清单（project-rules §写入口通用清单）规范指导，存量注解不强制新增；`AppServiceOperationLogCoverageTest` 保留全域**已标注方法契约校验**（module 三值化/action 大写事件码/targetType ∈ 物理表名白名单（与 V1__init_schema.sql 同步）∪ 登记例外/summary 与 targetId 合法 SpEL），不再阻断未标注方法。注解 `@OperationLog`、切面 `OperationLogAspect` 与运行时上下文 `OperationLogRuntimeContext` 均位于 `audit.aop`（审计能力包，T-ACCESS-033 终态；原「注解 infrastructure.aop + 切面 permission.aop 分置」及其域边界论证已随能力包重组消失）。**切面定序**：`OperationLogAspect` 设 `@Order(Ordered.LOWEST_PRECEDENCE - 1)` 位于事务切面（默认 LOWEST_PRECEDENCE）外层——主事务提交成功后才记录，回滚时在外层 finally 记录失败并原样上抛；response_code 取公开信封 code，失败不伪记为成功 200。**operatorName 会话回填**：`AuthServiceImpl` 登录成功写 `operatorName` 到 Sa-Token 会话，切面读取回填；无会话调用（SERVICE/TASK/ANONYMOUS）为 null。**审计口径**：`NoticeAppServiceImpl.markNoticeAsRead`（用户自操作高频低价值已读标记，写 `sys_user_notice` 状态位）不标注 `@OperationLog`，已读事件经 `read_at` 列追踪。原 `@AuditLog` 切面及 `AuditLogController`（`/audit-log/**`，前端零引用）随收敛删除。内部动态日志（diff 快照、冲突通知）仍由 `AuditDomainService` 显式调用。
 - **独立短事务**：`operation_log` 经 `AuditDomainService.asyncRecordLog` 异步写入（`@Async` 线程池 + `REQUIRES_NEW`）；`sys_login_log`、`sys_job_log` 经 `LoginLogDomainService`/`JobLogDomainService` 同步写入但 `REQUIRES_NEW`（登录/任务日志同步落库，主流程回滚不影响日志）。**登录日志完整回填**：`recordLoginLog` 收 `LoginLogEntry` record（tenantId/userId/username/loginType/clientId/ipAddress/userAgent/status/failReason）；IP/UA/请求 ID 由 `infrastructure.util.HttpRequestUtils` 从请求上下文集中提取（`X-Forwarded-For` 取首段，对齐 VARCHAR(64)/512 限长；经 Gateway 部署时该值=Gateway 重建单值（remoteAddr），T-GW-008，见 gateway.md §请求头清洗与客户端 IP 重建），`OperationLogAspect` 复用同源消除重复；loginType 大写 `PASSWORD`/`OAUTH2` 对齐 DDL 列注释（SMS 为历史值，短信登录端点已删除；历史 SMS 登录日志仍可查询）。**调用方兜底**：方法体不吞异常——REQUIRES_NEW 异常（含 Spring 代理层 commit 阶段的连接中断/rollback-only）自然传播，由 `AuthAppServiceImpl.safeRecordLoginLog` / `JobAppServiceImpl.executeJob` finally 统一 try-catch 兜底，日志失败仅告警不阻断。
 - **参数不入库（T-ACCESS-025 收敛）**：`OperationLogAspect` 默认不再序列化方法参数/请求体——`operation_log` 只保留租户、操作者、动作、目标（targetType/targetId）、结果摘要（summary）、耗时与请求上下文（requestId/ip/requestUrl）；`request_body` 列停用恒 NULL，`OperationLogEntry` 不再承载该字段。操作日志记动作与目标、不记载荷；载荷级审计由 `permission_change_log` 等专用强事务日志承载（同节上方分级口径）。高风险操作摘要复用现有机制：`@OperationLog.summary` SpEL 属性与 `OperationLogRuntimeContext.setSummary()` 运行时覆盖，只记录对象 ID、动作、结果——密码、OAuth2 客户端密钥等凭证即使脱敏也不进入摘要；不新增摘要 Provider、策略接口、白名单注册表或注解属性。原「按调用作用域登记精确敏感字段」机制（`OperationLogRuntimeContext.markSensitiveField`，OAuth2 授权码 `code`、密钥类 `configValue` 场景）随序列化删除一并移除。`SensitiveDataUtils`（infrastructure/util）由 T-ACCESS-085 在审计读取面复用：JSON 敏感键及文本手机号/邮箱脱敏，保留普通用户名/IP和原始记录；原载荷写入冻结边界不撤销。**请求头限长**：`request_id`/`ip_address` 对齐 VARCHAR(64) 截断，`X-Forwarded-For` 取首段（经 Gateway 部署时=Gateway 重建单值，T-GW-008）。**匿名安全写租户解析**：`OperationLogAspect.resolveTenantId` 解析顺序为 ① `OperationLogRuntimeContext.setTenantId`（方法体内显式登记，覆盖匿名认证派生端点——OAuth2 token/refresh/revoke 从授权码/刷新令牌/JWT 载荷解析租户后登记）；② 方法参数 `tenantId`（匿名上下文经方法参数携带租户的写入口；历史示例 lockUser 已随 T-ADMIN-022 临时锁定不落库删除，解析能力保留）；③ `TenantContextHolder`。三者皆空的纯匿名端点该条操作日志跳过并告警（不写 `tenant_id=null` 违反 NOT NULL）。OAuth2 签发/刷新/撤销均经 runtime override 正常落 `@OperationLog`（OAUTH2_TOKEN_ISSUE / _REFRESH / _REVOKE）；登录（成功及失败）由 `sys_login_log`（loginType=OAUTH2）承载，失败尝试在租户可解析时写 status=0、不可解析时跳过并告警。
 - **有界线程池降级**：`AsyncConfig` 线程池容量参数唯一来源 `application.yml spring.task.execution.pool`（运维可调，代码不设硬编码容量）；executor 注册为 `@Bean("accessAsyncExecutor")` 由容器管理初始化/销毁生命周期，`getAsyncExecutor()` 返回同一实例。拒绝处理器等价 JDK `CallerRunsPolicy`：线程池已关闭（应用停机）时丢弃不再执行，否则调用者线程同步执行 + 告警日志（不丢失）。监控以错误/告警日志呈现，不引入 Micrometer。
@@ -428,7 +428,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 
 - **Gateway 路由合并（设计定案①）**：T-ACCESS-010 曾将 `/admin/**` 与 `/perm/**` 合并为一条路由（StripPrefix=1）；T-ACCESS-042 起单命名空间 `id=access-service` 路由改为 `Path=/api/access/**` 无 StripPrefix（`metadata.serviceCode=access-service`，auth-routes 直通路由随登录族并入统一路由退役）；`gateway.permission.service-url` 默认值切换为 `lb://access-service`（`GatewayProperties` 与 YAML 同步）。路由契约由 `GatewayApplicationConfigTest` 固化：2 条路由（access-service/example-service，T-ACCESS-042 起 auth-routes 负向断言不得存在）、路由的 Path/serviceCode 与无 StripPrefix、以及旧服务名不得出现在路由 id 或发现目标（负向断言）。
 - **perm-sdk（设计定案②③）**：`PermissionFeignClient` 的 `@FeignClient` name 切换为 `access-service`，`@PostMapping` 路径契约由 `PermissionFeignClientContractTest` 封闭清单固化（含 POST + 单一 `@RequestBody` 形态断言，T-ACCESS-081 仅为四运行时查询增加显式凭证头重载），证明切换不产生契约漂移。`SyncTaskFeignClient`（admin-service S5 内部同步调度器定制、Map 请求体、仓库内无使用者）删除；其封装的 sync/full-sync 端点对外部服务继续由服务端保留，外部服务按需经 `PermissionFeignClient` 或自行调用。SDK 当前由 `FeignCredentialInterceptor` 对运行时查询与同步精确端点注入服务凭证，旧共享密钥注入器已随 T-ACCESS-079/080 退役；内部平台互信密钥不分发给业务 SDK。
-- **旧名清理（设计定案④全量清理）**：主代码/测试的 Javadoc 与日志文本、Micrometer 指标 description（`gateway.perm.unreachable` 等 3 项）、测试 serviceCode 数据（统一中性值 `example-service`）、前端 mock/src 注释与 `serviceCode` mock 值（注册服务列表两条旧服务记录合并为一条 `access-service`）全部更新；`GatewayApplication` 侧无 `@LoadBalanced RestTemplate` 残留（无使用者的 `RestTemplateConfig` 已删除）。权威 DDL `access-service.sql` 表注释中"admin-service 事实源"更新为"access-service admin 域事实源"（2026-09-14 T-ACCESS-041 起表注释为「管理面事实源」）。**保留项**：`LocalProjectionOwner.LEGACY_ADMIN_SOURCE="admin-service"`（安全拒绝列表值，外部 sync 冒充旧来源仍被拒绝，含 `LocalProjectionGuardTest`/`AbstractUserSyncAppServiceTest.shouldRejectInternalSourceService` 负向断言）；`docs/design/access-service-api-contract.md`（契约总册） 等真实文档路径引用（T-ACCESS-012 重基线处理）；归并历史陈述（如 `AccessServiceApplication` Javadoc）。
+- **旧名清理（设计定案④全量清理）**：主代码/测试的 Javadoc 与日志文本、Micrometer 指标 description（`gateway.perm.unreachable` 等 3 项）、测试 serviceCode 数据（统一中性值 `example-service`）、前端 mock/src 注释与 `serviceCode` mock 值（注册服务列表两条旧服务记录合并为一条 `access-service`）全部更新；`GatewayApplication` 侧无 `@LoadBalanced RestTemplate` 残留（无使用者的 `RestTemplateConfig` 已删除）。权威 DDL 的表注释中"admin-service 事实源"更新为"access-service admin 域事实源"（2026-09-14 T-ACCESS-041 起表注释为「管理面事实源」）。**保留项**：`LocalProjectionOwner.LEGACY_ADMIN_SOURCE="admin-service"`（安全拒绝列表值，外部 sync 冒充旧来源仍被拒绝，含 `LocalProjectionGuardTest`/`AbstractUserSyncAppServiceTest.shouldRejectInternalSourceService` 负向断言）；`docs/design/access-service-api-contract.md`（契约总册） 等真实文档路径引用（T-ACCESS-012 重基线处理）；归并历史陈述（如 `AccessServiceApplication` Javadoc）。
 - **部署单元**：根 Maven 聚合自 T-ACCESS-001 起即不含旧模块，本任务核验无旧启动类/运行配置/源码目录/docker-compose 残留（仓库无容器编排文件，AGENTS.md 基础设施命令示例不涉及服务名）；`common/GlobalErrorCode` 错误码分段注释更新为管理域/权限域措辞，分段值不变（该代码注释沿用旧两域词汇至今——代码注释面不在 T-ACCESS-041 文档口径清扫范围，存量观察登记见 T-ACCESS-041 任务卡）。
 
 ## 10. 验收门禁
@@ -456,7 +456,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 - 将重复的领域模型进一步扁平化。（**已立项启用**：两域能力包融合，capability-structure 承接——T-ACCESS-032~041，2026-09-13。）
 - URL 路径风格统一（admin 裸路径 vs perm 前缀路径）——已知问题登记 [docs/pending-problems.md](../pending-problems.md) Q-001，后续单独改。
 - 在授权读取需要 L1 时引入租户级权限版本屏障。
-- 首次正式部署前引入数据库版本管理工具，并以 `access-service.sql` 作为 V1 基线。
+- 首次正式部署前引入数据库版本管理工具，并以 `access-service.sql` 作为 V1 基线。（**已落地**：Flyway 以 `V1__init_schema.sql` 为基线——T-ACCESS-163。）
 - 根据查询与变更热点细化缓存、权限版本和任务分片粒度。
 - 时间类型全面改 `OffsetDateTime`/`Instant` 携带时区（97 个 TIMESTAMPTZ 列 + 全部实体/DTO 改型）：T-ACCESS-024 以「`LocalDateTime` 全链路 UTC 墙钟」止血档（§16）闭合正确性风险，改型属改动量与收益不匹配的可选演进，多时区部署需求出现前不启动。
 
@@ -517,7 +517,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 
 - `user_type`：`USER`(1，外部人员)、`SERVICE`(2，外部服务)、**`LOCAL_USER`(3，原 `ADMIN_USER` 更名，值不变)**。更名后语义为**主体来源**（本地/外部），不再兼任资源类型；`subjectTypeCode` 对外值与 `abstract_user` 投影定位同步更名，无兼容别名——旧名经类型解析失败直接拒绝。§4.3 保留业务键的 subject 侧随之更名 `LOCAL_USER`；resource 侧取消类型级保留、本地投影行改按所有权保护（见 §4.3 终态注记）。
 - `role_type` 不变：`ORG`(1)、`POSITION`(2)、`PERSONAL`(3)、`GROUP_ROLE`(5)、`BASIC_ROLE`(6)。`role_type.ORG=1` 与 `resource_type.ORG=29` 属不同 `type_key`，唯一性约束按 `tenant_id + type_key` 判定，不冲突。
-- `type_value` 终值分配表以 `docs/design/schema/access-service.sql` 文件头注释为准（本任务同步写入）。
+- `type_value` 终值分配表以 `access-service/src/main/resources/db/migration/V1__init_schema.sql` 文件头注释为准。
 
 ### 13.3 扩展操作归属与 bit 终值
 
@@ -669,7 +669,7 @@ bootstrap 的 §14.4 最小集（`RESOURCE:VIEW`/`OPERATION:VIEW` scopeAll + `RO
 ### 14.7 实施终态
 
 - 组件位于 `access.bootstrap`，无操作者领域写入由 `grant.service.domain.BootstrapSeedWriter` 承载；ArchUnit 限定调用来源。initializer 保持 `@Transactional` + `@PermissionChange` 并加入开通事务，显式绑定目标租户上下文，所有行使用开通租户。
-- Compose 首启以必填 PostgreSQL 密码执行权威 DDL；Redis 同样要求非空密码。只初始化 access_db，example-service 无数据库。
+- Compose 的 PostgreSQL 只提供空库 `access_db`，不执行 DDL：表结构由 access-service 启动时的 Flyway 迁移建成（T-ACCESS-163，见 §5.1）。Redis 同样要求非空密码。example-service 使用独立的 example_db，首次初始化见[业务库说明](../ops/example-database.md)。
 - 固定图采用子集匹配：额外授权不冲突，种子身份及 BOOTSTRAP_SEED 来源必须匹配；不重置密码，不覆盖离线漂移，不重建缺行。租户首管理员初始密码随机生成，force_reset_pwd=true。
 - 当前图为 120 个 API 登记资源、119 个映射、18 个菜单及 61 行业务门禁授权（以 BootstrapGraphDefinition/AccessBootstrapPgIT 为准）；无 API 类型授权，映射路径统一 `/api/access/**`。管理菜单包含服务凭证、登录日志、同步已应用状态与文件管理。
 - 验证使用 PlatformBootstrapTest、PlatformAccountsPgIT、TenantOpeningPgIT、AccessBootstrapPgIT：分别验证平台首次初始化、受审计账号管理、真实租户开通及固定图事务和冲突。具体执行结果在任务附属验证记录。

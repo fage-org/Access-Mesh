@@ -44,7 +44,7 @@ Gateway (8080)
 
 **v0.1.0 预览版**——核心产品链路（空库 bootstrap → 登录 → 建角色授权 → 网关级鉴权生效 → 撤权 30 秒内回收）已由跨服务 E2E 测试钉死并通过；全部管理页面已切换真实接口。版本变更与已知限制见 [CHANGELOG](CHANGELOG.md)；开发历史与任务口径见 [docs/README.md](docs/README.md)。
 
-**已知限制（预览版边界）**：旧 tenantId 登录已退役，租户登录使用 tenantCode；角色管理页仅维护 BASIC_ROLE（PERSONAL 支持 API 与分配，GROUP_ROLE 写入冻结）；通用 SQL 自动改写未交付（依赖自动授权与报表范围查询已可用）；DDL 无迁移框架（变更=销毁重建）；bootstrap 与文件存储单实例。
+**已知限制（预览版边界）**：旧 tenantId 登录已退役，租户登录使用 tenantCode；角色管理页仅维护 BASIC_ROLE（PERSONAL 支持 API 与分配，GROUP_ROLE 写入冻结）；通用 SQL 自动改写未交付（依赖自动授权与报表范围查询已可用）；DDL 由 Flyway 管理（应用启动自动迁移；首个正式版本前重写 V1 后已有库须销毁重建）；bootstrap 与文件存储单实例。
 
 ## 文档
 

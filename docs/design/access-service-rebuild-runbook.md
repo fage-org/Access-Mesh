@@ -2,16 +2,22 @@
 
 > T-ACCESS-062 后不再产生 API 类型授权，服务配置模式字段已删除。2026-10-03 已退出 API 授权旧库及自动授权旧库迁移支持（T-ACCESS-073），当前仅提供本手册的空库重建。重建会丢失旧数据，须由环境负责人保存备份并明确执行；计划实施本身不操作部署库。下方早期升级案例中的 API:ACCESS 为历史数据形态，不作为当前授权操作指引。
 
-> 适用场景：开发/验收环境按权威 DDL 空库重建（项目未上线，不做在线迁移、不建双读/兼容层）。
+> 适用场景：开发/验收环境按权威 DDL 空库重建（项目未上线，不做在线迁移、不建双读/兼容层）。重建 = 清库后由 access-service 启动时的 Flyway 自动建成权威结构。
 > 主体 ID 已统一（T-ORG-001，architecture §12）：`abstract_user.id` 为唯一主体 ID 源，
 > 本地用户 `sys_user.id = abstract_user.id`；本 runbook 含统一后必须执行的 Redis 清理。
 >
 > **前置条件**：
 > - 基础设施：根目录 `docker-compose.yml` 一键编排（PostgreSQL 16 / Redis 7 / Nacos standalone），
->   PostgreSQL 容器**首次启动（空数据卷）自动执行权威 DDL**（见 README「快速开始」）；本 runbook
->   针对已有数据卷的重新初始化（Nacos 仅服务启动需要，重建流程不依赖）。
-> - 权威 DDL：`docs/design/schema/access-service.sql`（唯一权威，含 type_definition / operation_permission 全量种子）。
-> - DDL 只建立表结构及参数化标准模板函数，不创建租户、管理员或 OAuth2 客户端。平台初始账号由 PlatformBootstrapRunner 创建，所有租户经运营界面同事务初始化标准种子、首管理员与固定图。具体见[租户运营手册](../ops/tenant-operations.md)。
+>   PostgreSQL 容器只提供空库（不挂载 initdb 脚本）；全新空数据卷同样只需先起基建，再启动
+>   access-service 即得完整结构（Nacos 仅服务启动需要，重建流程不依赖）。
+> - 权威 DDL：Flyway 迁移脚本 `access-service/src/main/resources/db/migration/V1__init_schema.sql`（唯一权威
+>   编辑源，含 type_definition / operation_permission 全量种子函数；`docs/design/schema/access-service.sql`
+>   仅为索引）。表结构变更只改迁移脚本，不要手工 `psql -f` 执行它。
+> - 何时需要重建：①切换到 Flyway 之前手工执行过 DDL 的库（有表、无 `flyway_schema_history`）；
+>   ②重写 V1 后 checksum 不一致的库。两种情况 access-service 启动都会 fail-fast（分别报
+>   `no schema history table` 与 checksum mismatch）。不要用 `spring.flyway.baseline-on-migrate=true`
+>   收编旧库——那会跳过 checksum 校验，把结构未知的库当作 V1 继续启动。
+> - 迁移只建立表结构及参数化标准模板函数，不创建租户、管理员或 OAuth2 客户端。平台初始账号由 PlatformBootstrapRunner 创建，所有租户经运营界面同事务初始化标准种子、首管理员与固定图。具体见[租户运营手册](../ops/tenant-operations.md)。
 > - 服务启动密钥环境变量（T-FE-016 实操确认的完整清单；Nacos 配置中心为空不托管，均须启动时注入）：
 >   `ACCESS_PLATFORM_BOOTSTRAP_ENABLED=true` + `ACCESS_PLATFORM_ADMIN_PASSWORD`（平台初始账号）、
 >   `JWT_SECRET_KEY`（access-service OAuth2 域，HS256 **必须 ≥32 字符**——缺失或过短 access-service 启动 fail-fast，release-preview 起 @PostConstruct 强制校验）、
@@ -24,15 +30,14 @@
 
 保数据恢复与下方空库重建是不同操作：T-ACCESS-134 已在同版本候选上将完整 dump 和文件卷恢复到新建 `access_restore` 与独立文件卷，启动前核对表数据/序列，启动后用新会话验证允许、拒绝及下载哈希。恢复目标不先运行当前 schema，也不执行下方 DROP；匹配产物、实际 JDBC 连接和隔离资源证据见[恢复验收](../archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-134/verification.md)。不把该结果用于旧版本数据升级；前端须在后端地址稳定后重启，顺序见[部署基线](../ops/deployment.md#1-拓扑)。
 
-1. **清库**：删除并重建数据库 schema（DDL 为普通 `CREATE TABLE`，非幂等——必须在空 schema 上一次性执行，
-   对已有 schema 重跑会报「relation already exists」）：
+1. **清库**：删除并重建数据库 schema（迁移脚本是普通 `CREATE TABLE`，非幂等——必须让 Flyway 在空 schema
+   上一次性执行；本语句连同 `flyway_schema_history` 一并清除，对已有 schema 重跑会报「relation already exists」）：
    ```bash
    docker exec -it <postgres容器> psql -U <用户> -d <库> -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
    ```
-2. **在空 schema 中一次性执行权威 DDL + 种子**（`psql -f` 或客户端原样执行）：
-   ```bash
-   psql -h <host> -U <用户> -d <库> -f docs/design/schema/access-service.sql
-   ```
+2. **建表由 Flyway 自动完成，不手工执行 SQL**：迁移脚本 `V1__init_schema.sql` 在步骤 4 启动 access-service 时
+   由 Flyway 在空 schema 上执行一次，启动日志出现
+   `Successfully applied 1 migration to schema "public", now at version v1` 即建成，之后每次启动只校验 checksum。
    这一步不种租户；`initialize_tenant_baseline(p_tenant_id)` 由后续开通事务调用。
 3. **清理 Redis（必做）**：统一主体 ID 后缓存键数值与重建前可能重叠（主体键缓存以
    `abstract_user.id` 为标识符；重建后序列从头取号，旧键会命中错误数据）。
@@ -82,7 +87,11 @@ T-ACCESS-042 起 URL 单命名空间：全部端点统一 `/api/access/<资源>/
 
 | 现象 | 原因 | 处置 |
 | --- | --- | --- |
-| DDL 重跑报 relation already exists | DDL 非幂等，未先清 schema | 回到步骤 1 清库后一次性执行 |
+| 启动报 `Found non-empty schema(s) "public" but no schema history table` | 库在切换 Flyway 之前手工执行过 DDL：有表、无 `flyway_schema_history`，应用拒绝自动收编 | 不要设 `spring.flyway.baseline-on-migrate`；按步骤 1 清库后重启，由 Flyway 重建 |
+| 启动报 `Migration checksum mismatch for migration version 1` | `V1__init_schema.sql` 被重写，与库内 `flyway_schema_history` 记录的 checksum 不一致 | 按步骤 1 清库后重启（未上线项目不做旧库在线升级）；正式版本发布后改为新增 `V<n>` 脚本、不改已发布文件 |
+| 启动报 `Unable to obtain connection from database: HikariPool-… - Connection is not available`，且括号内 `total=1` | 数据源连接池上限配成了 1：Flyway 启动校验同时持有主连接与迁移连接（两条） | 连接池上限调到 2 及以上（`spring.datasource.hikari.maximum-pool-size`，默认 10）后重启；不要靠关闭 `spring.flyway.enabled` 绕过 |
+| 启动报 `permission denied for schema public`（Flyway 建表或建 `flyway_schema_history` 时） | access-service 的运行账号在目标 schema 上没有 `CREATE` 权限：建表已改由应用启动时的 Flyway 执行，只授予了 DML 权限的账号不够 | 给运行账号授予 schema 的 `CREATE` 权限（数据库属主账号天然具备；独立账号执行 `GRANT CREATE ON SCHEMA public TO <账号>;`）后重启。迁移脚本不含超级用户专属语句，不需要超级用户 |
+| DDL 重跑报 relation already exists | 在未清库的 schema 上手工执行了迁移脚本（非幂等） | 不要手工 `psql -f` 迁移脚本；回到步骤 1 清库后由 access-service 启动时的 Flyway 执行 |
 | 登录请求 400（租户ID不能为空） | `LoginReq.tenantId` 为 `@NotBlank` 必填 | 请求体补 `tenantId:"1"` |
 | 登录后第一个写接口 403 | bootstrap 业务门禁最小集未覆盖该步骤门禁（授权以授权页/E2E 链路为界） | 对照 architecture §14.4 门禁清单核对；超出部分经授权页授予 |
 | bootstrap 启动失败报固定图冲突 | 固定图部分存在/业务键被占（状态③ fail-fast） | 按启动日志冲突项人工核对，不自动修复 |
@@ -118,5 +127,5 @@ T-ACCESS-042 起 URL 单命名空间：全部端点统一 `/api/access/<资源>/
 ## 4. 相关权威文档
 
 - `docs/design/access-service-architecture.md` §12（主体身份模型）、§4（管理事实与权限投影）、§14（空库 bootstrap 首管理员权限模型）
-- `docs/design/schema/access-service.sql`（唯一权威 DDL）
+- `access-service/src/main/resources/db/migration/V1__init_schema.sql`（Flyway 迁移脚本，唯一权威 DDL 编辑源）
 - 任务卡 `docs/archive/2026-08-27/tasks/T-ORG-001.md`；bootstrap 任务卡 `docs/archive/2026-08-27/tasks/T-ACCESS-020.md`

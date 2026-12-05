@@ -9,7 +9,7 @@ package cn.ac.fage.accessmesh.access.engine.constant;
  * 共享码（CREATE/VIEW/UPDATE/DELETE/MANAGE/SYNC/ENABLE——ENABLE 为 USER 启停与
  * ADMIN_JOB 任务启停共用值面）多类型共用，按值命名。
  * 替代早期 OperationType 枚举，采用字符串形式简化权限判定；操作码存储在
- * {@code operation_permission} 表（schema 见 docs/design/schema/access-service.sql）。
+ * {@code operation_permission} 表（schema 见 db/migration/V1__init_schema.sql）。
  * </p>
  *
  * <p>统一常量面 = 注册表镜像（T-ACCESS-034 口径）：DDL 种子在册的操作码即使后端零代码

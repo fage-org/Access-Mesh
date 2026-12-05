@@ -95,6 +95,20 @@
             <artifactId>testcontainers-postgresql</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- T-ACCESS-163：E2E 先在空容器库执行应用的 Flyway 迁移（E2eAccessSchema），再插入
+             JDBC 环境种子、拉起子进程；经 access-service(test) 传递可得，显式声明锁住直接使用面。
+             注意类路径传染：example-service 子进程复用本模块测试类路径，Flyway 自动配置会在
+             example 库上生效，须由各 E2E 的 exampleServiceArgs 以启动参数 spring.flyway.enabled=false 关闭。 -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

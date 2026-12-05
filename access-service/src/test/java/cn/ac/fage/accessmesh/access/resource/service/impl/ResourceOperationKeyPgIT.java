@@ -56,7 +56,7 @@ import cn.ac.fage.accessmesh.access.type.service.impl.OperationAppServiceImpl;
 import cn.ac.fage.accessmesh.access.type.service.impl.TypeDefinitionAppServiceImpl;
 
 /**
- * T-PERM-028 回归锁（真实 PostgreSQL，权威 DDL 原样执行）：
+ * T-PERM-028 回归锁（真实 PostgreSQL，Flyway 迁移建成的权威结构）：
  * <ol>
  * <li><b>资源业务键链路</b>：detail/update/move/remove 以 (resourceTypeCode, code, codeType)
  *     定位走通真实 SQL（selectByTypeCodeAndCodeType / selectByTypeAndCodesAndCodeTypes）；

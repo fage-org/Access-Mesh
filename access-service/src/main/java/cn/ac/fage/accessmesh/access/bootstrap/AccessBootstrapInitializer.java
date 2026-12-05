@@ -800,6 +800,13 @@ public class AccessBootstrapInitializer {
 
     // ===== 种子解析（三状态判定前的显式前置检查） =====
 
+    /**
+     * 种子缺失 fail-fast 的排查指引：表结构与基线函数由 Flyway 迁移建成，租户种子由
+     * {@code initialize_tenant_baseline} 在开通事务中初始化——两者任一未完成即缺种子。
+     */
+    private static final String SEED_MISSING_HINT =
+        " —— 请确认 Flyway 迁移已完整执行（db/migration/V1__init_schema.sql）且租户基线已初始化";
+
     /** 固定图授权涉及的资源类型值（经 type_definition 批量解析，逐项 fail-fast）。 */
     private Map<String, Integer> resolveGrantResourceTypes(Long tenantId) {
         Map<String, Integer> values = typeResolutionService.batchResolveTypeValues(
@@ -807,8 +814,7 @@ public class AccessBootstrapInitializer {
         for (String code : GRANT_RESOURCE_TYPES) {
             if (values.get(code) == null) {
                 throw new IllegalStateException("type_definition 种子缺失: "
-                    + TYPE_KEY_RESOURCE + "/" + code
-                    + " —— 请确认唯一权威 DDL 已完整执行（docs/design/schema/access-service.sql）");
+                    + TYPE_KEY_RESOURCE + "/" + code + SEED_MISSING_HINT);
             }
         }
         return values;
@@ -818,7 +824,7 @@ public class AccessBootstrapInitializer {
         Integer value = typeResolutionService.resolveTypeValue(tenantId, typeKey, typeCode);
         if (value == null) {
             throw new IllegalStateException("type_definition 种子缺失: " + typeKey + "/" + typeCode
-                + " —— 请确认唯一权威 DDL 已完整执行（docs/design/schema/access-service.sql）");
+                + SEED_MISSING_HINT);
         }
         return value;
     }
@@ -842,8 +848,7 @@ public class AccessBootstrapInitializer {
         for (BootstrapGraphDefinition.GrantSpec spec : BootstrapGraphDefinition.allGrants()) {
             String key = BusinessKeyUtil.operationCodeKey(spec.resourceTypeCode(), spec.operationCode());
             if (!bits.containsKey(key)) {
-                throw new IllegalStateException("operation_permission 种子缺失: " + key
-                    + " —— 请确认唯一权威 DDL 已完整执行（docs/design/schema/access-service.sql）");
+                throw new IllegalStateException("operation_permission 种子缺失: " + key + SEED_MISSING_HINT);
             }
         }
         return bits;

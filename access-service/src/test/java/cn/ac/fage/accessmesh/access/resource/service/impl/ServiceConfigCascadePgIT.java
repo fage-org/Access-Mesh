@@ -50,7 +50,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 
 /**
- * T-PERM-027 回归锁（真实 PostgreSQL，权威 DDL 原样执行）：
+ * T-PERM-027 回归锁（真实 PostgreSQL，Flyway 迁移建成的权威结构）：
  * <ol>
  * <li><b>服务删除级联（§7.2 设计定案）</b>：{@code deleteServiceConfigsByIds} 在真实库上
  *     走通「软删服务行 → selectValidByServiceCodes 批量取映射（新 SQL）→ 批量软删全部映射

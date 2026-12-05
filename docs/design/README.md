@@ -38,7 +38,7 @@
 | 测试证据精简与维护成本优化 | [testing-simplification.md](testing-simplification.md)（adopted；当前处置、验证边界与归档验收） |
 | 公共 Redis 事务锁与后端并发 | [工程规范 §9.4](project-rules.md#backend-concurrency)、[redis-transaction-locks.md](redis-transaction-locks.md)（adopted；统一实现、接入与验收规范） |
 | example 持久化权限演示 | [设计](example-permission-demo.md)、[API 契约](example-service-api-contract.md)（adopted；动态行列、CSV、快照与内部任务已交付；[验收](../archive/2026-10-20/tasks/evidence/example-permission-demo/T-ACCESS-142.md)） |
-| PostgreSQL 表结构     | [schema/access-service.sql](schema/access-service.sql)（唯一权威 DDL）；[schema/example-service.sql](schema/example-service.sql)（演示库） |
+| PostgreSQL 表结构     | [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)（Flyway 迁移脚本，唯一权威 DDL 编辑源；[schema/access-service.sql](schema/access-service.sql) 仅为索引）；[schema/example-service.sql](schema/example-service.sql)（演示库） |
 
 ## 待实施方案
 
@@ -60,7 +60,7 @@
 5. 涉及组织与用户、多组织树、用户生命周期和成员关系时，先读 [default-org-tree-user-lifecycle.md](default-org-tree-user-lifecycle.md)，再读 [org-user-permission-contract.md](org-user-permission-contract.md)。
 6. 原 admin→permission 异步同步设计已被取代；归并实现读取 [access-service-architecture.md](access-service-architecture.md) §4，历史追溯才读取 [cross-service/admin-permission-sync.md](../archive/2026-08-15/admin-permission-sync.md)。
 7. 需要跟进执行计划、API 核对清单或阶段路线图时，读取 [../plans/](../plans/)。
-8. 涉及表字段、索引、约束时，以 [schema/access-service.sql](schema/access-service.sql)（唯一权威）为准；[schema/example-service.sql](schema/example-service.sql) 为 example 演示库。旧 admin/perm DDL 已归档至 `../archive/2026-08-22/schema/`。
+8. 涉及表字段、索引、约束时，以 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)（Flyway 迁移脚本，唯一权威）为准；[schema/example-service.sql](schema/example-service.sql) 为 example 演示库。旧 admin/perm DDL 已归档至 `../archive/2026-08-22/schema/`。
 
 ## 产品定位与能力叙事三档口径
 
@@ -87,7 +87,7 @@
 | `cross-service/`     | 跨服务设计及仍需保留原位的 superseded 追溯文档；当前归并约束见根目录 `access-service-architecture.md` |
 | `services/`          | Gateway、example-service 设计；原 admin 域 API 契约册已随 T-ACCESS-040 并入契约总册转 superseded 留原位；原 `admin-service.md` 服务设计已 superseded 归档（`../archive/2026-08-22/`） |
 | `frontend/`          | 前端页面级设计（布局/字段/交互/权限接线），随 T-FE 任务产出回写 |
-| `schema/`            | PostgreSQL schema：`access-service.sql`（唯一权威）+ `example-service.sql`；旧 admin/perm DDL 已归档 |
+| `schema/`            | PostgreSQL schema：`access-service.sql`（仅索引，权威 DDL 为 Flyway 迁移脚本 `db/migration/V1__init_schema.sql`）+ `example-service.sql`（演示库）；旧 admin/perm DDL 已归档 |
 | `../plans/`          | 编排层计划：目标/非目标/准入 + 任务清单引用，不作为契约来源 |
 | `../tasks/`          | 原子任务看板（唯一权威任务清单）                 |
 | `../archive/`        | 旧版长文档和讨论清单，仅用于追溯，不作为实现依据 |
@@ -129,7 +129,7 @@ Claude 按需技能位于 `.claude/skills/`。
 | `../archive/2026-09-14/` | access-service 能力包融合计划归档（T-ACCESS-041 终态）：十任务全 done 后用户确认定稿归档。结构契约沉淀至本页 `access-service-capability-structure.md`（adopted，17 顶层包归属清单与边界断言），错误码/缓存目录/操作码单册与契约总册、engine 三册、permission-coding-standards 规则均为现行权威；遗留登记见 pending-problems（Q-006 滚动发布边界 / Q-007 / Q-008；Q-001/Q-009 已收敛——后者 30 边白名单退役为绝对禁断，T-ACCESS-043~046） |
 | `../archive/2026-09-07/` | 计划治理收尾归档批次：product-positioning-landing-plan（三档叙事口径沉淀至本页「能力三档」入口）+ frontend-phase3-plan（九联调任务收口；归档门禁统一冒烟 21/21 通过）。 |
 | `../archive/2026-08-27/` | product-vertical-slice 计划收口归档（T-ACCESS-026）：产品垂直切片与试点加固计划（18 项全 done，里程碑 A+B 达成）+ access-post-merge-plan（T-ACCESS-013~015 全 done）+ improvement-plan 项目级路线图归档（诊断与四阶段拆分使命完成，完成度口径截至 2026-06，痛点 #3/#4 暂缓溯源仍有效）。权威入口：`access-service-architecture.md` |
-| `../archive/2026-08-22/` | access-service 归并收口归档（T-ACCESS-012）：四份旧 DDL（admin-service.sql / permission-center.sql / seed-admin-operations.sql / seed-perm-operations.sql）、原 admin-service 服务设计（admin-service.md，superseded）、归并主计划 access-service-merge-plan.md（T-ACCESS-001~012 全部完成）。权威入口：`access-service-architecture.md` + `schema/access-service.sql` + `access-service-api-contract.md`（契约总册） |
+| `../archive/2026-08-22/` | access-service 归并收口归档（T-ACCESS-012）：四份旧 DDL（admin-service.sql / permission-center.sql / seed-admin-operations.sql / seed-perm-operations.sql）、原 admin-service 服务设计（admin-service.md，superseded）、归并主计划 access-service-merge-plan.md（T-ACCESS-001~012 全部完成）。权威入口：`access-service-architecture.md` + `access-service/src/main/resources/db/migration/V1__init_schema.sql` + `access-service-api-contract.md`（契约总册） |
 | `../archive/2026-06-28/` | 工作单 A/B/C 执行计划归档：权限缓存失效改造、scopeMode 协议迁移、Gateway 失联兜底全部完成。稳定结论已沉淀至本目录 v3.5-design §7.2 / 契约总册 scopeMode 协议 / gateway.md |
 | `../archive/2026-06-21/` | API 核对清单 + 「组织与用户」融合页实现计划归档：16 个 🔧 接口已由 admin-service 实现；org-user-page P0/P1/P2 全 100%。契约权威以 `org-user-permission-contract.md` v1.2 + 契约总册 `access-service-api-contract.md`（原 admin 册 v1.0 已并入）为准 |
 | `../archive/2026-06-14/` | 同步模块重构执行计划归档；当时的稳定设计沉淀到 `cross-service/admin-permission-sync.md`，该设计已于 2026-08-10 被 access-service 单库强事务目标架构取代 |

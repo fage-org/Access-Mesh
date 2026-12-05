@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
  * 系统菜单实体类
  * <p>
  * 对应数据库表 sys_menu（v3.5 菜单零权限化终态，权威 DDL 见
- * docs/design/schema/access-service.sql）。仅承载 UI 路由元数据与
+ * db/migration/V1__init_schema.sql）。仅承载 UI 路由元数据与
  * 关联资源 link，不承载权限语义；按钮级权限由 OperationPermission 承担。
  * </p>
  */

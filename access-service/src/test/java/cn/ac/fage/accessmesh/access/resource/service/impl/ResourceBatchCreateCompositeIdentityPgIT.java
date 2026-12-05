@@ -41,7 +41,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 
 /**
- * T-PERM-076 回归锁（真实 PostgreSQL，权威 DDL 原样执行——uk_resource_entity 四列部分唯一索引生效）：
+ * T-PERM-076 回归锁（真实 PostgreSQL，Flyway 迁移建成的权威结构——uk_resource_entity 四列部分唯一索引生效）：
  * <ol>
  * <li><b>完整键查重</b>：查重身份=tenant+resourceType+code+归一 codeType（同唯一键）——
  *     同码跨类型（BUTTON vs DATA）、同类型跨 codeType（default vs custom）均可分别创建；

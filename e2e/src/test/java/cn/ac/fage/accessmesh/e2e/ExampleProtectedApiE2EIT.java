@@ -75,7 +75,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ExampleProtectedApiE2EIT {
 
-    private static final Path DDL_PATH = Path.of("..", "docs", "design", "schema", "access-service.sql");
     /** reactor 布局下各服务生产 classes（本地仓库 jar 为 fat jar，不可 -cp 加载）；必须绝对路径 */
     private static final String ACCESS_SERVICE_CLASSES_DIR =
         Path.of("..", "access-service", "target", "classes").toAbsolutePath().toString();
@@ -141,11 +140,12 @@ class ExampleProtectedApiE2EIT {
 
     @BeforeAll
     static void bootStack() throws Exception {
-        String ddl = Files.readString(DDL_PATH, StandardCharsets.UTF_8);
+        // 权威迁移在空库执行一次（与应用子进程同版本、同 classpath:db/migration 脚本）；
+        // 子进程启动时 Flyway 只校验迁移历史
+        E2eAccessSchema.migrate(postgres);
         try (var conn = java.sql.DriverManager.getConnection(
             postgres.getJdbcUrl() + "?stringtype=unspecified", postgres.getUsername(), postgres.getPassword());
              var st = conn.createStatement()) {
-            st.execute(ddl);
             // 环境种子：example-service 接入服务注册（service-config/sync-v2 的前置——服务配置须已存在）；
             // 正式接入由管理员经 service-config 管理接口维护。API 资源/映射由第③步
             // service-config/sync-v2 接口声明通道自动创建（API 类型种子声明 SYNC+access-service，
@@ -752,14 +752,16 @@ class ExampleProtectedApiE2EIT {
 
     /**
      * example-service 子进程启动参数。共享类路径（gateway 测试类路径）带入了 gateway /
-     * access-service 依赖树的自动配置：Gateway 系（本服务不是网关）、Redisson（无 Redis 消费）、
-     * 须显式排除；JDBC/MyBatis 使用独立 example 数据库，与生产装配保持一致。本服务自身
-     * application.yml 已关缓存装配（accessmesh.cache.enabled=false，caffeine 为 common optional 依赖）。
+     * access-service 依赖树的自动配置：Gateway 系（本服务不是网关）、Redisson（无 Redis 消费）
+     * 须显式排除；Flyway 同属类路径传染（e2e 为建 access 库引入的 flyway-core 让自动配置生效，
+     * example 库不归 Flyway 管），以开关关闭。JDBC/MyBatis 使用独立 example 数据库，与生产装配保持一致。
+     * 本服务自身 application.yml 已关缓存装配（accessmesh.cache.enabled=false，caffeine 为 common optional 依赖）。
      */
     private static List<String> exampleServiceArgs(int port) {
         return List.of(
             "--spring.main.web-application-type=servlet",
             "--server.port=" + port,
+            "--spring.flyway.enabled=false",
             "--spring.config.import=optional:classpath:/e2e-nope.yml",
             "--spring.cloud.nacos.config.enabled=false",
             "--spring.cloud.nacos.config.import-check.enabled=false",

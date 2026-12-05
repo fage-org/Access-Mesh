@@ -35,7 +35,7 @@ docs/
 │   │   └── example-service.md
 │   ├── frontend/                      # 前端页面级设计（随 T-FE 任务产出回写）
 │   │   └── README.md
-│   └── schema/                        # 数据库表结构（access-service.sql 为唯一权威）
+│   └── schema/                        # example 演示库 DDL；access-service.sql 仅作索引（权威 DDL 为 Flyway 迁移脚本）
 │       ├── access-service.sql
 │       └── example-service.sql
 ├── plans/                             # 执行计划（编排层，任务清单仅引用 ID）
@@ -100,7 +100,7 @@ docs/
 | 引擎子系统核心调用链路 | [design/engine/core-flows.md](design/engine/core-flows.md)                                                                          |
 | 引擎子系统实现设计     | [design/engine/implementation.md](design/engine/implementation.md)                                                                  |
 | 默认组织树与用户生命周期 | [design/default-org-tree-user-lifecycle.md](design/default-org-tree-user-lifecycle.md)                                                |
-| PostgreSQL 表结构    | [design/schema/access-service.sql](design/schema/access-service.sql)（唯一权威 DDL）                                                 |
+| PostgreSQL 表结构    | [V1__init_schema.sql](../access-service/src/main/resources/db/migration/V1__init_schema.sql)（Flyway 迁移脚本，唯一权威 DDL 编辑源）                                                 |
 
 自动授权已按[简化方案](design/dependency-auto-grant.md)交付，资源与依赖独立接入；真实业务 SQL 消费验证已由 [T-PERM-036](archive/2026-10-20/tasks/T-PERM-036.md) 完成。
 
@@ -149,7 +149,7 @@ docs/
 5. 涉及组织与用户、多组织树、用户生命周期和成员关系时，先读 [design/default-org-tree-user-lifecycle.md](design/default-org-tree-user-lifecycle.md)。
 6. 原 admin→permission 异步同步设计已被取代；实现归并读取 [design/access-service-architecture.md](design/access-service-architecture.md) §4，历史追溯才读取 [archive/2026-08-15/admin-permission-sync.md](archive/2026-08-15/admin-permission-sync.md)。
 7. 跟进仍在推进的任务时，读取 [plans/README.md](plans/README.md)。
-8. 涉及表字段、索引、约束时，以 [design/schema/access-service.sql](design/schema/access-service.sql)（唯一权威）为准。
+8. 涉及表字段、索引、约束时，以 [V1__init_schema.sql](../access-service/src/main/resources/db/migration/V1__init_schema.sql)（Flyway 迁移脚本，唯一权威）为准；[design/schema/access-service.sql](design/schema/access-service.sql) 仅为索引。
 
 ## 文档治理规范
 
@@ -210,7 +210,7 @@ docs/
 | `archive/2026-09-10/` | 权限排查页设计（`design/frontend/permission-query.md`）归档——页面与 permission-view 8 端点随 T-PERM-059 删除重设计（2026-09-10 三项定案见 [历史定案原文](archive/2026-09-26/decision-registry-before.md)），重做新形态另立任务。 | [archive/2026-09-10/README.md](archive/2026-09-10/README.md) |
 | `archive/2026-09-07/` | 计划治理收尾归档批次：product-positioning-landing-plan（T-ACCESS-027/028 全 done，2026-08-28 completed）+ frontend-phase3-plan（T-FE-015~022/037 九任务全 done 2026-09-04；归档门禁「统一全页导航/F5/直达 URL 冒烟」2026-09-07 执行通过 21/21，Edge headless）。门禁执行记录见批次 README。 | [archive/2026-09-07/README.md](archive/2026-09-07/README.md) |
 | `archive/2026-08-27/` | product-vertical-slice 计划收口归档（T-ACCESS-026）：产品垂直切片与试点加固计划（18 项全 done，里程碑 A+B 达成）+ access-post-merge-plan（T-ACCESS-013~015 全 done，CI 准入前置关闭）+ improvement-plan 项目级路线图归档（诊断与四阶段拆分使命完成，完成度口径截至 2026-06，痛点 #3/#4 暂缓溯源仍有效）。外部 Docker 验证证据与 CI 口径见任务卡 T-ACCESS-026。权威入口：`design/access-service-architecture.md` | [archive/2026-08-27/README.md](archive/2026-08-27/README.md) |
-| `archive/2026-08-22/` | access-service 归并收口归档（T-ACCESS-012）：四份旧 DDL、原 admin-service 服务设计（superseded）、归并主计划（T-ACCESS-001~012 全部完成）。权威入口：`design/access-service-architecture.md` + `design/schema/access-service.sql` + `design/access-service-api-contract.md`（契约总册） |
+| `archive/2026-08-22/` | access-service 归并收口归档（T-ACCESS-012）：四份旧 DDL、原 admin-service 服务设计（superseded）、归并主计划（T-ACCESS-001~012 全部完成）。权威入口：`design/access-service-architecture.md` + `access-service/src/main/resources/db/migration/V1__init_schema.sql` + `design/access-service-api-contract.md`（契约总册） |
 | `archive/2026-08-15/` | 跨服务异步同步设计 `admin-permission-sync.md` 归档——被 access-service 单库强事务目标架构（`design/access-service-architecture.md` §4）取代，仅历史追溯。 |
 | `archive/2026-07-26/` | 权限授予页 v1/v2 交互设计四份归档（permission-grant + state-model/interaction/error-flow；页面 2026-07-26 因交互不满意整体删除重做，v3 见 `design/frontend/permission-grant.md`）；2026-09-12 侧挂 `plans/archive/2026-07/` 两取消计划（ux-refactor/v2）与 11 张任务卡并入本目录 `tasks/`。 | [archive/2026-07-26/README.md](archive/2026-07-26/README.md) |
 | `archive/2026-07-12/` | 前端 Phase 1 归档：13 页 T-FE 任务（T-FE-001~014）全 done，API 核对清单产出（🔧❌ 登记 T-PERM-022~034 归 Phase 2），组件池确认（派生 T-FE-024 归 Phase 4），设计回写完成（13 份全 adopted）。build/lint/typecheck + mvn test 均通过。 | [archive/2026-07-12/README.md](archive/2026-07-12/README.md) |

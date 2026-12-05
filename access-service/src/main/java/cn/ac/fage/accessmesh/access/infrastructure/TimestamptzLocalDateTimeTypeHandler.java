@@ -15,7 +15,7 @@ import java.time.ZoneOffset;
 /**
  * LocalDateTime ↔ TIMESTAMPTZ 列映射，显式按 UTC 换算（T-ACCESS-024）。
  * <p>
- * 权威 DDL（docs/design/schema/access-service.sql）全部时间列为 TIMESTAMPTZ，
+ * 权威 DDL（db/migration/V1__init_schema.sql）全部时间列为 TIMESTAMPTZ，
  * 而 pgjdbc 不支持 {@code rs.getObject(col, LocalDateTime.class)} 读取 TIMESTAMPTZ
  * （抛 "Cannot convert the column of type TIMESTAMPTZ to requested type
  * java.time.LocalDateTime"），默认处理器在该 DDL 上所有实体查询都会失败。

@@ -60,7 +60,7 @@ API 与操作关联派生仍归 T-PERM-054，不通过依赖图授 API 绕过启
 <a id="data-model"></a>
 ## 3. 数据职责
 
-正式 DDL 以 [schema/access-service.sql](schema/access-service.sql) 为唯一权威，声明、编译与发布状态已随 071 实现，自动授权结果已随 072 物化落地。
+正式 DDL 以 Flyway 迁移脚本 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql) 为唯一权威编辑源，声明、编译与发布状态已随 071 实现，自动授权结果已随 072 物化落地。
 
 ### 3.1 声明事实 permission_dependency_declaration
 

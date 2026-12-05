@@ -12,6 +12,7 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.HashMap;
@@ -26,7 +27,16 @@ public final class PgTestInfra {
         .withDatabaseName("it_hub").withUsername(USERNAME).withPassword(PASSWORD).withReuse(true);
     private static final Object CONTAINER_LOCK = new Object();
 
-    private final Path ddl;
+    /**
+     * Builds the caller-owned schema on a freshly created database (raw DDL, a migration tool, ...).
+     * Receives the template JDBC URL; the seed SQL (if any) runs afterwards on a separate connection.
+     */
+    @FunctionalInterface
+    public interface SchemaInitializer {
+        void initialize(String jdbcUrl);
+    }
+
+    private final SchemaInitializer schema;
     private final String seedSql;
     private final String prefix;
     private final String template;
@@ -35,11 +45,16 @@ public final class PgTestInfra {
 
     private record Binding(String database, boolean fromTemplate) {}
 
+    /** Raw SQL file schema, executed as a single script on the fresh template database. */
     public PgTestInfra(String namespace, Path ddl, String seedSql) {
+        this(namespace, rawDdl(ddl), seedSql);
+    }
+
+    public PgTestInfra(String namespace, SchemaInitializer schema, String seedSql) {
         if (namespace == null || !namespace.matches("[a-z][a-z0-9]{0,11}")) {
             throw new IllegalArgumentException("Invalid test database namespace");
         }
-        this.ddl = ddl;
+        this.schema = schema;
         this.seedSql = seedSql;
         this.prefix = "it_" + namespace + "_f" + TestForkSlot.number() + "_";
         this.template = prefix + "tpl";
@@ -66,11 +81,15 @@ public final class PgTestInfra {
         } catch (SQLException e) {
             throw new IllegalStateException("Cannot create PG test template " + template, e);
         }
-        try (Connection connection = connect(template)) {
-            execute(connection, Files.readString(ddl, StandardCharsets.UTF_8));
-            if (seedSql != null && !seedSql.isBlank()) execute(connection, seedSql);
-        } catch (SQLException | IOException e) {
-            throw new IllegalStateException("Cannot load original test schema " + ddl, e);
+        try {
+            schema.initialize(jdbcUrl(template));
+            if (seedSql != null && !seedSql.isBlank()) {
+                try (Connection connection = connect(template)) {
+                    execute(connection, seedSql);
+                }
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("Cannot initialize PG test template " + template, e);
         }
         ready = true;
     }
@@ -147,6 +166,17 @@ public final class PgTestInfra {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
+    }
+
+    private static SchemaInitializer rawDdl(Path ddl) {
+        return jdbcUrl -> {
+            try (Connection connection = DriverManager.getConnection(jdbcUrl, USERNAME, PASSWORD);
+                 Statement statement = connection.createStatement()) {
+                statement.execute(Files.readString(ddl, StandardCharsets.UTF_8));
+            } catch (SQLException | IOException e) {
+                throw new IllegalStateException("Cannot load original test schema " + ddl, e);
+            }
+        };
     }
 
     private static String identifier(String name) {

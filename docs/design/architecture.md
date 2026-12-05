@@ -185,7 +185,7 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 
 ## 3. access-service 管理面
 
-> access-service 是模块化单体（详见 [`access-service-architecture.md`](access-service-architecture.md)），本节概述其管理面职责（权限面与引擎子系统见 engine 三册与 access-service-architecture；原「admin 域」称谓已随 T-ACCESS-041 能力包口径退役）；对外接口契约见 [`access-service-api-contract.md`](access-service-api-contract.md)（契约总册）。表结构权威 DDL 为 [`schema/access-service.sql`](schema/access-service.sql)。
+> access-service 是模块化单体（详见 [`access-service-architecture.md`](access-service-architecture.md)），本节概述其管理面职责（权限面与引擎子系统见 engine 三册与 access-service-architecture；原「admin 域」称谓已随 T-ACCESS-041 能力包口径退役）；对外接口契约见 [`access-service-api-contract.md`](access-service-api-contract.md)（契约总册）。表结构权威 DDL 为 Flyway 迁移脚本 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)（[`schema/access-service.sql`](schema/access-service.sql) 仅为索引）。
 
 ### 3.1 职责边界
 
@@ -281,7 +281,7 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 
 > **schema 迁移（2026-06-20 审计 S-002=B）**：sys_menu 表结构按 v3.5 §2.1 最终态迁移 — `menu_type` 改 5 值枚举(DIR/MENU/EXTERNAL/IFRAME/HIDDEN)，删除 `BUTTON` 类型与 `visible`/`is_external`/`is_frame`/`is_cache`/`perm_code`/`primary_operation`/`operations`/`default_preset` 字段，新增 `source_service`/`resource_type`/`resource_code` 关联业务资源 link。详见 v3.5 §2.1 + §4.1 菜单可见性派生公式。原 BUTTON 行（按钮权限）不再由 sys_menu 承载，归 v3.5.1+ 评估。
 
-sys_menu 的权威 DDL 见 [`schema/access-service.sql`](schema/access-service.sql)（sys_menu 节）。本节仅列语义要点，不复制 DDL（避免与权威 schema 双源漂移）：
+sys_menu 的权威 DDL 见 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)（sys_menu 节）。本节仅列语义要点，不复制 DDL（避免与权威 schema 双源漂移）：
 
 | 字段            | 语义                                    |
 | --------------- | --------------------------------------- |
@@ -404,7 +404,7 @@ Gateway 自身维护操作准入与条件本地评估，空壳 perm-gateway star
 
 ## 7. 设计约定（与项目规范一致）
 
-- **无数据库外键**：所有关联默认为逻辑 ID（唯一例外：`resource_association` 以 `(tenant_id, id)` 复合外键校验同租户身份，见 [schema 唯一权威](schema/access-service.sql)）
+- **无数据库外键**：所有关联默认为逻辑 ID（唯一例外：`resource_association` 以 `(tenant_id, id)` 复合外键校验同租户身份，见 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)）
 - **多租户**：所有表带 `tenant_id`
 - **软删除**：`delete_flag`（0=未删除，删除时填本行id）
 - **审计字段**：`created_by`、`updated_by`、`deleted_by`、`created_at`、`updated_at`、`deleted_at`

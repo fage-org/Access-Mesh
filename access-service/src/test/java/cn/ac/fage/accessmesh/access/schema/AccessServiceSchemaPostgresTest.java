@@ -9,9 +9,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -26,12 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * access-service.sql 空库结构测试（Testcontainers PostgreSQL，原样 DDL）。
+ * access-service 空库结构测试（Testcontainers PostgreSQL，Flyway 实跑权威迁移）。
  * <p>
- * Docker 可用时执行：启动 PostgreSQL 容器，原样执行权威 DDL
- * （docs/design/schema/access-service.sql），验证表数量、种子数据、
+ * Docker 可用时执行：启动 PostgreSQL 容器，在独立空库上经 Flyway 执行权威迁移
+ * （classpath:db/migration/V1__init_schema.sql，唯一权威 DDL 编辑源），验证表数量、种子数据、
  * 合并表字段、部分唯一索引与 CHECK 约束的完整语义（含 H2 无法表达的
- * 软删部分唯一索引 / NULLS NOT DISTINCT / COALESCE 索引列）。
+ * 软删部分唯一索引 / NULLS NOT DISTINCT / COALESCE 索引列），并锁定迁移历史。
  * Docker 不可用时自动跳过，不构成 DDL 已验证；DDL 变更必须定向执行本类。
  * </p>
  */
@@ -39,24 +36,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Testcontainers(disabledWithoutDocker = true)
 class AccessServiceSchemaPostgresTest {
 
-    private static final Path DDL_PATH = Path.of("..", "docs", "design", "schema", "access-service.sql");
-
+    private static String jdbcUrl;
     private static Connection conn;
     private static final java.util.Map<String, Long> freshDdlRows = new java.util.LinkedHashMap<>();
 
     @BeforeAll
     static void setup() throws Exception {
-        if (!Files.exists(DDL_PATH)) {
-            throw new IllegalStateException("access-service.sql 不存在：" + DDL_PATH.toAbsolutePath());
-        }
-        // 空库自跑 DDL 是本测试的被测对象：禁用模板克隆通道，从单例容器取独立空库，
+        // 空库经 Flyway 建库是被测对象：禁用模板克隆通道，从单例容器取独立空库，
         // stringtype=unspecified 由 ItInfra.jdbcUrl 通道附带（JSONB String 绑定语义不变）
-        String url = ItInfra.createStandaloneDatabase("schema_postgres_test");
-        conn = DriverManager.getConnection(url, ItInfra.username(), ItInfra.password());
-        String sql = Files.readString(DDL_PATH, StandardCharsets.UTF_8);
-        try (Statement s = conn.createStatement()) {
-            s.execute(sql);
-        }
+        jdbcUrl = ItInfra.createStandaloneDatabase("schema_postgres_test");
+        assertEquals(1, ItInfra.migrate(jdbcUrl), "空库首跑应执行且只执行 V1 一个迁移");
+        conn = DriverManager.getConnection(jdbcUrl, ItInfra.username(), ItInfra.password());
         for (String table : java.util.List.of("type_definition", "operation_permission", "system_config", "sys_oauth2_client")) {
             freshDdlRows.put(table, countRows(table));
         }
@@ -120,14 +110,33 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
-    @DisplayName("原样 DDL 可执行：权威表完整")
+    @DisplayName("Flyway 建成权威表：业务表完整（迁移历史表 flyway_schema_history 不计入业务表）")
     void shouldHaveCanonicalTables() throws SQLException {
         try (Statement s = conn.createStatement();
              ResultSet rs = s.executeQuery(
-                 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public'")) {
+                 "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
+                     + "AND table_name <> 'flyway_schema_history'")) {
             rs.next();
             assertEquals(41, rs.getLong(1));
         }
+    }
+
+    @Test
+    @DisplayName("迁移历史记录 V1 成功应用并带 checksum；重复迁移只校验、零执行")
+    void shouldRecordBaselineMigrationAndSkipRerun() throws SQLException {
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT version, script, type, checksum, success FROM flyway_schema_history ORDER BY installed_rank")) {
+            assertTrue(rs.next(), "flyway_schema_history 必须有迁移记录");
+            assertEquals("1", rs.getString("version"));
+            assertEquals("V1__init_schema.sql", rs.getString("script"));
+            assertEquals("SQL", rs.getString("type"));
+            assertTrue(rs.getObject("checksum") != null, "已应用迁移必须记录 checksum（启动校验依据）");
+            do {
+                assertTrue(rs.getBoolean("success"), "迁移记录必须全部成功：" + rs.getString("script"));
+            } while (rs.next());
+        }
+        assertEquals(0, ItInfra.migrate(jdbcUrl), "已迁移库再次迁移应零执行（只校验 checksum）");
     }
 
     @Test

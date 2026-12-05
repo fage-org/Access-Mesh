@@ -492,27 +492,28 @@ const user = createTestUser({ name: "admin", roles: ["admin"] });
 
 ### 10.2 容器测试必须复用共享基建（禁按类自起容器）
 
-PG 生命周期与 fork 槽位共用 `test-support` 测试源码，由服务模块的 test-source 引入，不发布测试支持模块或依赖其他服务 test-jar。access 门面仍为 `ItInfra`，保留 IAM DDL/租户夹具与 Redis 分库；example 使用 `ExamplePgInfra`，只加载 example DDL，不启动 Redis 或 IAM 模板。各模块维护自己的 schema 验收与独立 `testcontainers` execution，`skipTestcontainers` 对两者均适用。
+PG 生命周期与 fork 槽位共用 `test-support` 测试源码，由服务模块的 test-source 引入，不发布测试支持模块或依赖其他服务 test-jar。access 门面仍为 `ItInfra`：IAM 模板库由与应用同款的 Flyway 迁移建成（含租户 1 基线夹具，`PgTestInfra` 自身不绑定迁移工具），并负责 Redis 分库；example 使用 `ExamplePgInfra`，仍原样加载 example DDL，不启动 Redis 或 IAM 模板。各模块维护自己的 schema 验收与独立 `testcontainers` execution，`skipTestcontainers` 对两者均适用。
 
 使用 FlexTransactionManager 时，测试夹具的直接 JdbcTemplate 写入不能被当作 Mapper 事务的回滚证据；夹具应独立清理，或通过同一受管 Mapper 事务写入。回滚验收必须实际走生产 Mapper 并独立核对数据库结果，不能仅给测试方法加 `@Transactional` 就宣称 JDBC 夹具也回滚。
 
-当前权威 schema 采用 PG-only 校验（T-ACCESS-072）：日常非容器轨不再执行 H2 适配 DDL。DDL 变更须按所属服务定向运行 `AccessServiceSchemaPostgresTest` / `ExampleSchemaPgIT` 并确认实际执行、零 skip；Docker 不可用时不能宣称 DDL 已验证。此处不移除其他 H2 上下文，也不改变双 execution 隔离。
+当前权威 schema 采用 PG-only 校验（T-ACCESS-072），access-service 的唯一 DDL 编辑源是 Flyway 迁移脚本 `access-service/src/main/resources/db/migration/`（T-ACCESS-163）：日常非容器轨不再执行 H2 适配 DDL。DDL 变更须按所属服务定向运行并确认实际执行、零 skip——access-service 跑 `AccessServiceSchemaPostgresTest`（Flyway 实跑结构验收）与 `FlywayEmptyDatabaseBootPgIT`（应用连空库启动迁移），example 跑 `ExampleSchemaPgIT`；Docker 不可用时不能宣称 DDL 已验证。新增 `V<n>` 迁移脚本时同步调整这两类的迁移计数断言（空库迁移执行数、`flyway_schema_history` 行集），不得留旧值。H2 上下文没有 Flyway 支持模块，须以 `spring.flyway.enabled=false` 关闭应用启动自动迁移；连接池钉死为 1 条的上下文同理（Flyway 启动校验同时占主连接与迁移连接两条，如 `LoginSessionPgIT`）。此处不移除其他 H2 上下文，也不改变双 execution 隔离。
 
 ```java
-// ❌ 错误 — 自起容器对 + 类内全量 DDL（T-ACCESS-030 前旧形态，28 类 × 15-30s 冗余基建）
+// ❌ 错误 — 自起容器对 + 类内自行执行迁移脚本（T-ACCESS-030 前旧形态，28 类 × 15-30s 冗余基建）
 @Container
 static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine") ...;
 @BeforeAll
-static void setupSchema() { /* 自行执行 docs/design/schema/access-service.sql */ }
+static void setupSchema() { /* 自行执行迁移脚本 */ }
 
-// ✅ 正确 — 单例基建：模板克隆库（全量 DDL 每会话仅一次）+ 按类 Redis 逻辑库
+// ✅ 正确 — 单例基建：模板克隆库（Flyway 迁移每 fork 仅一次）+ 按类 Redis 逻辑库
 @Tag("testcontainers")
 @Testcontainers(disabledWithoutDocker = true)
 class SomethingPgIT {
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, SomethingPgIT.class);   // 标准通道
-        // 自建局部表/自证 DDL 的偏差类才用：ItInfra.register(registry, X.class, false);
+        ItInfra.register(registry, SomethingPgIT.class);   // 标准通道：Flyway 建成的模板克隆库
+        // 空库自建局部表的偏差类才用：ItInfra.register(registry, X.class, false)（同时关闭应用侧 Flyway）；
+        // 验证「应用自身迁移空库」才用：ItInfra.registerEmptyDatabase(registry, X.class)
     }
 }
 ```

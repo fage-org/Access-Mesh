@@ -72,7 +72,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ExampleBusinessFinalCheckE2EIT {
 
-    private static final Path DDL_PATH = Path.of("..", "docs", "design", "schema", "access-service.sql");
     private static final String ACCESS_SERVICE_CLASSES_DIR =
         Path.of("..", "access-service", "target", "classes").toAbsolutePath().toString();
     private static final String EXAMPLE_SERVICE_CLASSES_DIR =
@@ -131,11 +130,12 @@ class ExampleBusinessFinalCheckE2EIT {
 
     @BeforeAll
     static void bootStack() throws Exception {
-        String ddl = Files.readString(DDL_PATH, StandardCharsets.UTF_8);
+        // 权威迁移在空库执行一次（与应用子进程同版本、同 classpath:db/migration 脚本）；
+        // 子进程启动时 Flyway 只校验迁移历史
+        E2eAccessSchema.migrate(postgres);
         try (var conn = java.sql.DriverManager.getConnection(
             postgres.getJdbcUrl() + "?stringtype=unspecified", postgres.getUsername(), postgres.getPassword());
              var st = conn.createStatement()) {
-            st.execute(ddl);
             st.execute("INSERT INTO service_config (tenant_id, service_code, name, status) VALUES ("
                 + "1, 'example-service', 'Example Service', 1)");
             st.execute("INSERT INTO service_config (tenant_id, service_code, name, status) VALUES ("
@@ -1599,13 +1599,15 @@ class ExampleBusinessFinalCheckE2EIT {
 
     /**
      * example-service 子进程参数：共享类路径带入 gateway/access 依赖树自动配置（非本服务职责
-     * 的须排除，同既有形态）；<b>Feign/LoadBalancer 保持启用</b>（业务最终检查经 perm-client
-     * SDK 调 access-service），access-service 经 SimpleDiscoveryClient 静态实例解析。
+     * 的须排除，同既有形态）；Flyway 同属类路径传染（e2e 为建 access 库引入的 flyway-core 让
+     * 自动配置生效，example 库不归 Flyway 管），以开关关闭。<b>Feign/LoadBalancer 保持启用</b>
+     * （业务最终检查经 perm-client SDK 调 access-service），access-service 经 SimpleDiscoveryClient 静态实例解析。
      */
     private static List<String> exampleServiceArgs(int port, int accessPort) {
         return List.of(
             "--spring.main.web-application-type=servlet",
             "--server.port=" + port,
+            "--spring.flyway.enabled=false",
             "--spring.config.import=optional:classpath:/e2e-nope.yml",
             "--spring.cloud.nacos.config.enabled=false",
             "--spring.cloud.nacos.config.import-check.enabled=false",

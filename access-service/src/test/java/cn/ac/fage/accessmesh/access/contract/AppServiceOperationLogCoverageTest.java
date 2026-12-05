@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <b>仅校验已标注方法</b>：对 12 能力包（capability-structure §8.1）service.impl 包中已标注
  * {@link OperationLog} 的方法统一校验——module 三值化（ADMIN/PERMISSION/ACCESS）、
  * action 大写事件码、targetType 为小写物理表名（白名单见 {@link #KNOWN_TABLE_NAMES}，
- * 与 access-service.sql 同步）或逻辑对象码例外、summary/targetId 为合法 SpEL
+ * 与 V1__init_schema.sql 同步）或逻辑对象码例外、summary/targetId 为合法 SpEL
  * （纯文本单引号包裹）。engine.service（引擎对外查询编排）非能力包，不在扫描面（§8.4）。
  * </p>
  * <p>
@@ -72,7 +72,7 @@ class AppServiceOperationLogCoverageTest {
     private static final Set<String> TARGET_TYPE_EXCEPTIONS = Set.of("oauth2_token");
 
     /**
-     * 物理表名白名单（与 access-service.sql 同步）。targetType 必须命中该集合
+     * 物理表名白名单（与 V1__init_schema.sql 同步）。targetType 必须命中该集合
      * 或 {@link #TARGET_TYPE_EXCEPTIONS}，防止遗留非表名值（BATCH/SINGLE/oauth2_client 等）回潮。
      */
     private static final Set<String> KNOWN_TABLE_NAMES = Set.of(

@@ -3,7 +3,7 @@ doc_type: design
 title: 测试证据精简与维护成本优化
 status: adopted
 domain: cross-service
-last_reviewed: 2026-10-04
+last_reviewed: 2026-12-05
 ---
 
 # 测试证据精简与维护成本优化
@@ -43,7 +43,7 @@ last_reviewed: 2026-10-04
 | E2E | 只复用进程机械操作，业务数据、拓扑、就绪探针、身份与生命周期独立；中断/失败就绪时清理未交回的子进程。[075](../archive/2026-10-04/tasks/evidence/T-ACCESS-075/e2e-evidence.md) |
 | 前端 | 测试专用 defer/flush 去重；不同消费者的允许集合、键编码/golden、碰撞反例及页面接线保持。[FE063](../archive/2026-10-04/tasks/evidence/T-FE-063/frontend-evidence.md) |
 
-**PG-only 反馈边界**：2026-10-03 已明确接受：日常非容器轨不再执行适配 DDL，DDL 变更必须定向运行 AccessServiceSchemaPostgresTest 并确认实际执行、零 skip。Docker 不可用不能宣称 DDL 已验证。其他 H2 上下文与双 execution 隔离保持。
+**PG-only 反馈边界**：2026-10-03 已明确接受：日常非容器轨不再执行适配 DDL，DDL 变更必须定向运行 AccessServiceSchemaPostgresTest 并确认实际执行、零 skip。Docker 不可用不能宣称 DDL 已验证。其他 H2 上下文与双 execution 隔离保持。DDL 唯一编辑源切到 Flyway 迁移脚本后（T-ACCESS-163），空库建库与应用启动迁移一并由 FlywayEmptyDatabaseBootPgIT 锁定，定向运行范围随之扩为两者。
 
 <a id="rules-skill"></a>
 ## 5. 规则与技能

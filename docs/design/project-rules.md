@@ -3,7 +3,7 @@ doc_type: design
 title: 项目开发规范（PROJECT RULES）
 status: adopted
 domain: common
-last_reviewed: 2026-11-23
+last_reviewed: 2026-12-05
 ---
 
 # 项目开发规范（PROJECT RULES）
@@ -990,13 +990,14 @@ updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 deleted_at  TIMESTAMPTZ
 ```
 
-> 例外（以权威 DDL `docs/design/schema/access-service.sql` 为准）：`sys_login_log`、`operation_log`、`sys_job_log`、`permission_change_log` 四类日志表不做软删除；`sys_user_notice` 等纯关联状态表无审计字段、唯一索引不加 `WHERE delete_flag = 0`（行生命周期即业务状态，物理删除/唯一键即可表达）。
+> 例外（以权威 DDL `access-service/src/main/resources/db/migration/V1__init_schema.sql` 为准）：`sys_login_log`、`operation_log`、`sys_job_log`、`permission_change_log` 四类日志表不做软删除；`sys_user_notice` 等纯关联状态表无审计字段、唯一索引不加 `WHERE delete_flag = 0`（行生命周期即业务状态，物理删除/唯一键即可表达）。
 
 > 独立平台身份的范围性例外（Q-063）：`platform_account`、`sys_tenant` 是平台主数据，不含所属 `tenant_id`；`platform_audit_log` 不软删除，`target_tenant_id` 表示被操作租户而非平台账号所属租户。平台关键数据库变更与该独立审计同事务，不向租户 `operation_log` 写入虚构租户或用户。范围与接入约束见 [平台身份与数据边界](tenant-lifecycle.md#platform-data-boundary)，不放宽其他租户业务表的隔离要求。
 
 ### 13.3 设计原则
 
-- **无物理外键**：所有表关联默认为逻辑 ID，由应用层保证数据一致性。唯一例外：`resource_association` 按[资源关系设计](resource-association.md)使用 `(tenant_id, id)` 复合外键校验归属/引用目标的同租户身份（DDL 见 [schema 唯一权威](schema/access-service.sql)）；除此之外新增表不得引入物理外键。
+- **DDL 唯一编辑源（Flyway）**：access-service 表结构只修改 Flyway 迁移脚本 `access-service/src/main/resources/db/migration/`，应用启动自动迁移并校验 checksum；禁止在文档或别处维护第二份 DDL（`docs/design/schema/access-service.sql` 仅为索引）。首个正式版本发布前允许重写 `V1__init_schema.sql`，发布后严禁修改已发布迁移文件、改为新增 `V<n>` 脚本。重写 V1 或切换前的旧库（有表、无 `flyway_schema_history`）启动 fail-fast，按[重建手册](access-service-rebuild-runbook.md)清库重建，不开启 `baseline-on-migrate` 自动收编。example 演示库 DDL 不在此约束内。
+- **无物理外键**：所有表关联默认为逻辑 ID，由应用层保证数据一致性。唯一例外：`resource_association` 按[资源关系设计](resource-association.md)使用 `(tenant_id, id)` 复合外键校验归属/引用目标的同租户身份（DDL 见 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)）；除此之外新增表不得引入物理外键。
 - **软删除**：统一使用 `delete_flag`（删除时设为本行 id 值），可变业务表的唯一约束必须附加 `WHERE delete_flag = 0`；四类日志表与纯关联状态表例外见 §13.2。
 - **无 ENUM 类型**：枚举值使用 `INT` 或 `VARCHAR`，枚举含义在代码枚举类中维护。
 - **租户隔离（生成 SQL 与显式 SQL 并存）**：

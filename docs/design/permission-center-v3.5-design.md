@@ -71,7 +71,7 @@ v3.5 范围外的后续增量（L3 字段维度、`sys_menu_ref` 跨业务线复
 
 ### 2.1 sys_menu（极简化）
 
-sys_menu 表的权威 DDL 见 [`schema/access-service.sql`](schema/access-service.sql) `sys_menu` 节（PostgreSQL，v3.5 菜单零权限化最终态；旧 admin-service.sql 已归档至 `../archive/2026-08-22/schema/`）。本节仅描述 v3.5 关心的语义要点，不复制 DDL（避免与权威 schema 双源漂移）。
+sys_menu 表的权威 DDL 见 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql) `sys_menu` 节（PostgreSQL，v3.5 菜单零权限化最终态；旧 admin-service.sql 已归档至 `../archive/2026-08-22/schema/`）。本节仅描述 v3.5 关心的语义要点，不复制 DDL（避免与权威 schema 双源漂移）。
 
 **v3.5 语义要点**：
 - `menu_type`：5 值枚举 `DIR/MENU/EXTERNAL/IFRAME/HIDDEN`（schema 中以 VARCHAR(16) + 注释表达，PostgreSQL 无内联 ENUM）
@@ -105,7 +105,7 @@ private Long conditionId;       // L2 数据权限：自定义条件引用
 private String grantSource;
 ```
 
-> 注：本字段清单仅列 v3.5 关心的语义字段（数据权限相关），**非完整结构**。完整 DDL 见 `schema/access-service.sql` `role_resource_permission` 表（含 `abstract_role_id` / `resource_entity_id` / `resource_type` / `granted_bits` 等核心定位字段）。
+> 注：本字段清单仅列 v3.5 关心的语义字段（数据权限相关），**非完整结构**。完整 DDL 见 `V1__init_schema.sql` `role_resource_permission` 表（含 `abstract_role_id` / `resource_entity_id` / `resource_type` / `granted_bits` 等核心定位字段）。
 
 ### 2.4 删除/废弃清单
 

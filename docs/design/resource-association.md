@@ -50,7 +50,7 @@ last_reviewed: 2026-11-29（T-PERM-120 核查：§2 补关联领域服务不拆�
 
 归属/引用与 parent_id（树继承）、depend_on（授权依附）、owner_service_code（维护来源）分别建模。业务系统管理实例不自动取得类型/操作定义的任意修改权；类型及操作仍按可信注册和现有管理门禁登记。共享定义修改影响该类型全部实例，不能按单报表解释。
 
-存储须区分两种目标身份：专属关系指向具体资源实例，通用引用指向资源类型定义。通用整类引用不得展开成可分别编辑的逐实例关系，也不得为尚未新增的实例预建关系。只保留实际业务关系，不抽象任意关系种类、图遍历或策略插件。两种关系共用 resource_association，字段、唯一性及软删除形状见 [schema 唯一权威](schema/access-service.sql)。专属唯一归属不得仅凭应用层先查后写；禁止声称普通 CHECK 可以跨表读取类型模式来保证基数。
+存储须区分两种目标身份：专属关系指向具体资源实例，通用引用指向资源类型定义。通用整类引用不得展开成可分别编辑的逐实例关系，也不得为尚未新增的实例预建关系。只保留实际业务关系，不抽象任意关系种类、图遍历或策略插件。两种关系共用 resource_association，字段、唯一性及软删除形状见 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)。专属唯一归属不得仅凭应用层先查后写；禁止声称普通 CHECK 可以跨表读取类型模式来保证基数。
 
 <a id="ownership"></a>
 ## 4. 维护职责与信任边界
@@ -142,7 +142,7 @@ last_reviewed: 2026-11-29（T-PERM-120 核查：§2 补关联领域服务不拆�
 | G3 身份与发布 | 来源资格、乱序/重放、主资源晚到、FULL 清理、模式变更及树边界 | [发布字段/错误/预算](access-service-api-contract.md#resource-association-contract)、[持久化约束与锁序](access-service-architecture.md#resource-association-storage) |
 | G4 实施接线 | 所有写者、运行时与快照、目录来源切换、SDK/页面 | [任务入口核对](../archive/2026-10-22/tasks/T-ACCESS-145.md)、[example 接线](example-service-api-contract.md#resource-association-publication)、[原授权页](frontend/permission-grant.md) |
 
-接口详细字段和错误码归[契约总册](access-service-api-contract.md)，可执行表结构归[唯一 DDL](schema/access-service.sql)，查询语义归[引擎实现](engine/implementation.md#permission-query)，页面行为归[授权页设计](frontend/permission-grant.md)，业务发布与 SQL 映射归[example 设计](example-permission-demo.md)。本文件不复制另一份正式 API 或 DDL。
+接口详细字段和错误码归[契约总册](access-service-api-contract.md)，可执行表结构归[唯一 DDL](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)，查询语义归[引擎实现](engine/implementation.md#permission-query)，页面行为归[授权页设计](frontend/permission-grant.md)，业务发布与 SQL 映射归[example 设计](example-permission-demo.md)。本文件不复制另一份正式 API 或 DDL。
 
 <a id="verification"></a>
 ## 11. 验收与减法边界

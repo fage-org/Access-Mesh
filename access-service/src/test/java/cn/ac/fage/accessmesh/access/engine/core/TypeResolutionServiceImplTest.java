@@ -46,7 +46,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class TypeResolutionServiceImplTest {
 
-    /** type_definition 种子：user_type / LOCAL_USER = 3（docs/design/schema/access-service.sql） */
+    /** type_definition 种子：user_type / LOCAL_USER = 3（db/migration/V1__init_schema.sql） */
     private static final Integer LOCAL_USER_TYPE_VALUE = 3;
 
     @Mock private TypeDefinitionMapper typeDefinitionMapper;
