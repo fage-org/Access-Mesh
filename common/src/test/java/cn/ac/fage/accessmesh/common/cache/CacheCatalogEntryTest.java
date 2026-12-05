@@ -15,7 +15,7 @@ class CacheCatalogEntryTest {
     void builder_shouldCreateEntryWithAllFields() {
         CacheCatalogEntry<String> entry = CacheCatalogEntry.<String>builder()
             .code("test:cache")
-            .mode(CacheMode.L1_L2)
+            .mode(CacheMode.L1_ONLY)
             .l1Ttl(Duration.ofMinutes(10))
             .l1MaxSize(1000)
             .l2Ttl(Duration.ofHours(1))
@@ -23,7 +23,7 @@ class CacheCatalogEntryTest {
             .build();
 
         assertEquals("test:cache", entry.getCode());
-        assertEquals(CacheMode.L1_L2, entry.getMode());
+        assertEquals(CacheMode.L1_ONLY, entry.getMode());
         assertEquals(Duration.ofMinutes(10), entry.getL1Ttl());
         assertEquals(1000, entry.getL1MaxSize());
         assertEquals(Duration.ofHours(1), entry.getL2Ttl());
@@ -64,10 +64,8 @@ class CacheCatalogEntryTest {
     void builder_shouldCreateEntryWithComplexGeneric() {
         CacheCatalogEntry<java.util.Set<Long>> entry = CacheCatalogEntry.<java.util.Set<Long>>builder()
             .code("test:roles")
-            .mode(CacheMode.L1_L2)
-            .l1Ttl(Duration.ofMinutes(30))
-            .l1MaxSize(2000)
-            .l2Ttl(Duration.ofHours(1))
+            .mode(CacheMode.L2_ONLY)
+            .l2Ttl(Duration.ofSeconds(10))
             .valueType(new TypeRef<java.util.Set<Long>>() {})
             .build();
 
@@ -79,6 +77,7 @@ class CacheCatalogEntryTest {
     void builder_shouldThrowExceptionForMissingCode() {
         assertThrows(IllegalStateException.class, () ->
             CacheCatalogEntry.<String>builder()
+                .mode(CacheMode.L2_ONLY)
                 .valueType(new TypeRef<String>() {})
                 .build());
     }
@@ -88,6 +87,20 @@ class CacheCatalogEntryTest {
         assertThrows(IllegalStateException.class, () ->
             CacheCatalogEntry.<String>builder()
                 .code("test:cache")
+                .mode(CacheMode.L2_ONLY)
+                .build());
+    }
+
+    /**
+     * L1_L2 复合模式删除后不再有默认模式（T-ACCESS-166）：本地与分布式两种模式的一致性语义不同，
+     * 目录定义漏写 mode 必须在构建期失败，不得静默落到任一模式。
+     */
+    @Test
+    void builder_shouldThrowExceptionForMissingMode() {
+        assertThrows(IllegalStateException.class, () ->
+            CacheCatalogEntry.<String>builder()
+                .code("test:cache")
+                .valueType(new TypeRef<String>() {})
                 .build());
     }
 
@@ -95,10 +108,10 @@ class CacheCatalogEntryTest {
     void builder_shouldUseDefaultValues() {
         CacheCatalogEntry<String> entry = CacheCatalogEntry.<String>builder()
             .code("test:cache")
+            .mode(CacheMode.L2_ONLY)
             .valueType(new TypeRef<String>() {})
             .build();
 
-        assertEquals(CacheMode.L1_L2, entry.getMode());
         assertEquals(Duration.ofMinutes(10), entry.getL1Ttl());
         assertEquals(1000, entry.getL1MaxSize());
         assertEquals(Duration.ofMinutes(30), entry.getL2Ttl());

@@ -1,6 +1,7 @@
 package cn.ac.fage.accessmesh.access.engine.core;
 
 import cn.ac.fage.accessmesh.common.cache.CacheService;
+import cn.ac.fage.accessmesh.access.infrastructure.LockObserveSupport;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.projection.PermConstants;
@@ -10,6 +11,7 @@ import cn.ac.fage.accessmesh.access.user.mapper.AbstractUserMapper;
 import cn.ac.fage.accessmesh.access.role.mapper.UserRoleMapper;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import tools.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,6 +42,7 @@ class SubjectDomainServiceImplTest {
     @Mock private AbstractRoleMapper abstractRoleMapper;
     @Mock private AbstractUserMapper abstractUserMapper;
     @Mock private CacheService cacheService;
+    @Mock private LockObserveSupport lockObservation;
 
     private SubjectDomainServiceImpl service;
 
@@ -50,15 +53,47 @@ class SubjectDomainServiceImplTest {
             abstractRoleMapper,
             userRoleMapper,
             userRoleQueryMapper,
-            cacheService
+            cacheService,
+            lockObservation
         );
         // T-ACCESS-008：beginRead 委托真实实现——mock 默认返回 null 令牌会导致
         // putBatch(token) 断言失真
         org.mockito.Mockito.lenient().when(cacheService.beginRead(any(
                 cn.ac.fage.accessmesh.common.cache.CacheCatalogEntry.class)))
             .thenAnswer(inv -> new cn.ac.fage.accessmesh.common.cache.DefaultCacheService(
-                null, null, null, new cn.ac.fage.accessmesh.common.cache.CacheProperties(), null)
+                null, null, new cn.ac.fage.accessmesh.common.cache.CacheProperties())
                 .beginRead(inv.getArgument(0)));
+    }
+
+    @AfterEach
+    void clearTransaction() {
+        org.springframework.transaction.support.TransactionSynchronizationManager.clear();
+    }
+
+    /**
+     * T-ACCESS-166：主体锁取得后记录等待耗时（锁名 subject、携带租户与取锁起点），
+     * 供 LockObserveSupport 输出等待日志并登记事务结束时的持锁耗时。
+     */
+    @Test
+    void lockUserWritesShouldRecordWaitObservationAfterAcquiringTheLock() {
+        org.springframework.transaction.support.TransactionSynchronizationManager
+            .setActualTransactionActive(true);
+        when(lockObservation.start()).thenReturn(42L);
+
+        service.lockUserWrites(1L);
+
+        var order = org.mockito.Mockito.inOrder(lockObservation, abstractUserMapper);
+        order.verify(lockObservation).start();
+        order.verify(abstractUserMapper).lockUserWrites(1L);
+        order.verify(lockObservation).acquired("subject", 1L, 42L);
+    }
+
+    @Test
+    void lockUserWritesShouldRefuseOutsideTransactionWithoutTouchingTheLock() {
+        assertThrows(IllegalStateException.class, () -> service.lockUserWrites(1L));
+
+        verify(abstractUserMapper, never()).lockUserWrites(anyLong());
+        verify(lockObservation, never()).acquired(any(), any(), anyLong());
     }
 
     @Test

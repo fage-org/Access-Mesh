@@ -18,7 +18,8 @@ import java.util.Set;
  */
 public interface SubjectDomainService {
 
-    /** 写事务内先锁后读；组织/角色树锁先取，本锁须先于 RESOURCE_ENTITY 锁，保护主体生命周期与同步预载。 */
+    /** 写事务内先锁后读；组织/角色树锁先取，本锁须先于 RESOURCE_ENTITY 锁，保护主体生命周期与同步预载。
+     *  等待与持锁耗时经 LockObserveSupport 记录（T-ACCESS-166，同事务重复获取只记一次）。 */
     void lockUserWrites(Long tenantId);
 
     /** 写守卫使用的角色身份新鲜读，不经权限结果缓存。 */

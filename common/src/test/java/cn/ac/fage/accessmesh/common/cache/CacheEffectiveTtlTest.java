@@ -112,7 +112,7 @@ class CacheEffectiveTtlTest {
         clock.set(0);
         l2Store = new CapturingL2Store();
         properties = new CacheProperties();
-        cacheService = new DefaultCacheService(null, l2Store, null, properties, null, clock::get);
+        cacheService = new DefaultCacheService(l2Store, null, properties, clock::get);
     }
 
     private void advanceMs(long millis) {

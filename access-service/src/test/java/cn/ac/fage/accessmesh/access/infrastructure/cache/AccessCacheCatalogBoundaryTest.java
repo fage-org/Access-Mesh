@@ -22,7 +22,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 快照链路 6 目录（用户决策 2026-08-21）必须 L2_ONLY 且 TTL=10s（不创建授权 L1）；
  * 操作定义不进缓存（原 OPERATION_PERMISSIONS_BY_TYPE 已随 T-PERM-113 退役）；
  * ORG_VISIBILITY 保持 L2_ONLY 60s（code 于 039 越域归位为 access:org-visibility）；
- * DICT_TYPES 自 AdminCacheCatalog 迁入（code admin:dict-types 不变）。YAML 运维覆盖使有效 L2 TTL 超过 10s 时启动失败。
+ * DICT_TYPES 自 AdminCacheCatalog 迁入（code admin:dict-types 不变；T-ACCESS-166 随 L1_L2 模式删除改 L2_ONLY）。
+ * YAML 运维覆盖使有效 L2 TTL 超过 10s 时启动失败。
  * 安全预算：上游授权 L2(10s) + Gateway 回源截止(5s) + Gateway L1(15s) ≤ 30s
  * ——后两项上限由 gateway 模块 GatewayCacheBoundaryValidator 强制。
  * </p>
@@ -54,9 +55,22 @@ class AccessCacheCatalogBoundaryTest {
     void nonSnapshotCatalogs_shouldKeepOrdinaryModes() {
         assertThat(AccessCacheCatalog.ORG_VISIBILITY.getMode()).isEqualTo(CacheMode.L2_ONLY);
         assertThat(AccessCacheCatalog.ORG_VISIBILITY.getL2Ttl()).isEqualTo(Duration.ofSeconds(60));
-        assertThat(AccessCacheCatalog.DICT_TYPES.getMode()).isEqualTo(CacheMode.L1_L2);
-        assertThat(AccessCacheCatalog.DICT_TYPES.getL1Ttl()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(AccessCacheCatalog.DICT_TYPES.getMode()).isEqualTo(CacheMode.L2_ONLY);
         assertThat(AccessCacheCatalog.DICT_TYPES.getL2Ttl()).isEqualTo(Duration.ofMinutes(60));
+    }
+
+    /**
+     * T-ACCESS-166 缓存模型收敛锁（反射精确集）：access-service 全册目录一律 L2_ONLY——
+     * L1_L2 复合模式已从 common 删除，新增目录若带回本地副本（L1_ONLY）即红：
+     * 本地缓存会造成跨实例旧数据，失效不再有跨实例 L1 广播兜底。
+     */
+    @Test
+    void allAccessCatalogs_shouldBeL2Only() {
+        Set<CacheMode> modes = Arrays.stream(AccessCacheCatalog.class.getFields())
+            .filter(field -> field.getType() == CacheCatalogEntry.class)
+            .map(field -> ((CacheCatalogEntry<?>) readEntry(field)).getMode())
+            .collect(Collectors.toUnmodifiableSet());
+        assertThat(modes).isEqualTo(Set.of(CacheMode.L2_ONLY));
     }
 
     @Test
@@ -67,9 +81,9 @@ class AccessCacheCatalogBoundaryTest {
 
     @Test
     void dictTypesCode_shouldSurviveCatalogMergeUnchanged() {
-        // T-ACCESS-039 合一回归锁：DICT_TYPES 自 AdminCacheCatalog 迁入，code 与容量形态不变
+        // T-ACCESS-039 合一回归锁：DICT_TYPES 自 AdminCacheCatalog 迁入，code 不变
+        // （L1 容量形态断言随 T-ACCESS-166 删除 L1_L2 模式退役——L2_ONLY 目录无本地容量）
         assertThat(AccessCacheCatalog.DICT_TYPES.getCode()).isEqualTo("admin:dict-types");
-        assertThat(AccessCacheCatalog.DICT_TYPES.getL1MaxSize()).isEqualTo(500);
     }
 
     @Test
@@ -89,12 +103,16 @@ class AccessCacheCatalogBoundaryTest {
         assertThat(actual).isEqualTo(expected);
     }
 
-    private String readCode(Field field) {
+    private CacheCatalogEntry<?> readEntry(Field field) {
         try {
-            return ((CacheCatalogEntry<?>) field.get(null)).getCode();
+            return (CacheCatalogEntry<?>) field.get(null);
         } catch (IllegalAccessException e) {
             throw new IllegalStateException("无法读取 AccessCacheCatalog 常量: " + field.getName(), e);
         }
+    }
+
+    private String readCode(Field field) {
+        return readEntry(field).getCode();
     }
 
     @Test

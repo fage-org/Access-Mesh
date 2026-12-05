@@ -82,6 +82,10 @@ class UserLoginRowLockPgIT {
     private org.redisson.api.RedissonClient redisson;
     @Autowired
     private cn.ac.fage.accessmesh.access.infrastructure.PasswordResetLockSupport passwordResetLocks;
+    @Autowired
+    private cn.ac.fage.accessmesh.access.infrastructure.LockProperties lockProperties;
+    @Autowired
+    private cn.ac.fage.accessmesh.access.infrastructure.LockObserveSupport lockObservation;
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -109,7 +113,9 @@ class UserLoginRowLockPgIT {
                 try {
                     new TransactionTemplate(txManager).executeWithoutResult(status -> {
                         if (treeLock) {
-                            new cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport(ownerClient)
+                            // 树写锁经有界等待取锁（T-ACCESS-166）：中断契约在 tryLockAsync(wait, -1) 路径同样成立
+                            new cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport(
+                                    ownerClient, lockProperties, lockObservation)
                                 .lockTreeWrites(TENANT,
                                     cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.SYS_MENU);
                         } else {

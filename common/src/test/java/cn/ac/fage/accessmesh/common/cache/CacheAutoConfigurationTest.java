@@ -1,7 +1,6 @@
 package cn.ac.fage.accessmesh.common.cache;
 
 import cn.ac.fage.accessmesh.common.cache.impl.CaffeineLocalCacheStore;
-import cn.ac.fage.accessmesh.common.cache.impl.CombinedL1L2Store;
 import cn.ac.fage.accessmesh.common.cache.impl.RedissonBucketStore;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -17,7 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 class CacheAutoConfigurationTest {
 
@@ -57,7 +59,6 @@ class CacheAutoConfigurationTest {
 
             assertNotNull(cacheService);
             assertEquals(1, context.getBeanNamesForType(CacheService.class).length);
-            assertNull(readField(cacheService, "l1L2Store"));
             assertNull(readField(cacheService, "l2OnlyStore"));
             assertInstanceOf(CaffeineLocalCacheStore.class, readField(cacheService, "l1OnlyStore"));
         }
@@ -65,9 +66,10 @@ class CacheAutoConfigurationTest {
 
     @Test
     void cacheServiceShouldUseRedissonStoresWhenAvailable() throws Exception {
+        RedissonClient redisson = mock(RedissonClient.class);
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.registerBean(SimpleMeterRegistry.class, SimpleMeterRegistry::new);
-            context.registerBean(RedissonClient.class, () -> mock(RedissonClient.class));
+            context.registerBean(RedissonClient.class, () -> redisson);
             context.register(CacheAutoConfiguration.class);
             context.register(RedissonCacheAutoConfiguration.class);
             context.refresh();
@@ -76,9 +78,27 @@ class CacheAutoConfigurationTest {
 
             assertNotNull(cacheService);
             assertEquals(1, context.getBeanNamesForType(CacheService.class).length);
-            assertInstanceOf(CombinedL1L2Store.class, readField(cacheService, "l1L2Store"));
             assertInstanceOf(RedissonBucketStore.class, readField(cacheService, "l2OnlyStore"));
             assertInstanceOf(CaffeineLocalCacheStore.class, readField(cacheService, "l1OnlyStore"));
+        }
+    }
+
+    /**
+     * L1_L2 复合模式与 RTopic 跨实例 L1 失效广播已删除（T-ACCESS-166）：Redisson 可用时也只装配
+     * L2 存储，不再订阅失效 topic。
+     */
+    @Test
+    void redissonAvailableShouldNotSubscribeAnyCacheInvalidationTopic() {
+        RedissonClient redisson = mock(RedissonClient.class);
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(SimpleMeterRegistry.class, SimpleMeterRegistry::new);
+            context.registerBean(RedissonClient.class, () -> redisson);
+            context.register(CacheAutoConfiguration.class);
+            context.register(RedissonCacheAutoConfiguration.class);
+            context.refresh();
+
+            context.getBean(CacheService.class);
+            verify(redisson, never()).getTopic(anyString());
         }
     }
 

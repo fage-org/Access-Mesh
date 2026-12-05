@@ -786,7 +786,7 @@ public UserDetailResp getUserDetail(Long userId) { ... }
 - **MUST 先明确不变量和竞争入口**：列出管理、同步 single/FULL、批量、删除/清理及后台任务中会改写同一事实的入口，确认它们受同一保障覆盖。优先复用现有领域守卫；数据库唯一约束、条件 UPDATE/CAS、行锁、事务咨询锁能表达的原子性继续由数据库承担，任务租约和 fencing 不得用 Redis mutex 替换。
 - **MUST 统一 Redis 事务锁实现**：需要 Redis 互斥保护同步 Spring 数据库事务时，复用 `common.lock.RedisTransactionLocks`；已有业务门面如 `TreeWriteLockSupport`、`PasswordResetLockSupport` 必须优先复用。业务代码禁止直接获取/释放 `RLock`（含同步和异步 API）、自写 SET NX/Lua 锁或复制获取/释放 helper；此约束限定事务互斥，不把缓存、发布代次或租约协议视为锁替代品。
 - **MUST 对齐真实事务边界**：在实际事务及同步回调有效时、决定写入的首次读取之前获取，交由公共组件在 `afterCompletion` 释放；禁止在业务 `finally`、方法返回或 `afterCommit` 中提前解锁。支持范围、原线程责任和独立嵌套事务限制见公共规范，不得用该组件包裹跨线程或 Reactive 事务。
-- **MUST 明确竞争与故障语义**：按业务契约选择等待或非等待，锁键必须对应稳定业务身份及正确租户范围，同一对象的所有竞争入口共用同一键。取锁技术失败必须终止受保护写入，不能降级为无锁执行或伪装为竞争失败；续期和异常释放统一由公共组件负责。
+- **MUST 明确竞争与故障语义**：按业务契约选择等待或非等待，锁键必须对应稳定业务身份及正确租户范围，同一对象的所有竞争入口共用同一键。等待式获取必须有界——`RedisTransactionLocks.lock` 显式传入等待上限（租约仍由 watchdog 续期），等待耗尽抛 `LockBusyException`、事务回滚，由 access-service 映射为 HTTP 409 + `11114 LOCK_BUSY`（[等待上限与耗时观测](redis-transaction-locks.md#lock-wait-bound)）；不得恢复无限等待，也不得把超时当作无锁继续的许可。取锁技术失败必须终止受保护写入，不能降级为无锁执行或伪装为竞争失败；续期和异常释放统一由公共组件负责。
 - **MUST 核查完整锁序与新鲜读取**：把 Redis、PG 咨询锁及 SQL 隐式行锁纳入同一等待关系，复用既有锁时遵守[联合锁序](redis-transaction-locks.md#subject-lifecycle-lock)，不得只检查 Redis key 顺序。预读只能用于不可变身份定位，锁内决定受保护不变量的读取须使用当前数据库事实；不得用 MyBatis 一级缓存或 Redis 读取缓存决定可变化的持久化身份。加锁不能替代请求触达列更新及有效行校验。
 - **MUST 提供行为证据**：按[接入与验收](redis-transaction-locks.md#lock-verification)验证相互竞争入口、提交/回滚及适用的异常路径；复用现有真实 PG/Redis 测试，时序使用闩锁或提交闸门。仅证明 helper 被调用不足以证明业务互斥闭合。
 
@@ -864,12 +864,11 @@ public UserDetailResp getUserDetail(Long userId) { ... }
 - **类型描述符**: `CacheCatalogEntry<V>`（TTL 为 `java.time.Duration`，秒级精度）
 - **读取令牌**: `CacheReadToken<V>`（授权 L2 miss 剩余 TTL 回填辅助）
 - **模式枚举**: `CacheMode`
-- **L1_L2 实现**: `CombinedL1L2Store`
 - **L2_ONLY 实现**: `RedissonBucketStore`
 - **L1_ONLY 实现**: `CaffeineLocalCacheStore`
 - **配置**: `CacheProperties`（代码默认值 + `accessmesh.cache.default-config` / `accessmesh.cache.catalogs.*` 运维覆盖，Spring Boot Duration 文法如 `15s`/`5m`）
-- **跨实例 L1 失效广播**: `CacheInvalidationBroadcaster`（Redisson 可用时自动装配，L1_L2 目录失效时经 RTopic 广播，各实例订阅清理本地 L1）
-- **自动配置**: `CacheAutoConfiguration` 按 `accessmesh.cache.enabled` 装配唯一 `CacheService`（默认启用，显式 `false` 关闭）；`RedissonCacheAutoConfiguration` 只在 Redisson 可用时补充 store bean 与广播器
+- **自动配置**: `CacheAutoConfiguration` 按 `accessmesh.cache.enabled` 装配唯一 `CacheService`（默认启用，显式 `false` 关闭）；`RedissonCacheAutoConfiguration` 只在 Redisson 可用时补充 L2 store bean
+- **模式收敛**（T-ACCESS-166）：全平台只有 `access-service(L2_ONLY)` + `gateway(L1_ONLY)` 两种形态，`CacheCatalogEntry.mode` 必填；L1_L2 复合存储与 RTopic 跨实例 L1 失效广播已删除——目录不得带回本地副本，跨实例一致只靠共享 L2
 
 **核心规范**：
 
@@ -877,8 +876,7 @@ public UserDetailResp getUserDetail(Long userId) { ... }
 | ---------------- | ---------------------------------------------------- | --------------------------------------------------------- |
 | **业务调用模式** | `get` → miss 后业务加载 → `put` → `evictAfterCommit` | 统一使用显式 Cache Aside，不提供 loader 回调 API          |
 | **键格式**       | `{tenantId}:{catalogCode}:{identifier}`              | `catalogCode` 必须自带服务前缀，如 `perm:effective-roles` |
-| **L1_L2**        | `CombinedL1L2Store`                                  | Caffeine L1 + Redisson `RBucket` L2，条目级 TTL           |
-| **L2_ONLY**      | `RedissonBucketStore`                                | 纯 Redis 分布式缓存                                       |
+| **L2_ONLY**      | `RedissonBucketStore`                                | 纯 Redis 分布式缓存（access-service 全册目录）             |
 | **L1_ONLY**      | `CaffeineLocalCacheStore`                            | 纯本地缓存，适用于 gateway 等无 Redisson 依赖模块         |
 | **事务后失效**   | `evictAfterCommit` / `evictBatchAfterCommit`         | 由 `CacheService` 内部感知事务状态；回滚不失效            |
 | **全量失效**     | `evictAll(catalog, tenantId)` / `evictAll(catalog)`  | 后者为 catalog 级跨租户全清（订阅重连等恢复场景，L2 走 SCAN，禁止高频调用） |
@@ -889,7 +887,7 @@ public UserDetailResp getUserDetail(Long userId) { ... }
 
 - access-service 内可能影响接口权限快照的 6 个目录（`perm:effective-roles`、`perm:role-perm-snapshot`、`perm:type-value`、`perm:type-code`、`perm:condition-rules`、`perm:role-mutex-rule`）统一 **L2_ONLY、TTL≤10s、不创建授权 L1**；有效 L2 TTL 超限由 `PermCacheBoundaryValidator` 启动校验强制（含 YAML 覆盖值）。
 - Gateway 快照缓存 L1 TTL≤15s、快照加载全链路墙钟截止≤5s（`gateway.permission.snapshot-load-deadline`），由 `GatewayCacheBoundaryValidator` 启动校验强制；超截止不写缓存并固定 fail-closed 503。
-- 三段预算 10s + 5s + 15s ≤ 30s 构成最坏陈旧窗口上限；正常失效（事务提交后 evict 共享 L2 + 广播清理 Gateway/普通 L1）目标毫秒到亚秒级。
+- 三段预算 10s + 5s + 15s ≤ 30s 构成最坏陈旧窗口上限；正常失效（事务提交后 evict 共享 L2 + 权限变更发布清理 Gateway 本地快照）目标毫秒到亚秒级。
 - 权限缓存不可用时 access-service 绕过缓存查数据库；无法得到可信授权结果时 fail-closed。
 
 业务服务只允许注入 `CacheService`，不再为单个缓存创建 `CacheManager`、region 类或 loader 回调适配层。
@@ -918,6 +916,7 @@ public UserDetailResp getUserDetail(Long userId) { ... }
   - 读：先 `cacheService.get(...)`，miss 后由业务代码查询 DB 或领域服务，再显式 `put` / `putBatch`。
   - 写：先写 DB，再调用 `cacheService.evictAfterCommit(...)` 或 `evictBatchAfterCommit(...)`。
 - 业务代码不需要感知 store 内部细节，也不要自行规定 L1/L2 的内部操作顺序。
+- 全平台模式收敛（T-ACCESS-166）：access-service 目录一律 `L2_ONLY`（`AccessCacheCatalogBoundaryTest` 反射精确集锁定），gateway 目录一律 `L1_ONLY`；本地缓存与分布式缓存的一致性语义不同，`CacheCatalogEntry.mode` 不设默认值。
 
 ### 12.2 缓存 Key 命名规范
 
@@ -948,7 +947,6 @@ public UserDetailResp getUserDetail(Long userId) { ... }
 | 运维覆盖   | 使用 `accessmesh.cache.default-config.*` 与 `accessmesh.cache.catalogs.*` |
 | L1_ONLY    | 只配置 L1 TTL 与 size                                              |
 | L2_ONLY    | 只配置 L2 TTL                                                      |
-| L1_L2      | 同时配置 L1 与 L2                                                  |
 | 安全边界   | 快照链路 6 目录有效 L2 TTL≤10s、Gateway 快照 L1≤15s——超限启动失败  |
 
 具体 TTL 应按 catalog 粒度定义，不再使用模块私有的分散常量或 Spring Cache region 配置。

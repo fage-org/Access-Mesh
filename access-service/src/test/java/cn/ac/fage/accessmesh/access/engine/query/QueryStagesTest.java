@@ -803,7 +803,7 @@ class QueryStagesTest {
     void should_shareConditionReadTokenAndPinnedClock_whenStagesDiscoverDifferentConditions(int secondReadSeconds) throws Exception {
         AtomicLong nanos = new AtomicLong();
         DistributedCacheStore store = mock(DistributedCacheStore.class);
-        CacheService timed = new DefaultCacheService(null, store, null, new CacheProperties(), null, nanos::get);
+        CacheService timed = new DefaultCacheService(store, null, new CacheProperties(), nanos::get);
         when(cache.beginRead(AccessCacheCatalog.CONDITION_RULES)).thenAnswer(i -> timed.beginRead(AccessCacheCatalog.CONDITION_RULES));
         doAnswer(i -> {
             CacheReadToken<JsonNode> token = i.getArgument(0);
@@ -1045,7 +1045,7 @@ class QueryStagesTest {
             Set<Long> ids = i.getArgument(1);
             return List.of(first, second).stream().filter(row -> ids.contains(row.getAbstractRoleId())).toList();
         });
-        CacheService timed = new DefaultCacheService(null, mock(DistributedCacheStore.class), null, new CacheProperties(), null);
+        CacheService timed = new DefaultCacheService(mock(DistributedCacheStore.class), null, new CacheProperties());
         var token = timed.beginRead(AccessCacheCatalog.ROLE_PERM_SNAPSHOT);
         when(cache.beginRead(AccessCacheCatalog.ROLE_PERM_SNAPSHOT)).thenReturn(token);
         var result = (GrantSetResult) engine.execute(new QueryRequest(1L, new Roles(Set.of(10L, 20L)), CallerContext.of(null),
@@ -1070,7 +1070,7 @@ class QueryStagesTest {
     void should_keepFirstSnapshotTokenAcrossSqlChunks_whenDatabaseReadConsumesBudget(int readSeconds) {
         AtomicLong nanos = new AtomicLong();
         DistributedCacheStore store = mock(DistributedCacheStore.class);
-        CacheService timed = new DefaultCacheService(null, store, null, new CacheProperties(), null, nanos::get);
+        CacheService timed = new DefaultCacheService(store, null, new CacheProperties(), nanos::get);
         when(cache.beginRead(AccessCacheCatalog.ROLE_PERM_SNAPSHOT)).thenAnswer(i -> timed.beginRead(AccessCacheCatalog.ROLE_PERM_SNAPSHOT));
         doAnswer(i -> {
             CacheReadToken<List<cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry>> token = i.getArgument(0);

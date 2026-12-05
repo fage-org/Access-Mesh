@@ -80,7 +80,8 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
         // abstract_role/resource_entity 投影（parent 镜像组织树），须与角色管理/角色同步/资源域
         // 写入口按各自树锁串行——无锁窗口内父组织被并发删除（deleteOrg 的 hasChildren 检查与
         // 本次插入同瞬交叉时双双通过），子组织及其投影会落成树上不可见孤儿。锁序固定
-        // SYS_ORG→ABSTRACT_ROLE→RESOURCE_ENTITY（本类为全仓唯一多树持锁方，无反向持锁无死锁面）
+        // SYS_ORG→ABSTRACT_ROLE→RESOURCE_ENTITY（同事务取多把树锁的入口另有角色同步、角色删除与
+        // 类型定义删除，均按 ABSTRACT_ROLE→RESOURCE_ENTITY 全序，全仓无反向持锁无死锁面）
         treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.SYS_ORG);
         treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
         treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);

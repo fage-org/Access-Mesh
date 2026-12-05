@@ -128,15 +128,14 @@ class StaleBackfillLatchTest {
     void setUp() {
         clock.set(0);
         l2Store = new CapturingL2Store();
-        cacheService = new DefaultCacheService(null, l2Store, null, new CacheProperties(),
-            null, clock::get);
+        cacheService = new DefaultCacheService(l2Store, null, new CacheProperties(), clock::get);
 
         userRoleMapper = mock(UserRoleMapper.class);
         abstractRoleMapper = mock(AbstractRoleMapper.class);
         AbstractUserMapper abstractUserMapper = mock(AbstractUserMapper.class);
         subjectDomainService = new SubjectDomainServiceImpl(abstractUserMapper, abstractRoleMapper,
             userRoleMapper, mock(cn.ac.fage.accessmesh.access.role.mapper.UserRoleQueryMapper.class),
-            cacheService);
+            cacheService, mock(cn.ac.fage.accessmesh.access.infrastructure.LockObserveSupport.class));
     }
 
     private void advanceMs(long millis) {

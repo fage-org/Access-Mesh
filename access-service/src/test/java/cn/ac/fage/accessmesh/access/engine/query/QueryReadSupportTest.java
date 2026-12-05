@@ -227,7 +227,7 @@ class QueryReadSupportTest {
     void should_deductReadTimeAndNotRestartBudget_whenLaterMissesOrExpiredBudgetOccur() {
         AtomicLong clock = new AtomicLong();
         DistributedCacheStore store = mock(DistributedCacheStore.class);
-        CacheService realCache = new DefaultCacheService(null, store, null, new CacheProperties(), null, clock::get);
+        CacheService realCache = new DefaultCacheService(store, null, new CacheProperties(), clock::get);
         QueryReadSupport timed = new QueryReadSupport(types, operations, resources, roles, grants, realCache, new RolePermEntryMapper(), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
         when(grants.selectValidByRoleIds(1L, Set.of(10L))).thenAnswer(invocation -> {
             clock.set(Duration.ofSeconds(3).toNanos());

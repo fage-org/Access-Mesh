@@ -15,6 +15,7 @@ import cn.ac.fage.accessmesh.access.role.dto.projection.UserRoleProjection;
 import cn.ac.fage.accessmesh.common.cache.CacheReadToken;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
+import cn.ac.fage.accessmesh.access.infrastructure.LockObserveSupport;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,7 +37,7 @@ import java.util.stream.Collectors;
  * <p>
  * 合并 AbstractUserDomainServiceImpl、AbstractRoleDomainServiceImpl、UserRoleDomainServiceImpl 三个旧实现。
  * 提供用户、角色、用户角色关系的基础数据访问和解析功能。
- * 用户角色解析支持双层缓存（L1本地缓存 + L2 Redis缓存）。
+ * 用户角色解析经统一缓存（有效角色目录为 L2_ONLY Redis 缓存，授权读取不建本地 L1）。
  * GROUP_ROLE 运行时展开已退役（T-PERM-123）：user_role 中 target_type='GROUP_ROLE' 的存量绑定行被忽略，
  * 有效角色与原始持有候选只含直接持有。
  * </p>
@@ -49,8 +50,13 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
         if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("主体写守卫必须在事务中调用");
         }
+        long started = lockObservation.start();
         abstractUserMapper.lockUserWrites(tenantId);
+        lockObservation.acquired(SUBJECT_LOCK_NAME, tenantId, started);
     }
+
+    /** 耗时观测日志中的主体锁名（租户级事务锁，按 tenantId 字段区分）。 */
+    private static final String SUBJECT_LOCK_NAME = "subject";
 
 
     @Override
@@ -68,6 +74,7 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
     private final UserRoleMapper userRoleMapper;
     private final UserRoleQueryMapper userRoleQueryMapper;
     private final CacheService cacheService;
+    private final LockObserveSupport lockObservation;
 
     /**
      * 构造函数注入依赖
@@ -76,17 +83,20 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
      * @param abstractRoleMapper  抽象角色数据访问层
      * @param userRoleMapper      用户角色数据访问层
      * @param cacheService        统一缓存服务
+     * @param lockObservation     主体锁等待/持锁耗时观测（T-ACCESS-166）
      */
     public SubjectDomainServiceImpl(AbstractUserMapper abstractUserMapper,
                                     AbstractRoleMapper abstractRoleMapper,
                                     UserRoleMapper userRoleMapper,
                                     UserRoleQueryMapper userRoleQueryMapper,
-                                    CacheService cacheService) {
+                                    CacheService cacheService,
+                                    LockObserveSupport lockObservation) {
         this.abstractUserMapper = abstractUserMapper;
         this.abstractRoleMapper = abstractRoleMapper;
         this.userRoleMapper = userRoleMapper;
         this.userRoleQueryMapper = userRoleQueryMapper;
         this.cacheService = cacheService;
+        this.lockObservation = lockObservation;
     }
 
     // ===== AbstractUser =====
@@ -349,7 +359,7 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
      * 批量解析多个用户的有效角色（内部实现）
      * <p>
      * 实现真正的批量查询逻辑：
-     * 1. 先通过 CacheService 检查 L1/L2 缓存
+     * 1. 先通过 CacheService 检查 L2 缓存
      * 2. 批量查询未命中用户的UserRole记录
      * 3. 按用户分组直接持有的角色（存量 GROUP_ROLE 绑定行跳过）
      * 4. 批量过滤角色状态

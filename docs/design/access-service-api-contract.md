@@ -6,7 +6,7 @@ domain: cross-service
 supersedes:
   - docs/design/permission-center/api-contract.md
   - docs/design/services/admin-service-api-contract.md
-last_reviewed: 2026-11-30
+last_reviewed: 2026-12-05
 ---
 
 # access-service API 契约总册
@@ -205,6 +205,7 @@ JSON 字符串字段（type extra、domain-config extra、system-config configVa
 - **§2.2 路径**: T-ACCESS-042 起 URL 单命名空间——全部端点（管理面与权限面）统一挂载 `/api/access/<资源>/<动作>`, 外部路径=服务路径（Gateway `Path=/api/access/**` 单路由, 无 StripPrefix）. 本契约文档中所有路径即请求方实际使用的路径.
 - **请求体禁止 `tenantId`**: 服务端统一从 `X-Tenant-Id` Header 与 SecurityContext 读取. 前端经网关后无需感知.
 - **§1.2 业务错误码**: access-service 管理面（裸路径族）业务错误使用 `10001-19999` 段; 系统公共错误 (参数校验/系统异常) 使用 `90001-99999` 段, 由 `common` 模块统一定义.
+- **事务锁并发繁忙（T-ACCESS-166）**: 四棵树（组织/角色/菜单/资源实体）的写入口与资源/类型/接口同步写入口共用树写锁，等待竞争锁有上限 `accessmesh.lock.wait-timeout`（默认 8s，按每把锁各计，同一请求串行取多把树锁不共享预算）。等待耗尽仍未取得时本事务已回滚、未写入任何数据，返回 **HTTP 409** + `11114 LOCK_BUSY` 信封，调用方稍后重试即可；锁竞争是可重试的并发冲突，不落 5xx，也不计入服务错误率。Redis 取锁的技术失败不返回本码（仍为 500 + `99999`）；密码重置的非等待锁冲突维持 HTTP 200 + `10015`（见[重置并发边界](#password-reset-concurrency)）。等待上限的取值依据与锁耗时观测见[服务架构 §17.1](access-service-architecture.md#tree-write-lock)。
 - **§3.2 异常**: 业务拒绝 (资源不存在/状态冲突/默认树边界违规等) 抛 `BizException`; 安全拒绝 (操作者身份缺失/权限不足/越权) 抛 `SecurityException`; 技术故障 (DB/RPC/序列化) 抛 `SystemException`. **禁止**用 `SecurityException` 表达"资源不存在"或"参数非法".
 
 <a id="contract-section-2-7"></a>
@@ -3260,7 +3261,7 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 | 10801-10899 | OAuth2 客户端相关错误 |
 | 10901-10999 | 认证/外部服务相关错误 |
 | 11001-11099 | 组织树配置相关错误 |
-| 11101-11199 | 平台运营与租户生命周期错误 |
+| 11101-11199 | 平台运营与租户生命周期错误；11114 事务锁等待超时（跨管理面/权限面通用的并发拒绝） |
 | 11201-11299 | 审计日志交付相关错误 |
 | 20001-29999 | 权限域（角色/授权/资源/类型/条件/域/同步投影等）错误；20070-20079 操作准入协议 OPERATION_ADMISSION（契约总册 §25，T-ACCESS-056） |
 
@@ -3455,6 +3456,7 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 | `11111` | `TENANT_CODE_EXISTS` | 租户编码已存在且不可复用 | [平台与租户生命周期](#contract-section-26) |
 | `11112` | `TENANT_DISABLED` | 租户已停用 | [平台与租户生命周期](#contract-section-26) |
 | `11113` | `TENANT_GATE_NOT_READY` | 租户状态尚未就绪，请稍后重试 | [平台与租户生命周期](#contract-section-26) |
+| `11114` | `LOCK_BUSY` | 数据正在被其他请求处理，请稍后重试 | [§2.6](#contract-section-2-6) |
 | `10011` | `PASSWORD_UNCHANGED` | 强制改密时新密码不能与当前密码相同 | [平台与租户生命周期](#contract-section-26) |
 | `10012` | `PASSWORD_RESET_REQUIRED` | 请先修改自己的初始密码 | [平台与租户生命周期](#contract-section-26) |
 | `10013` | `PASSWORD_TOO_LONG` | 密码UTF-8字节长度不能超过72（约24个汉字），请缩短 | [§7.7](#contract-section-7-7) |
@@ -3920,6 +3922,7 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 | 11110 / 11111 | 租户不存在 / 编码已存在且不可复用 |
 | 11112 | 租户已停用 |
 | 11113 | 租户门禁未就绪或不可用 |
+| 11114 | 数据正在被其他请求处理：事务锁等待超时（HTTP 409，见 §2.6 事务锁并发繁忙） |
 
 ## 附录 A. 接口与前端 API 一一对照表（管理面家族）
 | 后端接口 | 前端 `user-manage.ts` 函数 | 状态 |

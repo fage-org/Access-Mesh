@@ -40,9 +40,9 @@ class InterfaceSnapshotCacheInvalidatorTest {
         ObjectMapper objectMapper = JsonMapper.builder().configureForJackson2().build();
         marker = new InvalidationMarker();
         loadRegistry = new InterfaceSnapshotLoadRegistry();
-        cacheService = new DefaultCacheService(null, null,
+        cacheService = new DefaultCacheService(null,
             new CaffeineLocalCacheStore(objectMapper, null, new CacheProperties()),
-            new CacheProperties(), null);
+            new CacheProperties());
         invalidator = new InterfaceSnapshotCacheInvalidator(cacheService, marker, loadRegistry,
             new cn.ac.fage.accessmesh.common.cache.CacheProperties());
     }

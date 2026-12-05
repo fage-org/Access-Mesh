@@ -299,8 +299,8 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 **落地实现（T-ACCESS-008，2026-08-21）**：
 
 - **快照链路 6 目录**（`perm:effective-roles`、`perm:role-perm-snapshot`、`perm:type-value`、`perm:type-code`、`perm:condition-rules`、`perm:role-mutex-rule`）L2_ONLY + 10s（设计定案①）；操作定义不进缓存（`OPERATION_PERMISSIONS_BY_TYPE` 已随 T-PERM-113 退役，判定面每请求新鲜库读）；`ORG_VISIBILITY` 保持 L2_ONLY 60s。`PermCacheBoundaryValidator` 启动强制有效 L2 TTL≤10s（含 YAML 覆盖）。
-- **剩余 TTL 回填**：`CacheService.beginRead` 令牌记录单调时钟起点（DB 读取前），`put(token,...)` 只写「读取起点 + catalog 有效 TTL」剩余 TTL、≤0 不写、批量/重试不重置；`put(..., Duration)` 单次有效 TTL 强制 cap catalog TTL。L1 层（Caffeine 固定过期）仅当 catalog L1 TTL 在预算内才写，否则跳过。
-- **普通 L1 跨实例失效**：L1_L2 目录 evict/evictAll 时经 RTopic `accessmesh:cache:l1-invalidate` 广播，各实例订阅清本地 L1；失败计 `cache.invalidate.failures` 指标，L1 TTL 兜底；回滚不失效。
+- **剩余 TTL 回填**：`CacheService.beginRead` 令牌记录单调时钟起点（DB 读取前），`put(token,...)` 只写「读取起点 + catalog 有效 TTL」剩余 TTL、≤0 不写、批量/重试不重置；`put(..., Duration)` 单次有效 TTL 强制 cap catalog TTL。
+- **缓存模式收敛**（T-ACCESS-166）：access-service 全册目录一律 L2_ONLY（含原 L1_L2 的 `DICT_TYPES`），无本地副本。原「普通 L1 跨实例失效广播」（RTopic `accessmesh:cache:l1-invalidate`）随 L1_L2 复合存储一并删除，跨实例一致只靠共享 L2；`access-service` 到 gateway 的权限变更发布/订阅通道不在其列，保持不变。
 - **Gateway**：快照缓存迁统一 CacheService（L1_ONLY `gw:interface-admission-snapshot` 15s/50000——T-ACCESS-059 操作准入快照，schema 与旧目录隔离；`accessmesh.cache.catalogs` 运维覆盖）；失效粒度用户级精确（跟踪索引 + 在途回源注册表候选；索引缺失由快照 TTL 兜底）+ 租户级兜底（设计定案③）；失效先递增代际再清缓存（防旧回源复活窗口）；固定 fail-closed（fail-mode/open/stale-allow 删除）；`snapshot-load-deadline` 5s 全链路墙钟硬截止（重试共享截止、超时不写缓存 503）；`GatewayCacheBoundaryValidator` 启动强制 L1≤15s、截止≤5s。
 
 <a id="operation-catalog-consistency"></a>
@@ -308,7 +308,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 
 2026-11-01 确认，[T-PERM-113](../archive/2026-12-04/tasks/T-PERM-113.md) 于 2026-11-02 实施。普通最终判定复用本次执行已从数据库批量装载的新鲜操作目录（`freshOperations`，与 `resolveOperations`/准入同桶共享），与准入的目录来源保持一致；请求内保留首次读取记忆，不承诺在途请求与后续数据库提交线性化。
 
-原 `OPERATION_PERMISSIONS_BY_TYPE` 的 L1_L2 长 TTL 目录（查库旧值越过提交后失效再回填的窗口来源）已整体退役：目录条目、`QueryReadSupport.maskOperations`、写路径五处 evict 失效（create/update/deleteOperations、resource_type 创建预置、type-definition/remove 级联）与线格式约束同批删除；其他缓存目录、授权快照剩余 TTL 与公共广播协议不变，未新增跨实例版本协调框架。缓存技能双副本已同步。
+原 `OPERATION_PERMISSIONS_BY_TYPE` 的长 TTL 目录（查库旧值越过提交后失效再回填的窗口来源）已整体退役：目录条目、`QueryReadSupport.maskOperations`、写路径五处 evict 失效（create/update/deleteOperations、resource_type 创建预置、type-definition/remove 级联）与线格式约束同批删除；其他缓存目录与授权快照剩余 TTL 不变，未新增跨实例版本协调框架（当时的普通 L1 跨实例广播协议已随 T-ACCESS-166 删除）。缓存技能双副本已同步。
 
 <a id="query-observation-boundary"></a>
 ### 查询规模与时间观测（已实施）
@@ -753,17 +753,17 @@ bootstrap 的 §14.4 最小集（`RESOURCE:VIEW`/`OPERATION:VIEW` scopeAll + `RO
 
 - **机制**：`TreeWriteLockSupport.lockTreeWrites(tenantId, target)` 取 Redisson 可重入锁
   `RLock`，key = `accessmesh:tree-write-lock:{treeKey}:{tenantId}`（treeKey 1-4 显式编号）。
-  阻塞获取不带 leaseTime，由 watchdog 自动续期（默认 30s、每 10s 续）——防持锁进程崩溃后
+  有界等待获取（`tryLockAsync(waitTime, -1, unit)`，上限见下「等待上限」）；租约传 -1、不设固定 leaseTime，由 watchdog 自动续期（默认 30s、每 10s 续）——防持锁进程崩溃后
   死锁；**释放挂 `TransactionSynchronization.afterCompletion`**（事务 commit/rollback 后
   同线程回调 unlock），堵死「解锁先于提交」缝隙：unlock 若写在事务方法体内，与 AOP 代理的
   实际提交之间存在空隙，后进锁者校验读不到未提交数据，窗口复现。unlock 失败仅告警，由
   watchdog 停止后的 lease TTL 兜底释放。
-- 获取与释放通过 `common.lock.RedisTransactionLocks` 处理；线程中断不取消可能迟到成功的获取结果，详见[公共事务锁中断边界](#transaction-lock-interruption)。树锁继续等待竞争锁，不增加等待超时。
+- 获取与释放通过 `common.lock.RedisTransactionLocks` 处理；线程中断不取消可能迟到成功的获取结果，详见[公共事务锁中断边界](#transaction-lock-interruption)。树锁等待有界，见下「等待上限」。
 - **已知边界（定案接受）**：①watchdog 依赖与 Redis 的连接——网络分区/JVM 长暂停超 30s
   无续期时锁被逐出而事务仍在跑，窗口复现（概率极低）；②Redis 不可用时取锁失败即写入口
   失败（fail-closed；跳锁等于窗口大开，不可选）。正确性依赖 READ_COMMITTED（PG 语句级
   快照，拿到锁后的校验查询可见他人已提交数据）；若改 REPEATABLE_READ 需把锁提到事务外层。
-- **等待取舍**：不增加 `tryLock` / `lock_timeout` 等待保险丝，以免误杀排在 full-sync 后的合法长等待；与 §17.2 不配置 statement_timeout 同向。故障恢复依靠重启持锁实例或 watchdog 停止后的 lease TTL 释放。锁模型或 full-sync 执行边界变化时复核。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 41 行）。
+- **等待上限**（T-ACCESS-166，取代 2026-09-06「不加等待保险丝」的定案，依据[重构方案 §11.2](iam-architecture-refactoring-design.md#s11-2-cache-lock)）：取锁经 `tryLockAsync(waitTime, -1, unit)` 有界等待，上限 `accessmesh.lock.wait-timeout`（默认 8s，按每把锁各计）。默认值须低于前端请求超时（10s）并留余量：等满一把锁的请求才能把明确的「请稍后重试」在浏览器超时前送到；调到同值或更长则浏览器先超时，用户看到的只是请求超时提示。同一事务串行取多把树锁的入口不共享预算，最坏累计为上限的 N 倍（组织新建/修改/删除取 3 把，角色全量同步、单角色同步、角色删除、类型定义删除取 2 把）；累计等待或临近上限才取到锁的请求，可能在浏览器超时后仍执行并提交。默认值原定 10~15s，2026-12-05 按 T-ACCESS-166 的 claude 外评 P2-1 经用户确认改为 8s，不引入请求级共享等待预算。等待耗尽抛 `LockBusyException`，事务回滚并由 `LockBusyExceptionHandler` 映射为 HTTP 409 + `11114 LOCK_BUSY`（[契约总册 §2.6](access-service-api-contract.md#contract-section-2-6)）。目的：持锁事务滞留时并发请求不再无限排队耗尽 Servlet 线程与数据库连接。与 §17.2 不配置 statement_timeout 互不影响——后者约束单条 SQL，本项约束取锁排队。故障恢复仍可依靠重启持锁实例或 watchdog 停止后的 lease TTL 释放。锁模型或 full-sync 执行边界变化时复核。原定案来源：[决策登记快照](../archive/2026-09-26/decision-registry-before.md)（原第 41 行）。
 
 - **历史注记**：首个实现为 `pg_advisory_xact_lock`（随事务原子释放），同日按定案变更切换为
   Redisson。advisory 路径经 MyBatis mapper 执行才有效（JdbcTemplate 直连在事务内拿到的连接
@@ -784,8 +784,10 @@ bootstrap 的 §14.4 最小集（`RESOURCE:VIEW`/`OPERATION:VIEW` scopeAll + `RO
   （相同即 no-op 跳过校验）。资源实体同步判环先于版本写入（拒绝不推进同步版本，full-sync
   内存图判环 + 已应用边镜像，经 cyclePreChecked 跳过逐项 DB 判环防 N+1）。事务外调用
   fail-fast 拒绝。
-- **代价**：持锁事务（如 full-sync 批量单事务）期间并发 move 在连接上排队等待——管理操作低频，
-  可接受（设计定案）。
+- **代价**：持锁事务（如 full-sync 批量单事务）期间并发 move 在锁上排队，至多等待
+  `accessmesh.lock.wait-timeout`，超过即以 409 + `11114` 被拒绝、由调用方稍后重试——管理操作低频，
+  可接受。主体锁是 PostgreSQL 事务咨询锁，不在有界等待范围内（全量同步期间的排队表现见
+  [运维手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)）。
 - **验证**：`TreeCycleHardeningPgIT` 锁互斥用例（持锁事务提交前同键 tryLock false、事务
   afterCompletion 释放后 true）+ 双线程同瞬交叉移动用例（恰好一成一败 10207，2-环不落库）。
 
@@ -835,7 +837,7 @@ T-ACCESS-120：密码重置锁与树写锁共同通过异步 Redisson 命令获�
 
 进入获取前已中断的线程直接失败，不发送取锁命令。等待中被中断时保留中断标记，等待该命令结果确定；若实际取得锁，先在原 owner 线程尝试释放并等待结果，再抛出技术异常，不能进入业务写入。未中断且成功时注册 afterCompletion；注册失败立即尝试释放。解锁也等待异步结果完成，不因线程已有中断标记丢弃结果；失败只告警，不覆盖原错误或已确定的事务结果。
 
-“非等待重置”只表示不排队竞争已被占用的锁，仍需等待 Redis 命令结果；树写锁继续等待前一持有者释放，包括获取过程中被中断时等待结果确定的阶段。此处不添加固定 TTL、超时保险丝、后台补偿队列或自动重试，不改变三个重置入口及树写入的键空间、门禁和正常事务释放时机。
+“非等待重置”只表示不排队竞争已被占用的锁，仍需等待 Redis 命令结果；树写锁在等待上限内等待前一持有者释放（T-ACCESS-166 起 `accessmesh.lock.wait-timeout`，默认 8s、按每把锁各计，耗尽按[§17.1 等待上限](#tree-write-lock)拒绝），包括获取过程中被中断时等待结果确定的阶段——有界等待下该阶段至多持续到等待上限，上述中断处理不因之改变。此处不添加固定 TTL、后台补偿队列或自动重试，不改变三个重置入口及树写入的键空间、门禁和正常事务释放时机。等待与持锁耗时的观测口径见[等待上限与耗时观测](redis-transaction-locks.md#lock-wait-bound)。
 
 
 <a id="backend-write-concurrency"></a>

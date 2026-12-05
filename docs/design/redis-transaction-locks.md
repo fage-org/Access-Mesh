@@ -3,12 +3,12 @@ doc_type: design
 title: 公共 Redis 事务锁与后端并发接入规范
 status: adopted
 domain: common
-last_reviewed: 2026-11-30
+last_reviewed: 2026-12-05
 ---
 
 # 公共 Redis 事务锁与后端并发接入规范
 
-> 当前实现已完成，[实施计划](../archive/2026-10-18/backend-concurrency-hardening.md)、[验收记录](../archive/2026-10-18/tasks/evidence/backend-concurrency/verification.md)及[类型身份写入核实](../archive/2026-10-18/tasks/evidence/T-ACCESS-129/verification.md)保存范围和证据。既有树锁、重置锁、数据库租约与接受边界保持。
+> 当前实现已完成，[实施计划](../archive/2026-10-18/backend-concurrency-hardening.md)、[验收记录](../archive/2026-10-18/tasks/evidence/backend-concurrency/verification.md)及[类型身份写入核实](../archive/2026-10-18/tasks/evidence/T-ACCESS-129/verification.md)保存范围和证据。既有树锁、重置锁、数据库租约与接受边界保持；等待式获取的有界等待与耗时观测由 T-ACCESS-166 落地（见[等待上限与耗时观测](#lock-wait-bound)）。
 
 ## 适用范围与现状
 
@@ -16,7 +16,7 @@ last_reviewed: 2026-11-30
 
 `common.lock.RedisTransactionLocks` 承担原 access-service helper 的获取结果、事务结束释放与异常/中断清理。业务侧继续决定锁对象、竞争处理和需要保护的读取。提取公共类本身不会修复未参与互斥的写入口、锁前旧快照、MyBatis 一级缓存及整行旧值回写。
 
-现有使用者为 TreeWriteLockSupport（等待）和 PasswordResetLockSupport（非等待）；现行键空间和错误码保留。公共模块 Redis/Redisson 依赖保持 optional，不新增自动配置注册，不让 SDK、Gateway 或无 Redis 宿主被迫装配客户端。
+现有使用者为 TreeWriteLockSupport（有界等待）和 PasswordResetLockSupport（非等待）；键空间保留，等待式获取的等待上限与超时映射见[等待上限与耗时观测](#lock-wait-bound)。公共模块 Redis/Redisson 依赖保持 optional，不新增自动配置注册，不让 SDK、Gateway 或无 Redis 宿主被迫装配客户端。
 
 <a id="transaction-lock-contract"></a>
 ## 公共 API 与事务契约
@@ -24,17 +24,32 @@ last_reviewed: 2026-11-30
 位置：common/src/main/java/cn/ac/fage/accessmesh/common/lock/RedisTransactionLocks.java。
 
 ```java
-public static void lock(RedissonClient client, String key);
+public static void lock(RedissonClient client, String key, Duration waitTime);
 public static boolean tryLock(RedissonClient client, String key);
 ```
 
 两个入口共用私有获取/释放实现，避免 boolean 参数出现在调用处。它们只面向同步 Spring 事务：获取前 actual transaction 与 transaction synchronization 均须有效；业务键在调用前确定，不能拼接未经规整的原始输入。TreeWriteLockSupport/PasswordResetLockSupport 保留为业务门面，common 不引用 access-service 或 perm-common，不定义业务错误码。
 
-- lock 等待竞争锁；tryLock 仅在竞争失败时返回 false，Redis 故障不能伪装成业务冲突或本地无锁继续。
-- 不传固定 leaseTime，复用 watchdog。中断前置拒绝；获取过程中中断则等待异步结果确定，若成功先尝试释放，再以保留中断标记的技术异常退出。
+- lock 最多等待 waitTime 竞争锁，取锁命令固定为 `tryLockAsync(waitTime, -1, unit)`：等待耗尽仍未取得时抛非受检的 `common.lock.LockBusyException`，事务回滚、不登记释放、不降级为无锁继续。tryLock 仅在竞争失败时返回 false。两种形态下 Redis 故障都以原技术异常上抛，不能伪装成业务竞争或本地无锁继续。
+- waitTime 由调用方显式传入且必须为正值（不等待的竞争拒绝用 tryLock 表达）；common 不绑定 Spring 配置，默认值由宿主服务的配置提供（access-service 见[等待上限与耗时观测](#lock-wait-bound)）。
+- 租约恒传 -1，复用 watchdog。中断前置拒绝；获取过程中中断则等待异步结果确定（至多 waitTime），若成功先尝试释放，再以保留中断标记的技术异常退出。
 - 成功获取后注册 afterCompletion，提交、回滚或未知结果均尝试解锁；注册失败立即清理。解锁等待异步结果，失败记日志，不改写已确定的事务结果。
 - 同一同步事务重入沿用现有配平机制。不得把接口用于跨线程持有/释放、Reactive 事务或持锁后在独立 REQUIRES_NEW 事务中重入同 key；这些不在当前支持范围内。
 - 不提供 try-with-resources 方法体释放、注解/AOP/SpEL、自动重试、补偿队列、配置化锁目录或多锁自动排序；当前没有调用方需要这些能力。
+
+<a id="lock-wait-bound"></a>
+## 等待上限与耗时观测
+
+有界等待（T-ACCESS-166，[重构方案 §11.2](iam-architecture-refactoring-design.md#s11-2-cache-lock)）取代原「树写锁不设等待保险丝」的口径：持锁事务滞留时，并发请求不再无限排队耗尽 Servlet 线程与数据库连接。
+
+- **等待上限**：`TreeWriteLockSupport` 取树写锁的等待上限为 `accessmesh.lock.wait-timeout`（access-service 配置，默认 8s，须为正数，可被 Nacos 覆盖），按**每把锁**各计一次。默认值须低于前端请求超时（10s）并留出余量（网关转发、鉴权与返回），等满一把锁的请求才能把「请稍后重试」送到浏览器；调到同值或更长时浏览器先超时，用户看到的只是请求超时提示。同一事务串行取多把树锁的入口不共享预算，最坏累计为上限的 N 倍：组织新建/修改/删除取 3 把（默认 24s），角色全量同步、单角色同步、角色删除、类型定义删除取 2 把（默认 16s）；累计等待、或临近上限才取到锁的请求，可能在浏览器超时后仍执行并提交。默认值原定 10~15 秒，2026-12-05 按 T-ACCESS-166 的 claude 外评 P2-1 经用户确认改为 8s；不引入请求级共享等待预算——共享预算会把两把锁之间的业务处理时间一并计入，长事务后段才取第二把锁时预算可能已近耗尽。
+- **超时对外形态**：`LockBusyException` 由 access-service 的 `LockBusyExceptionHandler` 以高于 common 兜底的优先级映射为 HTTP 409 + `11114 LOCK_BUSY`（[契约总册 §2.6](access-service-api-contract.md#contract-section-2-6)）。锁竞争是调用方稍后重试即可恢复的并发冲突，不落 5xx、不计入服务错误率告警；对外只回友好提示，锁键只进日志。Redis 取锁的技术失败不走该映射，仍为 500 + 系统错误码。
+- **范围**：有界等待只覆盖公共 Redis 事务锁的等待式获取，当前唯一调用方是树写锁。主体锁（`pg_advisory_xact_lock`，PostgreSQL 事务咨询锁）不在本机制内，仍按[主体生命周期与同步](#subject-lifecycle-lock)排队，全量同步期间的排队表现见[运维手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)。
+- **耗时观测**（承接原 T-PERM-127 的纯日志需求）：`SubjectDomainServiceImpl.lockUserWrites` 与 `TreeWriteLockSupport.lockTreeWrites` 取得锁后经 `LockObserveSupport` 记录——
+  - 等待耗时 `waitMs`：取锁调用的耗时，取到后立即输出；持锁耗时 `holdMs`：事务内首次取得该锁到事务结束，在事务结束回调里输出，事务结果取自 afterCompletion 状态（`COMMIT` / `ROLLBACK` / 其余 `UNKNOWN`）。
+  - 字段为 `lock`（主体锁 `subject`，树锁 `tree:{锁键}`）、`tenantId`、`requestId`、`waitMs` 或 `holdMs`、`outcome`，单行结构化输出，不含业务数据。`requestId` 取自请求上下文，非 HTTP 线程如实为 null。
+  - 同一事务对同一把锁重复获取只记一次等待与一次持锁；去重只作用于日志，每次实际获取仍各自登记释放，N 次加锁 N 次解锁的配平不变。
+  - 达到阈值输出 WARN、否则 DEBUG；阈值 `accessmesh.lock.observe.warn-wait-ms`（默认 1000）与 `warn-hold-ms`（默认 5000），0 表示该项不告警，负值启动失败。观测自身的失败只告警，不改变取锁结果或事务结果；作用域随事务绑定并在挂起/恢复/结束时对应处理，登记失败即撤回，避免线程池复用线程上残留去重记录。
 
 <a id="lock-integration"></a>
 ## 业务接入规范
@@ -65,13 +80,13 @@ public static boolean tryLock(RedissonClient client, String key);
 
 资源关系写生命周期（T-ACCESS-146）复用 RESOURCE_ENTITY 边界：资源 single/FULL、类型用途变更与删除、归属/引用应用、删除集合扩展与关系回收均在同一事务持锁；不新增锁键或另一套释放机制。关系批量读取与类型/实体锁内读取显式避开 MyBatis 会话旧值。`ResourceAssociationDomainPgIT` 使用真实提交闸门覆盖竞争绑定、未提交字段发布与主资源删除、未提交引用与类型用途修改；授权提交和失效消费由 T-ACCESS-148 接入同一边界。
 
-现有公共实现与树写/重置门面迁移已完成，真实 Redis 中断迟到成功、事务提交/回滚、重入和身份键隔离证据保持。新增接入须覆盖相互竞争入口是否共用锁、锁是否持续到真实提交/回滚、锁内读取是否新鲜，以及所选竞争模式和适用异常路径；公共机制已有的证据优先复用，不为每个调用方重复整套底层测试。修复并发缺陷的新增用例必须在旧实现下稳定失败；使用闩锁/提交闸门安排交错，不依靠裸 sleep。数据库行为使用既有 ItInfra，单元模拟不能代替持久化结果。
+现有公共实现与树写/重置门面迁移已完成，真实 Redis 中断迟到成功、事务提交/回滚、重入和身份键隔离证据保持。新增接入须覆盖相互竞争入口是否共用锁、锁是否持续到真实提交/回滚、锁内读取是否新鲜，以及所选竞争模式和适用异常路径；公共机制已有的证据优先复用，不为每个调用方重复整套底层测试。修复并发缺陷的新增用例必须在旧实现下稳定失败；使用闩锁/提交闸门安排交错，不依靠裸 sleep。等待式接入另须覆盖等待耗尽路径：持锁方以闩锁停在事务内，等待方用短等待上限（100~300ms）取同一把锁，断言抛 `LockBusyException`、持有者的锁未被释放、持有者事务结束后锁恢复可取（先例 `TreeCycleHardeningPgIT`）。数据库行为使用既有 ItInfra，单元模拟不能代替持久化结果。
 
 common API 变化后先 install 刷新上游 SNAPSHOT；各批先定向验证，实施收口执行根 reactor 的 mvn test -T 1C（包含 E2E/heavy），输出整文件保存且运行时不得改源码。实现完成再按代码轨、文档轨独立本地评审；不会自动追加外部评审。
 
 ## 边界
 
-Redis 互斥不是数据库提交或外部副作用的强一致证明。原有树锁续期丢失边界、重置提交后交付窗口保持在原适用范围内；新增业务不能自动继承未论证的例外。更强的故障隔离应使用对应数据库约束/条件更新/fencing，不通过任意延长 TTL 声称解决。
+Redis 互斥不是数据库提交或外部副作用的强一致证明。原有树锁续期丢失边界、重置提交后交付窗口保持在原适用范围内；新增业务不能自动继承未论证的例外。更强的故障隔离应使用对应数据库约束/条件更新/fencing，不通过任意延长 TTL 声称解决。等待上限只约束排队时长，不改变锁序、键空间与「锁先于首次读取」的要求；排在长事务（如全量同步）之后的树写请求等待耗尽即被拒绝，重试时机由调用方决定。
 
 
 ## 排查来源与处置
@@ -113,7 +128,7 @@ OAuth2 客户端、任务、条件、互斥规则、已有系统配置、域配�
 <a id="subject-lifecycle-lock"></a>
 ### 主体生命周期与同步
 
-`SubjectDomainService.lockUserWrites` 是共同领域入口，`LocalProjectionDomainService` 仅提供既有跨能力门面的委托。实际 SQL 单源为 `AbstractUserMapper.lockUserWrites`，沿用原管理员连续性锁的 PostgreSQL 事务咨询键 `(106, hashtext(tenantId))`；原 SysUserMapper 注解 SQL 入口删除。查询经 Mapper 执行并清理会话缓存，不能改为不参与 Flex 事务的裸 JdbcTemplate。事务外调用拒绝。
+`SubjectDomainService.lockUserWrites` 是共同领域入口，`LocalProjectionDomainService` 仅提供既有跨能力门面的委托。实际 SQL 单源为 `AbstractUserMapper.lockUserWrites`，沿用原管理员连续性锁的 PostgreSQL 事务咨询键 `(106, hashtext(tenantId))`；原 SysUserMapper 注解 SQL 入口删除。查询经 Mapper 执行并清理会话缓存，不能改为不参与 Flex 事务的裸 JdbcTemplate。事务外调用拒绝。取得锁后的等待与持锁耗时经 `LockObserveSupport` 记录（[等待上限与耗时观测](#lock-wait-bound)）。
 
 同一租户的原生主体创建/更新/启停/删除、管理主体创建/更新/删除、用户组织 assign/remove、管理角色成员分配/撤回、主体 single/FULL 同步和 user-role single/FULL 同步共用此边界；已有管理员连续性 begin 委托该入口，资格判定与错误码不变。锁必须先于目标读取、FULL 预载及版本 CAS；FULL 与 single 不会在版本仲裁后继续应用旧预载。绑定与删除持有至事务结束，绑定不能在删除清理后依据旧主体身份补入新关联。初始固定图仍由原开通/初始化隔离机制保护。
 

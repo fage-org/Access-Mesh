@@ -3,22 +3,22 @@ name: dual-layer-cache-framework
 description: >-
   AccessMesh 统一缓存框架规范。
   TRIGGER when: 涉及缓存相关代码、`CacheService`、`CacheCatalogEntry`、`CacheMode`、
-  `CombinedL1L2Store`、`RedissonBucketStore`、`CaffeineLocalCacheStore`、
+  `RedissonBucketStore`、`CaffeineLocalCacheStore`、
   `CacheAutoConfiguration`、`RedissonCacheAutoConfiguration`、`CacheReadToken`、
-  `CacheInvalidationBroadcaster`、缓存失效逻辑、关键词 "cache"、"缓存"、
+  缓存失效逻辑、关键词 "cache"、"缓存"、
   "Redis"、"Redisson"、"Caffeine"、"evictAfterCommit"、"getBatch"、`CacheProperties`、
   "剩余 TTL"、"beginRead"、"单次有效 TTL"。
 origin: project
 metadata:
   project: AccessMesh
-  version: "3.2.0"
+  version: "3.3.0"
 ---
 
 # 统一缓存框架规范
 
 涉及 Redis/Redisson **事务互斥锁**时，先读[工程规范 §9.4](../../../docs/design/project-rules.md#backend-concurrency)与[公共锁规范](../../../docs/design/redis-transaction-locks.md)。本技能的缓存故障回源规则不适用于取锁失败，不能据此继续无锁写入；锁规范由该入口统一维护。
 
-本技能描述 AccessMesh 当前生效的统一缓存方案。缓存基础设施已经从旧的 `GenericCacheManager` / `AbstractGenericCacheManager` 模型收敛为 `CacheService + CacheCatalogEntry + Store SPI`（T-ACCESS-008 起 TTL 全面 `java.time.Duration` 秒级精度，并新增剩余 TTL 回填与跨实例 L1 失效广播）。
+本技能描述 AccessMesh 当前生效的统一缓存方案。缓存基础设施已经从旧的 `GenericCacheManager` / `AbstractGenericCacheManager` 模型收敛为 `CacheService + CacheCatalogEntry + Store SPI`（T-ACCESS-008 起 TTL 全面 `java.time.Duration` 秒级精度，并有剩余 TTL 回填）。T-ACCESS-166 起删除 `L1_L2` 复合模式与 RTopic 跨实例 L1 失效广播：全平台只有 `access-service(L2_ONLY)` + `gateway(L1_ONLY)` 两种形态。
 
 ## 框架位置
 
@@ -28,15 +28,13 @@ metadata:
 
 - `CacheService` - 业务侧唯一缓存入口
 - `DefaultCacheService` - 默认实现，按 `CacheMode` 路由到可用 store
-- `CacheCatalogEntry<V>` - 类型化缓存描述符（TTL 为 `Duration`，秒级精度）
+- `CacheCatalogEntry<V>` - 类型化缓存描述符（TTL 为 `Duration`，秒级精度；`mode` 必填）
 - `CacheReadToken<V>` - 授权 L2 miss 剩余 TTL 回填令牌（`beginRead` 产生）
-- `CacheMode` - `L1_L2` / `L2_ONLY` / `L1_ONLY`
+- `CacheMode` - `L2_ONLY` / `L1_ONLY`
 - `CacheKeyUtil` - 统一 key 生成工具
 - `CacheProperties` - 代码默认值 + YAML 运维覆盖（Spring Duration 文法 `15s`/`5m`）
-- `CacheInvalidationBroadcaster` / `RedissonCacheInvalidationBroadcaster` - 普通 L1 跨实例失效广播（RTopic）
-- `CacheInvalidationMessage` - 广播消息载荷
 - `CacheAutoConfiguration` - 装配唯一 `CacheService`（`accessmesh.cache.enabled`，默认启用，显式 false 关闭）
-- `RedissonCacheAutoConfiguration` - 仅在 Redisson 可用时补充 store bean 与广播器
+- `RedissonCacheAutoConfiguration` - 仅在 Redisson 可用时补充 L2 store bean
 
 ## 当前装配模型
 
@@ -45,19 +43,18 @@ metadata:
 - `CacheAutoConfiguration` 装配唯一的 `CacheService`（`accessmesh.cache.enabled`，默认启用，显式 false 关闭）
 - `RedissonCacheAutoConfiguration` 不再创建第二个 `CacheService`
 - Redisson 自动配置只负责贡献：
-  - `CombinedL1L2Store`
   - `RedissonBucketStore`
-  - `RedissonCacheInvalidationBroadcaster`（构造即订阅失效广播 topic）
 - 无 Redisson 依赖时：`CacheService` 仅支持 `L1_ONLY`（Gateway 形态，保留 `gw:` 前缀）
-- 有 Redisson 依赖时：同一个 `CacheService` 自动接入 `L1_L2` 与 `L2_ONLY`
+- 有 Redisson 依赖时：同一个 `CacheService` 自动接入 `L2_ONLY`
 
-### 2. 三种缓存模式
+### 2. 两种缓存模式
 
 | 模式      | 实现                      | 用途                                            |
 | --------- | ------------------------- | ----------------------------------------------- |
-| `L1_L2`   | `CombinedL1L2Store`       | Caffeine L1 + Redisson `RBucket` L2，条目级 TTL |
-| `L2_ONLY` | `RedissonBucketStore`     | 纯分布式缓存；授权（快照链路）目录一律此模式，TTL≤10s |
+| `L2_ONLY` | `RedissonBucketStore`     | 纯分布式缓存；access-service 全册目录一律此模式（授权快照链路 6 目录 TTL≤10s，由启动校验强制） |
 | `L1_ONLY` | `CaffeineLocalCacheStore` | 纯本地缓存，例如 gateway 快照（TTL≤15s）       |
+
+`CacheCatalogEntry.mode` 没有默认值：本地缓存与分布式缓存的一致性语义不同，目录定义漏写 mode 在构建期失败。
 
 ## 键格式
 
@@ -131,13 +128,11 @@ if (!miss.isEmpty()) {
 - 预算 10s + 5s + 15s ≤ 30s 为最坏陈旧窗口；超截止的快照不写缓存并 fail-closed 503
 - 权限缓存不可用时绕过缓存查数据库；无法得到可信授权结果 fail-closed
 
-## 普通 L1 跨实例失效广播（T-ACCESS-008）
+## 缓存模式收敛（T-ACCESS-166）
 
-- `L1_L2` 目录 `evict` / `evictBatch` / 租户级 `evictAll(catalog, tenantId)` 时，`DefaultCacheService` 在清理共享 L2 的同时经 `CacheInvalidationBroadcaster` 向 RTopic `accessmesh:cache:l1-invalidate` 广播 `{catalogCode, tenantId, keys|all}`；**catalog 级跨租户 `evictAll(catalog)` 不广播**（订阅重连等恢复场景，各实例重连时各自执行同等清理，其他实例 L1 由自身 TTL 兜底）
-- 各实例订阅后清理本地 `CombinedL1L2Store` 的对应 L1 条目（`invalidateLocalL1` / `invalidateLocalL1All`）
-- 广播失败不抛异常、不影响已提交事务：记 WARN + `cache.invalidate.failures` 指标（type=broadcast/subscribe/listen），各实例 L1 由自身 TTL 兜底
-- 回滚不失效（广播只发生在 evict 实际执行时，事务场景即提交后）
-- 授权目录是 L2_ONLY 无 L1，不参与该广播
+- access-service 全册目录一律 `L2_ONLY`：`evict` / `evictBatch` / `evictAll` 删除的是全实例共享的 L2 键，失效对所有实例即时可见，不需要本地副本，也没有跨实例 L1 失效广播。`AccessCacheCatalogBoundaryTest` 以反射精确集锁定该收敛（新增目录带回本地副本即红）。
+- gateway 的 `L1_ONLY` 快照由既有的权限变更发布/订阅通道（`PermInvalidationPublisher` / `PermInvalidationSubscriber`）清理，该通道不是缓存框架的一部分，不随缓存目录增删。
+- 不预先引入 L2 TTL 抖动与进程内 single-flight；需要跨节点一致的新目录直接用 `L2_ONLY`，性能数据证明必须启用授权 L1 时才评估租户级权限版本屏障。
 
 ## Catalog 设计规范
 
@@ -154,14 +149,12 @@ public final class AccessCacheCatalog {
             .valueType(new TypeRef<Set<Long>>() {})
             .build();
 
-    // 普通目录：L1_L2 + Duration TTL（操作定义不进缓存——原 OPERATION_PERMISSIONS_BY_TYPE
+    // 普通目录同样 L2_ONLY（操作定义不进缓存——原 OPERATION_PERMISSIONS_BY_TYPE
     // 已随 T-PERM-113 退役，判定面每请求新鲜库读）
     public static final CacheCatalogEntry<List<DictTypeResp>> DICT_TYPES =
         CacheCatalogEntry.<List<DictTypeResp>>builder()
             .code("admin:dict-types")
-            .mode(CacheMode.L1_L2)
-            .l1Ttl(Duration.ofMinutes(10))
-            .l1MaxSize(500)
+            .mode(CacheMode.L2_ONLY)
             .l2Ttl(Duration.ofMinutes(60))
             .valueType(new TypeRef<List<DictTypeResp>>() {})
             .build();
@@ -171,6 +164,7 @@ public final class AccessCacheCatalog {
 要求：
 
 - `CacheCatalogEntry` 是业务缓存的唯一描述方式
+- `mode` 必填（`L2_ONLY` 或 `L1_ONLY`）；`l1Ttl`/`l1MaxSize` 只对 `L1_ONLY` 有意义，`l2Ttl` 只对 `L2_ONLY` 有意义
 - 默认 TTL 和容量优先写在 catalog 常量中（`Duration` 秒级精度；分钟字段 `l1TtlMinutes`/`l2TtlMinutes` 及 YAML `l1-expire-minutes`/`l2-ttl-minutes` 已删除，无兼容别名）
 - 运维需要覆盖时再用 `accessmesh.cache.default-config.*` 和 `accessmesh.cache.catalogs.*`（如 `accessmesh.cache.catalogs."[perm:effective-roles]".l2-ttl: 10s`）
 - **覆盖键按 catalog code 精确匹配，未知 code 的覆盖静默不生效**——`PermCacheBoundaryValidator` 启动期对未知 code 覆盖键打 WARN（Q-006，T-ACCESS-048）；catalog code 改名后旧 Nacos 覆盖键即属此类
@@ -182,15 +176,15 @@ public final class AccessCacheCatalog {
 - 查询 miss 后可调用 `put` / `putBatch`（授权目录必须走 `beginRead` 令牌形态）
 - 数据变更路径统一调用 `evictAfterCommit` / `evictBatchAfterCommit`
 - 业务侧禁止手写 `TransactionSynchronizationManager.registerSynchronization(...)`
-- 业务侧不需要感知 store 内部的 L1/L2 协调细节
+- 业务侧不需要感知 store 内部细节
 
 ## 监控指标
 
 框架自动埋点（Micrometer，tag `catalog`）：
 
-- 命中区分：`cache.l1.hits` / `cache.l1.misses` / `cache.l2.hits` / `cache.l2.misses`
-- 回源回填：`cache.puts`（tag `layer=l1|l2|l1_l2`）
-- 失效失败：`cache.invalidate.failures`（tag `type=evict|broadcast|subscribe|listen`；evict/evictBatch/evictAll 及 catalog 级全清失败均计入）
+- 命中区分：`cache.l1.hits` / `cache.l1.misses`（`L1_ONLY`）/ `cache.l2.hits` / `cache.l2.misses`（`L2_ONLY`）
+- 回源回填：`cache.puts`（tag `layer=l1|l2`）
+- 失效失败：`cache.invalidate.failures`（tag `type=evict`；evict/evictBatch/evictAll 及 catalog 级全清失败均计入）
 - 故障：`cache.l2.errors`；Gateway fail-closed：`gateway.perm.fallback{mode=closed,...}`
 
 ## 禁止事项
@@ -204,6 +198,7 @@ public final class AccessCacheCatalog {
 - ❌ 禁止在写事务中直接手工失效业务缓存，应优先使用 `evictAfterCommit`
 - ❌ 禁止分钟制 TTL 字段或业务侧硬编码 TTL 换算（统一 `Duration` + catalog + `accessmesh.cache`）
 - ❌ 禁止授权（快照链路）目录创建 L1 或配置有效 L2 TTL>10s（启动校验强制）
+- ❌ 禁止在 access-service 目录使用 `L1_ONLY`、重建复合存储或跨实例 L1 失效广播（跨实例一致只靠共享 L2）
 
 ## 设计取舍
 
@@ -214,24 +209,11 @@ public final class AccessCacheCatalog {
 - 因此 fallback 路径只负责 `L1_ONLY`
 - 但 fallback 不能再与 Redisson 路径创建第二个 `CacheService` 竞争
 
-### 为什么 L1_L2 不再使用 RLocalCachedMap
+### 为什么删除 L1_L2 复合模式与跨实例 L1 广播（T-ACCESS-166）
 
-- 当前实现采用 `CombinedL1L2Store`
-- L2 基于 `RBucket`，TTL 按条目生效
-- 这样可以避免整体容器 TTL 与目录定义语义不一致的问题
-
-### 为什么单次有效 TTL 对 L1 是"预算内才写"
-
-- Redisson `RBucket` 原生支持 per-key TTL，L2 精确按单次有效 TTL 写入
-- Caffeine `expireAfterWrite` 是缓存级固定 TTL（无条目级 API，`FixedExpiration` 只支持全局值）
-- 因此当有效 TTL 短于 catalog L1 TTL 时 L1 跳过写入（宁可不缓存，不超出预算）；不短于时以 catalog TTL 写入（生命周期自然在预算内）
-
-### 为什么 L2 命中回填 L1 要校验剩余存活时间
-
-- Caffeine 固定过期无条目级 TTL：L1 副本只能按完整 catalog L1 TTL 存活
-- 若 L2 条目剩余存活时间（remainTimeToLive）不足 catalog L1 TTL，回填会把短命条目
-  （如单次有效 TTL 写入）放大到完整 L1 TTL，绕过预算上限
-- 因此剩余时间覆盖 catalog L1 TTL 才回填，否则跳过（读穿透，不放大）；查询失败同样跳过回填
+- 授权安全边界早已要求快照链路目录 L2_ONLY、不建本地 L1；删除前 access-service 仅剩 `DICT_TYPES` 一个 L1_L2 目录（字典服务在用）；该目录随本次迁移为 L2_ONLY 后，复合存储与 RTopic 广播器不再有任何消费者，只剩维护成本
+- 本地副本的生命周期短于、长于或等于 L2 都需要额外协调（TTL 门控、回填门控、广播丢失兜底），而没有广播时任何本地副本都会造成跨实例旧数据——access-service 目录不设本地副本是更简单且更强的约束
+- `L2_ONLY` 保持简洁实现：不预先引入 TTL 抖动与进程内 single-flight，出现真实需求时再立项
 
 ## 验证清单
 
@@ -241,7 +223,7 @@ public final class AccessCacheCatalog {
 2. 是否使用模块内的 `CacheCatalogEntry` 常量，而不是硬编码 key
 3. 写路径是否改为 `evictAfterCommit` / `evictBatchAfterCommit`
 4. gateway 无 Redisson 依赖时，是否仍只使用 `L1_ONLY`
-5. access-service 有 Redisson 时，是否能拿到 `CombinedL1L2Store` 与 `RedissonBucketStore`
+5. access-service 有 Redisson 时，是否能拿到 `RedissonBucketStore`，且目录全部 `L2_ONLY`（无本地副本）
 6. 授权（快照链路）目录回填是否走 `beginRead` 令牌 + 剩余 TTL（不重置起点）
 7. 新增快照链路目录是否 L2_ONLY ≤10s 并纳入边界启动校验
 
@@ -253,11 +235,7 @@ public final class AccessCacheCatalog {
 | `common/cache/DefaultCacheService.java`            | 唯一服务实现            |
 | `common/cache/CacheCatalogEntry.java`              | 类型化缓存描述符        |
 | `common/cache/CacheReadToken.java`                 | 剩余 TTL 读取令牌       |
-| `common/cache/CacheInvalidationBroadcaster.java`   | 跨实例 L1 失效广播接口  |
-| `common/cache/RedissonCacheInvalidationBroadcaster.java` | RTopic 广播实现    |
-| `common/cache/CacheInvalidationMessage.java`       | 广播消息载荷            |
 | `common/cache/CacheAutoConfiguration.java`         | 基础自动配置            |
 | `common/cache/RedissonCacheAutoConfiguration.java` | Redisson store 自动配置 |
-| `common/cache/impl/CombinedL1L2Store.java`         | L1_L2 实现              |
 | `common/cache/impl/RedissonBucketStore.java`       | L2_ONLY 实现            |
 | `common/cache/impl/CaffeineLocalCacheStore.java`   | L1_ONLY 实现            |

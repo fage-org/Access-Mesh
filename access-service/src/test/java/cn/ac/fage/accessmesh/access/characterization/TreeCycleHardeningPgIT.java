@@ -9,6 +9,8 @@ import cn.ac.fage.accessmesh.access.menu.service.domain.MenuDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgDomainService;
 import cn.ac.fage.accessmesh.access.menu.service.MenuWriteAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
+import cn.ac.fage.accessmesh.access.infrastructure.LockObserveSupport;
+import cn.ac.fage.accessmesh.access.infrastructure.LockProperties;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
@@ -16,6 +18,7 @@ import cn.ac.fage.accessmesh.access.it.ItInfra;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 import cn.ac.fage.accessmesh.common.exception.BizException;
+import cn.ac.fage.accessmesh.common.lock.LockBusyException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +35,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -55,7 +59,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <ul>
      *   <li>四棵树的子孙递归 CTE 在 2-环上返回且结果确定（不挂死连接）</li>
  *   <li>组织/菜单祖先链内存上溯在环上返回截断链（JVM 不死循环）</li>
- *   <li>树写锁真实互斥且经事务 afterCompletion 释放（解锁不先于提交）</li>
+ *   <li>树写锁真实互斥且经事务 afterCompletion 释放（解锁不先于提交）；等待有界——
+ *       持锁未释放时另一事务等待耗尽抛 LockBusyException（T-ACCESS-166）</li>
  *   <li>双线程同瞬交叉移动同一对节点：恰好一成一败，环无法落库</li>
  *   <li>删父/挂子窗口（T-ADMIN-031，Q-048）：deleteMenu 事务提交前并发 createMenu(parent)
  *       被锁串行化，指向软删父的存活孤儿无法落库</li>
@@ -106,6 +111,8 @@ class TreeCycleHardeningPgIT {
     private MenuWriteAppService menuWriteAppService;
     @Autowired
     private TreeWriteLockSupport treeWriteLockSupport;
+    @Autowired
+    private LockObserveSupport lockObservation;
     @Autowired
     private org.redisson.api.RedissonClient redissonClient;
     @Autowired
@@ -298,6 +305,73 @@ class TreeCycleHardeningPgIT {
             // 事务结束后 afterCompletion 已释放：同键可获取（tryLock 立即返回并清理）
             assertThat(probeLock.tryLock()).as("事务结束后同键可获取").isTrue();
             probeLock.unlock();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /**
+     * T-ACCESS-166：树写锁等待有界（真实 Redis）。持锁事务未释放期间，另一事务以短等待上限取同一把锁
+     * ——等待耗尽抛 LockBusyException，不释放持有者的锁；同事务重入的第二把不占等待上限；持有者
+     * 事务结束后两次重入各自释放（配平），锁恢复可取。时序由闭栏确定，不依赖裸 sleep；
+     * 短等待上限经手工构造的 TreeWriteLockSupport 注入，不改动上下文内的默认配置。
+     */
+    @Test
+    @DisplayName("树写锁等待有界：持锁事务未释放时另一事务等待耗尽抛 LockBusyException，持有者的锁不受影响")
+    void boundedWaitTimesOutWithoutReleasingTheHolder() throws Exception {
+        TreeWriteLockSupport.TreeLockTarget target = TreeWriteLockSupport.TreeLockTarget.SYS_MENU;
+        String lockKey = TreeWriteLockSupport.lockKey(TENANT, target);
+        var shortWait = new LockProperties(Duration.ofMillis(200), new LockProperties.Observe(0, 0));        var impatient = new TreeWriteLockSupport(redissonClient, shortWait, lockObservation);
+
+        TransactionTemplate txn = new TransactionTemplate(transactionManager);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch locked = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            Future<?> holder = pool.submit(() -> {
+                TenantContextHolder.setTenantId(TENANT);
+                try {
+                    txn.executeWithoutResult(status -> {
+                        // 同事务重入：第二次获取应立即成功，不占等待上限
+                        treeWriteLockSupport.lockTreeWrites(TENANT, target);
+                        treeWriteLockSupport.lockTreeWrites(TENANT, target);
+                        locked.countDown();
+                        try {
+                            release.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                } finally {
+                    TenantContextHolder.clear();
+                }
+            });
+            assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // 等待方：200ms 等待上限耗尽 → LockBusyException（取得锁则返回 null 使断言失败）
+            Future<LockBusyException> waiter = pool.submit(() -> {
+                TenantContextHolder.setTenantId(TENANT);
+                try {
+                    txn.executeWithoutResult(status -> impatient.lockTreeWrites(TENANT, target));
+                    return null;
+                } catch (LockBusyException busy) {
+                    return busy;
+                } finally {
+                    TenantContextHolder.clear();
+                }
+            });
+            assertThat(waiter.get(10, TimeUnit.SECONDS))
+                .as("持锁事务未释放时，等待上限耗尽必须以 LockBusyException 结束").isNotNull();
+
+            // 等待超时不得释放持有者的锁：探测方仍取不到
+            org.redisson.api.RLock probe = redissonClient.getLock(lockKey);
+            assertThat(probe.tryLock()).as("等待超时后持有者的锁必须仍在").isFalse();
+
+            release.countDown();
+            holder.get(5, TimeUnit.SECONDS);
+            // 持有者事务结束（两次重入各自释放、配平）：锁完全释放，恢复可取
+            assertThat(probe.tryLock()).as("持有者事务结束后锁应完全释放").isTrue();
+            probe.unlock();
         } finally {
             pool.shutdownNow();
         }

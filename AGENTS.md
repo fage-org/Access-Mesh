@@ -89,7 +89,7 @@ Gateway (8080) -> access-service (9100)    能力包单体：管理面（用户/
 
 | 技能                          | 定位                                                                                                        |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `dual-layer-cache-framework`  | 统一缓存框架规范：涉及 CacheService/缓存目录/L1+L2 存储/失效广播/TTL/evictAfterCommit 等缓存代码时读 skill   |
+| `dual-layer-cache-framework`  | 统一缓存框架规范：涉及 CacheService/缓存目录/L1_ONLY 与 L2_ONLY 存储/TTL/evictAfterCommit 等缓存代码时读 skill（access-service 目录一律 L2_ONLY、gateway L1_ONLY，T-ACCESS-166） |
 | `permission-query-pipeline`   | 权限查询引擎规范：涉及 QueryGate/QueryExecutionEngine/权限校验/批量检查/OperationCode 时读 skill；禁止绕过引擎直查 rolePermMapper（旧 PermQueryEngine 与四旧 DTO 已删，T-PERM-092，退役锁在架构测试） |
 | `accessmesh-patterns`         | 仓库级开发模式速查：分层边界/API 路径/DTO 命名/审计字段/N+1/禁止依赖/提交规范                                  |
 | `access-mesh-testing`         | 新增/修改/精简测试：先复用已有证据、选择可信层；删除与跨层替代按需加载精简检查表，硬约束仍以 testing-standards 为准 |

@@ -38,12 +38,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>
  * 同 JVM 内以 {@link SpringApplication} 启动两个完整 access-service
  * ApplicationContext（实例 A 为标准 @SpringBootTest 上下文、实例 B 为手工启动上下文），
- * 共享同一容器 PostgreSQL 与 Redis：每个上下文拥有独立的 Caffeine L1、独立
- * Redisson 客户端（RTopic 广播真实跨实例）与独立任务执行编排，共同指向同一
- * 库表与键空间——即「两个实例」的最小真实形态。
+ * 共享同一容器 PostgreSQL 与 Redis：每个上下文拥有独立 Redisson 客户端与独立任务执行编排，
+ * 共同指向同一库表与键空间——即「两个实例」的最小真实形态。
  * </p>
  * <p>
- * 覆盖：权限缓存跨实例失效（L2 共享 + L1 失效广播）、任务并发抢占恰一胜、
+ * 覆盖：缓存跨实例共享与失效可见（共享 L2，access-service 目录一律 L2_ONLY）、任务并发抢占恰一胜、
  * 租约过期故障接管与原持有者 fencing。接管窗口为毫秒级（过期 UPDATE 后立即
  * 抢占），与 TaskLeaseTakeoverScheduler（首轮启动后 60s、周期 30s）无实际竞争。
  * Docker 可用时运行；本机无 Docker 自动跳过（CI 豁免口径）。
@@ -54,8 +53,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 @Tag("testcontainers")
 @Testcontainers(disabledWithoutDocker = true)
-// T-ACCESS-030 fork 并行下独占：本类启动真实端口服务实例 + RTopic 跨实例广播，@Isolated 串行化同 fork 内邻类
-@Isolated("双实例独占：真实端口 + 跨实例广播")
+// T-ACCESS-030 fork 并行下独占：本类启动真实端口服务实例并共享 Redis 键空间，@Isolated 串行化同 fork 内邻类
+@Isolated("双实例独占：真实端口 + 共享 Redis 键空间")
 class DualInstanceContainerTest {
 
     private static final Long TENANT_ID = 1L;
@@ -180,30 +179,25 @@ class DualInstanceContainerTest {
     }
 
     @Test
-    @DisplayName("跨实例缓存：A 写入 B 可读（共享 L2），A 失效后 B 读取为 null（L1 广播失效）")
-    void crossInstanceCache_sharedL2AndInvalidationBroadcast() throws Exception {
+    @DisplayName("跨实例缓存：A 写入 B 可读（共享 L2），A 失效后 B 立即读到 null（失效即删共享 L2 键）")
+    void crossInstanceCache_sharedL2EvictVisibleToOtherInstance() {
         Object key = "dual-instance-probe";
         // T-ACCESS-034：原验通样例 AdminCacheCatalog.OPERATION_CODE（操作码 → ID 映射缓存）为
-        // 死条目已删除，换同目录 L1_L2 活条目 DICT_TYPES 验证同一机制（跨实例 L2 共享 + L1 广播失效）
+        // 死条目已删除，换活条目 DICT_TYPES 验证同一机制（跨实例 L2 共享 + 失效跨实例可见）。
+        // T-ACCESS-166：DICT_TYPES 随 L1_L2 模式删除改 L2_ONLY——无本地副本，失效即删共享 L2 键，
+        // 不再依赖 RTopic 广播，因而由轮询等待改为同步断言
         List<DictTypeResp> value = List.of(new DictTypeResp(1L, "双实例探针", "dual-instance-probe", 0, null, null, null));
 
-        // 实例 A 写入（L1+L2）；实例 B 首读 miss L1 → 命中共享 L2 并回填 B 的 L1
+        // 实例 A 写入共享 L2；实例 B 读到
         cacheServiceA.put(AccessCacheCatalog.DICT_TYPES, TENANT_ID, key, value);
         List<DictTypeResp> seenByB = cacheServiceB.get(AccessCacheCatalog.DICT_TYPES, TENANT_ID, key);
         assertThat(seenByB).as("实例 B 必须经共享 Redis L2 读到实例 A 写入的值").containsExactlyElementsOf(value);
 
-        // 实例 A 失效（清 L2 + RTopic 广播清各实例 L1）；广播为异步，轮询等待 B 侧清空
+        // 实例 A 失效：删除共享 L2 键，实例 B 再读即 null（L2_ONLY 无本地副本，同步可见）
         cacheServiceA.evict(AccessCacheCatalog.DICT_TYPES, TENANT_ID, key);
-        long deadline = System.currentTimeMillis() + 5_000;
-        List<DictTypeResp> afterEvict;
-        do {
-            afterEvict = cacheServiceB.get(AccessCacheCatalog.DICT_TYPES, TENANT_ID, key);
-            if (afterEvict == null) {
-                break;
-            }
-            Thread.sleep(100);
-        } while (System.currentTimeMillis() < deadline);
-        assertThat(afterEvict).as("A 失效后 B（L1 已回填）必须在 5s 内读到 null——跨实例 L1 失效广播").isNull();
+        assertThat(cacheServiceB.get(AccessCacheCatalog.DICT_TYPES, TENANT_ID, key))
+            .as("A 失效后 B 必须立即读到 null——L2_ONLY 失效删除共享键，全实例可见").isNull();
+        assertThat(cacheServiceA.get(AccessCacheCatalog.DICT_TYPES, TENANT_ID, key)).isNull();
     }
 
     @Test

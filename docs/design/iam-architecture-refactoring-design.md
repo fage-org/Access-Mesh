@@ -3,7 +3,7 @@ doc_type: design
 title: AccessMesh 通用 IAM 架构重构方案
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-04
+last_reviewed: 2026-12-05
 ---
 
 # AccessMesh 通用 IAM 架构重构方案
@@ -427,7 +427,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 
 - **删除 `L1_L2` 复合存储层**：彻底删除 `CombinedL1L2Store` 与 `RedissonCacheInvalidationBroadcaster`，全平台收敛为 `access-service(L2_ONLY)` + `gateway(L1_ONLY)`（保持 `L2_ONLY` 简洁实现，不预先引入 TTL 抖动与进程内 single-flight）。
 - **Redis 事务锁有界等待契约**：
-  - `RedisTransactionLocks.lock` 改为基于 `tryLockAsync(waitTime, -1, ...)` 的有界等待（默认 10~15 秒，可配置）；
+  - `RedisTransactionLocks.lock` 改为基于 `tryLockAsync(waitTime, -1, ...)` 的有界等待（默认 8 秒，可配置，须低于前端请求超时 10 秒并留余量；等待按每把锁各计，同一请求串行取多把树锁不共享预算，口径见[公共锁规范](redis-transaction-locks.md#lock-wait-bound)。2026-12-05 T-ACCESS-166 外评 P2-1 后经用户确认，由原「默认 10~15 秒」修订）；
   - 超时抛出专用非受检异常 `LockBusyException`（`common.lock` 定义），触发 Spring `@Transactional` 完整回滚，由 `access-service` 全局异常处理器统一映射为并发繁忙业务错误码与 HTTP 409（或 503）友好提示，保留 `tryLock` 立即返回 `false` 的语义；同步覆盖 `TreeWriteLockSupport` 等全部 `lock` 调用方；
   - 在 `SubjectDomainServiceImpl.lockUserWrites` 与 `TreeWriteLockSupport.lockTreeWrites` 补充锁等待耗时（`waitMs`）与事务结束时持锁耗时（`holdMs`）结构化日志（同事务同锁去重记录；超可配置阈值 `accessmesh.lock.observe.warn-wait-ms`/`warn-hold-ms` 输出 WARN，否则 DEBUG，日志失败不影响事务结果）。
 

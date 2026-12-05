@@ -14,12 +14,20 @@ import org.springframework.stereotype.Component;
  * parent 关系，环无法落库。
  * </p>
  * <p>
- * 实现选型（2026-09-04 定案变更：原 advisory lock 方案改为 Redisson）：Redisson 阻塞获取
- * 不带 leaseTime，由 watchdog 自动续期（默认 30s、每 10s 续），防持锁进程崩溃后死锁；
+ * 实现选型（2026-09-04 定案变更：原 advisory lock 方案改为 Redisson）：Redisson 有界等待获取，
+ * 租约传 -1（不设固定 leaseTime），由 watchdog 自动续期（默认 30s、每 10s 续），防持锁进程崩溃后死锁；
  * <b>释放挂 {@code TransactionSynchronization.afterCompletion}</b>——事务 commit/rollback 后
  * 同线程回调 unlock，堵死「解锁先于提交」缝隙（unlock 若写在事务方法体内，与 AOP 代理的
  * 实际提交之间存在空隙，后进锁者校验读不到未提交数据，窗口复现）。unlock 失败仅告警，
  * 由 watchdog 停止后的 lease TTL 兜底释放。
+ * </p>
+ * <p>
+ * 等待有界（T-ACCESS-166）：等待竞争锁最多 {@code accessmesh.lock.wait-timeout}（默认 8s），按
+ * 每把锁各计一次，同一事务串行取多把树锁的入口不共享预算；超时抛
+ * {@link cn.ac.fage.accessmesh.common.lock.LockBusyException}，事务回滚并由
+ * {@link LockBusyExceptionHandler} 映射为 HTTP 409 + 并发繁忙码——持锁事务滞留时并发请求
+ * 不再无限排队耗尽 Servlet 线程与数据库连接。取锁与持锁耗时经
+ * {@link LockObserveSupport} 记录（同事务同锁只记一次）。
  * </p>
  * <p>
  * 已知边界（定案接受）：①watchdog 依赖与 Redis 的连接——网络分区/JVM 长暂停超 30s 无续期
@@ -60,21 +68,32 @@ public class TreeWriteLockSupport {
     }
 
     private final RedissonClient redissonClient;
+    private final LockProperties lockProperties;
+    private final LockObserveSupport lockObservation;
 
-    public TreeWriteLockSupport(RedissonClient redissonClient) {
+    public TreeWriteLockSupport(RedissonClient redissonClient,
+                                LockProperties lockProperties,
+                                LockObserveSupport lockObservation) {
         this.redissonClient = redissonClient;
+        this.lockProperties = lockProperties;
+        this.lockObservation = lockObservation;
     }
 
     /**
-     * 对指定树获取本租户的写锁（阻塞等待，watchdog 自动续期），须在持有该树 parent 写入的
+     * 对指定树获取本租户的写锁（有界等待，watchdog 自动续期），须在持有该树 parent 写入的
      * 事务内、任何树结构校验查询之前调用；锁在事务 commit/rollback 后经 afterCompletion 释放。
+     * 等待超过 {@code accessmesh.lock.wait-timeout} 仍未取得时抛
+     * {@link cn.ac.fage.accessmesh.common.lock.LockBusyException}，调用方不得跳锁继续写入。
      * <p>
      * 必须在事务内调用：事务外调用时没有事务边界承载释放时机（本方法 fail-fast 拒绝），
      * 锁只能靠 lease TTL 兜底过期、保护范围与业务写入脱节。
      * </p>
      */
     public void lockTreeWrites(Long tenantId, TreeLockTarget target) {
-        RedisTransactionLocks.lock(redissonClient, lockKey(tenantId, target));
+        String key = lockKey(tenantId, target);
+        long started = lockObservation.start();
+        RedisTransactionLocks.lock(redissonClient, key, lockProperties.waitTimeout());
+        lockObservation.acquired("tree:" + key, tenantId, started);
     }
 
     /**

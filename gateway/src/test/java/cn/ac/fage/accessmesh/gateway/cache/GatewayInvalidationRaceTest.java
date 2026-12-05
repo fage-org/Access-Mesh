@@ -77,9 +77,9 @@ class GatewayInvalidationRaceTest {
         marker = new InvalidationMarker();
         loadRegistry = new InterfaceSnapshotLoadRegistry();
         ObjectMapper objectMapper = JsonMapper.builder().configureForJackson2().build();
-        cacheService = Mockito.spy(new DefaultCacheService(null, null,
+        cacheService = Mockito.spy(new DefaultCacheService(null,
             new CaffeineLocalCacheStore(objectMapper, null, new CacheProperties()),
-            new CacheProperties(), null));
+            new CacheProperties()));
         invalidator = new InterfaceSnapshotCacheInvalidator(cacheService, marker, loadRegistry,
             new CacheProperties());
         chain = mock(GatewayFilterChain.class);

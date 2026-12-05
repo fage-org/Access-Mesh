@@ -19,11 +19,6 @@ import java.util.Set;
  * <ul>
  *   <li>{@code RedissonBucketStore}: L2_ONLY 模式（RBucket）</li>
  * </ul>
- *
- * <h3>注意：</h3>
- * <p>
- * L1_L2 模式由 LocalCacheStore 实现统一处理；本接口仅用于纯 L2 存储。
- * </p>
  */
 public interface DistributedCacheStore {
 

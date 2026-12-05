@@ -92,14 +92,13 @@ class AuthorizationCacheBypassToDbTest {
 
     @BeforeEach
     void setUp() {
-        cacheService = new DefaultCacheService(null, new FailingL2Store(), null,
-            new CacheProperties(), null);
+        cacheService = new DefaultCacheService(new FailingL2Store(), null, new CacheProperties());
         userRoleMapper = mock(UserRoleMapper.class);
         abstractRoleMapper = mock(AbstractRoleMapper.class);
         AbstractUserMapper abstractUserMapper = mock(AbstractUserMapper.class);
         subjectDomainService = new SubjectDomainServiceImpl(abstractUserMapper, abstractRoleMapper,
             userRoleMapper, mock(cn.ac.fage.accessmesh.access.role.mapper.UserRoleQueryMapper.class),
-            cacheService);
+            cacheService, mock(cn.ac.fage.accessmesh.access.infrastructure.LockObserveSupport.class));
     }
 
     private UserRole role(Long userId, Long roleId) {

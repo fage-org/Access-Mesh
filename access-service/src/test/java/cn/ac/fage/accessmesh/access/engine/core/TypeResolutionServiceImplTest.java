@@ -74,7 +74,7 @@ class TypeResolutionServiceImplTest {
         org.mockito.Mockito.lenient().when(cacheService.beginRead(any(
                 cn.ac.fage.accessmesh.common.cache.CacheCatalogEntry.class)))
             .thenAnswer(inv -> new cn.ac.fage.accessmesh.common.cache.DefaultCacheService(
-                null, null, null, new cn.ac.fage.accessmesh.common.cache.CacheProperties(), null)
+                null, null, new cn.ac.fage.accessmesh.common.cache.CacheProperties())
                 .beginRead(inv.getArgument(0)));
     }
 

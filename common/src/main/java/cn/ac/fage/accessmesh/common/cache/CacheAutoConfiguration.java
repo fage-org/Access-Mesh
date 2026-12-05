@@ -1,8 +1,7 @@
 package cn.ac.fage.accessmesh.common.cache;
 
-import cn.ac.fage.accessmesh.common.cache.spi.DistributedCacheStore;
-import cn.ac.fage.accessmesh.common.cache.spi.LocalCacheStore;
 import cn.ac.fage.accessmesh.common.cache.impl.CaffeineLocalCacheStore;
+import cn.ac.fage.accessmesh.common.cache.spi.DistributedCacheStore;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.cfg.DateTimeFeature;
@@ -38,7 +37,7 @@ import java.util.TimeZone;
  * <p>
  * 始终只创建一个 CacheService bean：
  * - 无 Redisson store：仅支持 L1_ONLY
- * - 有 Redisson store：自动接入 L1_L2 与 L2_ONLY 能力
+ * - 有 Redisson store：自动接入 L2_ONLY 能力
  * </p>
  * <p>
  * 基础配置仅依赖 store SPI 接口，不直接引用 Redisson 类型，
@@ -89,21 +88,15 @@ public class CacheAutoConfiguration {
      * <p>
      * Redisson 相关 store 由独立自动配置按需贡献；这里始终只装配一个
      * CacheService，避免基础版与增强版之间的 bean 竞争。
-     * 普通 L1 跨实例失效广播器（Redisson 可用时提供）可选注入，
-     * Gateway 等无 Redisson 模块不广播（L1_ONLY 无跨实例语义）。
      * </p>
      */
     @Bean
     @ConditionalOnMissingBean
     public CacheService cacheService(
             CaffeineLocalCacheStore l1OnlyStore,
-            Map<String, LocalCacheStore> localStores,
             Map<String, DistributedCacheStore> distributedStores,
-            CacheProperties cacheProperties,
-            @Autowired(required = false) CacheInvalidationBroadcaster invalidationBroadcaster) {
-        LocalCacheStore l1L2Store = localStores.get("combinedL1L2Store");
+            CacheProperties cacheProperties) {
         DistributedCacheStore l2OnlyStore = distributedStores.get("redissonBucketStore");
-        return new DefaultCacheService(l1L2Store, l2OnlyStore, l1OnlyStore,
-            cacheProperties, invalidationBroadcaster);
+        return new DefaultCacheService(l2OnlyStore, l1OnlyStore, cacheProperties);
     }
 }

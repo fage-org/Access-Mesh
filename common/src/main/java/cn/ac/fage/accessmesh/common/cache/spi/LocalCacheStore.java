@@ -17,7 +17,6 @@ import java.util.Set;
  *
  * <h3>实现：</h3>
  * <ul>
- *   <li>{@code CombinedL1L2Store}: L1_L2 模式（Caffeine + RBucket）</li>
  *   <li>{@code CaffeineLocalCacheStore}: L1_ONLY 模式（纯本地 Caffeine）</li>
  * </ul>
  */
@@ -108,7 +107,7 @@ public interface LocalCacheStore {
     /**
      * 清空指定目录的所有缓存
      * <p>
-     * 使用 SCAN 分批删除，避免 KEYS 阻塞
+     * 按租户与目录前缀清理本地条目
      * </p>
      *
      * @param catalog 缓存目录

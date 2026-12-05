@@ -154,9 +154,9 @@ class SnapshotSafetyBoundaryTest {
     void setUp() {
         permissionClient = mock(PermissionClient.class);
         ObjectMapper objectMapper = JsonMapper.builder().configureForJackson2().build();
-        gatewayCache = new DefaultCacheService(null, null,
+        gatewayCache = new DefaultCacheService(null,
             new CaffeineLocalCacheStore(objectMapper, null, new CacheProperties()),
-            new CacheProperties(), null);
+            new CacheProperties());
         InvalidationMarker marker = new InvalidationMarker();
         InterfaceSnapshotLoadRegistry loadRegistry = new InterfaceSnapshotLoadRegistry();
         InterfaceSnapshotCacheInvalidator invalidator =
@@ -206,8 +206,8 @@ class SnapshotSafetyBoundaryTest {
     @Test
     void upstreamNearExpiryPlus5sFetchPlus15sGatewayL1_shouldStayWithin30sBudget()
         throws Exception {
-        CacheService upstream = new DefaultCacheService(null, new AbsoluteExpiryL2Store(),
-            null, new CacheProperties(), null);
+        CacheService upstream = new DefaultCacheService(new AbsoluteExpiryL2Store(), null,
+            new CacheProperties());
 
         // T0：上游写入（TTL 10s，绝对过期 T0+10s）
         long t0 = System.currentTimeMillis();
