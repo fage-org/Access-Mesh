@@ -10,7 +10,16 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** 有界分页巡检；正常请求不查数据库，修复与写入共用租户行锁。 */
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 有界分页巡检：把「记录存在但落后于数据库」的门禁记录找出来交修复流程核对回写。
+ * <p>
+ * 键缺失是短过期时间下的常态，由读路径按需回源，巡检不重建也不续期——否则没有流量的租户
+ * 每轮都会被重写。巡检与状态变更共用租户行锁（修复流程内 SKIP LOCKED）。
+ * </p>
+ */
 @Component
 @ConditionalOnProperty(prefix = "access.tenant.gate-repair", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class TenantGateRepairScheduler {
@@ -21,7 +30,8 @@ public class TenantGateRepairScheduler {
     private final TenantGateRepairAppService repair;
     private long cursor;
 
-    public TenantGateRepairScheduler(TenantDomainService tenants, RedisTenantGateStore gates, TenantGateRepairAppService repair) {
+    public TenantGateRepairScheduler(TenantDomainService tenants, RedisTenantGateStore gates,
+                                     TenantGateRepairAppService repair) {
         this.tenants = tenants;
         this.gates = gates;
         this.repair = repair;
@@ -35,13 +45,15 @@ public class TenantGateRepairScheduler {
                 cursor = 0;
                 return;
             }
-            var ids = rows.stream().map(SysTenant::getId).toList();
-            var states = gates.readBatch(ids);
-            var pending = ids.stream().filter(id -> states.get(id).status() == TenantGateState.Status.UNAVAILABLE).toList();
+            Map<Long, TenantGateState> states = gates.readAll(rows.stream().map(SysTenant::getId).toList());
+            var pending = rows.stream()
+                .filter(row -> TenantGateFacts.behind(row, states.get(row.getId())))
+                .map(SysTenant::getId)
+                .toList();
             if (!pending.isEmpty()) repair.repair(pending);
             cursor = rows.size() < PAGE_SIZE ? 0 : rows.getLast().getId();
         } catch (RuntimeException exception) {
-            // 保留游标，下一次继续；未知状态的业务请求保持拒绝。整段堆栈入日志供排障（Redis 故障类需定位连接原因）。
+            // 保留游标，下一次继续；落后记录至多存活一个门禁 TTL，期间读路径按需回源。整段堆栈入日志供排障。
             log.warn("Tenant gate repair unavailable", exception);
         }
     }

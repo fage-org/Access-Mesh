@@ -21,6 +21,11 @@
         SELECT id FROM sys_tenant WHERE id=#{id} AND delete_flag=0 FOR UPDATE
     </select>
 
+    <!-- 门禁回源事实读：不进会话缓存，同一事务内再次回源也读到最新已提交行 -->
+    <select id="findGateFact" resultType="cn.ac.fage.accessmesh.access.tenant.entity.SysTenant" useCache="false" flushCache="true">
+        SELECT id, status, session_epoch, gate_revision FROM sys_tenant WHERE id=#{id} AND delete_flag=0
+    </select>
+
     <select id="lockBatch" resultType="java.lang.Long" useCache="false" flushCache="true">
         SELECT id FROM sys_tenant WHERE delete_flag=0 AND id IN
         <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
@@ -71,9 +76,11 @@
         WHERE id=#{id} AND delete_flag=0
     </update>
 
-    <!-- 停用（1→0）时会话代次 +1；恢复不回退，旧用户/OAuth2 令牌按代次失配拒绝 -->
+    <!-- 停用（1→0）时会话代次 +1，恢复不回退，旧用户/OAuth2 令牌按代次失配拒绝；
+         门禁代次在每次启停状态变化（1→0 与 0→1）时 +1，Redis 门禁记录只接受更大代次的写入 -->
     <update id="updateStatus">
         UPDATE sys_tenant SET session_epoch=session_epoch + CASE WHEN status=1 AND #{status}=0 THEN 1 ELSE 0 END,
+          gate_revision=gate_revision + CASE WHEN status &lt;&gt; #{status} THEN 1 ELSE 0 END,
           status=#{status},updated_by=#{actorId},updated_at=now()
         WHERE id=#{id} AND delete_flag=0
     </update>

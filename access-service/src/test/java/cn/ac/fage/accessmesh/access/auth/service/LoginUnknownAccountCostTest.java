@@ -121,7 +121,7 @@ class LoginUnknownAccountCostTest {
         stored.setTenantId(1L);
         stored.setUsername("real-user");
         stored.setStatus(1);
-        stored.setPassword(BCrypt.hashpw(PASSWORD));
+        stored.setPassword(BCrypt.hashpw(PASSWORD)); stored.setCredentialVersion(1L);
         when(users.lockValidByUsername(anyLong(), anyString())).thenReturn(stored);
         var loginFailures = mock(LoginFailureStore.class);
         var redis = mock(StringRedisTemplate.class);

@@ -241,6 +241,14 @@ class GatewayApplicationConfigTest {
                     .noneMatch(f -> "StripPrefix".equals(f.getName())),
                 "example-service 同规则无 StripPrefix，实际 " + r.getFilters());
         });
+        // T-ACCESS-167：门禁回源端点只供网关服务间直连调用，任何路由谓词都不得匹配它（/internal/** 不对外暴露）
+        var pathPatterns = routes.stream().flatMap(r -> r.getPredicates().stream())
+            .filter(p -> "Path".equals(p.getName()))
+            .flatMap(p -> p.getArgs().values().stream().map(String::valueOf)).toList();
+        assertTrue(pathPatterns.stream().noneMatch(pattern ->
+                new org.springframework.util.AntPathMatcher().match(pattern,
+                    cn.ac.fage.accessmesh.common.security.TenantGateProtocol.RESOLVE_PATH)),
+            "门禁回源端点不得被任何网关路由覆盖，实际 Path 谓词 " + pathPatterns);
         assertTrue(byUri.stream().noneMatch(u -> u.contains("admin-service") || u.contains("permission-center")),
             "路由发现目标不得残留旧服务名，实际 " + byUri);
         assertTrue(byId.stream().noneMatch(id -> id.equals("admin-service") || id.equals("permission-center")),

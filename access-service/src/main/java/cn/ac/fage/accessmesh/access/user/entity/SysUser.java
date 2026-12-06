@@ -81,6 +81,11 @@ public class SysUser {
     private Boolean forceResetPwd;
 
     /**
+     * 凭据代次（自助改密与管理员重置密码时递增；原生会话标记必须等于当前值）
+     */
+    private Long credentialVersion;
+
+    /**
      * 创建人ID
      */
     private Long createdBy;

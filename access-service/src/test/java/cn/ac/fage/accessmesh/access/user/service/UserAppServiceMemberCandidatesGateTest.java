@@ -67,7 +67,8 @@ class UserAppServiceMemberCandidatesGateTest {
             userMapper, userDomainService, userOrgDomainService,
             orgTreeConfigDomainService, orgDomainService, userWriteAppService,
             permissionValidator, orgVisibilityQueryService,
-            Mockito.mock(cn.ac.fage.accessmesh.access.infrastructure.PasswordResetLockSupport.class));
+            Mockito.mock(cn.ac.fage.accessmesh.access.infrastructure.PasswordResetLockSupport.class),
+            Mockito.mock(cn.ac.fage.accessmesh.access.tenant.service.TenantSessionCredentials.class));
     }
 
     private SysOrg org(long id, String orgType) {

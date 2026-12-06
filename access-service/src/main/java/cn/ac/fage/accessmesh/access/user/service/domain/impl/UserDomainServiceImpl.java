@@ -261,6 +261,10 @@ public class UserDomainServiceImpl implements UserDomainService {
         if (user == null) {
             return;
         }
+        // insert(entity) 逐列写入、不忽略 null：凭据代次未指定时按列默认值落库（新用户从 1 起）
+        if (user.getCredentialVersion() == null) {
+            user.setCredentialVersion(1L);
+        }
         userMapper.insert(user);
     }
 

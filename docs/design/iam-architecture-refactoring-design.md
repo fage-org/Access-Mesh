@@ -3,7 +3,7 @@ doc_type: design
 title: AccessMesh 通用 IAM 架构重构方案
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
+last_reviewed: 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
 ---
 
 # AccessMesh 通用 IAM 架构重构方案
@@ -27,7 +27,7 @@ last_reviewed: 2026-12-06（§11.3 补自动授权对账任务随任务设施删
 - **DDL 唯一编辑源与测试基建**：`access-service/src/main/resources/db/migration/V1__init_schema.sql` 成为唯一权威 DDL 编辑源；原 [schema/access-service.sql](schema/access-service.sql) 在切换完成后改为指向 Flyway 迁移目录的索引说明（禁止双源手工维护）；同步切换 `ItInfra`、`AccessServiceSchemaPostgresTest`、`docs/ops/*`、`tools/*`、`e2e/*`、`docker-compose.yml`、`.github/workflows/ci.yml`。
 - **架构与工程规范**：[project-rules.md](project-rules.md)（§7.4 63 位大数字符串策略调整、§9.4 锁超时异常、§13.3 恢复零物理外键、RFC 6749 非 POST/JSON 协议例外登记）、[access-service-architecture.md](access-service-architecture.md)、[access-service-capability-structure.md](access-service-capability-structure.md)、[permission-center-v3.5-design.md](permission-center-v3.5-design.md)、[decision-registry.md](decision-registry.md)、[AGENTS.md](../../AGENTS.md)、[dto-field-coverage.md](dto-field-coverage.md)。
 - **契约与引擎**：[access-service-api-contract.md](access-service-api-contract.md)、[example-service-api-contract.md](example-service-api-contract.md)；[engine/implementation.md](engine/implementation.md) 中单入口查询执行器章节由 [§3](#module-2-engine) 显式取代，[engine/overview.md](engine/overview.md) 与 [engine/core-flows.md](engine/core-flows.md) 同步回写三执行器概念与调用链路。
-- **专题与前端设计**：[resource-association.md](resource-association.md)、[dependency-auto-grant.md](dependency-auto-grant.md)（非传递/互覆盖条款由 [§2.1](#s2-1-no-bitmask) 取代）、[default-org-tree-user-lifecycle.md](default-org-tree-user-lifecycle.md)、[tenant-lifecycle.md](tenant-lifecycle.md)（§144–147 单主 `run_id` 门禁由 [§8.4](#s8-4-tenant-gate) 取代）、[service-authentication.md](service-authentication.md)、[redis-transaction-locks.md](redis-transaction-locks.md)、[services/gateway.md](services/gateway.md)、[frontend/README.md](frontend/README.md)、[frontend/permission-grant.md](frontend/permission-grant.md)。
+- **专题与前端设计**：[resource-association.md](resource-association.md)、[dependency-auto-grant.md](dependency-auto-grant.md)（非传递/互覆盖条款由 [§2.1](#s2-1-no-bitmask) 取代）、[default-org-tree-user-lifecycle.md](default-org-tree-user-lifecycle.md)、[tenant-lifecycle.md](tenant-lifecycle.md)（`Redis 即时门禁` 一节的单主 `run_id` 门禁由 [§8.4](#s8-4-tenant-gate) 取代）、[service-authentication.md](service-authentication.md)、[redis-transaction-locks.md](redis-transaction-locks.md)、[services/gateway.md](services/gateway.md)、[frontend/README.md](frontend/README.md)、[frontend/permission-grant.md](frontend/permission-grant.md)。
 - **公共代码、规则与技能**：`BusinessKeyUtil`（操作位键迁移）、架构测试（`QueryBoundaryArchitectureTest`、`AppServiceOperationLogCoverageTest` 等）、`.claude/rules/permission-coding-standards.md`、`.agents/skills/` 与 `.claude/skills/` 中的 `dual-layer-cache-framework` / `permission-query-pipeline`。
 
 ---
@@ -348,15 +348,21 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 <a id="s8-4-tenant-gate"></a>
 
 - **去掉租户门禁对 `INFO` 与单主非集群的硬依赖（显式取代声明）**：
-  - **显式取代** [tenant-lifecycle.md](tenant-lifecycle.md#redis-gate) §144–147 中基于 `INFO`/`run_id` 的单主进程绑定防线，原生兼容单机、哨兵、Redis Cluster 及禁用 `INFO` 命令的公有云托管 Redis。
+  - **显式取代** [tenant-lifecycle.md](tenant-lifecycle.md#redis-gate) `Redis 即时门禁` 一节中原基于 `INFO`/`run_id` 的单主进程绑定防线（已回写），原生兼容单机、哨兵、Redis Cluster 及禁用 `INFO` 命令的公有云托管 Redis。
   - **代次列拆分（消除停用/恢复同代次覆盖漏洞）**：`sys_tenant` 保留 `session_epoch`（继续仅在停用 `1→0` 时递增，维持既有会话失效语义），另新增 `gate_revision BIGINT NOT NULL DEFAULT 1`（**每次启停状态变更 `1→0` 与 `0→1` 均递增**）。
   - Redis 按单租户单 Key 存储 `access:tenant-gate:{tenantId} -> "{status}|{session_epoch}|{gate_revision}"`，带短 TTL（15~30s）。
   - **读路径与回源协议**：
     - 正常流量执行单 Key 普通 `GET`（零 Lua、零 `INFO`）；
     - Gateway 不直连 PG：遇 Key 缺失或 `BLOCKED` 时，调用 `access-service` 受控内部端点 `/internal/tenant-gate/resolve`（走内部服务认证、短超时如 500ms、单租户进程内合并并发请求），由 `access-service` 查 PG 并按 `gate_revision` 条件回填 Redis；回源超时或失败一律 fail-closed 返回 503，绝不误放行；
     - 写路径在 PG 事务内更新状态并递增 `gate_revision`（停用时同步递增 `session_epoch`），随后用不含 `INFO` 的单 Key Lua 按 **`new_gate_revision > current_gate_revision`**（严格大于）条件写入；
-    - `TenantGateRepairScheduler` 维持纯 `@Scheduled` + PG `FOR UPDATE SKIP LOCKED`，**刷新续期前必须从 PG 重读最新 `status`/`session_epoch`/`gate_revision` 核对一致后再按单 Key 写入**，禁止对未核实 Key 盲目延长 TTL（消除多 Key `READ_BATCH` Lua）。
-  - **防旧快照复活替代边界**：① 部署基线要求承载门禁与会话的 Redis 实例关闭旧 RDB 快照自动恢复（或故障恢复放流量前清空门禁与会话键）；② 原生会话（`TenantSessionStamp`/`TenantAccessGuard`）与 OAuth2 令牌均核对 `session_epoch` 与 `credential_version`；③ 接受极端主从异步复制丢失最近停用写操作时最多一个短 TTL（15~30s）收敛窗口。
+    - `TenantGateRepairScheduler` 维持纯 `@Scheduled` + PG `FOR UPDATE SKIP LOCKED`，**只修不一致**：巡检只把「记录存在但落后于数据库」的租户交修复流程，修复在行锁内从 PG 重读最新 `status`/`session_epoch`/`gate_revision` 后按单 Key 条件写入；键缺失是短过期时间下的常态，由读路径按需回源，巡检不重建也不续期（2026-12-06 用户确认，取代原「续期前核对一致再写入」口径；消除多 Key `READ_BATCH` Lua）。
+  - **防旧快照复活替代边界**：① 部署基线要求承载门禁与会话的 Redis 实例关闭旧 RDB 快照自动恢复（或故障恢复放流量前清空门禁与会话键）；② 原生会话（`TenantSessionStamp`/`TenantAccessGuard`）核对 `session_epoch` 与 `credential_version`，OAuth2 令牌在阶段三嵌入并核对该两项、此前旧链按密码盐前缀指纹核对密码代际；③ 接受极端主从异步复制丢失最近停用写操作时最多一个短 TTL（15~30s）收敛窗口。
+  - **实施口径（T-ACCESS-167 落地，2026-12-06 用户确认）**：
+     - 自助改密（非强制）续用当前设备的会话，该账号在其它设备上的会话因凭据代次落后失效；管理员重置、强制改密与平台重置首管理员密码登出该账号全部会话。
+     - 令牌会话保存签发时的租户代次、凭据代次与强制改密标记；账号会话镜像数据库当前凭据代次，由登录与改密在用户行锁内写入。网关与 access-service 读取已加载的账号会话完成比对，不增加 Redis 往返。
+     - 状态变更在租户行锁内先写预阻断记录（`BLOCKED`，带行内读到的代次），提交后按严格大于条件发布；读路径回源不持行锁，回填受同一条件约束，同代次预阻断只由持行锁的修复替换。
+     - `/internal/tenant-gate/resolve` 不在网关路由表内，只接受内部密钥的纯服务调用；网关回源超时默认 500ms（上限 5 秒），Redis 读取故障不回源，直接返回 503。
+     - 部署基线见[部署说明](../ops/deployment.md)：承载门禁与会话的 Redis 不得自动加载旧快照后直接对外服务。
 - **认证防爆破限流**：为登录、图形验证码、OAuth2 令牌端点补充 Redis 滑动窗口限流（IP + 账号/客户端双维度），并同步修正登录锁定校验前置（先判锁再执行 BCrypt 验密，触锁刷新完整锁定 TTL）。
 
 ---

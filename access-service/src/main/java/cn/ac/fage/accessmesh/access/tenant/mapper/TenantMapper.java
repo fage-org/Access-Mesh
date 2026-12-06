@@ -10,6 +10,8 @@ import java.util.List;
 public interface TenantMapper {
     SysTenant findById(@Param("id") long id);
     SysTenant findByCode(@Param("code") String code);
+    /** 门禁回源事实读（status/session_epoch/gate_revision），不进会话缓存。 */
+    SysTenant findGateFact(@Param("id") long id);
     long countCode(@Param("code") String code);
     Long lock(@Param("id") long id);
     List<Long> lockBatch(@Param("ids") List<Long> ids);

@@ -1,36 +1,47 @@
 package cn.ac.fage.accessmesh.common.security;
 
-import cn.ac.fage.accessmesh.common.cache.CacheKeyUtil;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
+
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.util.StreamUtils;
 
 /**
- * Gateway 与 access-service 共享的租户门禁协议。
- * 生命周期协调状态不属于业务缓存，不使用 TTL、L1 或缓存失效广播。
+ * Gateway 与 access-service 共享的租户门禁协议（T-ACCESS-167 云原生形态）。
  * <p>
- * 脚本以 classpath 的 tenant-gate.lua 为权威来源，类加载时读入一次文本：
- * DefaultRedisScript 按资源定位时每次执行都会触发 lastModified 资源探测
- * （同步监视器内），门禁读取在每请求热点路径上，固定开销应避免。
+ * 每个租户一个键 {@code access:tenant-gate:{tenantId}}，值为 {@code {status}|{session_epoch}|{gate_revision}}
+ * 并带短过期时间；读路径是普通单键 GET，写路径是单键 Lua，脚本不调用 {@code INFO}、不使用多键命令，
+ * 单机、哨兵、Redis Cluster 与禁用 {@code INFO} 的托管 Redis 均可执行。门禁是生命周期协调状态：
+ * 不进缓存目录、不用 L1，也不靠失效广播；键过期后由读路径回源数据库并按代次条件回填。
+ * </p>
+ * <p>
+ * 键名不采用租户在前的缓存键格式（{@code CacheKeyUtil}）——它不是业务缓存条目。
  * </p>
  */
 public final class TenantGateProtocol {
     private TenantGateProtocol() {}
 
+    /**
+     * Gateway 门禁回源端点（access-service 侧）。只接受内部服务认证；位于 /api/access 外部命名空间之外，
+     * Gateway 路由谓词不覆盖，外部客户端无法经网关到达。
+     */
+    public static final String RESOLVE_PATH = "/internal/tenant-gate/resolve";
+
     private static final String SCRIPT_TEXT = loadScriptText();
     public static final RedisScript<String> SCRIPT = script();
-    public static final RedisScript<List<String>> READ_BATCH_SCRIPT = batchScript();
 
     public static String key(long tenantId) {
         if (tenantId <= 0) {
             throw new IllegalArgumentException("tenantId must be positive");
         }
-        return CacheKeyUtil.build(tenantId, "access:tenant-gate", "state");
+        return "access:tenant-gate:" + tenantId;
+    }
+
+    static String scriptText() {
+        return SCRIPT_TEXT;
     }
 
     private static String loadScriptText() {
@@ -45,14 +56,6 @@ public final class TenantGateProtocol {
         DefaultRedisScript<String> script = new DefaultRedisScript<>();
         script.setScriptText(SCRIPT_TEXT);
         script.setResultType(String.class);
-        return script;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static RedisScript<List<String>> batchScript() {
-        DefaultRedisScript<List<String>> script = new DefaultRedisScript<>();
-        script.setScriptText(SCRIPT_TEXT);
-        script.setResultType((Class<List<String>>) (Class<?>) List.class);
         return script;
     }
 }

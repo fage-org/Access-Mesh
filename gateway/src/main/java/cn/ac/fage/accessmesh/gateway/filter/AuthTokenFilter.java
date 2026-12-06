@@ -41,6 +41,9 @@ public class AuthTokenFilter implements GlobalFilter, Ordered {
     private static final String TENANT_ID_ATTR = "tenantId";
     private static final String SUBJECT_TYPE_CODE_ATTR = "subjectTypeCode";
     private static final String USER_NAME_ATTR = "userName";
+    /** 租户门禁过滤器的输入：当前令牌的认证标记与账号会话里的当前凭据代次（T-ACCESS-167）。 */
+    static final String STAMP_ATTR = "tenantSessionStamp";
+    static final String CREDENTIAL_VERSION_ATTR = "tenantCredentialVersion";
 
     private final ObjectMapper objectMapper;
 
@@ -141,9 +144,16 @@ public class AuthTokenFilter implements GlobalFilter, Ordered {
             }
             SaSession tokenSession = StpUtil.getStpLogic().getTokenSessionByToken(token, false);
             TenantSessionStamp stamp = tokenSession == null ? null : TenantSessionStamp.from(
-                tokenSession.get(TenantSessionStamp.EPOCH), tokenSession.get(TenantSessionStamp.FORCE_RESET), tokenSession.get(TenantSessionStamp.PROCESS));
+                tokenSession.get(TenantSessionStamp.EPOCH), tokenSession.get(TenantSessionStamp.CREDENTIAL_VERSION),
+                tokenSession.get(TenantSessionStamp.FORCE_RESET));
             if (stamp == null) return "登录已过期，请重新登录";
-            exchange.getAttributes().put("tenantSessionStamp", stamp);
+            // 账号会话镜像用户当前凭据代次（登录/改密在用户行锁内写入，T-ACCESS-167）；
+            // 缺失的会话（升级前签发、数据不完整）一律重新登录，不猜测代次
+            long currentCredentialVersion = TenantSessionStamp.currentCredentialVersion(
+                session.get(TenantSessionStamp.CREDENTIAL_VERSION));
+            if (currentCredentialVersion <= 0) return "登录已过期，请重新登录";
+            exchange.getAttributes().put(STAMP_ATTR, stamp);
+            exchange.getAttributes().put(CREDENTIAL_VERSION_ATTR, currentCredentialVersion);
             exchange.getAttributes().put(TENANT_ID_ATTR, tenantId);
 
             Object subjectTypeCode = session != null ? session.get("subjectTypeCode") : null;

@@ -144,6 +144,7 @@ CREATE TABLE sys_user (
     status          SMALLINT NOT NULL DEFAULT 1,
     user_type       INT NOT NULL DEFAULT 1,
     force_reset_pwd BOOLEAN NOT NULL DEFAULT true,
+    credential_version BIGINT NOT NULL DEFAULT 1 CHECK (credential_version > 0),
     created_by      BIGINT,
     updated_by      BIGINT,
     deleted_by      BIGINT,
@@ -163,6 +164,7 @@ COMMENT ON COLUMN sys_user.gender IS '性别：0=未知，1=男，2=女';
 COMMENT ON COLUMN sys_user.status IS '状态：0=停用，1=启用';
 COMMENT ON COLUMN sys_user.user_type IS '用户类型（对应 type_definition user_type 的 type_value），默认 1=人员（USER）；本地登录用户为 3=LOCAL_USER（主体 ID 与 abstract_user 同源，T-ORG-001）';
 COMMENT ON COLUMN sys_user.force_reset_pwd IS '是否需要强制修改密码（首次登录/管理员重置后）';
+COMMENT ON COLUMN sys_user.credential_version IS '凭据代次；自助改密与管理员重置密码时递增，原生会话标记必须等于当前值';
 COMMENT ON COLUMN sys_user.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
 -- -----------------------------------------------------------------------------
@@ -1158,6 +1160,7 @@ CREATE TABLE sys_tenant (
     name VARCHAR(128) NOT NULL,
     status SMALLINT NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
     session_epoch BIGINT NOT NULL DEFAULT 1 CHECK (session_epoch > 0),
+    gate_revision BIGINT NOT NULL DEFAULT 1 CHECK (gate_revision > 0),
     admin_user_id BIGINT,
     created_by BIGINT,
     updated_by BIGINT,
@@ -1171,6 +1174,7 @@ CREATE TABLE sys_tenant (
 COMMENT ON TABLE sys_tenant IS '平台运营的租户注册表；首次部署为空，全部租户通过运营入口开通；编码不可修改或复用，首期不提供删除';
 COMMENT ON COLUMN sys_tenant.admin_user_id IS '开通时创建的首管理员 sys_user.id；开通事务提交前必须完成绑定，平台重置仅能作用于此账号';
 COMMENT ON COLUMN sys_tenant.session_epoch IS '租户会话代次；停用递增，恢复不回退，用户会话与 OAuth2 链必须匹配';
+COMMENT ON COLUMN sys_tenant.gate_revision IS '门禁代次；每次启停状态变更（1→0 与 0→1）递增，Redis 门禁记录只接受更大代次的写入';
 COMMENT ON COLUMN sys_tenant.created_by IS '创建租户的平台账号 ID，不是租户用户 ID';
 COMMENT ON COLUMN sys_tenant.updated_by IS '更新租户的平台账号 ID，不是租户用户 ID';
 

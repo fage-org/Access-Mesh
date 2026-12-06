@@ -25,6 +25,9 @@ public class TenantDomainServiceImpl implements TenantDomainService {
     public SysTenant findByCode(String code) { return mapper.findByCode(code); }
 
     @Override
+    public SysTenant findGateFact(long id) { return mapper.findGateFact(id); }
+
+    @Override
     public boolean codeExists(String code) { return mapper.countCode(code) > 0; }
 
     @Override

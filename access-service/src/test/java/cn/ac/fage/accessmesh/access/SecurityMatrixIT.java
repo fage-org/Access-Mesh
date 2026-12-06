@@ -107,6 +107,10 @@ class SecurityMatrixIT {
     @MockitoBean
     private cn.ac.fage.accessmesh.access.infrastructure.credential.service.domain.ServiceCredentialDomainService credentials;
 
+    /** 门禁回源业务层 mock（T-ACCESS-167：矩阵验证目标为身份层——内部密钥门禁与匿名上下文绑定）。 */
+    @MockitoBean
+    private cn.ac.fage.accessmesh.access.tenant.service.TenantGateAppService tenantGateResolver;
+
     private void stubCredential(long tenantId, String serviceCode) {
         when(credentials.verify("sc-" + serviceCode, "sk-test"))
             .thenReturn(cn.ac.fage.accessmesh.access.infrastructure.credential.service.domain.ServiceCredentialDomainService.VerifyResult.success(
@@ -304,6 +308,41 @@ class SecurityMatrixIT {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"))
             .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("T-ACCESS-167：门禁回源端点只认内部密钥——无密钥/错密钥/持密带未签名用户头 403；持密纯服务调用放行并绑定匿名上下文")
+    void tenantGateResolve_acceptsOnlyPlainInternalServiceCalls() throws Exception {
+        String path = "/internal/tenant-gate/resolve";
+        String body = "{\"tenantId\":1}";
+        mockMvc.perform(post(path).header("X-Tenant-Id", "1")
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(post(path).header("X-Internal-Secret", "wrong-secret")
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden());
+        // 内部密钥不豁免用户头验签（G1）：回源是纯服务调用，不得顺带绑定用户身份
+        mockMvc.perform(post(path).header("X-Internal-Secret", INTERNAL_SECRET).header("X-User-Id", "999")
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden());
+        org.mockito.Mockito.verifyNoInteractions(tenantGateResolver);
+
+        var bound = new java.util.ArrayList<cn.ac.fage.accessmesh.access.infrastructure.RequestContext>();
+        when(tenantGateResolver.resolve(1L)).thenAnswer(invocation -> {
+            bound.add(AccessRequestContext.get());
+            return new cn.ac.fage.accessmesh.common.security.TenantGateResolveResp(1L, "ENABLED", 1, 1);
+        });
+        mockMvc.perform(post(path).header("X-Internal-Secret", INTERNAL_SECRET)
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value(200))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.status").value("ENABLED"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.gateRevision").value(1));
+        assertThat(bound).singleElement().satisfies(context -> {
+            assertThat(context.callerType()).isEqualTo(CallerType.ANONYMOUS);
+            assertThat(context.tenantId()).isNull();
+            assertThat(context.operatorId()).isNull();
+        });
     }
 
     @Test

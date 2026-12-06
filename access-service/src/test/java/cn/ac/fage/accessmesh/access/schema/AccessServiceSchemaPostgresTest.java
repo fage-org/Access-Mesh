@@ -191,6 +191,38 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
+    @DisplayName("门禁代次与凭据代次列：bigint、非空、默认 1、只接受正数（T-ACCESS-167）")
+    void shouldCarryGateAndCredentialGenerations() throws SQLException {
+        for (String[] column : new String[][] {{"sys_tenant", "gate_revision"}, {"sys_user", "credential_version"}}) {
+            try (Statement s = conn.createStatement();
+                 ResultSet rs = s.executeQuery(
+                     "SELECT data_type, is_nullable, column_default FROM information_schema.columns "
+                         + "WHERE table_schema = 'public' AND table_name = '" + column[0]
+                         + "' AND column_name = '" + column[1] + "'")) {
+                assertTrue(rs.next(), column[0] + "." + column[1] + " 应存在");
+                assertEquals("bigint", rs.getString("data_type"), column[1] + " 类型");
+                assertEquals("NO", rs.getString("is_nullable"), column[1] + " 非空");
+                assertEquals("1", rs.getString("column_default"), column[1] + " 默认值");
+            }
+        }
+        try (Statement statement = conn.createStatement()) {
+            statement.executeUpdate("INSERT INTO sys_tenant(code,name) VALUES ('generation-team','代次租户')");
+            // 每次约束违例后回滚到保存点并重设：违例后的语句须在可用事务内继续
+            Savepoint point = conn.setSavepoint();
+            assertThrows(SQLException.class, () -> statement.executeUpdate(
+                "UPDATE sys_tenant SET gate_revision = 0 WHERE code = 'generation-team'"));
+            conn.rollback(point);
+            point = conn.setSavepoint();
+            statement.executeUpdate("INSERT INTO sys_user (id, tenant_id, username, password, name, status, user_type, force_reset_pwd) "
+                + "SELECT 987654321, id, 'generation-user', 'hash', '代次用户', 1, 3, false "
+                + "FROM sys_tenant WHERE code = 'generation-team'");
+            assertThrows(SQLException.class, () -> statement.executeUpdate(
+                "UPDATE sys_user SET credential_version = 0 WHERE username = 'generation-user'"));
+            conn.rollback(point);
+        }
+    }
+
+    @Test
     @DisplayName("sys_sync_task、租户审计日志表与平台杂项各表已删除；平台审计表与 system_config 保留")
     void shouldNotHaveRetiredTables() throws SQLException {
         assertFalse(tableExists("sys_sync_task"), "T-ACCESS-005 删除同步链路后 sys_sync_task 不得再出现在最终 DDL");

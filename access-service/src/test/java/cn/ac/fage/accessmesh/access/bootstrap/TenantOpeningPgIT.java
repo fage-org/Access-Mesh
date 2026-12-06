@@ -158,10 +158,53 @@ class TenantOpeningPgIT {
         assertThat(fresh).isNotEqualTo(current);
         assertThat(asTenant(fresh,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(200);
         assertThat(asTenant(current,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
+        // 门禁记录丢失不再中断访问：读路径按数据库已提交事实放行并回填记录
         redis.delete(cn.ac.fage.accessmesh.common.security.TenantGateProtocol.key(id));
-        assertThat(asTenant(fresh,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(11113);
-        repair.repair(java.util.List.of(id));
         assertThat(asTenant(fresh,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(200);
+        assertThat(gates.read(id)).isEqualTo(new cn.ac.fage.accessmesh.common.security.TenantGateState(
+            cn.ac.fage.accessmesh.common.security.TenantGateState.Status.ENABLED,2,3));
+        // Redis 本身不可读时没有可信门禁：不回源放行
+        org.mockito.Mockito.doThrow(new org.springframework.data.redis.RedisConnectionFailureException("gate down"))
+            .when(gates).read(id);
+        try {
+            assertThat(asTenant(fresh,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(11113);
+        } finally {
+            org.mockito.Mockito.doCallRealMethod().when(gates).read(id);
+        }
+    }
+
+    @Test
+    void credentialVersionRetiresOnlyOtherDevicesOnSelfChangeAndEveryDeviceOnPlatformReset() throws Exception {
+        String code="devices-"+UUID.randomUUID().toString().substring(0,8);
+        JsonNode opened=call("/api/access/tenant/create",Map.of("code",code,"name","Devices"));
+        assertThat(opened.path("code").asInt()).as(opened.toString()).isEqualTo(200);
+        long id=opened.path("data").path("tenant").path("id").asLong();
+        long admin=opened.path("data").path("tenant").path("adminUserId").asLong();
+        // 首次登录完成强制改密：登出全部令牌，凭据代次递增
+        assertThat(credentialVersion(id,admin)).isEqualTo(1L);
+        String forced=tenantLogin(code,opened.path("data").path("initialPassword").asText()).path("accessToken").asText();
+        assertThat(asTenant(forced,"/api/access/user/reset-password",Map.of("userId",admin,"newPassword","Customer-pass123")).path("code").asInt()).isEqualTo(200);
+        assertThat(credentialVersion(id,admin)).isEqualTo(2L);
+        assertThat(asTenant(forced,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
+        // 两台设备各自登录，令牌标记同一凭据代次
+        String deviceA=tenantLogin(code,"Customer-pass123").path("accessToken").asText();
+        String deviceB=tenantLogin(code,"Customer-pass123").path("accessToken").asText();
+        assertThat(asTenant(deviceB,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(200);
+        // 自助改密（非强制）：当前设备续用，其它设备的令牌标记落后而失效
+        assertThat(asTenant(deviceA,"/api/access/user/reset-password",Map.of("userId",admin,"newPassword","Customer-pass456")).path("code").asInt()).isEqualTo(200);
+        assertThat(credentialVersion(id,admin)).isEqualTo(3L);
+        assertThat(asTenant(deviceA,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(200);
+        assertThat(asTenant(deviceB,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
+        String deviceC=tenantLogin(code,"Customer-pass456").path("accessToken").asText();
+        // 平台重置首管理员密码：该账号全部令牌失效
+        assertThat(call("/api/access/tenant/reset-admin-password",Map.of("id",id)).path("code").asInt()).isEqualTo(200);
+        assertThat(credentialVersion(id,admin)).isEqualTo(4L);
+        assertThat(asTenant(deviceA,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
+        assertThat(asTenant(deviceC,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
+    }
+
+    private long credentialVersion(long id,long admin) {
+        return jdbc.queryForObject("SELECT credential_version FROM sys_user WHERE tenant_id=? AND id=?",Long.class,id,admin);
     }
 
     @Test
@@ -185,15 +228,16 @@ class TenantOpeningPgIT {
         long operator=jdbc.queryForObject("SELECT id FROM platform_account WHERE username='operator'",Long.class);
         var reserved=new java.util.concurrent.CountDownLatch(1);
         var release=new java.util.concurrent.CountDownLatch(1);
+        // 启用事务已提交、发布被闸门挂起期间，后到的停用完成整个变更并先发布
         org.mockito.Mockito.doAnswer(invocation->{
-            var publication=(cn.ac.fage.accessmesh.common.security.RedisTenantGateStore.Publication)invocation.getArgument(0);
+            long tenantId=invocation.getArgument(0);
             var state=(cn.ac.fage.accessmesh.common.security.TenantGateState)invocation.getArgument(1);
-            if(publication.tenantId()==id && state.status()==cn.ac.fage.accessmesh.common.security.TenantGateState.Status.ENABLED) {
+            if(tenantId==id && state.status()==cn.ac.fage.accessmesh.common.security.TenantGateState.Status.ENABLED) {
                 reserved.countDown();
                 if(!release.await(10,java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("test publication barrier timed out");
             }
             return invocation.callRealMethod();
-        }).when(gates).publish(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any());
+        }).when(gates).publish(org.mockito.ArgumentMatchers.anyLong(),org.mockito.ArgumentMatchers.any());
         try(var executor=java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var resume=executor.submit(()->{
                 cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.bind(cn.ac.fage.accessmesh.access.infrastructure.RequestContext.platform(operator));
@@ -210,23 +254,53 @@ class TenantOpeningPgIT {
             assertThat(jdbc.queryForObject("SELECT status FROM sys_tenant WHERE id=?",Integer.class,id)).isZero();
         } finally {
             release.countDown();
-            org.mockito.Mockito.doCallRealMethod().when(gates).publish(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any());
+            org.mockito.Mockito.doCallRealMethod().when(gates).publish(org.mockito.ArgumentMatchers.anyLong(),org.mockito.ArgumentMatchers.any());
         }
     }
 
     @Test
-    void failedSuspensionRemainsBlockedUntilRepairAndDoesNotCommitEpoch() throws Exception {
+    void failedSuspensionKeepsTheCommittedFactWhileTheLeftoverBlockIsReadThroughAndThenRepaired() throws Exception {
         String code="rollback-state-"+UUID.randomUUID().toString().substring(0,8);
-        long id=call("/api/access/tenant/create",Map.of("code",code,"name","State rollback")).path("data").path("tenant").path("id").asLong();
+        JsonNode opened=call("/api/access/tenant/create",Map.of("code",code,"name","State rollback"));
+        assertThat(opened.path("code").asInt()).as(opened.toString()).isEqualTo(200);
+        long id=opened.path("data").path("tenant").path("id").asLong();
         jdbc.execute("ALTER TABLE platform_audit_log ADD CONSTRAINT tenant_disable_failure_probe CHECK(action <> 'TENANT_DISABLE') NOT VALID");
         try {
             assertThat(call("/api/access/tenant/update-status",Map.of("id",id,"status",0)).path("code").asInt()).isNotEqualTo(200);
             assertThat(jdbc.queryForObject("SELECT status FROM sys_tenant WHERE id=?",Integer.class,id)).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT session_epoch FROM sys_tenant WHERE id=?",Long.class,id)).isEqualTo(1L);
-            assertThat(gates.read(id).status()).isEqualTo(cn.ac.fage.accessmesh.common.security.TenantGateState.Status.UNAVAILABLE);
+            assertThat(jdbc.queryForObject("SELECT gate_revision FROM sys_tenant WHERE id=?",Long.class,id)).isEqualTo(1L);
+            // 预阻断记录随回滚残留（带过期时间）；读路径回源得到已提交事实，门禁放行后才轮到强制改密拦截
+            assertThat(gates.read(id)).isEqualTo(new cn.ac.fage.accessmesh.common.security.TenantGateState(
+                cn.ac.fage.accessmesh.common.security.TenantGateState.Status.BLOCKED,1,1));
+            JsonNode login=tenantLogin(code,opened.path("data").path("initialPassword").asText());
+            assertThat(asTenant(login.path("accessToken").asText(),"/api/access/auth/oauth2/authorize",Map.of()).path("code").asInt()).isEqualTo(10012);
+            // 无锁回源受严格代次约束：同代次预阻断不被清除，由持行锁的修复流程替换
+            assertThat(gates.read(id).status()).isEqualTo(cn.ac.fage.accessmesh.common.security.TenantGateState.Status.BLOCKED);
             repair.repair(java.util.List.of(id));
             assertThat(gates.read(id).permitsSession(1)).isTrue();
         } finally { jdbc.execute("ALTER TABLE platform_audit_log DROP CONSTRAINT tenant_disable_failure_probe"); }
+    }
+
+    @Test
+    void publishFailureAfterCommitLeavesTheCommittedFactAndTheLeftoverBlockIsRepaired() throws Exception {
+        String code="publish-failure-"+UUID.randomUUID().toString().substring(0,8);
+        long id=call("/api/access/tenant/create",Map.of("code",code,"name","Publish failure")).path("data").path("tenant").path("id").asLong();
+        org.mockito.Mockito.doThrow(new org.springframework.data.redis.RedisConnectionFailureException("gate down"))
+            .when(gates).publish(org.mockito.ArgumentMatchers.eq(id),org.mockito.ArgumentMatchers.any());
+        try {
+            assertThat(call("/api/access/tenant/update-status",Map.of("id",id,"status",0)).path("code").asInt()).isEqualTo(11113);
+        } finally {
+            org.mockito.Mockito.doCallRealMethod().when(gates).publish(org.mockito.ArgumentMatchers.anyLong(),org.mockito.ArgumentMatchers.any());
+        }
+        // 数据库与审计先提交停用；Redis 只留下行锁内写入的预阻断记录，修复按已提交事实替换
+        assertThat(jdbc.queryForObject("SELECT status FROM sys_tenant WHERE id=?",Integer.class,id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT gate_revision FROM sys_tenant WHERE id=?",Long.class,id)).isEqualTo(2L);
+        assertThat(gates.read(id)).isEqualTo(new cn.ac.fage.accessmesh.common.security.TenantGateState(
+            cn.ac.fage.accessmesh.common.security.TenantGateState.Status.BLOCKED,1,1));
+        repair.repair(java.util.List.of(id));
+        assertThat(gates.read(id)).isEqualTo(new cn.ac.fage.accessmesh.common.security.TenantGateState(
+            cn.ac.fage.accessmesh.common.security.TenantGateState.Status.DISABLED,2,2));
     }
 
     @Test

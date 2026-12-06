@@ -16,6 +16,7 @@ public class SysTenant {
     private String name;
     private Integer status;
     private Long sessionEpoch;
+    private Long gateRevision;
     private Long adminUserId;
     private Long createdBy;
     private Long updatedBy;

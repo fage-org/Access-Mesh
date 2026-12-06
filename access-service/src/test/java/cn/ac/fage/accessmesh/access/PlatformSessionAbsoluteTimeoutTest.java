@@ -116,8 +116,7 @@ class PlatformSessionAbsoluteTimeoutTest {
     private cn.ac.fage.accessmesh.access.tenant.service.TenantAccessGuard tenantAccess;
     @org.junit.jupiter.api.BeforeEach
     void activeTenantFixture() {
-        org.mockito.Mockito.when(tenantAccess.captureLoginProcess(org.mockito.ArgumentMatchers.anyLong(),org.mockito.ArgumentMatchers.anyLong()))
-            .thenReturn("a".repeat(40));
+
         org.mockito.Mockito.when(tenants.findByCode(cn.ac.fage.accessmesh.access.it.TenantTestSupport.CODE))
             .thenReturn(cn.ac.fage.accessmesh.access.it.TenantTestSupport.activeTenant());
     }
@@ -140,6 +139,7 @@ class PlatformSessionAbsoluteTimeoutTest {
         user.setPassword(cn.dev33.satoken.secure.BCrypt.hashpw(PASSWORD));
         user.setStatus(1);
         user.setForceResetPwd(false);
+        user.setCredentialVersion(1L);
         return user;
     }
 

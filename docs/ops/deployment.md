@@ -3,7 +3,7 @@ doc_type: ops
 title: 生产部署基线
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
+last_reviewed: 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
 ---
 
 # 生产部署基线（Deployment Baseline）
@@ -75,6 +75,7 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 - 空库首启顺序：空 PostgreSQL（容器不挂载 initdb 脚本）→ access-service（启动时 Flyway 建表；bootstrap 建首管理员与固定图）→ gateway → 注册服务/签发凭证 → 配置业务服务并启动。
 - 数据库账号权限（T-ACCESS-163 起的前置）：建表由应用启动时的 Flyway 执行，access-service 的运行账号不能只有对既有表的 DML 权限——首次启动与后续迁移需要目标 schema（默认 `public`）上的 `CREATE` 权限，`flyway_schema_history` 也建在该 schema。PostgreSQL 16 的 `public` schema 归数据库属主，属主账号天然具备；独立最小权限账号须显式 `GRANT CREATE ON SCHEMA public`。迁移脚本不含 `CREATE EXTENSION`、`CREATE SCHEMA`、`GRANT`，无需超级用户。权限不足时启动报 `permission denied for schema public`，处置见[重建手册](../design/access-service-rebuild-runbook.md)常见问题表。
 - access-service 无文件存储：原 ADMIN_FILE 本地盘文件模块、`FILE_STORAGE_PATH` 与命名卷 `accessmesh-files` 已随 T-ACCESS-165 移除，Compose 全栈预览档不再挂载文件卷（[重构方案 §11.3](../design/iam-architecture-refactoring-design.md#s11-3-platform-trim)）。
+- Redis 持久化与恢复基线（T-ACCESS-167）：承载租户门禁与 Sa-Token 会话的 Redis 不再绑定进程标识，协议不依赖 `INFO`、RDB 或单主部署，单机、哨兵、Redis Cluster 与托管 Redis 均可运行。但旧快照会把已撤销的会话原样带回——改密或重置密码前签发的令牌连同其凭据代次标记一起恢复，协议层无法识别。因此禁止让实例自动加载旧 RDB/AOF 快照后直接对外服务；故障恢复或切换实例时先阻断流量，清空门禁键 `access:tenant-gate:*` 与会话数据（或整个平台专用逻辑库）再放流量，用户重新登录。门禁记录带短过期时间（`access.tenant.gate.ttl`，默认 20 秒，限定 15～30 秒），缺失时由读路径按数据库事实回填，不需要恢复。仓库 Compose 的本地预览 Redis 仍为默认 RDB 加数据卷，只用于本机开发。
 
 ### 标准文件能力（T-ACCESS-116 / T-FE-078，已随 T-ACCESS-165 移除）
 
@@ -89,6 +90,13 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 
 本版授权码、刷新记录及访问 JWT 新增密码代际和链期限，存量缺字段的凭据拒绝，不提供兼容回退。使用维护窗口停止旧 access-service 全部实例，再启动新实例，避免混跑旧签发节点；第三方应用须让用户重新登录授权。种子客户端 refresh TTL 与 DDL 默认值改为 604800 秒，存量客户端配置需通过客户端管理入口核对，本版不自动修改已有客户端行。此处不要求重建 sys_user，也不把用户 updated_at 作为凭据失效依据。
 
+### 租户门禁云原生化与原生会话凭据代次（T-ACCESS-167）
+
+- 迁移脚本新增 `sys_tenant.gate_revision` 与 `sys_user.credential_version`（均非空、默认 1、只接受正数），重写 V1 后存量库 checksum 不一致，按本节首条重建，不提供原地迁移。
+- 升级后已有的租户原生会话失效：旧令牌会话缺少凭据代次标记，按会话失效处理（HTTP 401），用户重新登录。旧协议的门禁键（`{tenantId}:access:tenant-gate:state`）与现行键名不同，新协议不读取它们，不影响访问判定，也不需要为此清 Redis；旧键没有过期时间，要清理时用 `SCAN` 匹配 `*:access:tenant-gate:state`（Cluster 逐节点执行）。
+- 自助改密保留当前设备的会话，该账号在其它设备上的会话失效；管理员重置密码与强制改密登出该账号全部会话。
+- 配置：access-service `access.tenant.gate.ttl`（默认 20 秒，限定 15～30 秒，超限启动失败）；Gateway `gateway.permission.tenant-gate-resolve-timeout`（默认 500ms，上限 5 秒，超时按 503/11113 拒绝）；回源端点固定为 `/internal/tenant-gate/resolve`（不在网关路由表内）。
+
 ## 7. 监控与告警
 
 - Gateway 暴露 health/info/prometheus/metrics（管理端口）；告警规则示例见 [gateway 设计 §监控](../design/services/gateway.md)。
@@ -97,6 +105,7 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 - example-service 持久化基础使用独立 example_db/example_app；启动、备份范围与首次初始化见[业务库说明](example-database.md)。旧候选验收不包含这个新增库。
 - 三服务日志为 stdout JSON，由容器日志驱动/集中采集负责轮转与保留；仓库不承诺本地日志文件。生产配置轮转容量与保留期，避免 Docker 默认 json-file 无限增长。
 - 权限快照链路有 30 秒撤权安全边界（授权 L2 ≤10s + 回源截止 5s + Gateway L1 ≤15s）；缓存失效失败有 `cache.invalidate.failures` 指标兜底观察点。
+- 租户门禁收敛窗口：门禁记录带过期时间（`access.tenant.gate.ttl`，默认 20 秒），主从异步复制丢失最近一次停用写入时旧状态最多存活一个过期时间。Gateway 回源超时 `gateway.permission.tenant-gate-resolve-timeout` 默认 500ms，超时或回源失败按 503/11113 拒绝；access-service 的 `Tenant gate repair unavailable` 与 Gateway 的 `Tenant gate resolve failed` WARN 日志是回源与修复失败的排查入口。
 
 ### 拒绝尝试取证（T-ACCESS-164）
 
@@ -106,7 +115,7 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 
 ## 8. PostgreSQL 备份与恢复
 
-以下命令为 Linux/Bash 运维示例，在仓库根目录执行。备份包含用户、授权与凭据哈希，目录须仅运维账号可读；离机副本加密保存。数据库备份之外，另行备份 Nacos 配置与密钥（access-service 已无文件存储：原 ADMIN_FILE 持久目录与命名卷 `accessmesh-files` 已随 T-ACCESS-165 移除）。Redis 恢复时清空本平台专用逻辑库，重新登录；不要恢复旧会话、授权缓存和令牌。
+以下命令为 Linux/Bash 运维示例，在仓库根目录执行。备份包含用户、授权与凭据哈希，目录须仅运维账号可读；离机副本加密保存。数据库备份之外，另行备份 Nacos 配置与密钥（access-service 已无文件存储：原 ADMIN_FILE 持久目录与命名卷 `accessmesh-files` 已随 T-ACCESS-165 移除）。Redis 恢复时清空本平台专用逻辑库，重新登录；不要恢复旧会话、授权缓存和令牌（门禁记录带过期时间，缺失时按数据库事实回填，不需要恢复）。
 
 ### 8.1 定时备份
 

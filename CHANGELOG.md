@@ -41,7 +41,7 @@
 - **OAuth2 密钥输入**：新增和更新 clientSecret 拒绝超过 72 个 UTF-8 字节的值，保留存量凭据验密规则；曾使用超长密钥的接入方须主动轮换。
 - **导出领取契约明确**：报表示例的已完成产物允许原提交者继续领取，不因源报表后续 EXPORT 撤权而拒领；接口准入、可信身份和租户/用户归属校验继续生效，提交与执行时仍检查权限。
 
-- **租户登录与初始化切换**：普通登录使用不可变 `tenantCode`，不依赖 OAuth2 客户端；首次部署仅初始化平台账号，所有租户从运营界面开通。旧会话需重新登录，首次改密后同样重新登录。租户停用以共享 Redis 门禁立即阻断新请求／任务，恢复后旧用户令牌不复活；Redis 重启后所有租户原生会话须重新登录，防止被撤销会话从旧快照恢复；部署配置改用 `ACCESS_PLATFORM_BOOTSTRAP_ENABLED` / `ACCESS_PLATFORM_ADMIN_PASSWORD`，不提供旧登录参数兼容或在线库迁移。
+- **租户登录与初始化切换**：普通登录使用不可变 `tenantCode`，不依赖 OAuth2 客户端；首次部署仅初始化平台账号，所有租户从运营界面开通。旧会话需重新登录，首次改密后同样重新登录。租户停用以共享 Redis 门禁立即阻断新请求／任务，恢复后旧用户令牌不复活；Redis 重启不再单独使租户原生会话失效，防止被撤销会话从旧快照恢复改为部署基线；部署配置改用 `ACCESS_PLATFORM_BOOTSTRAP_ENABLED` / `ACCESS_PLATFORM_ADMIN_PASSWORD`，不提供旧登录参数兼容或在线库迁移。
 
 - **分页与线格式（破坏性变更）**：平台与报表示例分页上限统一 200，超限 HTTP 400，响应带 hasNext；示例改用 pageNum/pageSize（默认 1/20）与公共 PageResp，移除 page/size。user 响应内 orgType 从字符串改为 Integer，调用方同步升级；full-sync 完整快照不受分页限制。
 - **失败审计与脱敏**：平台操作失败审计记录公开信封 code，业务异常/权限拒绝不再看成成功；Gateway 权限拒绝自 T-ACCESS-164 起改为网关本地 `GATEWAY_DENY` 日志（原经有界内部写入进入租户操作日志、按 requestId 查询的通道已移除，三类租户日志的读取脱敏随之移除）；平台审计写入失败不改变业务结果。
@@ -77,6 +77,7 @@
 - **菜单聚合读取失败改为请求失败（T-ADMIN-038）**：`/api/access/auth/user-menu`、`/api/access/user/user-menus`、`/api/access/role/my-info` 在角色、权限码、有效资源访问、类型与资源解析、组织关系读取失败时返回 HTTP 500、`code=99999`「系统异常」，不再返回空角色、空权限码或只含纯展示菜单的成功响应。管理台前端沿用既有的「菜单加载失败」提示与重试，无需升级；直接调用这些端点的工具应把该响应当作读取故障重试，不得把空集合当作无权限。不新增字段与错误码。
 - **角色同步只接受自定义角色类型（T-PERM-124，破坏性收紧）**：`abstract-role/sync`/`full-sync` 的 `roleTypeCode` 为预置类型（`BASIC_ROLE`、`PERSONAL`；`GROUP_ROLE`、`ORG`、`POSITION` 此前已拒绝）时在入口拒绝（`ROLE_TYPE_MISMATCH(20022)`），先于服务-类型白名单——`syncTypes.roleTypeCodes` 里声明预置类型不再生效，外部服务因此不能按业务键改写同名已有角色行（含管理台创建的功能角色）。成员关系同步（`user-role/sync`/`full-sync`）对 `BASIC_ROLE` 目标维持「白名单声明后可绑定」，对 `PERSONAL` 目标拒绝（20022）。接入方同步角色须使用自有 role_type；各类型支持面见契约总册 §10.6。
 - **角色同步父边收紧为同类型（T-PERM-124，破坏性收紧）**：`abstract-role/sync`/`full-sync` 显式异类型 `parentRoleTypeCode` 由放行改为 `NON_RETRYABLE`/`PARENT_TYPE_MISMATCH`（逐条为请求级结果、full-sync 该项记 `failed`），位于只读版本预判之后、不推进同步版本，与资源同步 T-PERM-068 同款；外部角色不再能挂到管理台功能角色或其他类型的节点之下，管理面删除父角色不会级联到外部角色。同批补齐：`user-role/full-sync` 的 scope 角色类型为保留键（`ORG`、`POSITION`）时在 scope 层拒绝（20045，与逐条同步同口径，空清单同样拦住）。
+- **租户门禁云原生化与原生会话凭据代次（T-ACCESS-167，破坏性）**：租户门禁协议移除 `INFO`/`run_id` 进程绑定与多 Key `READ_BATCH` Lua，改为每租户单键 `access:tenant-gate:{tenantId}`（值 `{status}|{session_epoch}|{gate_revision}`，带短过期时间）：读路径为普通单键 `GET`，记录缺失、无法识别或处于预阻断时回源数据库（access-service 进程内；Gateway 经内部端点 `POST /internal/tenant-gate/resolve` 回源，超时默认 500ms，失败返回 503/11113；Gateway 读到类型不符的键按读取故障处理，同样返回 503/11113），写路径按 `gate_revision` 严格大于的条件发布，巡检只修复存在但落后于数据库的记录。原生 Sa-Token 会话新增凭据代次校验：自助改密、管理员重置与平台重置首管理员密码递增 `sys_user.credential_version`，签发在先的令牌失效（401）；自助改密保留当前设备会话，该账号其它设备上的会话失效。会话与门禁不再绑定 Redis 进程，Redis 重启不再使原生会话整体失效；部署侧须禁止承载门禁与会话的 Redis 自动加载旧快照后对外服务（[部署说明](docs/ops/deployment.md)）。升级须按权威 DDL 备份/重建（新增 `sys_tenant.gate_revision`、`sys_user.credential_version`），已有租户原生会话须重新登录。
 
 ### Removed
 

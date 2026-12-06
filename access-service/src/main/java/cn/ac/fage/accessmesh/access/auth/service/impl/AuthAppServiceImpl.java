@@ -40,6 +40,7 @@ import java.io.ByteArrayOutputStream;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -206,9 +207,8 @@ public class AuthAppServiceImpl implements AuthAppService {
             logLoginFailure(tenantId, req.clientId(), req.username(), user == null ? "用户不存在" : "密码错误");
             throw new BizException(AccessErrorCode.PASSWORD_INCORRECT.getCode(), AccessErrorCode.PASSWORD_INCORRECT.getMessage());
         }
-        String redisProcessId;
         try {
-            redisProcessId = tenantAccess.captureLoginProcess(tenantId, tenant.getSessionEpoch());
+            tenantAccess.requireLoginGate(tenantId, tenant.getSessionEpoch());
         } catch (TenantAccessDeniedException | TenantGateUnavailableException exception) {
             logLoginFailure(tenantId, req.clientId(), req.username(), "租户不可用或状态已变化");
             throw exception;
@@ -237,9 +237,13 @@ public class AuthAppServiceImpl implements AuthAppService {
         // 操作者名称：网关 AuthTokenFilter 读取后经 X-User-Name 头透传下游（缺失不阻断）
         session.set("operatorName", user.getUsername());
         String token = StpUtil.getTokenValue();
+        long credentialVersion = Objects.requireNonNull(user.getCredentialVersion(), "credentialVersion");
+        // 账号会话镜像当前凭据代次（用户行锁内按数据库值写入，T-ACCESS-167）；
+        // 令牌会话绑定签发时的租户代次、凭据代次与强制改密标记，改密后标记落后即失效
+        session.set(TenantSessionStamp.CREDENTIAL_VERSION, credentialVersion);
         SaSession tokenSession = StpUtil.getTokenSession();
         tokenSession.set(TenantSessionStamp.EPOCH, tenant.getSessionEpoch());
-        tokenSession.set(TenantSessionStamp.PROCESS, redisProcessId);
+        tokenSession.set(TenantSessionStamp.CREDENTIAL_VERSION, credentialVersion);
         tokenSession.set(TenantSessionStamp.FORCE_RESET, Boolean.TRUE.equals(user.getForceResetPwd()));
 
         return new LoginResp(

@@ -53,12 +53,12 @@ class LoginTransactionBoundaryTest {
         when(tenants.findByCode(TenantTestSupport.CODE)).thenReturn(TenantTestSupport.activeTenant());
         var user = new SysUser();
         user.setId(9L); user.setTenantId(1L); user.setUsername(request.username());
-        user.setPassword("test-hash"); user.setStatus(1); user.setForceResetPwd(false);
+        user.setPassword("test-hash"); user.setStatus(1); user.setForceResetPwd(false); user.setCredentialVersion(1L);
         when(users.lockValidByUsername(1L, request.username())).thenAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
             return user;
         });
-        when(tenantAccess.captureLoginProcess(anyLong(), anyLong())).thenReturn("a".repeat(40));
+
         when(redis.execute(any(DefaultRedisScript.class), anyList())).thenReturn("8888");
     }
 

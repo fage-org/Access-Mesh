@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.contract;
 
+import cn.ac.fage.accessmesh.common.security.TenantGateProtocol;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntitySyncReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntityFullSyncReq;
 
@@ -228,6 +229,7 @@ class HttpApiPathSnapshotTest {
 /api/access/user/reset-password
 /api/access/user/update
 /api/access/user/user-menus
+/internal/tenant-gate/resolve
 """.strip().split("\n"));
 
     /** 路径 → 请求体类型 | 响应类型 签名快照（类型级 DTO 契约；条数与 Controller 扫描强制一致）。 */
@@ -401,7 +403,11 @@ class HttpApiPathSnapshotTest {
 /api/access/user/reset-password|access.user.dto.req.ResetPasswordReq|common.model.R<access.user.dto.resp.ResetPasswordResp>
 /api/access/user/update|access.user.dto.req.UserUpdateReq|common.model.R<Void>
 /api/access/user/user-menus|common.model.IdReq|common.model.R<access.auth.dto.UserInfoResp>
+/internal/tenant-gate/resolve|common.security.TenantGateResolveReq|common.model.R<common.security.TenantGateResolveResp>
 """.strip().split("\n"));
+
+    /** 单命名空间之外的内部端点：仅供网关经服务间认证回源调用，不在网关路由表内（T-ACCESS-167）。 */
+    private static final Set<String> INTERNAL_PATHS = Set.of(TenantGateProtocol.RESOLVE_PATH);
 
     /** 统一响应包装白名单（当前为空：文件下载直出端点已随 T-ACCESS-165 移除）。 */
     private static final Set<String> NON_WRAPPER_WHITELIST = Set.of();
@@ -653,13 +659,24 @@ class HttpApiPathSnapshotTest {
         scanSignatures().forEach(s -> actual.add(s.substring(0, s.indexOf('|'))));
         List<String> violations = new ArrayList<>();
         for (String path : actual) {
-            if (!path.startsWith("/api/access/")) {
+            if (!path.startsWith("/api/access/") && !INTERNAL_PATHS.contains(path)) {
                 violations.add(path);
             }
         }
         assertThat(violations)
             .as("旧形态负向锁：裸管理面路径（/user/**、/auth/** 等）、/api/perm/** 前缀与双前缀形态一律不得回归")
             .isEmpty();
+    }
+
+    @Test
+    @DisplayName("单命名空间之外的内部端点恰为登记清单（双向核对：新增内部路径必须显式登记，退役必须移除）")
+    void internalPaths_matchRegisteredOnes() throws Exception {
+        Set<String> internal = new TreeSet<>();
+        scanSignatures().forEach(s -> {
+            String path = s.substring(0, s.indexOf('|'));
+            if (!path.startsWith("/api/access/")) internal.add(path);
+        });
+        assertThat(internal).as("内部端点只能逐条登记").containsExactlyInAnyOrderElementsOf(INTERNAL_PATHS);
     }
 
     /**

@@ -25,6 +25,7 @@ import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.engine.constant.OrgOperationCodeMapper;
 import cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
+import cn.ac.fage.accessmesh.access.tenant.service.TenantSessionCredentials;
 import cn.ac.fage.accessmesh.access.user.service.UserAppService;
 import cn.ac.fage.accessmesh.access.user.service.UserWriteAppService;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgDomainService;
@@ -44,6 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -79,6 +81,7 @@ public class UserAppServiceImpl implements UserAppService {
     private final AdminPermissionValidator permissionValidator;
     private final OrgVisibilityQueryAppService orgVisibilityQueryService;
     private final PasswordResetLockSupport passwordResetLocks;
+    private final TenantSessionCredentials sessionCredentials;
 
     /**
      * 构造函数注入依赖
@@ -89,6 +92,7 @@ public class UserAppServiceImpl implements UserAppService {
      * @param orgTreeConfigDomainService 组织树配置领域服务，校验默认树归属
      * @param orgDomainService 组织领域服务，校验组织是否属于默认树
      * @param permissionValidator 权限校验器，校验用户操作权限
+     * @param sessionCredentials 原生会话凭据代次维护（改密/重置后轮换会话，T-ACCESS-167）
      */
     public UserAppServiceImpl(SysUserMapper userMapper,
                            UserDomainService userDomainService,
@@ -98,7 +102,8 @@ public class UserAppServiceImpl implements UserAppService {
                            UserWriteAppService userWriteAppService,
                            AdminPermissionValidator permissionValidator,
                            OrgVisibilityQueryAppService orgVisibilityQueryService,
-                           PasswordResetLockSupport passwordResetLocks) {
+                           PasswordResetLockSupport passwordResetLocks,
+                           TenantSessionCredentials sessionCredentials) {
         this.userMapper = userMapper;
         this.userDomainService = userDomainService;
         this.userOrgDomainService = userOrgDomainService;
@@ -108,6 +113,7 @@ public class UserAppServiceImpl implements UserAppService {
         this.permissionValidator = permissionValidator;
         this.orgVisibilityQueryService = orgVisibilityQueryService;
         this.passwordResetLocks = passwordResetLocks;
+        this.sessionCredentials = sessionCredentials;
     }
 
     /**
@@ -405,6 +411,8 @@ public class UserAppServiceImpl implements UserAppService {
         }
 
         user.setPassword(BCrypt.hashpw(effectivePassword));
+        // 凭据代次随密码一起更新（T-ACCESS-167）：行锁内读到当前值后 +1，与会话轮换同事务
+        long credentialVersion = Objects.requireNonNull(user.getCredentialVersion(), "credentialVersion") + 1;
         // DDL force_reset_pwd 语义（T-ADMIN-022）：非自身重置（密码经管理员之手）置 true——
         // 「管理员重置后须改密」，前端强制改密阻断据此闭环（T-FE-046：登录后路由守卫阻断至
         // 改密页，登录页 warning 口径已退役）；自身自助改密置 false——用户亲手完成改密（密码
@@ -418,11 +426,13 @@ public class UserAppServiceImpl implements UserAppService {
         patch.setId(user.getId());
         patch.setPassword(user.getPassword());
         patch.setForceResetPwd(!userId.equals(currentUserId));
+        patch.setCredentialVersion(credentialVersion);
         patch.setUpdatedAt(LocalDateTime.now());
         userMapper.update(patch);
-        if (!userId.equals(currentUserId) || Boolean.TRUE.equals(user.getForceResetPwd())) {
-            StpUtil.logout(userId);
-        }
+        // 自助改密（自身且非强制）：当前会话续用，该用户其它令牌的标记落后于新代次，下一请求失效；
+        // 管理员重置与强制改密：登出目标用户全部令牌（2026-12-06 用户确认）
+        sessionCredentials.rotate(userId, credentialVersion,
+            userId.equals(currentUserId) && !Boolean.TRUE.equals(user.getForceResetPwd()));
 
         return new ResetPasswordResp(effectivePassword);
     }

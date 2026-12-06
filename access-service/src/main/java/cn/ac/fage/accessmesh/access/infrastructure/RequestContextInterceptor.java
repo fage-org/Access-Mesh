@@ -7,6 +7,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.tenant.service.TenantAccessGuard;
 import cn.ac.fage.accessmesh.common.security.M2mCredentialEndpoints;
 import cn.ac.fage.accessmesh.common.security.PlatformEndpoints;
+import cn.ac.fage.accessmesh.common.security.TenantGateProtocol;
 import org.springframework.beans.factory.ObjectProvider;
 
 import cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client;
@@ -46,7 +47,8 @@ import java.util.UUID;
  *       同端口地址校验 fail-fast 拒绝启动）场景下主端口的放行来源，非死代码）→ ANONYMOUS</li>
  *   <li>内部凭证通过（attribute INTERNAL_AUTHENTICATED）→
  *       X-User-Id 存在（恒已验签，防御纵深再校验）→ USER（签名代理主体）；
- *       无 X-User-Id → 仅无自报服务身份的平台内部查询；外部服务走服务凭证</li>
+ *       无 X-User-Id → 仅无自报服务身份的平台内部查询；外部服务走服务凭证；
+ *       租户门禁回源端点 /internal/tenant-gate/resolve → 匿名上下文（端点自带数据库读取）</li>
  *   <li>OAuth2 JWT（Bearer 三段式，仅显式配置的开放路径 access.oauth2.resource-paths，
  *       默认仅 /api/access/auth/oauth2/userinfo）→ 验签 + 撤销黑名单 + 客户端启用校验 + 路径门禁
  *       （clientIds/scope/audience，T-ACCESS-013 独立映射）→ USER + delegatedClientId；
@@ -160,6 +162,15 @@ public class RequestContextInterceptor implements AsyncHandlerInterceptor {
 
         boolean internalAuthenticated = Boolean.TRUE.equals(
             request.getAttribute(SecurityAttributes.ATTR_INTERNAL_AUTHENTICATED));
+
+        // 门禁回源端点（T-ACCESS-167）：已通过内部密钥校验，职责正是读数据库事实补齐门禁，
+        // 不经租户门禁（否则键缺失时回源会被门禁拒绝，形成循环），也不从请求头解析租户。
+        if (internalAuthenticated && "POST".equalsIgnoreCase(request.getMethod())
+            && TenantGateProtocol.RESOLVE_PATH.equals(uri)) {
+            AccessRequestContext.bind(RequestContext.anonymous().withRequestId(requestId));
+            setMdc(requestId, null, null, null);
+            return true;
+        }
         boolean signatureVerified = Boolean.TRUE.equals(
             request.getAttribute(SecurityAttributes.ATTR_SIGNATURE_VERIFIED));
         String userIdHeader = request.getHeader(SignatureVerifier.HEADER_USER_ID);

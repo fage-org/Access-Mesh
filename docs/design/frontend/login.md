@@ -3,7 +3,7 @@ doc_type: design
 title: 登录页 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-12-05（clientId 说明改为登录失败留痕标签）；此前 2026-11-24
+last_reviewed: 2026-12-06（T-ACCESS-167：租户会话不再绑定 Redis 进程）；此前 2026-12-05（clientId 说明改为登录失败留痕标签）；此前 2026-11-24
 ---
 
 # 登录页 前端设计（T-FE-041 真实登录链路）
@@ -151,7 +151,7 @@ JSON 类型的 Blob 错误响应同样经过公共 HTTP 层的会话处置；异
 <a id="platform-cross-tab-session"></a>
 **平台跨标签同步（2026-10-17 用户选择 O1，Q-082 已收敛）**：通过 `session-boundary.ts` 共用工厂与 `tenant-session.ts` / `platform-session.ts` 两个独立实例实现，两域独立记录当前页身份与失效状态，互不注销、互不删除凭据。平台身份变化时清理平台旧页面、普通未保存输入和一次性密码弹窗；未复制的一次性密码不另存草稿，后续需经重置流程恢复交付，已创建的账号不删除。显示阻断提示，用户确认后完整重新载入；无有效平台会话进入平台登录页，有会话进入平台租户列表，既有强制改密守卫仍适用。请求身份固定及迟到响应保护与租户同源；T-ACCESS-109 同步改用独立平台 HttpOnly Cookie。任务见 [T-FE-072](../../archive/2026-10-17/tasks/T-FE-072.md)。
 
-平台可读元数据使用 `platform-browser-session-v3` 与 `authRealm=platform` 分支；租户使用 `tenant-browser-session-v3`，`tenant-tabs-v3` 仅为浏览器标签生命周期标记，均不保存原生令牌。平台 401/退出只清平台身份，不刷新租户菜单或注销租户；两个身份可以同时存在。升级按 V1 删除旧版认证存储并分别重新登录。Redis 重启后的租户进程代次门禁和平台数据库凭据代次规则保持。
+平台可读元数据使用 `platform-browser-session-v3` 与 `authRealm=platform` 分支；租户使用 `tenant-browser-session-v3`，`tenant-tabs-v3` 仅为浏览器标签生命周期标记，均不保存原生令牌。平台 401/退出只清平台身份，不刷新租户菜单或注销租户；两个身份可以同时存在。升级按 V1 删除旧版认证存储并分别重新登录。Redis 重启不再使租户原生会话失效（门禁与会话不绑定 Redis 进程，规则见[租户生命周期](../tenant-lifecycle.md#redis-gate)）；平台账号的数据库凭据代次规则保持。
 
 开通或凭据重置的明文只在当前弹窗内一次展示，不持久化到浏览器；关闭弹窗即清除。响应中断时提示先查已创建对象，再用受审计重置入口恢复交付。租户列表分别展示登记状态和访问状态；门禁未就绪不表述为已恢复。
 

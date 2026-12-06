@@ -89,19 +89,6 @@ public interface SysUserMapper extends BaseMapper<SysUser> {
                           @Param("status") Integer status,
                           @Param("updatedAt") LocalDateTime updatedAt);
 
-    /**
-     * 批量更新用户密码
-     *
-     * @param tenantId     租户ID
-     * @param ids          用户ID列表
-     * @param password     新密码（已加密）
-     * @param updatedAt    更新时间
-     * @return 影响行数
-     */
-    int batchUpdatePassword(@Param("tenantId") Long tenantId,
-                            @Param("ids") List<Long> ids,
-                            @Param("password") String password,
-                            @Param("updatedAt") LocalDateTime updatedAt);
 
     /**
      * 根据主键ID查询有效用户（租户隔离 + 未删除）

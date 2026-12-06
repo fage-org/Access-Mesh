@@ -1,105 +1,169 @@
 package cn.ac.fage.accessmesh.gateway.filter;
 
-import tools.jackson.databind.json.JsonMapper;
-
-import cn.ac.fage.accessmesh.common.security.TenantGateProtocol;
-import cn.ac.fage.accessmesh.common.security.TenantSessionStamp;
 import cn.ac.fage.accessmesh.common.security.PlatformEndpoints;
+import cn.ac.fage.accessmesh.common.security.TenantGateProtocol;
+import cn.ac.fage.accessmesh.common.security.TenantGateState;
+import cn.ac.fage.accessmesh.common.security.TenantSessionStamp;
 import cn.ac.fage.accessmesh.gateway.config.GatewayProperties;
-import tools.jackson.databind.ObjectMapper;
+import cn.ac.fage.accessmesh.gateway.service.TenantGateResolver;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.ReactiveValueOperations;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
-import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+/** 租户即时门禁（T-ACCESS-167）：正常流量单键 GET，键缺失或预阻断时回源，任何不确定一律拒绝。 */
+@SuppressWarnings("unchecked")
 class TenantGateFilterTest {
+    private static final long TENANT = 2L;
+    private static final String KEY = TenantGateProtocol.key(TENANT);
+
+    private final ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
+    private final ReactiveValueOperations<String, String> values = mock(ReactiveValueOperations.class);
+    private final TenantGateResolver resolver = mock(TenantGateResolver.class);
+    private final TenantGateFilter filter =
+        new TenantGateFilter(redis, resolver, JsonMapper.builder().configureForJackson2().build());
+
+    @BeforeEach
+    void stubReads() {
+        when(redis.opsForValue()).thenReturn(values);
+    }
+
     @ParameterizedTest
-    @CsvSource({"ENABLED|7,7,false,200", "DISABLED|8,7,false,403", "ENABLED|8,7,false,401",
-        "UNAVAILABLE,7,false,503", "malformed,7,false,503", "ENABLED|7,7,true,403"})
-    void checksLiveGateBeforePermissionChain(String wire, long epoch, boolean forced, int status) {
-        var redis = mock(ReactiveStringRedisTemplate.class);
-        when(redis.execute(TenantGateProtocol.SCRIPT, List.of(TenantGateProtocol.key(2)), List.of("READ_SESSION")))
-            .thenReturn(Flux.just("a".repeat(40)+"|"+wire));
-        var exchange = exchange("/api/access/user/page", epoch, forced);
-        var chained = new AtomicBoolean();
-        new TenantGateFilter(redis, JsonMapper.builder().configureForJackson2().build()).filter(exchange, e -> {
-            chained.set(true); return Mono.empty();
-        }).block();
-        assertThat(chained.get()).isEqualTo(status == 200);
+    @CsvSource({"ENABLED|7|3,7,6,6,false,200", "DISABLED|8|4,7,6,6,false,403",
+        "ENABLED|8|3,7,6,6,false,401", "ENABLED|7|3,7,6,7,false,401", "ENABLED|7|3,7,6,6,true,403"})
+    void checksLiveGateBeforePermissionChain(String wire, long epoch, long stampVersion, long currentVersion,
+                                             boolean forced, int status) {
+        when(values.get(KEY)).thenReturn(Mono.just(wire));
+        var exchange = exchange("/api/access/user/page", epoch, stampVersion, currentVersion, forced);
+        assertThat(passed(exchange)).isEqualTo(status == 200);
         if (status != 200) assertThat(exchange.getResponse().getStatusCode().value()).isEqualTo(status);
+        verify(resolver, never()).resolve(anyLong());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ENABLED|7|3", "DISABLED|8|4"})
+    void missingKeyIsResolvedFromDatabaseAndCacheFillIsLeftToAccessService(String fact) {
+        // 键过期是短 TTL 下的常态：普通单键 GET 得不到记录时经 access-service 回源，直接用返回的事实判定
+        when(values.get(KEY)).thenReturn(Mono.empty());
+        when(resolver.resolve(TENANT)).thenReturn(Mono.just(TenantGateState.fromWire(fact)));
+        var exchange = exchange("/api/access/user/page", 7, 6, 6, false);
+        assertThat(passed(exchange)).isEqualTo("ENABLED|7|3".equals(fact));
+        if (!"ENABLED|7|3".equals(fact)) assertThat(exchange.getResponse().getStatusCode().value()).isEqualTo(403);
+        verify(resolver).resolve(TENANT);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"BLOCKED|7|3", "ENABLED|7", "garbage", "UNAVAILABLE|0|0"})
+    void blockedOrMalformedRecordIsResolvedNotTrusted(String wire) {
+        // 预阻断记录与格式非法的旧值都不是可放行状态，也不是拒绝依据：回源取数据库事实
+        when(values.get(KEY)).thenReturn(Mono.just(wire));
+        when(resolver.resolve(TENANT)).thenReturn(Mono.just(TenantGateState.fromWire("ENABLED|7|3")));
+        assertThat(passed(exchange("/api/access/user/page", 7, 6, 6, false))).isTrue();
+        verify(resolver).resolve(TENANT);
     }
 
     @Test
-    void redisRestartRejectsRestoredSessionEvenWhenTenantEpochMatches() {
-        var redis=mock(ReactiveStringRedisTemplate.class);
-        when(redis.execute(TenantGateProtocol.SCRIPT,List.of(TenantGateProtocol.key(2)),List.of("READ_SESSION")))
-            .thenReturn(Flux.just("b".repeat(40)+"|ENABLED|7"));
-        var exchange=exchange("/api/access/user/page",7,false);
-        new TenantGateFilter(redis,JsonMapper.builder().configureForJackson2().build()).filter(exchange,e->{ throw new AssertionError("restored session must not reach permissions"); }).block();
-        assertThat(exchange.getResponse().getStatusCode().value()).isEqualTo(401);
-    }
-
-    @Test
-    void redisFailureCannotFallThroughToCachedPermissions() {
-        var redis = mock(ReactiveStringRedisTemplate.class);
-        when(redis.execute(TenantGateProtocol.SCRIPT, List.of(TenantGateProtocol.key(2)), List.of("READ_SESSION")))
-            .thenReturn(Flux.error(new IllegalStateException("unavailable")));
-        var exchange = exchange("/api/access/user/page", 7, false);
-        new TenantGateFilter(redis, JsonMapper.builder().configureForJackson2().build()).filter(exchange, e -> {
-            throw new AssertionError("must not query permissions");
-        }).block();
+    void resolveFailureOrTimeoutCannotFallThroughToCachedPermissions() {
+        when(values.get(KEY)).thenReturn(Mono.empty());
+        when(resolver.resolve(TENANT)).thenReturn(Mono.error(new IllegalStateException("timeout")));
+        var exchange = exchange("/api/access/user/page", 7, 6, 6, false);
+        assertThat(passed(exchange)).isFalse();
         assertThat(exchange.getResponse().getStatusCode().value()).isEqualTo(503);
     }
 
     @Test
+    void emptyResolveResultIsRejected() {
+        when(values.get(KEY)).thenReturn(Mono.empty());
+        when(resolver.resolve(TENANT)).thenReturn(Mono.empty());
+        var exchange = exchange("/api/access/user/page", 7, 6, 6, false);
+        assertThat(passed(exchange)).isFalse();
+        assertThat(exchange.getResponse().getStatusCode().value()).isEqualTo(503);
+    }
+
+    @Test
+    void redisFailureRejectsWithoutResolving() {
+        // Redis 不可用时会话本身已无法校验：不回源，直接 fail-closed
+        when(values.get(KEY)).thenReturn(Mono.error(new IllegalStateException("unavailable")));
+        var exchange = exchange("/api/access/user/page", 7, 6, 6, false);
+        assertThat(passed(exchange)).isFalse();
+        assertThat(exchange.getResponse().getStatusCode().value()).isEqualTo(503);
+        verify(resolver, never()).resolve(anyLong());
+    }
+
+    @Test
+    void missingStampOrCurrentCredentialVersionIsUnauthenticated() {
+        when(values.get(KEY)).thenReturn(Mono.just("ENABLED|7|3"));
+        var noStamp = exchange("/api/access/user/page", 7, 6, 6, false);
+        noStamp.getAttributes().remove(AuthTokenFilter.STAMP_ATTR);
+        assertThat(passed(noStamp)).isFalse();
+        assertThat(noStamp.getResponse().getStatusCode().value()).isEqualTo(401);
+        var noVersion = exchange("/api/access/user/page", 7, 6, 6, false);
+        noVersion.getAttributes().remove(AuthTokenFilter.CREDENTIAL_VERSION_ATTR);
+        assertThat(passed(noVersion)).isFalse();
+        assertThat(noVersion.getResponse().getStatusCode().value()).isEqualTo(401);
+        verify(resolver, never()).resolve(anyLong());
+    }
+
+    @Test
     void forcedUserCanReachPasswordChangeButStillNeedsLiveTenant() {
-        var redis = mock(ReactiveStringRedisTemplate.class);
-        when(redis.execute(TenantGateProtocol.SCRIPT, List.of(TenantGateProtocol.key(2)), List.of("READ_SESSION")))
-            .thenReturn(Flux.just("a".repeat(40)+"|ENABLED|7"), Flux.just("a".repeat(40)+"|DISABLED|8"));
-        var filter = new TenantGateFilter(redis, JsonMapper.builder().configureForJackson2().build());
-        var chained = new AtomicBoolean();
-        filter.filter(exchange("/api/access/user/reset-password", 7, true), e -> {
-            chained.set(true); return Mono.empty();
-        }).block();
-        assertThat(chained.get()).isTrue();
-        var disabled = exchange("/api/access/user/reset-password", 7, true);
-        filter.filter(disabled, e -> { throw new AssertionError("tenant disabled"); }).block();
+        when(values.get(KEY)).thenReturn(Mono.just("ENABLED|7|3"), Mono.just("DISABLED|8|4"));
+        assertThat(passed(exchange("/api/access/user/reset-password", 7, 6, 6, true))).isTrue();
+        var disabled = exchange("/api/access/user/reset-password", 7, 6, 6, true);
+        assertThat(passed(disabled)).isFalse();
         assertThat(disabled.getResponse().getStatusCode().value()).isEqualTo(403);
     }
 
     @Test
     void exactPlatformPathsUseIndependentBackendAuthentication() {
         var whitelist = new WhitelistFilter(new GatewayProperties());
-        var redis = mock(ReactiveStringRedisTemplate.class);
-        var gate = new TenantGateFilter(redis, JsonMapper.builder().configureForJackson2().build());
         for (String path : PlatformEndpoints.paths()) {
             var exchange = MockServerWebExchange.from(MockServerHttpRequest.post(path));
             var chained = new AtomicBoolean();
-            whitelist.filter(exchange, e -> gate.filter(e, next -> {
-                chained.set(true); return Mono.empty();
+            whitelist.filter(exchange, e -> filter.filter(e, next -> {
+                chained.set(true);
+                return Mono.empty();
             })).block();
             assertThat(chained.get()).as(path).isTrue();
         }
         var unknown = MockServerWebExchange.from(MockServerHttpRequest.post("/api/access/tenant/unknown"));
         whitelist.filter(unknown, e -> Mono.empty()).block();
         assertThat((Object) unknown.getAttribute("skipAuth")).isNull();
-        verifyNoInteractions(redis);
+        verify(resolver, never()).resolve(anyLong());
     }
 
-    private MockServerWebExchange exchange(String path, long epoch, boolean forced) {
+    /** 驱动过滤器并返回是否进入后续链；拒绝时响应已写出。 */
+    private boolean passed(MockServerWebExchange exchange) {
+        var chained = new AtomicBoolean();
+        filter.filter(exchange, e -> {
+            chained.set(true);
+            return Mono.empty();
+        }).block();
+        return chained.get();
+    }
+
+    private MockServerWebExchange exchange(String path, long epoch, long stampVersion, long currentVersion,
+                                           boolean forced) {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.post(path));
-        exchange.getAttributes().put("tenantId", 2L);
-        exchange.getAttributes().put("tenantSessionStamp", new TenantSessionStamp(epoch, forced,"a".repeat(40)));
+        exchange.getAttributes().put("tenantId", TENANT);
+        exchange.getAttributes().put(AuthTokenFilter.STAMP_ATTR, new TenantSessionStamp(epoch, stampVersion, forced));
+        exchange.getAttributes().put(AuthTokenFilter.CREDENTIAL_VERSION_ATTR, currentVersion);
         return exchange;
     }
 }

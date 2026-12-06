@@ -70,4 +70,18 @@ class UserDomainServiceImplTest {
         service.isActive(user(0, true));
         verifyNoInteractions(userMapper);
     }
+
+    @Test
+    @DisplayName("新增用户未指定凭据代次 → 写入前补为 1；已指定的保持不变（insert 逐列写入，null 违反列的非空约束，T-ACCESS-167）")
+    void shouldDefaultCredentialVersionOnInsert() {
+        SysUser created = user(1, false);
+        service.insert(created);
+        SysUser issued = user(1, false);
+        issued.setCredentialVersion(7L);
+        service.insert(issued);
+
+        var inserted = org.mockito.ArgumentCaptor.forClass(SysUser.class);
+        org.mockito.Mockito.verify(userMapper, org.mockito.Mockito.times(2)).insert(inserted.capture());
+        assertThat(inserted.getAllValues()).extracting(SysUser::getCredentialVersion).containsExactly(1L, 7L);
+    }
 }

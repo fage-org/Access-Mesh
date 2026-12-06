@@ -105,12 +105,13 @@ class LoginSessionPgIT {
             TENANT, username, cn.dev33.satoken.secure.BCrypt.hashpw(PASSWORD), "login lock");
         var beforeSession = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
+        // 门禁核对位于登录事务内、用户行锁之后：密码校验完成到会话建立之间行锁不释放
         org.mockito.Mockito.doAnswer(invocation -> {
-            Object process = invocation.callRealMethod();
+            invocation.callRealMethod();
             beforeSession.countDown();
             assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
-            return process;
-        }).when(tenantAccess).captureLoginProcess(org.mockito.ArgumentMatchers.eq(TENANT), org.mockito.ArgumentMatchers.anyLong());
+            return null;
+        }).when(tenantAccess).requireLoginGate(org.mockito.ArgumentMatchers.eq(TENANT), org.mockito.ArgumentMatchers.anyLong());
         try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var login = executor.submit(() -> browserLogin(username));
             try {

@@ -2,6 +2,7 @@ package cn.ac.fage.accessmesh.access.infrastructure.config;
 
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContextInterceptor;
 import cn.ac.fage.accessmesh.common.security.PlatformEndpoints;
+import cn.ac.fage.accessmesh.common.security.TenantGateProtocol;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -24,7 +25,8 @@ import cn.dev33.satoken.SaManager;
  *       T-ACCESS-042 URL 单命名空间）。双策略仲裁：凭证头（X-Credential-Id/
  *       X-Credential-Secret）→ ServicePrincipal attribute + M2M 白名单强制；
  *       无凭证头回落内部密钥（X-Internal-Secret 通过写 INTERNAL_AUTHENTICATED=true）；
- *       任一失败直接 403 阻断后续。</li>
+ *       任一失败直接 403 阻断后续。租户门禁回源端点（/internal/tenant-gate/resolve，
+ *       T-ACCESS-167）同受本仲裁器保护：只有持内部密钥的请求能到达。</li>
  *   <li>order=2 HeaderSignatureInterceptor — 覆盖 /api/access/**, /internal/**。
  *       X-User-Id 头恒需验签（含内部凭证场景）；通过后写 SIGNATURE_VERIFIED attribute。</li>
  *   <li>order=3 RequestContextInterceptor — 覆盖 /**。唯一绑定
@@ -84,8 +86,10 @@ public class SecurityWebMvcConfig implements WebMvcConfigurer {
         // 拦截器覆盖与 M2M 白名单是两件事：六端点均已入 M2mCredentialEndpoints 凭证白名单，
         // 无自报头的网关内部密钥平台内部查询形态由 RequestContextInterceptor 保留）。
         // 失败直接 403 终止链。
+        // T-ACCESS-167：租户门禁回源端点位于 /api/access 外部命名空间之外（Gateway 路由不覆盖、
+        // 外部客户端不可达），同样必须通过内部密钥校验。
         registry.addInterceptor(serviceAuthArbiter)
-                .addPathPatterns("/api/access/**")
+                .addPathPatterns("/api/access/**", TenantGateProtocol.RESOLVE_PATH)
                 .excludePathPatterns(
                         "/api/access/auth/captcha",
                         "/api/access/auth/login",

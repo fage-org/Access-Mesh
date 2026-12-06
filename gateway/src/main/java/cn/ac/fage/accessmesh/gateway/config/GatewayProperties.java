@@ -163,6 +163,14 @@ public class GatewayProperties {
          * </p>
          */
         private Duration snapshotLoadDeadline = Duration.ofSeconds(5);
+
+        /**
+         * 租户门禁回源总时限（T-ACCESS-167）：Redis 门禁键缺失、格式非法或处于预阻断时，经 access-service
+         * 内部端点（{@code TenantGateProtocol.RESOLVE_PATH}，与 access-service 同源）读取数据库已提交事实。
+         * 默认 500ms，含服务发现、连接、发送、处理与响应读取；超时或任何失败一律 fail-closed 503，
+         * 不使用旧状态放行。超过 5 秒启动失败。
+         */
+        private Duration tenantGateResolveTimeout = Duration.ofMillis(500);
     }
 
     /**

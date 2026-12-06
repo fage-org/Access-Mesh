@@ -2,6 +2,7 @@ package cn.ac.fage.accessmesh.gateway.filter;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import cn.ac.fage.accessmesh.common.security.TenantSessionStamp;
 import cn.dev33.satoken.SaManager;
 import cn.dev33.satoken.config.SaTokenConfig;
 import cn.dev33.satoken.context.SaTokenContext;
@@ -96,7 +97,8 @@ class AuthTokenFilterTest {
 
     /**
      * 模拟 access-service AuthAppServiceImpl.login 的会话写入：
-     * StpUtil.login(userId) + session.set(tenantId/subjectTypeCode/operatorName)。
+     * StpUtil.login(userId) + session.set(tenantId/subjectTypeCode/operatorName/credentialVersion)，
+     * 令牌会话写入 tenantEpoch/forceResetPwd/credentialVersion 标记（T-ACCESS-167）。
      */
     private String loginAsAccessService(boolean withTenantId, boolean withSubjectTypeCode,
                                         boolean withOperatorName) {
@@ -115,7 +117,9 @@ class AuthTokenFilterTest {
         }
         StpUtil.getTokenSession().set("tenantEpoch", 1L);
         StpUtil.getTokenSession().set("forceResetPwd", false);
-        StpUtil.getTokenSession().set("redisProcessId", "a".repeat(40));
+        StpUtil.getTokenSession().set("credentialVersion", 6L);
+        // 账号会话镜像用户当前凭据代次（登录在用户行锁内按数据库值写入）
+        session.set("credentialVersion", 6L);
         String token = StpUtil.getTokenValue();
         SaTokenContextForThreadLocalStaff.clearModelBox();
         return token;
@@ -130,6 +134,42 @@ class AuthTokenFilterTest {
         filter.filter(exchange, chainOf(chained)).block();
         assertThat(chained.get()).isFalse();
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void tokenWithoutCredentialVersionStampIsRejected() {
+        // 升级前签发或被篡改的令牌缺凭据代次标记：拒绝，不猜测代次
+        String token = loginAsAccessService(true, true, true);
+        StpUtil.getStpLogic().getTokenSessionByToken(token, false).delete("credentialVersion");
+        AtomicBoolean chained = new AtomicBoolean(false);
+        MockServerWebExchange exchange = exchangeWithBearer(token);
+        filter.filter(exchange, chainOf(chained)).block();
+        assertThat(chained.get()).isFalse();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void sessionWithoutCurrentCredentialVersionMirrorIsRejected() {
+        // 账号会话缺当前凭据代次（镜像缺失或损坏）：无法判断令牌是否落后，按重新登录处理
+        String token = loginAsAccessService(true, true, true);
+        StpUtil.getSessionByLoginId(LOGIN_ID, false).delete("credentialVersion");
+        AtomicBoolean chained = new AtomicBoolean(false);
+        MockServerWebExchange exchange = exchangeWithBearer(token);
+        filter.filter(exchange, chainOf(chained)).block();
+        assertThat(chained.get()).isFalse();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void stampAndCurrentCredentialVersionAreHandedToTenantGate() {
+        String token = loginAsAccessService(true, true, true);
+        AtomicBoolean chained = new AtomicBoolean(false);
+        MockServerWebExchange exchange = exchangeWithBearer(token);
+        filter.filter(exchange, chainOf(chained)).block();
+        assertThat(chained.get()).isTrue();
+        assertThat((Object) exchange.getAttribute(AuthTokenFilter.STAMP_ATTR))
+            .isEqualTo(new TenantSessionStamp(1L, 6L, false));
+        assertThat((Object) exchange.getAttribute(AuthTokenFilter.CREDENTIAL_VERSION_ATTR)).isEqualTo(6L);
     }
 
     private MockServerWebExchange exchangeWithBearer(String token) {

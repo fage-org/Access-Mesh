@@ -47,6 +47,7 @@ class PlatformAccountAppServiceTest {
             mock(cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer.class),
             mock(PlatformAuditDomainService.class),
             mock(cn.ac.fage.accessmesh.common.security.RedisTenantGateStore.class),
+            mock(cn.ac.fage.accessmesh.access.tenant.service.TenantSessionCredentials.class),
             mock(cn.ac.fage.accessmesh.access.auth.security.LoginFailureStore.class),
             mock(org.springframework.transaction.PlatformTransactionManager.class), locks);
         assertThatThrownBy(() -> service.resetAdminPassword(1L)).isInstanceOf(BizException.class)
