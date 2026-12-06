@@ -1,12 +1,15 @@
 ---
 doc_type: design
 title: 文件管理页面
-status: adopted
+status: superseded
+superseded_by: docs/design/iam-architecture-refactoring-design.md#s11-3-platform-trim
 domain: frontend
-last_reviewed: 2026-10-18
+last_reviewed: 2026-12-06（T-ACCESS-165：页面与后端文件能力移除，转 superseded）；此前 2026-10-18
 ---
 
 # 文件管理页面
+
+> **⚠️ 已 superseded（2026-12-06，T-ACCESS-165）**：文件管理页面（`views/system/file`、`api/file.ts`、路由 `/system/file`）、后端 `/api/access/file/*` 端点与 `sys_file` 表已随非 IAM 平台杂项整体移除，本文保留原位仅作历史锚点，不再作为实现依据（[重构方案 §11.3](../iam-architecture-refactoring-design.md#s11-3-platform-trim)、[契约总册 §17.1](../access-service-api-contract.md#contract-section-17-1)）。
 
 ## 目标与交付状态
 

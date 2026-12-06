@@ -188,7 +188,7 @@ public class UserManageController { }
 
 并发写入必须遵守[工程规范 §9.4](../../docs/design/project-rules.md#backend-concurrency)与[公共 Redis 事务锁规范](../../docs/design/redis-transaction-locks.md)：按业务不变量选择共同保障，已有业务锁门面优先复用，核对真实事务结束点、跨 Redis/PG 锁序和全部竞争入口。
 
-**MUST** 事务边界默认在 AppService 入口声明（写路径单事务原子）。DomainService 默认不声明事务（事务由调用方声明，如 `SyncMetadataDomainService` 契约明示）；确需独立事务语义的领域组件可声明——如 `JobLogDomainServiceImpl.recordJobLog` 的 `REQUIRES_NEW` 独立短事务、`SubjectDomainServiceImpl` 领域内写事务。禁止的是把编排级事务边界下沉到领域层，而非领域层一律禁事务。
+**MUST** 事务边界默认在 AppService 入口声明（写路径单事务原子）。DomainService 默认不声明事务（事务由调用方声明，如 `SyncMetadataDomainService` 契约明示）；确需独立事务语义的领域组件可声明——如 `PlatformAuditDomainServiceImpl.recordAttempt` 的 `REQUIRES_NEW` 独立短事务、`SubjectDomainServiceImpl` 领域内写事务。禁止的是把编排级事务边界下沉到领域层，而非领域层一律禁事务。
 
 ```java
 // ✅ 正确 — AppService 声明事务
@@ -496,7 +496,7 @@ engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), 
 
 ### AccessCacheCatalog（缓存目录）
 
-**MUST** 使用单册 `infrastructure.cache.AccessCacheCatalog`（T-ACCESS-039 目录合一；T-PERM-113 退役操作掩码目录后 8 条目），禁止使用已删除的 `AdminCacheCatalog` / `PermCacheCatalog`、禁止业务侧新建目录册；操作定义不进缓存（判定面每请求新鲜库读，T-PERM-113）。
+**MUST** 使用单册 `infrastructure.cache.AccessCacheCatalog`（T-ACCESS-039 目录合一；T-PERM-113 退役操作掩码目录、T-ACCESS-165 随字典能力移除 `DICT_TYPES`，条目全集由 `AccessCacheCatalogBoundaryTest` 反射精确集锁定），禁止使用已删除的 `AdminCacheCatalog` / `PermCacheCatalog`、禁止业务侧新建目录册；操作定义不进缓存（判定面每请求新鲜库读，T-PERM-113）。
 
 ## 17. 已删除的类（禁止引用）
 

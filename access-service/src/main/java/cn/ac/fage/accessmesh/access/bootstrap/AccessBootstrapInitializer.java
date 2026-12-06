@@ -83,14 +83,10 @@ public class AccessBootstrapInitializer {
         ResourceTypeCode.DOMAIN,
         ResourceTypeCode.CONFLICT_RULE, ResourceTypeCode.CONDITION, ResourceTypeCode.DEPENDENCY,
         ResourceTypeCode.SYSTEM_CONFIG,
-        // T-ADMIN-029：公告管理面五档类型级授权（VIEW/CREATE/UPDATE/DELETE/PUBLISH）
-        ResourceTypeCode.ADMIN_NOTICE,
-        // T-ACCESS-054：定时任务管理面最小运营三档（VIEW/TRIGGER/ENABLE）
-        ResourceTypeCode.ADMIN_JOB,
         // T-ACCESS-059：org-tree-config/page 开放读绑定（准入要求候选来源）
         ResourceTypeCode.ADMIN_ORG_TREE_CONFIG,
         // 2026-10-06 逐任务评审 P1-4：OAuth2 客户端管理面四档类型级授权（VIEW/CREATE/UPDATE/DELETE）
-        ResourceTypeCode.ADMIN_OAUTH2_CLIENT, ResourceTypeCode.ADMIN_FILE);
+        ResourceTypeCode.ADMIN_OAUTH2_CLIENT);
 
     /** sys_user.user_type：本地用户管理展示值（与 createUser 链一致；权限域类型由投影链解析） */
     private static final int SYS_USER_TYPE_PERSON = 1;
@@ -153,22 +149,6 @@ public class AccessBootstrapInitializer {
     }
 
     private void initializeFixedGraph(Long tenantId, String adminPassword) {
-        // ADMIN_FILE 文件夹投影预置（T-ADMIN-025）：幂等 insert-if-absent，置于三状态检测之前——
-        // no-op 路径同样执行（建于本特性前的库重启自愈补种），冲突/创建失败路径随事务整体回滚。
-        // 不参与固定图检测：文件夹无管理面写入口（类型 SYNC+access-service，资源 CRUD 20055），
-        // 缺失只可能是库先于本特性存在，无运营意图可保护（对齐 MENU/ORG 投影豁免口径）
-        for (BootstrapGraphDefinition.FolderSeed seed : BootstrapGraphDefinition.adminFileFolderSeeds()) {
-            localProjectionDomainService.ensureAdminFileFolder(tenantId, seed.code(), seed.name());
-        }
-        // 系统任务种子（T-PERM-073）：幂等 insert-if-absent（tenant+invokeTarget 定位，已存在
-        // 不覆盖管理员配置——改名/改 cron/启停均放行），no-op 路径同样执行。同款豁免口径：
-        // 不参与固定图检测；默认停用（2026-09-21 用户定案——对账只发现异常，正常链路同事务
-        // 保证一致，默认零后台负载），启用后由 JobAppServiceImpl 调度
-        for (BootstrapGraphDefinition.JobSeed seed : BootstrapGraphDefinition.jobSeeds()) {
-            if (seedWriter.insertJobIfAbsent(tenantId, seed.jobName(), seed.invokeTarget(), seed.cronExpression())) {
-                log.info("系统任务种子已创建（默认停用）: {} -> {}", seed.jobName(), seed.invokeTarget());
-            }
-        }
         // TYPE_DEFINITION 实例投影自愈补种（T-PERM-051，2026-09-07 用户定案启动自愈）：
         // 为全部有效类型定义行幂等补投影（insert-if-absent，no-op 路径同样执行）。同款豁免
         // 口径——缺失只可能是库先于本特性存在（存量种子行无写路径联动可补），无运营意图可保护；

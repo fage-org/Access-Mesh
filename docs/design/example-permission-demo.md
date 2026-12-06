@@ -3,7 +3,7 @@ doc_type: design
 title: example-service 持久化权限演示需求与设计
 status: adopted
 domain: example-service
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-06（T-ACCESS-165：§6.1 access-service 任务调用能力移除说明同步）；此前 2026-11-24
 ---
 
 # example-service 持久化权限演示
@@ -181,7 +181,7 @@ AccessMesh 决定主体具有哪些主资源操作及有效范围，继续复用
 
 ### 6.1 现有能力与复用边界
 
-access-service 当前任务调用仅支持本进程 `@JobInvocable bean.method(TaskExecutionContext)`；该上下文包含租户、jobId、executionKey、attempt 和 scheduledTime。虽然 SysJob 有 runAsUserId 字段，当前调用上下文本身不携带它，不能假设该字段已构成 example 的执行授权。
+access-service 的任务调用能力（`@JobInvocable` / `TaskExecutionContext`）已随 T-ACCESS-165（2026-12-06）整体移除；example 不依赖 access-service 任务平台，没有可供 example 使用的执行授权上下文（原记录：该调用上下文仅含租户、jobId、executionKey、attempt 与 scheduledTime，不携带 runAsUserId）。
 
 用户选择 example 内部调度。本计划不引入跨服务任务桥接，不复制整个 access 任务平台，不依赖其内部 Bean/Mapper，也不修改其任务契约。复用成熟的执行键、数据库幂等、尝试号防旧结果覆盖的设计原则；实现用 Spring 调度和 example 自有持久化表，首版明确单实例运行。
 

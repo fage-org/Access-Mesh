@@ -36,14 +36,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
- * OAuth2 客户端管理默认图可达性验收（2026-10-06 逐任务评审 P1-4，用户拍板「全档补齐」
- * ——ADMIN_NOTICE 先例）：bootstrap 固定图此前无 oauth2 路由/授权/派生映射三处，默认部署
+ * OAuth2 客户端管理默认图可达性验收（2026-10-06 逐任务评审 P1-4，用户拍板「全档补齐」）：
+ * bootstrap 固定图此前无 oauth2 路由/授权/派生映射三处，默认部署
  * create 的类型级 CREATE 与 update/delete 的实例级门禁恒拒——T-ACCESS-084 交付的公开客户端
  * 在默认部署不可注册（本类主断言在旧图必红）。
  * <p>
  * 真权限引擎链（门禁不 mock）；update/delete 实例级校验由类型级 scopeAll 授权覆盖
  * （TYPE_DEFINITION/RESOURCE 先例口径）——客户端无资源投影，实例级授权不可构造为
- * 已知终态（同 ADMIN_NOTICE 口径）。未授权用户负向锁证明门禁在岗，防「删门禁也绿」。
+ * 已知终态。未授权用户负向锁证明门禁在岗，防「删门禁也绿」。
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  * </p>
  */

@@ -1572,7 +1572,6 @@ class ExampleBusinessFinalCheckE2EIT {
             "--spring.cloud.nacos.config.import-check.enabled=false",
             "--spring.cloud.nacos.discovery.enabled=false",
             "--accessmesh.sync.scheduler.enabled=false",
-            "--file.storage.path=" + Path.of("files").toAbsolutePath(),
             "--spring.cloud.gateway.server.webflux.enabled=false",
             "--spring.autoconfigure.exclude=org.springframework.cloud.gateway.config.GatewayRedisAutoConfiguration,"
                 + "org.springframework.cloud.gateway.config.GatewayClassPathWarningAutoConfiguration,"

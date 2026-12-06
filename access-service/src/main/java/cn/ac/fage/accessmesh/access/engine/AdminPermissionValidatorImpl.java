@@ -94,8 +94,7 @@ public class AdminPermissionValidatorImpl implements AdminPermissionValidator {
         }
     }
 
-    @Override
-    public Set<String> getDeniedResourceCodes(String resourceTypeCode, Set<String> resourceCodes, String operationCode) {
+    private Set<String> getDeniedResourceCodes(String resourceTypeCode, Set<String> resourceCodes, String operationCode) {
         if (resourceCodes == null || resourceCodes.isEmpty()) {
             return Set.of();
         }

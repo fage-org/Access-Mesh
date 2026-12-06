@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * 权限条件评估上下文（T-PERM-057 定案：多层上下文对象——用户环境 + 服务器环境 + 调用方上下文）。
  * <p>
- * 条件评估三态中的「评估」态使用本对象；无请求上下文的内部调用（bootstrap/同步/定时任务）
+ * 条件评估三态中的「评估」态使用本对象；无请求上下文的内部调用（bootstrap/同步等后台执行）
  * 用户环境为空——IP 类条件按 {@code ConditionEvalUtils.evalIpList} 既有 fail-closed 行为拒绝。
  * 展平为评估 Map 时键与既有契约一致（{@code clientIp}；{@code evaluatedAt} 为新增服务器环境键，
  * 时间类条件优先消费、缺省回退评估方本机时钟）。

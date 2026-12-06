@@ -2,8 +2,6 @@ package cn.ac.fage.accessmesh.access.contract;
 
 import cn.ac.fage.accessmesh.access.org.dto.req.OrgCreateReq;
 import cn.ac.fage.accessmesh.access.org.dto.req.OrgUpdateReq;
-import cn.ac.fage.accessmesh.access.platform.dto.req.NoticeCreateReq;
-import cn.ac.fage.accessmesh.access.platform.dto.req.NoticeUpdateReq;
 import cn.ac.fage.accessmesh.access.user.dto.req.UserCreateReq;
 import cn.ac.fage.accessmesh.access.user.dto.req.UserUpdateReq;
 import jakarta.validation.Validation;
@@ -40,9 +38,7 @@ class BusinessFieldValidationTest {
             new FieldLimit(OrgCreateReq.class, "orgName", 128),
             new FieldLimit(OrgCreateReq.class, "code", 64),
             new FieldLimit(OrgUpdateReq.class, "orgName", 128),
-            new FieldLimit(OrgUpdateReq.class, "code", 64),
-            new FieldLimit(NoticeCreateReq.class, "title", 256),
-            new FieldLimit(NoticeUpdateReq.class, "title", 256)
+            new FieldLimit(OrgUpdateReq.class, "code", 64)
         );
     }
 

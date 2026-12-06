@@ -16,8 +16,6 @@ class PaginationPolicyTest {
             cn.ac.fage.accessmesh.access.user.dto.req.UserPageReq.class,
             cn.ac.fage.accessmesh.access.user.dto.req.MemberCandidatesReq.class,
             cn.ac.fage.accessmesh.access.org.dto.req.OrgPageReq.class,
-            cn.ac.fage.accessmesh.access.platform.dto.req.FilePageReq.class,
-            cn.ac.fage.accessmesh.access.platform.dto.req.JobLogPageReq.class,
             cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientPageReq.class);
     }
 

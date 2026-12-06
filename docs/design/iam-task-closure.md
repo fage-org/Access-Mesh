@@ -3,7 +3,7 @@ doc_type: design
 title: IAM 核心正确性与用户任务闭环方案
 status: draft
 domain: cross-service
-last_reviewed: 2026-12-05（失败留痕与同步事务说明随租户旧审计移除同步）；此前 2026-11-25
+last_reviewed: 2026-12-06（公告与任务底座定案补注已随 T-ACCESS-165 移除）；此前 2026-12-05（失败留痕与同步事务说明随租户旧审计移除同步）；此前 2026-11-25
 ---
 
 # IAM 核心正确性与用户任务闭环方案
@@ -111,7 +111,7 @@ A的scope=read、audience=aud-a，B的scope=other、audience=aud-b：A的合法�
 
 **U003，已拍板（2026-09-23）**：**菜单任意操作／目录 VIEW**——菜单入口=该类型有任一直接实例授权即显示（维持 v3.5 §4.1 任意操作语义，含 CREATE-only）；目录列表内容=按 VIEW（含继承覆盖）过滤，不自动创建“管理即查看”新隐含规则；CREATE-only 者入口可见，但没有可见 VIEW 实例时目录请求返回 403；以[契约目录门禁](access-service-api-contract.md)为准。service-a负责人可看a不能看b；部门成员管理员可选可见人员但不能看其他部门名单。
 
-**首次委派（U004），已拍板（2026-09-23）**：**最小集四条**——bootstrap 固定图既有行 canGrant 翻 true：SERVICE:MANAGE、SERVICE:MANAGE_API_MAPPING、ORG:MANAGE_MEMBER、USER:VIEW（USER:VIEW 为部门管理员「用户目录门票」——类型级 VIEW 门票+内容按组织可见性裁剪兜底，「门票+裁剪」同批拍板）；其余内置类型在本批交付基线中维持不可转授；后续已确认的 ADMIN_FILE 增补目标与尚未交付状态见[标准文件固定图目标](access-service-architecture.md#file-bootstrap-target)。禁全局 canGrant=true 维持；存量已初始化库登记 runbook 订正语句（幂等种子 canGrant 属可变属性仅 warn 放行不重种）。
+**首次委派（U004），已拍板（2026-09-23）**：**最小集四条**——bootstrap 固定图既有行 canGrant 翻 true：SERVICE:MANAGE、SERVICE:MANAGE_API_MAPPING、ORG:MANAGE_MEMBER、USER:VIEW（USER:VIEW 为部门管理员「用户目录门票」——类型级 VIEW 门票+内容按组织可见性裁剪兜底，「门票+裁剪」同批拍板）；其余内置类型在本批交付基线中维持不可转授；原 ADMIN_FILE 可转授增补已随 T-ACCESS-165 连同文件能力移除（历史定位见[标准文件固定图目标](access-service-architecture.md#file-bootstrap-target)）。禁全局 canGrant=true 维持；存量已初始化库登记 runbook 订正语句（幂等种子 canGrant 属可变属性仅 warn 放行不重种）。
 
 先以service-a负责人、部门成员管理员完成端到端，再类推角色／类型／资源目录；发现不同资源的合理差异要列明，不能留下其他同模式页面假称支持实例委派。接口响应仍沿现有分页信封；是否扩展目录端点由实际可复用性决定，不另建全局“能力目录”服务。
 
@@ -164,7 +164,7 @@ A的scope=read、audience=aud-a，B的scope=other、audience=aud-b：A的合法�
 
 **实施口径**：受众明确语义——ALL 带 targetUserIds 拒（10008）、USER 空列表/缺省拒（10008）、USER 目标须全部为当前租户有效用户（10001）、targetType 非法值含 ORG 拒（90001 @Pattern）；my-notices SQL 层受众过滤（`status=1 AND (target_type='ALL' OR target_type='USER' AND target_ids @> to_jsonb(userId))`，USER 空/NULL 数组 fail-closed 不匹配任何人）；标已读前置可见性校验（不可见统一 10401 不泄露存在性——草稿/撤回/非受众/不存在同码）；删除公告级联物理清理 sys_user_notice（本表无 delete_flag，兑现 Controller 历来 javadoc 声称）；update 用 UpdateEntity 显式列集（USER→ALL 切换 target_ids 必须真置空——update(entity) 忽略 null 列会残留旧受众数组）；编辑不设状态限制（维持现状最小改动，撤回/已发布可编辑，已读记录挂 noticeId 语义自洽）。历史状态错写存量结论=**无存量**（依据：bootstrap 不种公告数据、项目无生产部署、开发库经 rebuild-runbook 重建即可）——不出迁移/翻转语句；已初始化旧库重启将因固定图缺 9 行 API 报「部分存在」fail-fast（预期），处置=重建库（runbook T-ADMIN-029 行）。bootstrap 计数随 9 API 行+5 档授权更新（AccessBootstrapPgIT 98/97/148/50）。红跑实证两层：typed 数组请求旧实现 90001 拒收（零兼容层锁）+旧逗号串请求旧实现 403（bootstrap 无 ADMIN_NOTICE 授权——F010「请求被门禁拒绝」根因实证，旧实现管理面服务层即不可达、行为验证只能靠 403 冒充；本卡授权后行为面才真正可验收）。回归锁 NoticeLifecyclePgIT 真权限链组合两用例（MockMvc 真链+真登录会话）+快照测试 revoke 行。
 
-当前约束见[公告当前合同](access-service-api-contract.md#notice-contract)，本稿保留任务背景，不作为该规则的唯一实施依据。
+公告能力已随 T-ACCESS-165（2026-12-06）整体移除，[原合同锚点](access-service-api-contract.md#notice-contract)只作退役登记，本稿保留任务背景。
 
 ## 5. 首次接入与能力边界
 
@@ -206,11 +206,11 @@ T-PERM-078 已细化[设计 M1～M5](dependency-auto-grant.md#implementation-dec
 
 **实施口径（U010/U011 两项拍板，AskUserQuestion 两问）**：
 
-**U010（任务底座保留+管理面最小兑现）**：盘点结论=底座有真实消费者——全仓唯一 `@JobInvocable` 白名单方法即自动授权对账任务（T-PERM-073 adopted 设计，bootstrap 种子默认停用），加 JobScheduleReconciler（60s 配置对账）/TaskLeaseTakeoverScheduler（30s 租约接管）两系统维护调度器（architecture §8.1 在案）；租约/fencing/幂等/线程隔离正确性基建不可删。管理面两缺口按拍板「补最小授权+读端点补门禁」处置：①`ADMIN_JOB` 此前在固定图零授权=新部署 job/trigger、toggle、CRUD 全 403，T-PERM-073 拍板的「按需手动触发/启用周期巡检」无正规入口——bootstrap 固定图补 VIEW/TRIGGER/ENABLE 三档类型级（不可转授，DDL 已预置位；CREATE/UPDATE/DELETE 维持无种子，改 cron 走运维通道）；claude 外评 P2 订正：job 族 8 端点从未进 apiRoutes，Gateway 快照只由 enabled 映射装配，未注册路径对所有人 DENY 403——只补授权不补路由入口仍不可达，同批补 8 条路由（用户拍板 A，T-ADMIN-029「路由+授权」两半先例），存量已初始化库重启按固定图加行先例 fail-fast 拒启（缺行无墓碑，T-ADMIN-029 同款；处置=重建库，rebuild-runbook 补行）；②job/detail、page、log/page 三读端点此前零门禁（任意租户登录用户可翻任务配置与执行日志）——补 `ADMIN_JOB:VIEW` 类型级门禁（安全收紧）。GRANT_RESOURCE_TYPES 类型清单同批同步（漏项=操作位 fail-fast，PgIT 实证）。
+**U010（任务底座保留+管理面最小兑现）**：盘点结论=底座有真实消费者——全仓唯一 `@JobInvocable` 白名单方法即自动授权对账任务（T-PERM-073 adopted 设计，bootstrap 种子默认停用），加 JobScheduleReconciler（60s 配置对账）/TaskLeaseTakeoverScheduler（30s 租约接管）两系统维护调度器（architecture §8.1 在案）；租约/fencing/幂等/线程隔离正确性基建不可删。管理面两缺口按拍板「补最小授权+读端点补门禁」处置：①`ADMIN_JOB` 此前在固定图零授权=新部署 job/trigger、toggle、CRUD 全 403，T-PERM-073 拍板的「按需手动触发/启用周期巡检」无正规入口——bootstrap 固定图补 VIEW/TRIGGER/ENABLE 三档类型级（不可转授，DDL 已预置位；CREATE/UPDATE/DELETE 维持无种子，改 cron 走运维通道）；claude 外评 P2 订正：job 族 8 端点从未进 apiRoutes，Gateway 快照只由 enabled 映射装配，未注册路径对所有人 DENY 403——只补授权不补路由入口仍不可达，同批补 8 条路由（用户拍板 A，T-ADMIN-029「路由+授权」两半先例），存量已初始化库重启按固定图加行先例 fail-fast 拒启（缺行无墓碑，T-ADMIN-029 同款；处置=重建库，rebuild-runbook 补行）；②job/detail、page、log/page 三读端点此前零门禁（任意租户登录用户可翻任务配置与执行日志）——补 `ADMIN_JOB:VIEW` 类型级门禁（安全收紧）。GRANT_RESOURCE_TYPES 类型清单同批同步（漏项=操作位 fail-fast，PgIT 实证）。该任务底座已于 2026-12-06 随 T-ACCESS-165 整体移除（[重构方案 §11.3](iam-architecture-refactoring-design.md#s11-3-platform-trim)），本项仅存历史定案。
 
 **U011（legacy 别名删除）**：用户确认无任何 2026-09-16（T-ACCESS-048）之前构建的实例在跑（含本机 dev 栈）——ORG_VISIBILITY_LEGACY evict-only 别名+PermissionChangeAspect 第二次 evictAll+三处回归锁（AspectTest×2 verify/DualInstance 滚动改名用例/BoundaryTest 别名形态锁）整体删除；PermCacheBoundaryValidator 未知覆盖键 WARN 保留（旧 Nacos 覆盖键天然落未知集合，告警语义不变）；BoundaryTest 册内条目锁升级为反射精确集双向锁（9 条，防别名滞留或悄悄回归）；skill 双副本机制描述改历史先例口径（册内现有零别名）。机制模式保留供未来 catalog 改名复用。
 
-**遗留登记**：job 管理面无前端页、无契约成册（§17.3 括注登记门禁补齐）；CREATE/UPDATE/DELETE 端点维持交付但固定图无授权（真实消费者零）；任务管理 UI 如未来立项另行拍板。
+**遗留登记**：job 管理面无前端页、无契约成册（§17.3 括注登记门禁补齐）；CREATE/UPDATE/DELETE 端点维持交付但固定图无授权（真实消费者零）；任务管理 UI 如未来立项另行拍板。以上遗留随任务底座于 2026-12-06 消失：job 端点已随 T-ACCESS-165 删除，本段仅存历史记录。
 
 ## 7. 验证与迁移原则
 

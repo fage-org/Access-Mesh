@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * <pre>
  * 1:perm:effective-roles:456
  * 1:perm:role-perm-snapshot:789
- * 1:admin:dict-types:en
+ * 1:access:org-visibility:all
  * </pre>
  *
  * <h3>键验证规则：</h3>

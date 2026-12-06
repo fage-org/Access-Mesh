@@ -250,7 +250,7 @@ describe("buildOrgSubjectTree（T-FE-037 组织入口一体树）", () => {
     expect(result[0].status).toBe(0);
   });
 
-  it("orgType 非法值（3/后端字典外）归 ORG 且 children 缺省容错为空数组——与后端 resolveOrgRoleType『非 2 即 ORG』同构，防止前后端投影口径分叉", () => {
+  it("orgType 非法值（3/后端值域外）归 ORG 且 children 缺省容错为空数组——与后端 resolveOrgRoleType『非 2 即 ORG』同构，防止前后端投影口径分叉", () => {
     const result = buildOrgSubjectTree([
       {
         ...makeOrgNode({ id: 9008, orgName: "未知类型", orgType: 3 }),

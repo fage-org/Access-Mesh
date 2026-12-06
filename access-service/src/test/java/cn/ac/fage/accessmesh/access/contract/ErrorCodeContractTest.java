@@ -47,10 +47,18 @@ class ErrorCodeContractTest {
      * RESOURCE_TYPE_OPERATION_MISMATCH(20008)（权限段归并前码）随授权链操作定义改为
      * 按类型读取退役：操作码在目标资源类型下不存在一律返回 20005，不再区分它是否
      * 存在于其他资源类型（T-PERM-125）。
+     * 字典管理段（DICT_TYPE_NOT_FOUND/DICT_TYPE_HAS_DATA/DICT_DATA_NOT_FOUND）、
+     * NOTICE_NOT_FOUND、文件管理段（FILE_NOT_FOUND ~ FILE_READ_FAILED）与
+     * JOB_NOT_FOUND 随非 IAM 平台杂项剥离删除（T-ACCESS-165），码值不复用。
      */
     private static final java.util.Set<String> RETIRED_ADMIN_NAMES = java.util.Set.of(
         "MENU_PERM_CODE_EXISTS", "CONFIG_NOT_FOUND", "CONFIG_SYSTEM_IMMUTABLE",
-        "RESOURCE_TYPE_OPERATION_MISMATCH");
+        "RESOURCE_TYPE_OPERATION_MISMATCH",
+        "DICT_TYPE_NOT_FOUND", "DICT_TYPE_HAS_DATA", "DICT_DATA_NOT_FOUND",
+        "NOTICE_NOT_FOUND",
+        "FILE_NOT_FOUND", "FILE_UPLOAD_FAILED", "FILE_TOO_LARGE", "FILE_TYPE_NOT_ALLOWED",
+        "FILE_DELETE_FAILED", "FILE_PATH_ILLEGAL", "FILE_READ_FAILED",
+        "JOB_NOT_FOUND");
 
     /**
      * 归并后新增码的退役登记（枚举名已从当前合并册移除，退役码值不得被复用）：
@@ -59,13 +67,17 @@ class ErrorCodeContractTest {
      * /user-role/revoke 经核实无存量调用方直删，不留兼容层）；
      * DEPLOYMENT_JOB_READONLY(10603) 随审计清理任务（部署方管理任务只读守卫）移除退役、
      * AUDIT_EXPORT_LIMIT_EXCEEDED(11201) 随租户审计日志导出移除退役（T-ACCESS-164：
-     * 租户旧审计整体移除，平台审计保留）。
+     * 租户旧审计整体移除，平台审计保留）；
+     * NOTICE_STATUS_CONFLICT(10402) / JOB_CRON_INVALID(10602) 随通知公告与定时任务能力
+     * 移除退役（T-ACCESS-165：非 IAM 平台杂项剥离）。
      * 不在 PRE_MERGE_BASELINE 内（归并后新增），故独立登记。
      */
-    private static final Map<String, Integer> RETIRED_POST_MERGE_ADMIN =
-        Map.of("ROLE_API_RETIRED", 10111,
-            "DEPLOYMENT_JOB_READONLY", 10603,
-            "AUDIT_EXPORT_LIMIT_EXCEEDED", 11201);
+    private static final Map<String, Integer> RETIRED_POST_MERGE_ADMIN = Map.ofEntries(
+        Map.entry("ROLE_API_RETIRED", 10111),
+        Map.entry("DEPLOYMENT_JOB_READONLY", 10603),
+        Map.entry("AUDIT_EXPORT_LIMIT_EXCEEDED", 11201),
+        Map.entry("NOTICE_STATUS_CONFLICT", 10402),
+        Map.entry("JOB_CRON_INVALID", 10602));
 
     /**
      * 归并前基线（git 5f1e65dd5^，管理段 + 权限段全量条目）。T-ACCESS-038 合一后键 =
@@ -221,6 +233,9 @@ class ErrorCodeContractTest {
                 continue;
             }
             if (RETIRED_ADMIN_NAMES.contains(name)) {
+                if (current.containsKey(name)) {
+                    violations.add("退役枚举名仍存在: " + name);
+                }
                 if (currentByCode.containsKey(code)) {
                     violations.add("退役码值被复用: " + code + " -> " + currentByCode.get(code));
                 }
@@ -239,7 +254,7 @@ class ErrorCodeContractTest {
     }
 
     @Test
-    @DisplayName("退役登记：归并后新增退役码已删除且码值不复用（ROLE_API_RETIRED、DEPLOYMENT_JOB_READONLY、AUDIT_EXPORT_LIMIT_EXCEEDED）")
+    @DisplayName("退役登记：归并后新增退役码已删除且码值不复用（名单以 RETIRED_POST_MERGE_ADMIN 为准）")
     void postMergeRetiredAdminCodes_removedAndNotReused() {
         Map<String, Integer> current = accessByName();
         Map<Integer, String> currentByCode = current.entrySet().stream()

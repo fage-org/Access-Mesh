@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平台审计与本地留痕）；此前 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
+last_reviewed: 2026-12-06（T-ACCESS-165：字典/通知/文件/定时任务四模块与文件存储、任务调度基础设施行随非 IAM 平台杂项剥离移除）；此前 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平台审计与本地留痕）；此前 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -23,7 +23,7 @@ last_reviewed: 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平�
 | 服务                          | 技术栈                         | 数据库                 | 端口(建议) | 说明                                                                   |
 | ----------------------------- | ------------------------------ | ---------------------- | ---------- | ---------------------------------------------------------------------- |
 | gateway                       | Spring Cloud Gateway (WebFlux) | 无（纯网关）           | 8080       | 流量入口：路由转发、Token 校验、接口鉴权                               |
-| access-service（访问控制服务）| Spring Boot 4 (WebMVC)         | PostgreSQL（access_db，public schema） | 9100 | 用户、组织、菜单、认证、字典/通知/文件/审计/调度（管理面）+ 通用权限管理与鉴权引擎（权限面）；能力包模块化单体（13 能力包 + sync/engine/projection/bootstrap/infrastructure，T-ACCESS-033），默认组织树是用户目录；组织既是业务树也是角色容器 |
+| access-service（访问控制服务）| Spring Boot 4 (WebMVC)         | PostgreSQL（access_db，public schema） | 9100 | 用户、组织、菜单、认证、平台审计/系统配置（管理面）+ 通用权限管理与鉴权引擎（权限面）；能力包模块化单体（13 能力包 + sync/engine/projection/bootstrap/infrastructure，T-ACCESS-033），默认组织树是用户目录；组织既是业务树也是角色容器 |
 | example-service（演示服务）   | Spring Boot 4 (WebMVC)         | PostgreSQL / MyBatis-Flex（独立 example_db） | 9300       | 持久化权限接入示例：动态 SQL 行列、CSV、快照与内部任务；单受保护接口 `POST /api/example/demo/hello`（身份回显，3xxxx 错误码段）与过渡保留的内存报表路由族（迁出后删除，见 [services/example-service.md](services/example-service.md#report-probe-transition)）；接口级鉴权（第一层）由 Gateway 承担（规范 §2.4）；业务最终检查（第二层，T-ACCESS-061 拍板）经 perm-client SDK starter 调 auth/check 族端点（服务凭证通道）；可选 registration 只发布依赖，默认关闭 |
 
 ### 1.2 基础设施
@@ -34,8 +34,7 @@ last_reviewed: 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平�
 | 配置中心 | Nacos                              | 与注册中心复用                       |
 | 消息队列 | RocketMQ                           | 预留给未来异步事件；当前无内部同步链路（归并后同库同事务），缓存失效经 Redis pub/sub 广播，不经过 RocketMQ |
 | 缓存     | Redis                              | L2 缓存、Sa-Token 会话存储、分布式锁 |
-| 文件存储 | 本地磁盘（file.storage.path）       | 文件上传下载；单实例约束（多实例本地盘不可共享，access-service-architecture §15，T-ADMIN-023 登记） |
-| 任务调度 | Spring Scheduler                   | 轻量定时任务（兼演示权限控制）       |
+| 任务调度 | Spring Scheduler                   | 轻量 `@Scheduled`（access-service 仅剩租户门禁修复扫描；动态任务设施与本地盘文件模块已随 T-ACCESS-165 移除） |
 | 认证框架 | Sa-Token + OAuth2                  | 多种授权模式并存                     |
 | 链路追踪 | X-Request-Id 头链（单 ID）          | 请求关联：Gateway 生成/透传 X-Request-Id，traceId 为其响应字段别名（T-PERM-021 F1.d 单 ID 收敛，原 X-Trace-Id 头偏好删除）；完整分布式 tracing 未接线（otel 桥依赖已引、头链路未消费，演进登记见 project-rules §4.3） |
 | 前端框架 | Vue 3 + Element Plus               | IAM 管理端；example 使用 API/脚本              |
@@ -66,8 +65,8 @@ last_reviewed: 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平�
        │ 管理面：                 │          │                 │
        │ · 用户/组织/菜单         │          │ · 对接演示      │
        │ · 认证/OAuth2            │          │ · 权限展示      │
-       │ · 字典/通知/文件         │          │                 │
-       │ · 审计/任务调度          │          │                 │
+       │ · 平台审计               │          │                 │
+       │ · 系统配置               │          │                 │
        │ 权限面：                 │          │                 │
        │ · 权限管理/鉴权引擎      │          │                 │
        └───────────┬──────────────┘          └────────┬────────┘
@@ -111,9 +110,9 @@ last_reviewed: 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平�
 
 正式交付使用服务 fat JAR 与前端镜像；干净检出的前端由受版本管理的 frontend/.env 提供公开构建默认值，不依赖开发者本地忽略文件。敏感部署配置仍放在根 .env 或受保护的外部配置中，不写入 VITE 变量。
 
-同机独立验收必须隔离容器名、宿主端口、网络、所有数据卷及服务发现；现有 Compose 固定名称与文件卷意味着仅更换 project name 不充分。T-ACCESS-131 已验证回环 HTTP、非默认端口的 nginx → Gateway → access-service 正式部署、平台初始化、登录页渲染与平台认证 HTTP 链路，见[候选部署证据](../archive/2026-10-18/tasks/evidence/candidate-deployment/verification.md)。该证据不扩展为生产 HTTPS、多代理、租户业务接入或恢复能力已验收。
+同机独立验收必须隔离容器名、宿主端口、网络、所有数据卷及服务发现；现有 Compose 固定容器名与宿主端口意味着仅更换 project name 不充分（原文件卷名已随 T-ACCESS-165 随文件能力移除）。T-ACCESS-131 已验证回环 HTTP、非默认端口的 nginx → Gateway → access-service 正式部署、平台初始化、登录页渲染与平台认证 HTTP 链路，见[候选部署证据](../archive/2026-10-18/tasks/evidence/candidate-deployment/verification.md)。该证据不扩展为生产 HTTPS、多代理、租户业务接入或恢复能力已验收。
 
-同版本重启与恢复范围另由 [T-ACCESS-134](../archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-134/verification.md)验证：相同镜像重启/重建应用后持久化事实保持，停写后成套备份数据库与文件，恢复到独立 PG/Redis/Nacos/文件卷并核对实际 JDBC 目标；正常新登录后允许、拒绝和下载哈希通过。前端须在后端地址稳定后启动以刷新 nginx 上游解析。该冻结候选的 example 报表探针为内存数据，不承诺重启持久化；不据此扩展为跨版本升级、生产容量或自动灾备能力。
+同版本重启与恢复范围另由 [T-ACCESS-134](../archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-134/verification.md)验证：相同镜像重启/重建应用后持久化事实保持，停写后成套备份数据库与文件，恢复到独立 PG/Redis/Nacos/文件卷并核对实际 JDBC 目标；正常新登录后允许、拒绝和下载哈希通过（文件卷与下载部分为当时版本范围，自 T-ACCESS-165 起不再适用）。前端须在后端地址稳定后启动以刷新 nginx 上游解析。该冻结候选的 example 报表探针为内存数据，不承诺重启持久化；不据此扩展为跨版本升级、生产容量或自动灾备能力。
 
 T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配置，完成包含 E2E/heavy 的后端全量回归、前端质量门禁及源/恢复栈最终组合冒烟。[候选验收结论](../archive/2026-10-18/tasks/evidence/candidate-deployment/verification.md)只证明实际本机回环预览和同版本恢复范围，不改变上述生产部署与持久化边界，也不代表已经发布。
 
@@ -194,11 +193,7 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 - **组织管理**：统一组织模型（部门/岗位/团队同表，按组织类型区分），支持多棵组织树和一人多岗
 - **菜单管理**：菜单树维护，前端路由配置
 - **角色管理**：角色与授权由权限面直接提供（`/api/access/abstract-role` 等），管理端不重复建设
-- **字典管理**：系统字典/枚举值维护
-- **通知/消息**：系统公告 + 站内信
-- **文件管理**：本地磁盘文件上传下载（单实例约束，无对象存储）
 - **审计**：平台运营操作审计（`platform_audit_log`）；租户侧操作日志已随 T-ACCESS-164 移除
-- **任务调度**：定时任务管理
 - **系统设置**：系统级配置参数管理
 
 ### 3.2 模块划分
@@ -210,14 +205,10 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 | 3   | 组织管理    | ~8         | sys_org, sys_user_org        | 统一组织表(type区分)，树形结构；用户-组织多对多关联             |
 | 4   | 菜单管理    | ~6         | sys_menu                     | 菜单树CRUD + 权限标识配置                                       |
 | 5   | 角色管理    | ~4         | -（权限面表）               | 功能角色列表经 role 能力只读查询（UserRoleQueryAppService，原 application.query）；角色/授权管理直接使用权限面接口，旧 admin 侧代理端点已删除（T-ADMIN-024，无映射 404） |
-| 6   | 字典管理    | ~6         | sys_dict_type, sys_dict_data | 字典类型 + 字典数据CRUD，支持缓存                              |
-| 7   | 通知管理    | ~6         | sys_notice, sys_user_notice  | 系统公告 + 站内信，含已读/未读状态                              |
-| 8   | 文件管理    | ~4         | sys_file                     | 本地磁盘上传/下载/删除（单实例约束），文件元信息持久化                          |
-| 9   | 审计    | ~3         | platform_audit_log           | 平台审计：平台运营写操作的同事务成功审计与失败/PENDING 切面；租户旧审计三表已随 T-ACCESS-164 移除，失败尝试与网关拒绝改本地 WARN 日志 |
-| 10   | 任务调度    | ~5         | sys_job, sys_job_log, sys_task_execution | Spring Scheduler + 数据库租约（多实例抢占/续租/接管），兼演示定时任务中的权限控制 |
-| 11   | 系统设置    | ~3         | system_config（合并表）      | 系统级参数配置 CRUD（`admin.*`/`permission.*`/`access.*` 命名空间） |
+| 6   | 审计    | ~3         | platform_audit_log           | 平台审计：平台运营写操作的同事务成功审计与失败/PENDING 切面；租户旧审计三表已随 T-ACCESS-164 移除，失败尝试与网关拒绝改本地 WARN 日志 |
+| 7   | 系统设置    | ~3         | system_config（合并表）      | 系统级参数配置 CRUD（`admin.*`/`permission.*`/`access.*` 命名空间） |
 
-**接口总数不在此维护**（2026-08 口径：文档不携带活计数，实际路径/DTO 清单以 `HttpApiPathSnapshotTest` 快照为唯一载体；管理面 sys_* 14 张表；sys_config/sys_audit_log 曾并入合并表 system_config/operation_log，sys_sync_task 已随 T-ACCESS-005 退役，operation_log 与另两张租户审计表已随 T-ACCESS-164 退役）
+**接口总数不在此维护**（2026-08 口径：文档不携带活计数，实际路径/DTO 清单以 `HttpApiPathSnapshotTest` 快照为唯一载体；管理面 sys_* 表以权威 DDL 为准；sys_config/sys_audit_log 曾并入合并表 system_config/operation_log，sys_sync_task 已随 T-ACCESS-005 退役，operation_log 与另两张租户审计表已随 T-ACCESS-164 退役，字典/公告/文件/定时任务四族的表已随 T-ACCESS-165 退役）
 
 ### 3.3 核心模型设计概要
 
@@ -258,7 +249,7 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 | id         | BIGSERIAL    | 主键                                        |
 | tenant_id  | BIGINT       | 租户ID                                      |
 | parent_id  | BIGINT       | 父节点ID，NULL=根节点                       |
-| org_type   | VARCHAR(32)  | 组织类型：DEPT/POSITION/TEAM 等（字典管理） |
+| org_type   | VARCHAR(32)  | 组织类型：DEPT/POSITION/TEAM 等 |
 | code       | VARCHAR(64)  | 组织编码                                    |
 | name       | VARCHAR(128) | 组织名称                                    |
 | path       | VARCHAR(512) | 物化路径（如 /1/3/7/），加速树查询          |
@@ -396,7 +387,7 @@ Gateway 自身维护操作准入与条件本地评估，空壳 perm-gateway star
 | Q1  | 菜单数据归属      | sys_menu 由 access-service 管理面维护（UI 路由元数据 + 关联资源 link）；关联资源经同事务本地投影落权限面 resource_entity |
 | Q2  | 组织-权限面映射   | 组织以 `resource_entity(ORG)` + `abstract_role(ORG/POSITION)` 双事实投影，由能力写编排层（原 access.application）同事务维护，均使用业务键定位 |
 | Q3  | 限流方案          | 首期不做，后续按需集成                                               |
-| Q4  | 任务调度          | Spring Scheduler（轻量），兼演示定时任务的权限控制                   |
+| Q4  | 任务调度          | Spring Scheduler（轻量）；access-service 动态任务设施已随 T-ACCESS-165 移除，example 的演示定时任务属演示业务 |
 | Q5  | 前端技术栈        | Vue 3 + Element Plus                                                 |
 | Q6  | 前端菜单路由      | 动态路由：登录后拉取用户有权菜单，动态注册 Vue Router 路由           |
 

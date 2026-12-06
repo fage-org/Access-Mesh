@@ -56,26 +56,8 @@ spring:
   # 有效键（JacksonProperties 仅暴露 date-format），且全局 ObjectMapper 由 common cacheObjectMapper
   # 提供（JavaTimeModule + 禁用时间戳，LocalDateTime 输出 ISO-8601），spring.jackson.* 不驱动全局，
   # 保留无效配置误导维护。
-  servlet:
-    multipart:
-      max-file-size: 100MB
-      max-request-size: 100MB
-  task:
-    # T-ACCESS-009：共享调度器池（cron 触发/对账/接管扫描共用；维护任务在线程内做
-    # 数据库 IO，默认单线程会互相饿死）。租约续租不在此池——专用 taskLeaseRenewalScheduler。
-    scheduling:
-      pool:
-        size: 2
 
-# T-ACCESS-009：sys_job 任务执行专用有界线程池。
-# 拒绝语义：队列满/停机时放弃本次提交并告警，执行租约到期后由接管扫描器按至少一次语义重试。
 access:
-  task:
-    executor:
-      core-size: 2
-      max-size: 4
-      queue-capacity: 100
-      keep-alive: 60s
   # T-ACCESS-013：OAuth2 资源服务器开放路径（显式配置、默认拒绝；Ant 通配允许）。
   # 每条规则：path（必填）+ requiredScopes（令牌 scope 子集校验，独立映射）+
   # audience（业务路径强制受众）+ clientIds（可选客户端限定）。
@@ -167,13 +149,6 @@ perm:
   # 缓存 TTL 唯一来源为各 CacheCatalog 代码声明；运维覆盖统一走
   # accessmesh.cache.default-config.* / accessmesh.cache.catalogs."<catalog>"（Duration 文法，如 10s/5m）。
   # 快照链路 6 目录（perm:effective-roles 等）有效 L2 TTL≤10s 由 PermCacheBoundaryValidator 启动强制。
-
-file:
-  storage:
-    # T-ADMIN-023：文件存储根目录（本地磁盘）。
-    # 单实例约束：多实例部署下本地盘不可共享为已知限制（元数据在共享 PG、物理文件在实例本地盘，
-    # 跨实例上传/下载/删除会找不到文件）；多实例/对象存储场景未来另立任务，不建对象存储抽象层。
-    path: ${user.home}/accessmesh-files
 
 logging:
   config: classpath:log4j2-spring.xml

@@ -3,7 +3,7 @@ doc_type: design
 title: 项目开发规范（PROJECT RULES）
 status: adopted
 domain: common
-last_reviewed: 2026-12-05
+last_reviewed: 2026-12-06
 ---
 
 # 项目开发规范（PROJECT RULES）
@@ -61,7 +61,7 @@ last_reviewed: 2026-12-05
 
 > 响应壳构造统一使用 `R.ok(data)` / `R.fail(code, message)`；`requestId/traceId` 由 `RResponseAdvice` 在序列化前回填，业务代码不写入。
 
-已登记的文件下载与 example 快照 CSV 成功响应直接返回文件字节，失败仍沿用错误信封；下载例外按 `HttpApiPathSnapshotTest` 精确路径白名单约束，example 的 `/api/example/demo-execution/download` 由 `DemoInterfaceManifestTest` 精确登记，成功下载及错误信封由 `DemoExecutionControllerTest` 验证（审计 CSV 导出已随 T-ACCESS-164 移除，其下载白名单例外同步删除）。
+example 快照 CSV 成功响应直接返回文件字节，失败仍沿用错误信封；下载例外按 `HttpApiPathSnapshotTest` 精确路径白名单约束（access-service 当前无下载例外端点：文件下载已随 T-ACCESS-165、审计 CSV 导出已随 T-ACCESS-164 移除，白名单为空），example 的 `/api/example/demo-execution/download` 由 `DemoInterfaceManifestTest` 精确登记，成功下载及错误信封由 `DemoExecutionControllerTest` 验证。
 
 > **禁止**直接将 `data` 设计为 `List`，必须包装为对象（如分页结构），保留扩展空间。
 
@@ -928,12 +928,12 @@ public UserDetailResp getUserDetail(Long userId) { ... }
 | Key                              | 说明                          |
 | -------------------------------- | ----------------------------- |
 | `1:perm:effective-roles:1234`    | 租户 1 的用户有效角色         |
-| `1:admin:dict-types:all`         | 租户 1 的字典类型列表         |
+| `1:access:org-visibility:1234`   | 租户 1 的用户可见组织范围     |
 | `1:perm:role-perm-snapshot:5678` | 租户 1 的角色权限快照（roleId）|
 
 规则：
 
-- `catalogCode` 必须使用服务前缀，推荐形如 `perm:effective-roles`、`admin:dict-types`、`gw:perm-check`。
+- `catalogCode` 必须使用服务前缀，推荐形如 `perm:effective-roles`、`access:org-visibility`、`gw:perm-check`。
 - 全部小写，段之间用 `:` 分隔。
 - 禁止在 Key 中拼接未经规整的原始用户输入（防止 Key 冲突/注入）。
 
@@ -987,7 +987,7 @@ updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 deleted_at  TIMESTAMPTZ
 ```
 
-> 例外（以权威 DDL `access-service/src/main/resources/db/migration/V1__init_schema.sql` 为准）：`sys_job_log` 日志表不做软删除（原 `sys_login_log`、`operation_log`、`permission_change_log` 三类日志表已随 T-ACCESS-164 移除）；`sys_user_notice` 等纯关联状态表无审计字段、唯一索引不加 `WHERE delete_flag = 0`（行生命周期即业务状态，物理删除/唯一键即可表达）。
+> 例外（以权威 DDL `access-service/src/main/resources/db/migration/V1__init_schema.sql` 为准）：当前仅 `platform_audit_log` 不做软删除（原 `sys_login_log`、`operation_log`、`permission_change_log` 三类日志表已随 T-ACCESS-164 移除；原 `sys_job_log` 日志表与 `sys_user_notice` 纯关联状态表——无审计字段、唯一索引不加 `WHERE delete_flag = 0`——已随 T-ACCESS-165 移除）。
 
 > 独立平台身份的范围性例外（Q-063）：`platform_account`、`sys_tenant` 是平台主数据，不含所属 `tenant_id`；`platform_audit_log` 不软删除，`target_tenant_id` 表示被操作租户而非平台账号所属租户。平台关键数据库变更与该独立审计同事务，不向租户侧写入虚构租户或用户的审计记录（租户侧 `operation_log` 已随 T-ACCESS-164 移除）。范围与接入约束见 [平台身份与数据边界](tenant-lifecycle.md#platform-data-boundary)，不放宽其他租户业务表的隔离要求。
 
@@ -1002,7 +1002,7 @@ deleted_at  TIMESTAMPTZ
   - BaseMapper/QueryWrapper 生成的查询与更新 SQL 从可信 AccessRequestContext 取得租户并追加条件；工厂被调用而上下文缺失时立即抛错，不返回空数组跳过隔离。
   - 手写 XML/注解 SQL 不由 TenantFactory 改写，必须继续显式传递与约束 tenant_id，不能删除现有租户 WHERE。身份识别与系统调度的特定全局 SQL 按各自契约限定调用来源。
   - INSERT 已显式赋值的 tenantId 不被 Flex 覆盖；未赋值时由当前可信租户填充。实体租户必须来自已验证上下文或内部任务/日志条目，不接受用户请求体自报租户。
-  - 唯一生产生成 SQL 豁免为固定图初始化：initialize 最外层用 `TenantManager.withoutTenantCondition` 包裹，固定图显式写种子租户；禁止裸 ignore 或嵌套豁免。任务执行显式建立 TASK 作用域并在 finally 清理，异步日志显式传 tenantId。
+  - 唯一生产生成 SQL 豁免为固定图初始化：initialize 最外层用 `TenantManager.withoutTenantCondition` 包裹，固定图显式写种子租户；禁止裸 ignore 或嵌套豁免。固定图初始化等后台执行显式建立 TASK 作用域并在 finally 清理，异步日志显式传 tenantId。
 - **禁止存储明文密码**。
 - 大字段（JSON 配置等）使用 PostgreSQL `JSONB` 类型。
 - 时间字段统一使用 `TIMESTAMPTZ`（带时区）。

@@ -222,7 +222,7 @@ class OrgOperationCodeMapperTest {
         }
 
         @Test
-        @DisplayName("字典扩展数值 \"3\" → 3（不丢信息）")
+        @DisplayName("扩展数值 \"3\" → 3（不丢信息）")
         void parseWireOrgType_extendedNumeric() {
             assertThat(OrgOperationCodeMapper.parseWireOrgType("3")).isEqualTo(3);
         }

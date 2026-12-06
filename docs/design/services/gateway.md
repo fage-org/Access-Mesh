@@ -3,7 +3,7 @@ doc_type: design
 title: Gateway 服务设计
 status: adopted
 domain: gateway
-last_reviewed: 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
+last_reviewed: 2026-12-06（T-ACCESS-165：公告自服务两端点随通知能力移出匿名白名单）；此前 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
 ---
 
 # Gateway 服务设计
@@ -20,7 +20,7 @@ last_reviewed: 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为
 
 ## 核心链路
 
-1. 接收客户端请求并匹配白名单（会话入口族精确清单——T-ACCESS-042 收窄后不整族放行 `/api/access/auth/**`：`/api/access/auth/{captcha,login,logout,userinfo,user-menu}`、`/api/access/auth/oauth2/**`、`/api/access/user/reset-password`（T-GW-009 自助改密通道）、`/api/access/notice/my-notices`、`/api/access/notice/read`（T-ADMIN-029 公告自服务两端点——普通用户自服务面，端点边界=服务层门禁：Sa-Token 登录态+受众可见性校验；管理面 7 端点不在此列，走 ADMIN_NOTICE 类型级授权；密钥豁免四载体同步，见 §匿名白名单详注）；运行时鉴权六端点不放行，无 `/actuator/**`——actuator 经独立管理端口提供，T-GW-007）。注意：白名单为 Spring 列表配置——Nacos 远端 `gateway.yml` 携带同键列表时**整体替换**本地清单（非合并）；自建远端配置须与本地清单同步维护，否则已从本地清理的路径会在远端旧清单下继续免鉴权放行（2026-10-06 拍板补提示，与 CORS/管理端口「远端优先+校验器」口径对齐——白名单无启动校验器，靠本提示与部署纪律兜底）。
+1. 接收客户端请求并匹配白名单（会话入口族精确清单——T-ACCESS-042 收窄后不整族放行 `/api/access/auth/**`：`/api/access/auth/{captcha,login,logout,userinfo,user-menu}`、`/api/access/auth/oauth2/**`、`/api/access/user/reset-password`（T-GW-009 自助改密通道；原公告自服务两端点 `notice/my-notices`、`notice/read` 已随 T-ACCESS-165 移出白名单）；运行时鉴权六端点不放行，无 `/actuator/**`——actuator 经独立管理端口提供，T-GW-007）。注意：白名单为 Spring 列表配置——Nacos 远端 `gateway.yml` 携带同键列表时**整体替换**本地清单（非合并）；自建远端配置须与本地清单同步维护，否则已从本地清理的路径会在远端旧清单下继续免鉴权放行（2026-10-06 拍板补提示，与 CORS/管理端口「远端优先+校验器」口径对齐——白名单无启动校验器，靠本提示与部署纪律兜底）。
 2. `AuthTokenFilter`（-70）验证租户原生 Sa-Token，读取单令牌会话代次、强制改密标记和 Redis 进程标识。独立平台端点按 `PlatformEndpoints` 精确 POST 清单透传，由后端独立平台认证域校验；OAuth2/M2M 继续走各自透传终验链。
 3. 清洗客户端伪造的安全 Header（含 IP 转发头，见下节 T-GW-008），再注入可信 `X-Tenant-Id`、`X-Request-Id`、`traceId`、主体标识等上下文。
 4. **租户即时门禁**：`TenantGateFilter`（-65）在查询权限快照前经响应式 Redis Lua 读取共享门禁，无正向 L1。租户停用拒绝 403/11112、旧会话代次或 Redis 进程不匹配拒绝 401、Redis 故障或未知状态拒绝 503/11113；强制改密用户不能进入业务链。已透传的会话自助、OAuth2、M2M 入口由后端执行同一门禁。
@@ -33,7 +33,7 @@ last_reviewed: 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为
 
 | 通道 | 识别条件（网关侧） | 网关动作 | 互斥 / 边界 | 终验归属 |
 |---|---|---|---|---|
-| 匿名白名单 | 路径命中 `gateway.whitelist.paths` 精确清单（会话入口族 + 自助改密 + 公告自服务两端点） | WhitelistFilter（-80）置 skipAuth 直接放行 | 清单外不放行（含 `/actuator/**`，经独立管理端口提供）；整族 `/api/access/auth/**` 不放行，运行时鉴权六端点须走会话/权限校验 | 服务层门禁（登录态、受众可见性等按端点各自声明） |
+| 匿名白名单 | 路径命中 `gateway.whitelist.paths` 精确清单（会话入口族 + 自助改密；原公告自服务两端点已随 T-ACCESS-165 移除） | WhitelistFilter（-80）置 skipAuth 直接放行 | 清单外不放行（含 `/actuator/**`，经独立管理端口提供）；整族 `/api/access/auth/**` 不放行，运行时鉴权六端点须走会话/权限校验 | 服务层门禁（登录态等按端点各自声明） |
 | 浏览器 Cookie | 租户/平台两身份域固定名认证 Cookie + 会话标记 | BrowserSessionFilter（-85）校核来源、同域凭据混用、页面标记与 token-session 绑定，内部适配为 Bearer 走既有链 | 同身份域 Cookie+Bearer → 拒绝（400，契约网页会话节）；另一身份域 Cookie 共存不构成混用；平台 Cookie 不随租户业务流量下发 example-service | 网关既有认证/门禁/准入链 + access-service 服务端重复校核 |
 | Bearer 会话 | `Authorization: Bearer <uuid>`（Sa-Token 租户用户会话） | AuthTokenFilter（-70）会话校验（代次、强制改密标记、Redis 进程标识）+ TenantGateFilter（-65）门禁 Lua | 与同域 Cookie 互斥（见上）；M2M 半头/缺头凭证回落本链 401 | 网关终验（会话与门禁）+ 快照准入四态判定 |
 | OAuth2 委托 | 命中 `gateway.oauth2.passthrough-paths` 且 Authorization 为三段式 Bearer JWT（形态识别，不验签） | OAuth2PassthroughFilter（-79）置 skipAuth，Authorization 原样透传 | uuid 会话令牌、无 Authorization、非 Bearer 形态不透传（回会话链）；不注入身份头与签名 | access-service：验签 + 撤销黑名单 + 客户端启用 + clientIds/scope/audience 路径门禁 |
@@ -213,7 +213,7 @@ Gateway 通过 Micrometer 暴露 Prometheus 指标。依赖 `spring-boot-starter
   - `allow-credentials: true`（保持；token 走 Authorization 头，无 cookie 依赖，未来接 cookie 会话时不受影响）。
 - **启动 fail-fast**（`GatewayCorsConfigValidator`，校验最终生效值含 Nacos 覆盖后的值）：`allow-credentials=true` 且 origin 列表（`allowed-origin-patterns` 与兄弟键 `allowed-origins`）含任意 `*` 通配 → 启动失败（任意源携带凭证为安全缺陷，含 Nacos 远端旧值回退场景；exact 键通配若漏到运行期会每请求 500）。缺失/显式空均不放行任意源（fail-closed）。
 - **诊断口径**（T-GW-010）：CORS 拒绝=403 且响应体无 JSON 信封（浏览器 Console 报 CORS）；路由错误=404 亦为 JSON 信封（`code=404`、message 为 `No static resource` 类文案、无 `requestId`，行为锁见 `GlobalExceptionHandlerTest`）；业务 401/403=JSON 信封（`code=401/403` 且含 `requestId`）——三者可区分；CORS 403 表明请求**已到达 Gateway**（被 Origin 白名单拒绝），不得归因为「未走 Gateway」。用户侧诊断表见 quickstart「常见问题」。
-- 匿名白名单（`gateway.whitelist.paths`，会话入口族精确清单——T-ACCESS-042 收窄：整族 `/api/access/auth/**` 不放行、运行时鉴权六端点须走会话/权限校验）：`/api/access/auth/captcha`、`/api/access/auth/login`、`/api/access/auth/logout`、`/api/access/auth/userinfo`、`/api/access/auth/user-menu`、`/api/access/auth/oauth2/**`、`/api/access/user/reset-password`（T-GW-009，2026-09-19 定案⑤：自助改密通道——Gateway 快照条目仅由 API 类型 ACCESS 位派生，forceResetPwd 阻断人群（普通用户）不经白名单放行必 403；服务层门禁不变：Sa-Token 登录校验 + 自身路径豁免 / 非自身 `USER:RESET_PASSWORD` 实例级，T-PERM-067；**access-service `SecurityWebMvcConfig` 密钥豁免清单同源同步纳入**——漏同步时 Gateway 对白名单路径仍无条件注入 X-Internal-Secret 且不注入租户/用户头，`RequestContextInterceptor` 内部凭证分支先于会话分支命中纯服务子分支 → 400「缺 X-Tenant-Id」遮蔽、到不了服务层（T-GW-009 双轨评审 P0；链路锁=SecurityMatrixIT 持密无租户头断言 401）；该端点的 API:ACCESS 位自白名单起对 Gateway 不再生效（skipAuth 先于快照鉴权，授权页对它的授予/收回不影响可达性）——bootstrap 固定图保留其 API 行作回滚面，端点边界=服务层门禁（claude 外评 P3，2026-09-19 用户拍板「保行+标注失效」））、`/api/access/notice/my-notices`、`/api/access/notice/read`（T-ADMIN-029，2026-09-23：公告自服务两端点——普通用户自服务面，同款四载体同步（Gateway yml/defaults/密钥豁免/ConfigTest 断言）；端点边界=服务层门禁：Sa-Token 登录态+`countVisibleById`/受众过滤可见性校验，my-notices/read 的 API:ACCESS 位对 Gateway 同样不再生效（skipAuth 先于快照鉴权）；管理面 notice 7 端点不在白名单，走 ADMIN_NOTICE 五档类型级授权）；`/actuator/**` 已全部移除（管理端口提供，见「监控指标」段）。
+- 匿名白名单（`gateway.whitelist.paths`，会话入口族精确清单——T-ACCESS-042 收窄：整族 `/api/access/auth/**` 不放行、运行时鉴权六端点须走会话/权限校验）：`/api/access/auth/captcha`、`/api/access/auth/login`、`/api/access/auth/logout`、`/api/access/auth/userinfo`、`/api/access/auth/user-menu`、`/api/access/auth/oauth2/**`、`/api/access/user/reset-password`（T-GW-009，2026-09-19 定案⑤：自助改密通道——Gateway 快照条目仅由 API 类型 ACCESS 位派生，forceResetPwd 阻断人群（普通用户）不经白名单放行必 403；服务层门禁不变：Sa-Token 登录校验 + 自身路径豁免 / 非自身 `USER:RESET_PASSWORD` 实例级，T-PERM-067；**access-service `SecurityWebMvcConfig` 密钥豁免清单同源同步纳入**——漏同步时 Gateway 对白名单路径仍无条件注入 X-Internal-Secret 且不注入租户/用户头，`RequestContextInterceptor` 内部凭证分支先于会话分支命中纯服务子分支 → 400「缺 X-Tenant-Id」遮蔽、到不了服务层（T-GW-009 双轨评审 P0；链路锁=SecurityMatrixIT 持密无租户头断言 401）；该端点的 API:ACCESS 位自白名单起对 Gateway 不再生效（skipAuth 先于快照鉴权，授权页对它的授予/收回不影响可达性）——bootstrap 固定图保留其 API 行作回滚面，端点边界=服务层门禁（claude 外评 P3，2026-09-19 用户拍板「保行+标注失效」））；原公告自服务两端点 `notice/my-notices`、`notice/read`（T-ADMIN-029）已随 T-ACCESS-165 移除并出白名单，`GatewayApplicationConfigTest` 保留「不再出现在 yml 与 Java 默认清单」的负向锁；`/actuator/**` 已全部移除（管理端口提供，见「监控指标」段）。
 
 ## 与权限中心的约定
 

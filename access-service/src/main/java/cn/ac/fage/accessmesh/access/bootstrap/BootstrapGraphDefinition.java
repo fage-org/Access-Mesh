@@ -87,8 +87,7 @@ public final class BootstrapGraphDefinition {
      * @param canGrant         是否可转授（bootstrap 固定图业务门禁默认不可转授；T-ACCESS-052
      *                         最小集四条例外——SERVICE:MANAGE/MANAGE_API_MAPPING、
      *                         ORG:MANAGE_MEMBER、USER:VIEW 可转授，解锁内置类型实例委派的
-     *                         首授构造；T-ACCESS-116 增 ADMIN_FILE:CREATE/VIEW/DELETE，
-     *                         支持文件分类委派，其余维持不可转授）
+     *                         首授构造，其余维持不可转授）
      */
     public record GrantSpec(String resourceTypeCode, String operationCode,
                             String resourceCode, boolean canGrant) {}
@@ -110,32 +109,6 @@ public final class BootstrapGraphDefinition {
                            String resourceType, String resourceCode) {}
 
     /**
-     * ADMIN_FILE 文件夹预置种子条目（T-ADMIN-025：bizType 即文件夹实例，空库即可授权）。
-     *
-     * @param code 文件夹编码（= 上传 bizType；default 为空白 bizType 归一目标）
-     * @param name 展示名（仅首次创建生效；惰性登记的新文件夹以 code 为名）
-     */
-    public record FolderSeed(String code, String name) {}
-
-    /**
-     * 系统任务种子条目（T-PERM-073，2026-09-21 用户定案：默认停用——对账只发现异常，
-     * 正常链路同事务保证一致，默认零后台负载；管理员按需手动触发或启用周期巡检）。
-     *
-     * @param jobName        任务名（幂等键之一：tenant+invokeTarget 定位）
-     * @param invokeTarget   调用目标（beanName.methodName，@JobInvocable 白名单）
-     * @param cronExpression 预置周期 cron（UTC；启用后生效）
-     */
-    public record JobSeed(String jobName, String invokeTarget, String cronExpression) {}
-
-    /**
-     * 系统任务种子（insert-if-absent：已按 invokeTarget 存在的任务行不覆盖管理员配置）。
-     */
-    public static List<JobSeed> jobSeeds() {
-        return List.of(
-            new JobSeed("自动授权对账", "autoGrantReconcileInvoker.reconcile", "0 0 3 * * ?"));
-    }
-
-    /**
      * bootstrap 管理 API 清单（§14.3；含目标接口，计数以清单本身为准）。
      * <p>
      * T-ACCESS-059（无迁移期统一 OPERATION_ADMISSION，2026-09-28 拍板）：每条预建映射绑定
@@ -144,8 +117,7 @@ public final class BootstrapGraphDefinition {
      * 开放读端点按所属类型 VIEW 绑定并同批补授（condition/list、org-tree-config/page），
      * 维持「管理员可过、未授权者拒」的现行行为；无消费者的 M2M 种子端点移出固定图
      * （auth/query-scopes——SDK 直连不经网关，排查页已随 T-PERM-059 删除，存量行由迁移
-     * 脚本 059 停用）。job/create|update|delete 绑定 ADMIN_JOB 对应操作但固定图不授——
-     * 网关 403 与现行服务层 403（拍板收窄形态）终端结果一致。
+     * 脚本 059 停用）。
      * </p>
      */
     public static List<ApiRoute> apiRoutes() {
@@ -272,7 +244,7 @@ public final class BootstrapGraphDefinition {
             ApiRoute.route("POST", "/api/access/service-credential/update", "bootstrap:更新服务凭证", ResourceTypeCode.SERVICE, OperationCode.MANAGE),
             ApiRoute.route("POST", "/api/access/service-credential/remove", "bootstrap:删除服务凭证", ResourceTypeCode.SERVICE, OperationCode.MANAGE),
             ApiRoute.route("POST", "/api/access/service-credential/list", "bootstrap:服务凭证列表", ResourceTypeCode.SERVICE, OperationCode.VIEW),
-            // 2026-10-06 逐任务评审 P1-4（用户拍板「全档补齐」，ADMIN_NOTICE 先例）：OAuth2 客户端
+            // 2026-10-06 逐任务评审 P1-4（用户拍板「全档补齐」）：OAuth2 客户端
             // 管理面消费端点——固定图此前无路由/授权/派生映射三处，默认部署 T-ACCESS-084 交付的
             // 公开客户端不可注册（Gateway 未映射恒 403 + QueryGate 无授权起点恒拒）。detail/page
             // 服务层开放读，Gateway 准入按所属类型 VIEW 绑定（CONDITION:VIEW T-ACCESS-059 先例）；
@@ -282,44 +254,6 @@ public final class BootstrapGraphDefinition {
             ApiRoute.route("POST", "/api/access/oauth2/client/delete", "bootstrap:删除OAuth2客户端", ResourceTypeCode.ADMIN_OAUTH2_CLIENT, OperationCode.DELETE),
             ApiRoute.route("POST", "/api/access/oauth2/client/detail", "bootstrap:OAuth2客户端详情", ResourceTypeCode.ADMIN_OAUTH2_CLIENT, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/oauth2/client/page", "bootstrap:OAuth2客户端分页", ResourceTypeCode.ADMIN_OAUTH2_CLIENT, OperationCode.VIEW),
-            // T-ADMIN-029：公告管理面消费端点（状态机+受众生命周期闭合）。业务门禁五档
-            // （VIEW/CREATE/UPDATE/DELETE/PUBLISH——操作位 DDL 已全预置）类型级补授见
-            // businessGrants；ADMIN_NOTICE 无 resource_entity 投影，服务层门禁全档类型级
-            //（实例级校验无资源可挂，原有 checkInstanceLevel 形态已随本卡收敛为类型级）
-            ApiRoute.route("POST", "/api/access/notice/create", "bootstrap:创建公告", ResourceTypeCode.ADMIN_NOTICE, OperationCode.CREATE),
-            ApiRoute.route("POST", "/api/access/notice/update", "bootstrap:更新公告", ResourceTypeCode.ADMIN_NOTICE, OperationCode.UPDATE),
-            ApiRoute.route("POST", "/api/access/notice/delete", "bootstrap:删除公告", ResourceTypeCode.ADMIN_NOTICE, OperationCode.DELETE),
-            ApiRoute.route("POST", "/api/access/notice/detail", "bootstrap:公告详情", ResourceTypeCode.ADMIN_NOTICE, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/notice/page", "bootstrap:公告分页", ResourceTypeCode.ADMIN_NOTICE, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/notice/publish", "bootstrap:发布公告", ResourceTypeCode.ADMIN_NOTICE, OperationCode.PUBLISH),
-            ApiRoute.route("POST", "/api/access/notice/revoke", "bootstrap:撤回公告", ResourceTypeCode.ADMIN_NOTICE, OperationCode.PUBLISH),
-            // T-ADMIN-029：公告自服务两端点（任何登录用户）——已入 Gateway 白名单
-            //（user/reset-password 先例形态），本行准入要求对 Gateway 放行不再生效
-            //（skipAuth 短路先于准入判定），端点真实边界=服务层登录态+可见性校验
-            //（my-notices 受众过滤 / read 可见性前置）；保留行+映射作白名单回滚面
-            ApiRoute.route("POST", "/api/access/notice/my-notices", "bootstrap:我的公告(白名单回滚面)", ResourceTypeCode.ADMIN_NOTICE, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/notice/read", "bootstrap:标记已读(白名单回滚面)", ResourceTypeCode.ADMIN_NOTICE, OperationCode.VIEW),
-            // T-ACCESS-054（P2 处置，2026-09-24 拍板「补齐路由」）：定时任务管理面 8 端点——
-            // 准入只由 enabled 映射装配，未注册路径对所有人 403；只补 ADMIN_JOB
-            // 三档授权不注册路由则「按需触发/启用巡检」经 Gateway 人路径仍不可达（与授权无关）。
-            // 注册后可达性=Gateway 准入业务操作候选 + 服务层 ADMIN_JOB 门禁双层：detail/page/
-            // log/page 需 VIEW、trigger 需 TRIGGER、toggle 需 ENABLE（bootstrap-admin 三档已种）；
-            // create/update/delete 绑定对应操作但固定图不授——网关 403 与现行服务层 403
-            //（拍板收窄形态——真实消费者零，任务管理 UI 立项再议）终端结果一致，路由行保
-            // Gateway 层面不缺映射
-            ApiRoute.route("POST", "/api/access/job/create", "bootstrap:创建任务", ResourceTypeCode.ADMIN_JOB, OperationCode.CREATE),
-            ApiRoute.route("POST", "/api/access/job/update", "bootstrap:更新任务", ResourceTypeCode.ADMIN_JOB, OperationCode.UPDATE),
-            ApiRoute.route("POST", "/api/access/job/delete", "bootstrap:删除任务", ResourceTypeCode.ADMIN_JOB, OperationCode.DELETE),
-            ApiRoute.route("POST", "/api/access/job/toggle", "bootstrap:启停任务", ResourceTypeCode.ADMIN_JOB, OperationCode.ENABLE),
-            ApiRoute.route("POST", "/api/access/job/trigger", "bootstrap:触发任务", ResourceTypeCode.ADMIN_JOB, OperationCode.TRIGGER),
-            ApiRoute.route("POST", "/api/access/job/detail", "bootstrap:任务详情", ResourceTypeCode.ADMIN_JOB, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/job/page", "bootstrap:任务分页", ResourceTypeCode.ADMIN_JOB, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/job/log/page", "bootstrap:任务日志分页", ResourceTypeCode.ADMIN_JOB, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/file/upload", "bootstrap:文件上传", ResourceTypeCode.ADMIN_FILE, OperationCode.CREATE),
-            ApiRoute.route("POST", "/api/access/file/download", "bootstrap:文件下载", ResourceTypeCode.ADMIN_FILE, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/file/detail", "bootstrap:文件详情", ResourceTypeCode.ADMIN_FILE, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/file/page", "bootstrap:文件分页", ResourceTypeCode.ADMIN_FILE, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/file/delete", "bootstrap:文件删除", ResourceTypeCode.ADMIN_FILE, OperationCode.DELETE),
             // 目标接口（§14.6）：仅预建资源，不建映射（无准入要求）
             new ApiRoute("POST", "/api/access/role/my-info", "bootstrap:目标接口(my-info)", false, null, null));
     }
@@ -415,29 +349,7 @@ public final class BootstrapGraphDefinition {
             // T-FE-022 联调同样受益；MANAGE 为 DDL 运行时必需码组既有种子）
             new GrantSpec(ResourceTypeCode.SYSTEM_CONFIG, OperationCode.VIEW, null, false),
             new GrantSpec(ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE, null, false),
-            // T-ADMIN-029：公告管理面五档类型级——固定图不持则空库上公告管理读写路径无授予
-            // 起点（死锁，同款机制；操作位 DDL 已预置：CRUD 四码 CROSS JOIN + ADMIN_NOTICE
-            // 专属 PUBLISH bit16）。ADMIN_NOTICE 无资源投影，实例级授权不可构造，类型级即终态形态；
-            // my-notices/read 自服务面不挂本门禁（Gateway 白名单+服务层可见性校验，见 apiRoutes 注）
-            new GrantSpec(ResourceTypeCode.ADMIN_NOTICE, OperationCode.VIEW, null, false),
-            new GrantSpec(ResourceTypeCode.ADMIN_NOTICE, OperationCode.CREATE, null, false),
-            new GrantSpec(ResourceTypeCode.ADMIN_NOTICE, OperationCode.UPDATE, null, false),
-            new GrantSpec(ResourceTypeCode.ADMIN_NOTICE, OperationCode.DELETE, null, false),
-            new GrantSpec(ResourceTypeCode.ADMIN_NOTICE, OperationCode.PUBLISH, null, false),
-            // T-ACCESS-054（U010 拍板，2026-09-24）：定时任务管理面最小运营档——固定图不持则
-            // 空库上 T-PERM-073 拍板的「管理员按需手动触发或启用周期巡检」无正规入口
-            // （种子对账任务默认停用，trigger/toggle 全 403，运营只能改库）；读端点同批补
-            // ADMIN_JOB:VIEW 门禁（此前零门禁）。VIEW/TRIGGER/ENABLE 三档=采纳决策所需最小集，
-            // CREATE/UPDATE/DELETE 维持无种子（前端零页+外部零消费，改 cron 走运维通道）；
-            // 不可转授（默认口径）
-            new GrantSpec(ResourceTypeCode.ADMIN_JOB, OperationCode.VIEW, null, false),
-            new GrantSpec(ResourceTypeCode.ADMIN_JOB, OperationCode.TRIGGER, null, false),
-            new GrantSpec(ResourceTypeCode.ADMIN_JOB, OperationCode.ENABLE, null, false),
-            // T-ACCESS-116：文件全分类操作可转授，作为租户内分类委派的起点。
-            new GrantSpec(ResourceTypeCode.ADMIN_FILE, OperationCode.CREATE, null, true),
-            new GrantSpec(ResourceTypeCode.ADMIN_FILE, OperationCode.VIEW, null, true),
-            new GrantSpec(ResourceTypeCode.ADMIN_FILE, OperationCode.DELETE, null, true),
-            // 2026-10-06 逐任务评审 P1-4（用户拍板「全档补齐」，ADMIN_NOTICE 先例）：OAuth2 客户端
+            // 2026-10-06 逐任务评审 P1-4（用户拍板「全档补齐」）：OAuth2 客户端
             // 管理面四档类型级——固定图不持则空库上客户端注册/更新/删除无授予起点（死锁，同款
             // 机制；VIEW 供 detail/page 网关准入）。客户端无资源投影，实例级授权不可构造，
             // 类型级即终态形态（update/delete 实例级校验由 scopeAll 覆盖）；不可转授（默认口径）
@@ -448,9 +360,9 @@ public final class BootstrapGraphDefinition {
     }
 
     /**
-     * 菜单种子（T-FE-015，2026-08-31 设计定案：原一次种全部 14 页——13 个系统子页 + welcome 首页；
+     * 菜单种子（T-FE-015，2026-08-31 设计定案：一次种全部系统页面，含 welcome 首页；
      * 权限授予页不进菜单，入口为角色管理页按钮，属交互入口设计非导航收敛。
-     * 权限排查页已删除——T-PERM-059，2026-09-10 删除重设计定案，现 13 页 = 12 个系统子页 + welcome）。
+     * 权限排查页已删除——T-PERM-059，2026-09-10 删除重设计定案）。
      * <p>
      * 「长期隐藏 9 页」的 T-FE-041 导航收敛口径随本定案放开：菜单可见性改由 v3.5 §4.1 ∃op
      * 派生控制（admin 持全档可见、普通用户无授权不可见），静态路由 showLink 不再控制侧栏。
@@ -476,26 +388,12 @@ public final class BootstrapGraphDefinition {
             new MenuSeed("MENU", "冲突规则", "/system", "/system/conflict-rule", "ep/warn-triangle-filled", 10, ResourceTypeCode.CONFLICT_RULE, null),
             new MenuSeed("MENU", "资源依赖", "/system", "/system/resource-dependency", "ep/share", 11, ResourceTypeCode.DEPENDENCY, null),
             new MenuSeed("MENU", "服务凭证", "/system", "/system/service-credential", "ep/key", 13, ResourceTypeCode.SERVICE, null),
-            new MenuSeed("MENU", "文件管理", "/system", "/system/file", "ep/folder-opened", 16, ResourceTypeCode.ADMIN_FILE, null),
             new MenuSeed("MENU", "同步已应用状态", "/system", "/system/sync-status", "ep/refresh", 15, ResourceTypeCode.DEPENDENCY, null));
     }
 
     /** 全部固定图授权（业务门禁；计数以 AccessBootstrapPgIT 断言为准） */
     public static List<GrantSpec> allGrants() {
         return businessGrants();
-    }
-
-    /**
-     * ADMIN_FILE 文件夹预置种子（T-ADMIN-025）：default（空白 bizType 归一目标）+
-     * BIZ_TYPE_ALLOWED_EXTENSIONS 既有业务文件夹。bootstrap 预置走幂等 insert-if-absent
-     * （ensureAdminFileFolder），不参与固定图三状态检测；新文件夹由上传惰性登记产出。
-     */
-    public static List<FolderSeed> adminFileFolderSeeds() {
-        return List.of(
-            new FolderSeed("default", "默认文件夹"),
-            new FolderSeed("avatar", "头像"),
-            new FolderSeed("document", "文档"),
-            new FolderSeed("image", "图片"));
     }
 
     /** API 资源稳定业务键 */

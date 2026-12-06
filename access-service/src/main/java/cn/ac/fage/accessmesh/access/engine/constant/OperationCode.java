@@ -6,8 +6,7 @@ package cn.ac.fage.accessmesh.access.engine.constant;
  * 原 {@code AdminOperationCode} 与 {@code OperationCodeConstants} 是同一物理注册表
  * {@code operation_permission} 的两个局部视图（admin 门禁轨 / permission 引擎轨），
  * 已随能力包融合合一为本类并删除（capability-structure §5.1 / 裁决 7）。按资源类型分节；
- * 共享码（CREATE/VIEW/UPDATE/DELETE/MANAGE/SYNC/ENABLE——ENABLE 为 USER 启停与
- * ADMIN_JOB 任务启停共用值面）多类型共用，按值命名。
+ * 共享码（CREATE/VIEW/UPDATE/DELETE/MANAGE/SYNC/ENABLE）多类型共用，按值命名。
  * 替代早期 OperationType 枚举，采用字符串形式简化权限判定；操作码存储在
  * {@code operation_permission} 表（schema 见 db/migration/V1__init_schema.sql）。
  * </p>
@@ -83,7 +82,7 @@ public final class OperationCode {
     public static final String MANAGE = "MANAGE";
 
     /**
-     * 启用/禁用状态切换（toggle，共享码：USER 用户启停 + ADMIN_JOB 任务启停）。
+     * 启用/禁用状态切换（toggle）。
      * <p>
      * 启用与禁用共用同一操作码：UI 上是同一个 toggle 控件，业务上无独立配权必要。
      * 调用方按目标状态设置实体字段，但权限校验只用 ENABLE 一个码。
@@ -208,16 +207,8 @@ public final class OperationCode {
      */
     public static final String ASSIGN_POSITION_USER = "ASSIGN_POSITION_USER";
 
-    // ===== 平台（NOTICE 发布 / JOB 启停与触发 / ORG_TREE_CONFIG 切换） =====
+    // ===== 平台（ORG_TREE_CONFIG 切换） =====
 
-    /**
-     * 发布操作（ADMIN_NOTICE）
-     */
-    public static final String PUBLISH = "PUBLISH";
-    /**
-     * 触发操作（ADMIN_JOB）
-     */
-    public static final String TRIGGER = "TRIGGER";
     /**
      * 切换状态操作（ADMIN_ORG_TREE_CONFIG：默认树/单关联切换）
      */

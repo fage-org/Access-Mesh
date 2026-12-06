@@ -419,7 +419,7 @@ class DelegatedDirectoryClosurePgIT {
     }
 
     private String loginAs(String username, String password) throws Exception {
-        // 本类验证权限/公告行为，明确使用已完成首次改密的用户夹具；强制改密链由 TenantOpeningPgIT/E2E 验证。
+        // 本类验证权限行为，明确使用已完成首次改密的用户夹具；强制改密链由 TenantOpeningPgIT/E2E 验证。
         jdbc.update("UPDATE sys_user SET force_reset_pwd=false WHERE tenant_id=1 AND username=? AND delete_flag=0",username);
         String captchaId = UUID.randomUUID().toString();
         stringRedisTemplate.opsForValue().set("captcha:" + captchaId, "3141", 5, TimeUnit.MINUTES);

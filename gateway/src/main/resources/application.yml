@@ -119,13 +119,6 @@ gateway:
       # 服务层门禁不变：Sa-Token 登录校验（StpUtil.getLoginIdAsLong）+ 自身
       # 路径豁免 / 非自身须 USER:RESET_PASSWORD 实例级（T-PERM-067 语义零改动）
       - /api/access/user/reset-password
-      # T-ADMIN-029：公告自服务两端点（reset-password 同款形态）——普通用户可能无
-      # 任何业务授权（操作准入恒 403）；白名单放行后端点真实边界=服务层登录态+可见性校验
-      #（my-notices 受众过滤 / read 已发布+受众内前置校验，不可见按 10401 拒）；
-      # 管理面七端点（create/update/delete/detail/page/publish/revoke）不在白名单，
-      # 走操作准入（对应路由的业务操作要求）+ ADMIN_NOTICE 五档类型级业务门禁
-      - /api/access/notice/my-notices
-      - /api/access/notice/read
 
   # T-ACCESS-013：OAuth2 委托令牌透传路径（外部路径口径；默认为空=无业务路径默认开放）。
   # 命中路径且 Authorization 为 Bearer 三段式 JWT 时跳过会话/权限校验与身份头注入，

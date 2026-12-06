@@ -1,6 +1,5 @@
 package cn.ac.fage.accessmesh.access.infrastructure.cache;
 
-import cn.ac.fage.accessmesh.access.platform.dto.resp.DictTypeResp;
 import cn.ac.fage.accessmesh.common.cache.CacheCatalogEntry;
 import cn.ac.fage.accessmesh.common.cache.CacheMode;
 import cn.ac.fage.accessmesh.common.cache.TypeRef;
@@ -34,7 +33,6 @@ import java.util.Set;
  *   <tr><td>CONDITION_RULES</td><td>perm:condition-rules</td><td>L2_ONLY</td><td>10s</td><td>快照链路（内联进快照）</td></tr>
  *   <tr><td>ROLE_MUTEX_RULE</td><td>perm:role-mutex-rule</td><td>L2_ONLY</td><td>10s</td><td>快照链路</td></tr>
  *   <tr><td>ORG_VISIBILITY</td><td>access:org-visibility</td><td>L2_ONLY</td><td>60s</td><td>不影响接口快照；039 越域归位（原 admin:org-visibility）</td></tr>
- *   <tr><td>DICT_TYPES</td><td>admin:dict-types</td><td>L2_ONLY</td><td>60m</td><td>自 AdminCacheCatalog 迁入（039），code 不变；T-ACCESS-166 随 L1_L2 模式删除改 L2_ONLY，失效即全实例可见</td></tr>
  * </table>
  *
  * <h3>快照链路安全边界（T-ACCESS-008 用户决策 2026-08-21；T-ACCESS-060 按新准入依赖面重推导）：</h3>
@@ -167,22 +165,5 @@ public final class AccessCacheCatalog {
             .mode(CacheMode.L2_ONLY)
             .l2Ttl(Duration.ofSeconds(60))
             .valueType(new TypeRef<Set<Long>>() {})
-            .build();
-
-    /**
-     * 字典类型缓存（T-ACCESS-039 自 AdminCacheCatalog 迁入，code 不变）
-     * <p>
-     * Key: "all"（全局键）
-     * Value: List&lt;DictTypeResp&gt; 字典数据列表
-     * L2_ONLY（T-ACCESS-166）：原 L1_L2 复合模式随缓存瘦身删除；L2 为全实例共享存储，
-     * 写后失效删除 L2 键即全实例可见，无需本地副本。
-     * </p>
-     */
-    public static final CacheCatalogEntry<List<DictTypeResp>> DICT_TYPES =
-        CacheCatalogEntry.<List<DictTypeResp>>builder()
-            .code("admin:dict-types")
-            .mode(CacheMode.L2_ONLY)
-            .l2Ttl(Duration.ofMinutes(60))
-            .valueType(new TypeRef<List<DictTypeResp>>() {})
             .build();
 }

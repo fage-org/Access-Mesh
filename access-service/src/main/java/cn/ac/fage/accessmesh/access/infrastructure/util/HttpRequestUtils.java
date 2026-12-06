@@ -26,7 +26,7 @@ public final class HttpRequestUtils {
     }
 
     /**
-     * 获取当前 HTTP 请求（无请求上下文时返回 null，如定时任务/异步调用触发）。
+     * 获取当前 HTTP 请求（无请求上下文时返回 null，如后台执行/异步调用触发）。
      */
     public static HttpServletRequest currentRequest() {
         try {

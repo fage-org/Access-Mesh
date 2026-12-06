@@ -21,8 +21,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>
  * 快照链路 6 目录（用户决策 2026-08-21）必须 L2_ONLY 且 TTL=10s（不创建授权 L1）；
  * 操作定义不进缓存（原 OPERATION_PERMISSIONS_BY_TYPE 已随 T-PERM-113 退役）；
- * ORG_VISIBILITY 保持 L2_ONLY 60s（code 于 039 越域归位为 access:org-visibility）；
- * DICT_TYPES 自 AdminCacheCatalog 迁入（code admin:dict-types 不变；T-ACCESS-166 随 L1_L2 模式删除改 L2_ONLY）。
+ * ORG_VISIBILITY 保持 L2_ONLY 60s（code 于 039 越域归位为 access:org-visibility）。
  * YAML 运维覆盖使有效 L2 TTL 超过 10s 时启动失败。
  * 安全预算：上游授权 L2(10s) + Gateway 回源截止(5s) + Gateway L1(15s) ≤ 30s
  * ——后两项上限由 gateway 模块 GatewayCacheBoundaryValidator 强制。
@@ -55,8 +54,6 @@ class AccessCacheCatalogBoundaryTest {
     void nonSnapshotCatalogs_shouldKeepOrdinaryModes() {
         assertThat(AccessCacheCatalog.ORG_VISIBILITY.getMode()).isEqualTo(CacheMode.L2_ONLY);
         assertThat(AccessCacheCatalog.ORG_VISIBILITY.getL2Ttl()).isEqualTo(Duration.ofSeconds(60));
-        assertThat(AccessCacheCatalog.DICT_TYPES.getMode()).isEqualTo(CacheMode.L2_ONLY);
-        assertThat(AccessCacheCatalog.DICT_TYPES.getL2Ttl()).isEqualTo(Duration.ofMinutes(60));
     }
 
     /**
@@ -80,22 +77,16 @@ class AccessCacheCatalogBoundaryTest {
     }
 
     @Test
-    void dictTypesCode_shouldSurviveCatalogMergeUnchanged() {
-        // T-ACCESS-039 合一回归锁：DICT_TYPES 自 AdminCacheCatalog 迁入，code 不变
-        // （L1 容量形态断言随 T-ACCESS-166 删除 L1_L2 模式退役——L2_ONLY 目录无本地容量）
-        assertThat(AccessCacheCatalog.DICT_TYPES.getCode()).isEqualTo("admin:dict-types");
-    }
-
-    @Test
     void mergedCatalog_codesShouldBeDistinct() {
         // 单册合一回归锁（双向，T-ACCESS-054 收紧为反射精确集）：反射枚举全部
-        // CacheCatalogEntry 公共常量，条目集合必须与期望八条逐一相等——新增/删除条目
+        // CacheCatalogEntry 公共常量，条目集合必须与期望集合逐一相等——新增/删除条目
         // 不更新本锁即红（防 code 撞车，也防 Q-006 式 evict-only 别名滞留或悄悄回归；
-        // perm:operation-permissions-by-type 已随 T-PERM-113 退役，若再现本锁即红）
+        // perm:operation-permissions-by-type 已随 T-PERM-113 退役，admin:dict-types 已随
+        // T-ACCESS-165 退役，若再现本锁即红）
         Set<String> expected = Set.of(
             "perm:effective-roles", "perm:role-perm-snapshot", "perm:type-value",
             "perm:type-code", "perm:condition-rules", "perm:role-mutex-rule",
-            "access:org-visibility", "admin:dict-types");
+            "access:org-visibility");
         Set<String> actual = Arrays.stream(AccessCacheCatalog.class.getFields())
             .filter(field -> field.getType() == CacheCatalogEntry.class)
             .map(field -> readCode(field))
@@ -171,7 +162,6 @@ class AccessCacheCatalogBoundaryTest {
         CacheProperties.CatalogOverride override = new CacheProperties.CatalogOverride();
         override.setL2Ttl(Duration.ofSeconds(60));
         properties.getCatalogs().put("access:org-visibility", override);
-        properties.getCatalogs().put("admin:dict-types", override);
 
         PermCacheBoundaryValidator validator = new PermCacheBoundaryValidator(properties);
         assertThat(validator.detectUnknownOverrideKeys()).isEmpty();

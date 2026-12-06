@@ -66,7 +66,6 @@ metadata:
 
 - `1:perm:effective-roles:456`
 - `1:perm:role-perm-snapshot:1001`
-- `1:admin:dict-types:all`
 - `1:access:org-visibility:789`（T-ACCESS-039 越域归位条目）
 
 要求：
@@ -149,14 +148,13 @@ public final class AccessCacheCatalog {
             .valueType(new TypeRef<Set<Long>>() {})
             .build();
 
-    // 普通目录同样 L2_ONLY（操作定义不进缓存——原 OPERATION_PERMISSIONS_BY_TYPE
-    // 已随 T-PERM-113 退役，判定面每请求新鲜库读）
-    public static final CacheCatalogEntry<List<DictTypeResp>> DICT_TYPES =
-        CacheCatalogEntry.<List<DictTypeResp>>builder()
-            .code("admin:dict-types")
+    // 非快照链路目录同样 L2_ONLY（安全敏感，不建本地副本；TTL 不受 10 秒边界约束）
+    public static final CacheCatalogEntry<Set<Long>> ORG_VISIBILITY =
+        CacheCatalogEntry.<Set<Long>>builder()
+            .code("access:org-visibility")
             .mode(CacheMode.L2_ONLY)
-            .l2Ttl(Duration.ofMinutes(60))
-            .valueType(new TypeRef<List<DictTypeResp>>() {})
+            .l2Ttl(Duration.ofSeconds(60))
+            .valueType(new TypeRef<Set<Long>>() {})
             .build();
 }
 ```
@@ -211,7 +209,7 @@ public final class AccessCacheCatalog {
 
 ### 为什么删除 L1_L2 复合模式与跨实例 L1 广播（T-ACCESS-166）
 
-- 授权安全边界早已要求快照链路目录 L2_ONLY、不建本地 L1；删除前 access-service 仅剩 `DICT_TYPES` 一个 L1_L2 目录（字典服务在用）；该目录随本次迁移为 L2_ONLY 后，复合存储与 RTopic 广播器不再有任何消费者，只剩维护成本
+- 授权安全边界早已要求快照链路目录 L2_ONLY、不建本地 L1；删除前 access-service 仅剩 `DICT_TYPES` 一个 L1_L2 目录（字典服务在用）；该目录随本次迁移为 L2_ONLY 后，复合存储与 RTopic 广播器不再有任何消费者，只剩维护成本（该目录随后已随 T-ACCESS-165 字典能力移除而删除）
 - 本地副本的生命周期短于、长于或等于 L2 都需要额外协调（TTL 门控、回填门控、广播丢失兜底），而没有广播时任何本地副本都会造成跨实例旧数据——access-service 目录不设本地副本是更简单且更强的约束
 - `L2_ONLY` 保持简洁实现：不预先引入 TTL 抖动与进程内 single-flight，出现真实需求时再立项
 

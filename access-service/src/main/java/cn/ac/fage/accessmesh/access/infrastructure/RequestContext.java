@@ -71,7 +71,7 @@ public record RequestContext(Long tenantId, Long operatorId, CallerType callerTy
         return new RequestContext(tenantId, null, CallerType.SERVICE, serviceCode, null, null);
     }
 
-    /** 定时任务 / 内部调度上下文（仅租户，无操作者与服务身份）。 */
+    /** 无请求上下文的内部执行上下文（固定图初始化、租户开通等；仅租户，无操作者与服务身份）。 */
     public static RequestContext task(Long tenantId) {
         return new RequestContext(tenantId, null, CallerType.TASK, null, null, null);
     }

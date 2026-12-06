@@ -50,7 +50,7 @@ class AutoGrantEngineContractPgIT {
     /** type_definition 终值分配表（schema 头部）：user_type USER=1。 */
     private static final int USER_TYPE_USER = 1;
     /**
-     * 动态建型 type_value 起始段位：910 远高于种子 resource_type 终值（最大 31，见 schema
+     * 动态建型 type_value 起始段位：910 远高于种子 resource_type 终值（最大 29，见 schema
      * 头部分配表）与管理面自动分配段（全量行 max+1 顺延），避免与 bootstrap 种子及其他
      * 测试类动态建型撞 tenant+type_key+type_value 唯一约束。
      */

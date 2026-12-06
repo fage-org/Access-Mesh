@@ -3,7 +3,7 @@ doc_type: design
 title: AccessMesh 通用 IAM 架构重构方案
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-05
+last_reviewed: 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
 ---
 
 # AccessMesh 通用 IAM 架构重构方案
@@ -440,3 +440,4 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
   - `notice`（站内公告，含 Gateway 白名单与 `SecurityWebMvcConfig` 排除路径）；
   - `file`（单实例本地磁盘文件及前端独立文件管理页）；
   - `job` 与 `TaskLease`（动态 `sys_job`/`sys_job_log` 调度器、对账器、接管器及 `sys_task_execution` 租约表；`TenantGateRepairScheduler` 维持现有纯 `@Scheduled` + PostgreSQL `FOR UPDATE SKIP LOCKED`，不新建轻量租约表）。
+  - 自动授权对账任务（`AutoGrantReconcileJob`、`AutoGrantReconcileDomainService` 与 bootstrap 的 `sys_job` 种子）：唯一触发通道是上述任务设施，随之一并删除且不新建替代入口；对账只做只读差异发现、无写副作用，完整事实的按需核查仍走 explain 与声明诊断（[dependency-auto-grant.md §13](dependency-auto-grant.md#reconciliation)；2026-12-06 用户确认，T-ACCESS-165）。

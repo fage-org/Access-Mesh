@@ -3,7 +3,7 @@ doc_type: design
 title: access-service 能力包结构与两域融合
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
+last_reviewed: 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
 ---
 
 # access-service 能力包结构与两域融合
@@ -20,7 +20,7 @@ last_reviewed: 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计�
 
 验收五条（融合完成判定）：
 
-1. 新增一个纯管理对象（无权限语义，如公告分类）：只碰 platform 一个包，零跨包协调。（可判定形态：ArchUnit 规则——**platform 包类不 import 其他能力包的 mapper 包**；Service/DomainService/枚举/DTO 依赖为既有形态允许（ResourceTypeCode 查码、Notice 用户投递等 2026-09-13 拍板弱化——原「零 import 其他能力包」绝对规则与归属清单保留的既有依赖冲突、机械迁移不可满足），032 设计、033 落地）
+1. 新增一个纯管理对象（无权限语义，如一项系统配置）：只碰 platform 一个包，零跨包协调。（可判定形态：ArchUnit 规则——**platform 包类不 import 其他能力包的 mapper 包**；Service/DomainService/枚举/DTO 依赖为既有形态允许（ResourceTypeCode 查码、Notice 用户投递等 2026-09-13 拍板弱化——原「零 import 其他能力包」绝对规则与归属清单保留的既有依赖冲突、机械迁移不可满足），032 设计、033 落地）
 2. 新增一个权限资源对象：type 登记 + 资源维护 + 门禁调用三步，全程不出现「属于哪个域」的问题。（可判定形态：032 归属清单含 type 登记/资源维护/门禁调用三步的落地类映射）
 3. 平行设施归零：错误码一册、缓存目录一册、操作码一册（§5.1 结果）；审计写入入口维持 `@OperationLog` 单入口（融合时 permission_change_log 为权限事实变更语义并存，见 §4.2）；租户侧审计写入已随 T-ACCESS-164 整体移除，`@OperationLog` 现只服务平台审计。
 4. `QueryBoundaryArchitectureTest` 以能力为对象重建（能力间不互读 Mapper）且通过。
@@ -45,7 +45,7 @@ last_reviewed: 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计�
 | domain | biz_domain、domain_config、业务域分类查询 |
 | rule | permission_condition、permission_conflict_rule |
 | audit | 平台审计（`platform_audit_log`）、平台写入口失败/PENDING 切面与查询面（租户操作／权限变更／登录审计已随 T-ACCESS-164 移除） |
-| platform | 字典、公告、文件（sys_file 与 ADMIN_FILE 登记）、任务（job）、system_config 等无权限语义的纯管理杂项 |
+| platform | system_config 系统配置（无权限语义的纯管理面；原字典、公告、文件与定时任务已随 T-ACCESS-165 移除） |
 | tenant | 租户注册、运营开通、启停、首管理员凭据恢复与租户门禁协调（Q-063） |
 
 ### 2.2 sync 通道包
@@ -78,7 +78,7 @@ last_reviewed: 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计�
 
 ### 4.1 表级维持
 
-六对双轨表全部维持（用户 sys_user↔abstract_user、组织 sys_org↔abstract_role 容器、菜单 sys_menu↔resource_entity(MENU)、字典 sys_dict_*↔type_definition、文件 sys_file↔ADMIN_FILE、日志三表）；**引擎零直读 sys_\* 管理事实表**的不变量保持（引擎输入面 = 投影表）。
+双轨表全部维持（用户 sys_user↔abstract_user、组织 sys_org↔abstract_role 容器、菜单 sys_menu↔resource_entity(MENU)；原字典 sys_dict_*↔type_definition、文件 sys_file↔ADMIN_FILE 两对已随 T-ACCESS-165 移除，日志三表已随 T-ACCESS-164 移除）；**引擎零直读 sys_\* 管理事实表**的不变量保持（引擎输入面 = 投影表）。
 
 ### 4.2 必须留的字段与双写（评估结论）
 
@@ -135,7 +135,7 @@ last_reviewed: 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计�
 | 1 | 跨域同名 DTO 三组（UserCreateReq / UserUpdateReq / UserResp） | perm 轨改名 `AbstractUserCreateReq` / `AbstractUserUpdateReq` / `AbstractUserResp`（与端点 `/api/access/abstract-user/*` 语义对齐）；admin 轨保名；perm-common SDK 副本不动（T-PERM-065 单源纪律）。仅 Java 类名变，JSON 契约零变化 |
 | 2 | operation_permission 全链 | **type 包**（操作位空间按类型隔离的核心语义；类型删除级联同包闭环） |
 | 3 | service_config 全链 | **resource 包**（MappingSyncHandler 直读 ResourceEntity/ApiMapping mapper，同步产物即资源行；resource 行既有「资源同步执行层」） |
-| 4 | 任务治理设施（sys_task_execution 链 11 类） | **infrastructure.task**（job 业务链归 platform；租约/执行/调度设施归底座，对齐 architecture §8.1 多实例协调定位） |
+| 4 | 任务治理设施（sys_task_execution 链 11 类） | **infrastructure.task**（job 业务链归 platform；租约/执行/调度设施归底座，对齐 architecture §8.1 多实例协调定位）。该裁决的全部迁入对象已随 T-ACCESS-165 删除，`infrastructure.task` 包不复存在 |
 | 5 | application.query 三对 QueryService | 随 033 改名 `UserMenuQueryAppService` / `UserRoleQueryAppService` / `OrgVisibilityQueryAppService`（对齐 §2.5 唯一调度层命名；只读语义由方法注解表达） |
 | 6 | bootstrap 设施 | **独立顶层 bootstrap 包**（BootstrapSeedWriter 接口与实现随包迁入；断言排除集收敛为单包） |
 | 7 | 门禁设施与操作码常量面 | **都归 engine**：AdminPermissionValidator（含 Impl）为引擎门面；AdminOperationCode + OperationCodeConstants 033 先两册随迁 engine、034 合一为单册 |
@@ -320,9 +320,11 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 
 #### platform
 
+> **现状（T-ACCESS-165）**：本包的字典、通知公告、文件、定时任务迁入项——`DictController`/`NoticeController`/`FileController`/`JobController` 及其 DTO、`DictAppService`/`NoticeAppService`/`FileAppService`/`JobAppService`（各含 Impl）、`JobLogDomainService`、`SysDictType`/`SysDictData`/`SysNotice`/`SysUserNotice`/`SysFile`/`SysJob`/`SysJobLog` 实体与 Mapper、`AdminFileFolderRegistrar`——已随非 IAM 平台杂项剥离移除（[重构方案 §11.3](iam-architecture-refactoring-design.md#s11-3-platform-trim)）。现存：`SystemConfigController`、`SystemConfigAppService`/`Impl`、`SystemConfig` 实体与 `SystemConfigMapper`、`SystemConfigGetReq`/`SystemConfigListReq`/`SystemConfigReq`/`SystemConfigResp`。下表保留原始迁移映射作历史记录。
+
 | 源 | 目标 | 说明 |
 |---|---|---|
-| admin.controller：DictController、NoticeController、FileController、JobController、ConfigController | platform.controller | ConfigController（/config）037 退役，033 先随迁 |
+| admin.controller：DictController、NoticeController、FileController、JobController、ConfigController | platform.controller | ConfigController（/config）037 退役，033 先随迁；其余 Controller 已随 T-ACCESS-165 删除 |
 | permission.controller.SystemConfigController（/api/access/system-config） | platform.controller | 保留入口（§5.3） |
 | admin.dto req/resp：Dict 族（DictDataCreateReq/UpdateReq、DictTypeCreateReq、DictDataResp、DictTypeResp）、Notice 族（NoticeCreateReq/UpdateReq、NoticeResp）、File 族（FilePageReq、FileResp）、Job 族（JobCreateReq/UpdateReq、JobLogPageReq、JobResp、JobLogResp）、ConfigUpdateReq、ConfigResp | platform.dto | |
 | permission.dto req/resp：SystemConfigGetReq、SystemConfigListReq、SystemConfigReq、SystemConfigResp | platform.dto | |
@@ -334,7 +336,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 | admin.security.AdminFileFolderRegistrar + application.security.AdminFileFolderRegistrarImpl | platform.service | ADMIN_FILE 文件夹实例惰性登记，file 链 |
 | admin.dto.req.IdsReq → **infrastructure.dto**（见 infrastructure 节） | | 跨能力共享 DTO |
 
-表：`sys_dict_type`、`sys_dict_data`、`sys_notice`、`sys_user_notice`、`sys_file`、`sys_job`、`sys_job_log`、`system_config`。
+表：`system_config`。原 `sys_dict_type`、`sys_dict_data`、`sys_notice`、`sys_user_notice`、`sys_file`、`sys_job`、`sys_job_log` 已随 T-ACCESS-165 移除。
 
 #### auth
 
@@ -409,11 +411,11 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 | permission.aop.PermissionChangeAspect + infrastructure.PermissionChange、PermissionChangeContext | infrastructure | 缓存失效横切（事务后广播） |
 | permission.cache：PermInvalidationPublisher、PermCacheBoundaryValidator；admin.cache.**AdminCacheCatalog** + permission.cache.**PermCacheCatalog** | infrastructure.cache（039 已合一为单册 **AccessCacheCatalog**，两旧册消亡） | `admin:org-visibility` 同任务归位 `access:org-visibility`；条目 mode/TTL 零改动；Q-006 legacy 别名已随 T-ACCESS-054 过渡窗口关闭删除 |
 | permission.util：OperatorContext、OperatorUtil、SecurityUtils、StringUtils、PageUtil、PermissionConstants、TreeBuilder；permission.util.SecurityEventType、SecurityLogUtil | infrastructure.util | 跨能力通用（Operator 族消费面横跨全部能力与写编排；PermissionConstants 消费面 grant/resource/role/user；TreeBuilder 消费面 role/resource；SecurityLog/EventType 随拦截器） |
-| **任务治理设施（裁决 4）**：admin.service.domain.TaskExecutionDomainService/Impl、JobInvokeDomainService/Impl；admin.config.TaskExecutorConfig；admin.schedule：JobScheduleReconciler、TaskLeaseTakeoverScheduler；infrastructure.entity.SysTaskExecution；infrastructure.task：JobInvocable、TaskExecutionContext；**SysTaskExecutionMapper → infrastructure.mapper**（§8.1 mapper 子包约定） | infrastructure.task（mapper 接口除外） | 唯一消费方=platform job 链（JobAppServiceImpl 跨包调用） |
+| **任务治理设施（裁决 4）**：admin.service.domain.TaskExecutionDomainService/Impl、JobInvokeDomainService/Impl；admin.config.TaskExecutorConfig；admin.schedule：JobScheduleReconciler、TaskLeaseTakeoverScheduler；infrastructure.entity.SysTaskExecution；infrastructure.task：JobInvocable、TaskExecutionContext；**SysTaskExecutionMapper → infrastructure.mapper**（§8.1 mapper 子包约定） | infrastructure.task（mapper 接口除外） | 唯一消费方=platform job 链（JobAppServiceImpl 跨包调用）；**本行全部迁入对象（含 `SysTaskExecutionMapper` 与 XML）已随 T-ACCESS-165 删除** |
 | admin.dto.req.**IdsReq** + permission.dto.req.**EmptyReq** | infrastructure.dto | 跨能力共享 DTO（IdsReq 消费面横跨 platform/user/org 诸能力 Controller 与 Service；EmptyReq 消费面 rule+resource） |
 | admin.enums.**AdminErrorCode** + permission.enums.**PermissionErrorCode** | infrastructure.enums.**AccessErrorCode**（038 已合一，两旧类消亡） | 033 两册随迁；038 合一为单册（合类不合号，碰撞三组 ADMIN_/PERM_ 段前缀，编号零重排） |
 
-表：`sys_task_execution`（裁决 4，租约表随任务治理设施归底座）。
+表：`sys_task_execution`（裁决 4，租约表随任务治理设施归底座；已随 T-ACCESS-165 移除）。
 
 ### 8.3 跨域同名类清单与逐组裁决
 

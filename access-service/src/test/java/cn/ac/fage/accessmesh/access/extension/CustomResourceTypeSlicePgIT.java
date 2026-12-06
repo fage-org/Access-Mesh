@@ -55,7 +55,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * 非 resource_type 类型键不触发钩子、DDL CHECK 焊死种子形状；
  * T-PERM-077 锁：追加操作省略 inheritMask 真 INSERT 落 0（归一）、补种失败（所有者停用
  * 20003）整单回滚零残留。
- * 主体/角色装配走 jdbc 直插（FileServiceSecurityPgIT 模式），被测对象是 HTTP API 链路本身。
+ * 主体/角色装配走 jdbc 直插，被测对象是 HTTP API 链路本身。
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  * </p>
  */

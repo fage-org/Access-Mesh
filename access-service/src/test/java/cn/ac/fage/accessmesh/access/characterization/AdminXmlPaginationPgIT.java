@@ -1,10 +1,5 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
-import cn.ac.fage.accessmesh.access.platform.mapper.SysDictTypeMapper;
-import cn.ac.fage.accessmesh.access.platform.mapper.SysFileMapper;
-import cn.ac.fage.accessmesh.access.platform.mapper.SysJobLogMapper;
-import cn.ac.fage.accessmesh.access.platform.mapper.SysJobMapper;
-import cn.ac.fage.accessmesh.access.platform.mapper.SysNoticeMapper;
 import cn.ac.fage.accessmesh.access.auth.mapper.SysOauth2ClientMapper;
 import cn.ac.fage.accessmesh.access.org.mapper.SysOrgMapper;
 import cn.ac.fage.accessmesh.access.user.mapper.SysUserMapper;
@@ -75,7 +70,7 @@ class AdminXmlPaginationPgIT {
     @ImportAutoConfiguration({DataSourceAutoConfiguration.class, DataSourceTransactionManagerAutoConfiguration.class,
         JdbcTemplateAutoConfiguration.class, TransactionAutoConfiguration.class, MybatisFlexAutoConfiguration.class})
     @Import({MybatisFlexTenantConfig.class, MybatisFlexTypeHandlerConfig.class})
-    @MapperScan(basePackageClasses = {SysOauth2ClientMapper.class, SysDictTypeMapper.class,
+    @MapperScan(basePackageClasses = {SysOauth2ClientMapper.class,
         SysOrgMapper.class, SysUserMapper.class, AbstractRoleMapper.class})
     static class MapperContext {}
 
@@ -88,16 +83,6 @@ class AdminXmlPaginationPgIT {
     private JdbcTemplate jdbc;
     @Autowired
     private SysOauth2ClientMapper oauth2ClientMapper;
-    @Autowired
-    private SysDictTypeMapper dictTypeMapper;
-    @Autowired
-    private SysFileMapper fileMapper;
-    @Autowired
-    private SysJobMapper jobMapper;
-    @Autowired
-    private SysJobLogMapper jobLogMapper;
-    @Autowired
-    private SysNoticeMapper noticeMapper;
     @Autowired
     private AbstractRoleMapper abstractRoleMapper;
     @Autowired
@@ -130,116 +115,6 @@ class AdminXmlPaginationPgIT {
         assertThat(page2).extracting(c -> c.getClientId()).containsExactly("pgt-a3", "pgt-a4");
         // 越界页返回空集而非异常
         assertThat(oauth2ClientMapper.selectClientsByCondition(tenant, "分页客户端", null, 10, 2)).isEmpty();
-    }
-
-    @Test
-    @DisplayName("dict-type：分页切片 + count（独立租户）")
-    void shouldPageDictTypesByTenant() {
-        Long tenant = 426104L;
-        for (int i = 1; i <= 5; i++) {
-            jdbc.update("INSERT INTO sys_dict_type (tenant_id, dict_type, dict_name, created_at) "
-                + "VALUES (?, ?, ?, now() - interval '" + (i * 10) + " minutes')",
-                tenant, "pgt_type_" + i, "字典" + i);
-        }
-
-        assertThat(dictTypeMapper.countByTenantId(tenant)).isEqualTo(5L);
-        assertThat(dictTypeMapper.selectByTenantIdPaged(tenant, 0, 2)).hasSize(2);
-        assertThat(dictTypeMapper.selectByTenantIdPaged(tenant, 4, 2)).hasSize(1);
-        assertThat(dictTypeMapper.selectByTenantIdPaged(tenant, 6, 2)).isEmpty();
-    }
-
-    @Test
-    @DisplayName("file：bizType 过滤分页 + count 一致")
-    void shouldPageFilesWithBizTypeFilter() {
-        Long tenant = 426105L;
-        for (int i = 1; i <= 3; i++) {
-            jdbc.update("INSERT INTO sys_file (tenant_id, original_name, file_name, file_path, bucket_name, created_at) "
-                + "VALUES (?, ?, ?, ?, 'contract', now() - interval '" + (i * 10) + " minutes')",
-                tenant, "合同" + i + ".pdf", "f" + i, "/p/" + i);
-        }
-        for (int i = 1; i <= 2; i++) {
-            jdbc.update("INSERT INTO sys_file (tenant_id, original_name, file_name, file_path, bucket_name) "
-                + "VALUES (?, ?, ?, ?, 'report')", tenant, "报告" + i + ".pdf", "r" + i, "/r/" + i);
-        }
-
-        assertThat(fileMapper.countFilesByCondition(tenant, null, null)).isEqualTo(5L);
-        assertThat(fileMapper.countFilesByCondition(tenant, "contract", null)).isEqualTo(3L);
-        assertThat(fileMapper.countFilesByCondition(tenant, "report", null)).isEqualTo(2L);
-        assertThat(fileMapper.selectFilesByCondition(tenant, "contract", null, 0, 2)).hasSize(2);
-        assertThat(fileMapper.selectFilesByCondition(tenant, "contract", null, 2, 2)).hasSize(1);
-        assertThat(fileMapper.selectFilesByCondition(tenant, "contract", null, 0, 2)
-            .stream().map(f -> f.getBucketName()).distinct()).containsOnly("contract");
-
-        // T-ADMIN-025：可见文件夹集合过滤（buckets IN）与 distinct 桶全集查询
-        assertThat(fileMapper.countFilesByCondition(tenant, null, List.of("report"))).isEqualTo(2L);
-        assertThat(fileMapper.countFilesByCondition(tenant, "contract", List.of("contract", "report"))).isEqualTo(3L);
-        assertThat(fileMapper.selectFilesByCondition(tenant, null, List.of("report"), 0, 10)
-            .stream().map(f -> f.getBucketName()).distinct()).containsOnly("report");
-        assertThat(fileMapper.selectDistinctBucketNames(tenant, null))
-            .containsExactlyInAnyOrder("contract", "report");
-        assertThat(fileMapper.selectDistinctBucketNames(tenant, "contract")).containsOnly("contract");
-    }
-
-    @Test
-    @DisplayName("job：jobGroup 过滤分页 + count 一致")
-    void shouldPageJobsWithJobGroupFilter() {
-        Long tenant = 426106L;
-        for (int i = 1; i <= 3; i++) {
-            jdbc.update("INSERT INTO sys_job (tenant_id, job_name, job_group, invoke_target, cron_expression, created_at) "
-                + "VALUES (?, ?, 'default', 'bean.run', '0 0 * * * ?', now() - interval '" + (i * 10) + " minutes')",
-                tenant, "默认组任务" + i);
-        }
-        for (int i = 1; i <= 2; i++) {
-            jdbc.update("INSERT INTO sys_job (tenant_id, job_name, job_group, invoke_target, cron_expression) "
-                + "VALUES (?, ?, 'sync', 'bean.sync', '0 0 * * * ?')", tenant, "同步任务" + i);
-        }
-
-        assertThat(jobMapper.countJobsByCondition(tenant, null)).isEqualTo(5L);
-        assertThat(jobMapper.countJobsByCondition(tenant, "default")).isEqualTo(3L);
-        assertThat(jobMapper.countJobsByCondition(tenant, "sync")).isEqualTo(2L);
-        assertThat(jobMapper.selectJobsByCondition(tenant, "default", 0, 2)).hasSize(2);
-        assertThat(jobMapper.selectJobsByCondition(tenant, "default", 2, 2)).hasSize(1);
-    }
-
-    @Test
-    @DisplayName("job-log：jobId 过滤分页 + count 一致（日志表无 delete_flag）")
-    void shouldPageJobLogsWithJobIdFilter() {
-        Long tenant = 426107L;
-        for (int i = 1; i <= 3; i++) {
-            jdbc.update("INSERT INTO sys_job_log (tenant_id, job_id, created_at) "
-                + "VALUES (?, 777, now() - interval '" + (i * 10) + " minutes')", tenant);
-        }
-        for (int i = 1; i <= 2; i++) {
-            jdbc.update("INSERT INTO sys_job_log (tenant_id, job_id) VALUES (?, 888)", tenant);
-        }
-
-        assertThat(jobLogMapper.countJobLogsByCondition(tenant, null)).isEqualTo(5L);
-        assertThat(jobLogMapper.countJobLogsByCondition(tenant, 777L)).isEqualTo(3L);
-        assertThat(jobLogMapper.countJobLogsByCondition(tenant, 888L)).isEqualTo(2L);
-        assertThat(jobLogMapper.selectJobLogsByCondition(tenant, 777L, 0, 2)).hasSize(2);
-        assertThat(jobLogMapper.selectJobLogsByCondition(tenant, 777L, 2, 2)).hasSize(1);
-    }
-
-    @Test
-    @DisplayName("notice：分页切片 + count + 同 created_at 跨页不重不丢（id tie-breaker）")
-    void shouldPageNoticesStablyWhenSameTimestamp() {
-        Long tenant = 426109L;
-        // 4 行完全相同 created_at 字面量（now() 是事务时间戳、微秒精度，4 次独立往返互异——
-        // 必须显式同值才能制造「无 tie-breaker 时跨页排序不稳定」前提，删 , id DESC 用例必红）
-        for (int i = 1; i <= 4; i++) {
-            jdbc.update("INSERT INTO sys_notice (tenant_id, notice_type, title, created_at) "
-                + "VALUES (?, '1', ?, TIMESTAMP WITH TIME ZONE '2026-01-01 12:00:00+00')", tenant, "同秒通知" + i);
-        }
-
-        assertThat(noticeMapper.countByTenant(tenant)).isEqualTo(4L);
-        var page1 = noticeMapper.selectByTenantPaged(tenant, 0, 2);
-        var page2 = noticeMapper.selectByTenantPaged(tenant, 2, 2);
-        assertThat(page1).hasSize(2);
-        assertThat(page2).hasSize(2);
-        var ids1 = page1.stream().map(n -> n.getId()).toList();
-        var ids2 = page2.stream().map(n -> n.getId()).toList();
-        assertThat(ids1).doesNotContainAnyElementsOf(ids2);
-        assertThat(ids1.size() + ids2.size()).isEqualTo(4);
     }
 
     @Test

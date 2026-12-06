@@ -3,7 +3,7 @@ doc_type: design
 title: 「组织与用户」融合页 · 权限契约
 status: adopted
 domain: org-user
-last_reviewed: 2026-12-05（T-ACCESS-164：写门禁实证句去掉已移除的变更日志）；此前 2026-10-18
+last_reviewed: 2026-12-06（T-ACCESS-165：资源类型历史记录补注管理类型移除）；此前 2026-12-05（T-ACCESS-164：写门禁实证句去掉已移除的变更日志）；此前 2026-10-18
 ---
 
 # 「组织与用户」融合页 · 权限契约
@@ -220,7 +220,7 @@ v1.4 起前后端**共用同一套权限词法**（乙层 `资源类型:操作�
    （以下为 2026-06-20 定稿核对时的历史记录——当时两套常量类并存，T-ACCESS-034 已合一为 engine.constant `OperationCode` 唯一常量源。）当时 permission 侧 `engine.constant/OperationCodeConstants.java`（T-ACCESS-033 迁移后包位） 含 `CREATE/VIEW/MANAGE/UPDATE/DELETE/ASSIGN/REVOKE/SYNC/MANAGE_API_MAPPING/SYNC_INTERFACE`——**`UPDATE` 存在**（注释为"某些场景下是 MANAGE 别名"）。但 `RoleManageAppServiceImpl` 实测：角色 `create→CREATE`，`update/delete/move→MANAGE`。本页甲层门禁实际取自当时 admin-service `AdminOperationCode.java`：`CREATE/UPDATE/DELETE/VIEW/ENABLE/DISABLE/RESET_PASSWORD/GRANT/REVOKE/PUBLISH/TRIGGER/TOGGLE`——**粒度齐全、无 MANAGE**。→ 矩阵改类操作用 `UPDATE/DELETE/ENABLE/DISABLE`，备注 ¹ 据此定稿（现行常量面见契约总册 §4：GRANT/REVOKE 已删除、DISABLE 已并入 ENABLE）。
 
 2. **资源类型** ✅
-   `access/permission/enums/ResourceTypeCode.java` 终态 23 码（含 `ORG`/`MENU`/`DATA`/`BUTTON` 与 ADMIN_DICT 等 7 个保留名，T-ACCESS-018 扩位后）——资源类型不含 POSITION（POSITION 是 role_type）。`enums/RoleType.java` 表明 `ORG(1)`、`POSITION(2)` 是角色类型（同步落地形态）。T-ACCESS-018 常量合一后甲层资源类型统一取自 `access/permission/enums/ResourceTypeCode.java`（原 admin `AdminResourceType` 已删除，五组 ADMIN_* 管理类型并入 USER/ORG/ROLE/MENU/SYSTEM_CONFIG）→ 矩阵乙层列用 `ORG/USER/ROLE`。
+   `access/permission/enums/ResourceTypeCode.java` 终态 23 码（含 `ORG`/`MENU`/`DATA`/`BUTTON` 与 ADMIN_DICT 等 7 个保留名，T-ACCESS-018 扩位后）——资源类型不含 POSITION（POSITION 是 role_type）。`enums/RoleType.java` 表明 `ORG(1)`、`POSITION(2)` 是角色类型（同步落地形态）。T-ACCESS-018 常量合一后甲层资源类型统一取自 `access/permission/enums/ResourceTypeCode.java`（原 admin `AdminResourceType` 已删除，五组 ADMIN_* 管理类型并入 USER/ORG/ROLE/MENU/SYSTEM_CONFIG）→ 矩阵乙层列用 `ORG/USER/ROLE`。其中 ADMIN_DICT 等原保留名已于 2026-12-06 随 T-ACCESS-165 连同字典/公告/文件/定时任务能力移除，现行类型清单以[契约总册 §13](access-service-api-contract.md#contract-section-13) 与 `ResourceTypeCode` 为准。
 
 3. **岗位边界** ✅（按"岗位=特殊组织"定稿）
    admin-service 已按 `SysOrg.orgType` 区分组织，岗位是挂在组织树下的 `orgType=2` 节点，经 `/api/access/org/*` 管理，由 org 能力写编排同一事务维护本地投影（ORG/POSITION 角色）。故：

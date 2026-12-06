@@ -113,27 +113,28 @@ class DualTenantSameCodeIsolationPgIT {
     @Autowired
     private AccessBootstrapInitializer initializer;
 
+    /** Flex 租户插件行为验证的样本表（原字典表样本已随 T-ACCESS-165 移除）。 */
     @Autowired
-    private cn.ac.fage.accessmesh.access.platform.mapper.SysDictTypeMapper dictTypes;
+    private cn.ac.fage.accessmesh.access.auth.mapper.SysOauth2ClientMapper clients;
 
     @Test
     void flexGeneratedReadsAndUpdatesUseTrustedTenant() {
         long tenant = 98101L;
         String code = "flex-" + UUID.randomUUID();
-        Long own = jdbc.queryForObject("INSERT INTO sys_dict_type (tenant_id, dict_type, dict_name) VALUES (?, ?, 'own') RETURNING id", Long.class, tenant, code);
-        Long other = jdbc.queryForObject("INSERT INTO sys_dict_type (tenant_id, dict_type, dict_name) VALUES (?, ?, 'other') RETURNING id", Long.class, tenant + 1, code);
+        Long own = jdbc.queryForObject("INSERT INTO sys_oauth2_client (tenant_id, client_id, client_secret, client_name, grant_types) VALUES (?, ?, 's', 'own', 'password') RETURNING id", Long.class, tenant, code);
+        Long other = jdbc.queryForObject("INSERT INTO sys_oauth2_client (tenant_id, client_id, client_secret, client_name, grant_types) VALUES (?, ?, 's', 'other', 'password') RETURNING id", Long.class, tenant + 1, code);
         var previous = cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.snapshot();
         try {
             cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.bind(
                 cn.ac.fage.accessmesh.access.infrastructure.RequestContext.task(tenant));
-            assertThat(dictTypes.selectOneById(other)).isNull();
-            assertThat(dictTypes.selectListByQuery(com.mybatisflex.core.query.QueryWrapper.create().where("dict_type = ?", code)))
-                .extracting(cn.ac.fage.accessmesh.access.platform.entity.SysDictType::getId).containsExactly(own);
-            var patch = new cn.ac.fage.accessmesh.access.platform.entity.SysDictType();
+            assertThat(clients.selectOneById(other)).isNull();
+            assertThat(clients.selectListByQuery(com.mybatisflex.core.query.QueryWrapper.create().where("client_id = ?", code)))
+                .extracting(cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client::getId).containsExactly(own);
+            var patch = new cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client();
             patch.setId(other);
-            patch.setDictName("must-not-write");
-            assertThat(dictTypes.update(patch)).isZero();
-            assertThat(jdbc.queryForObject("SELECT dict_name FROM sys_dict_type WHERE id = ?", String.class, other)).isEqualTo("other");
+            patch.setClientName("must-not-write");
+            assertThat(clients.update(patch)).isZero();
+            assertThat(jdbc.queryForObject("SELECT client_name FROM sys_oauth2_client WHERE id = ?", String.class, other)).isEqualTo("other");
         } finally {
             cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.restore(previous);
         }
@@ -147,18 +148,24 @@ class DualTenantSameCodeIsolationPgIT {
             cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.bind(
                 cn.ac.fage.accessmesh.access.infrastructure.RequestContext.task(tenant));
             for (boolean explicit : new boolean[]{false, true}) {
-                var row = new cn.ac.fage.accessmesh.access.platform.entity.SysDictType();
-                row.setDictType("fill-" + UUID.randomUUID());
-                row.setDictName("fill");
+                var row = new cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client();
+                row.setClientId("fill-" + UUID.randomUUID());
+                // 机密客户端（实体缺省类型）受表级 CHECK 约束：密钥必须非空
+                row.setClientSecret("s");
+                row.setClientName("fill");
+                row.setGrantTypes("password");
                 row.setStatus(1);
                 row.setDeleteFlag(0L);
+                // Flex 插入显式列出全部列，NULL 覆盖列默认值：非空的两列须显式赋值
+                row.setAccessTokenTtl(7200);
+                row.setRefreshTokenTtl(604800);
                 row.setCreatedAt(java.time.LocalDateTime.now());
                 row.setUpdatedAt(java.time.LocalDateTime.now());
                 if (explicit) row.setTenantId(tenant);
-                assertThat(dictTypes.insert(row)).isEqualTo(1);
+                assertThat(clients.insert(row)).isEqualTo(1);
                 assertThat(row.getTenantId()).isEqualTo(tenant);
-                assertThat(dictTypes.selectByIdSafe(tenant, row.getId())).isNotNull();
-                assertThat(dictTypes.selectByIdSafe(tenant + 1, row.getId())).isNull();
+                assertThat(clients.selectByIdSafe(tenant, row.getId())).isNotNull();
+                assertThat(clients.selectByIdSafe(tenant + 1, row.getId())).isNull();
             }
         } finally {
             cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.restore(previous);
@@ -170,7 +177,7 @@ class DualTenantSameCodeIsolationPgIT {
         var previous = cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.snapshot();
         cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.clear();
         try {
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> dictTypes.selectOneById(-1L))
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> clients.selectOneById(-1L))
                 .hasStackTraceContaining("租户上下文");
         } finally {
             cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.restore(previous);

@@ -12,7 +12,6 @@
 - **网关级鉴权**：Spring Cloud Gateway + Sa-Token，接口级白名单模式（快照本地匹配 + 30 秒撤权边界）
 - **持久化权限演示**：独立 example_db、CSV 导入、显式 SQL 行列过滤、本人快照与内部定时任务；提供[接入指南](example-service/examples/permission-demo.md)和[联合场景包](example-service/examples/permission-demo-scenarios.md)
 - **OAuth2 认证**：授权码 + PKCE / 刷新令牌模式
-- **文件管理**：标准租户提供分类上传、查询、下载与删除页面；管理员可向角色转授分类权限，普通用户默认无文件权限（[使用边界](docs/design/frontend/file-management.md)）
 - **SDK**：perm-client 提供 Feign 查询与 Servlet Gateway 身份验签；可选 perm-registration 负责依赖发布。Gateway 准入逻辑在 gateway 服务中，空壳 perm-gateway 已退役；SQL 自动改写模块仍未提供
 - **接入示例**：example-service 提供问候接口与报表七路由，演示 Gateway 准入、实际对象检查、范围查询、父权限上下文与异步执行时重查；通用 SQL 自动改写仍未交付
 
@@ -33,7 +32,7 @@
 
 ```text
 Gateway (8080)
-  ├── access-service (9100)    能力包单体：管理面（用户/组织/菜单/认证/字典等）+ 权限面（权限事实 + 鉴权引擎）
+  ├── access-service (9100)    能力包单体：管理面（用户/组织/菜单/认证/系统配置等）+ 权限面（权限事实 + 鉴权引擎）
   │                             （18 顶层包 = 13 能力包 + sync/engine/projection/bootstrap/infrastructure）
   └── example-service (9300)    对接演示（独立 example_db：动态行列权限、CSV、快照及内部任务）
 ```
@@ -44,7 +43,7 @@ Gateway (8080)
 
 **v0.1.0 预览版**——核心产品链路（空库 bootstrap → 登录 → 建角色授权 → 网关级鉴权生效 → 撤权 30 秒内回收）已由跨服务 E2E 测试钉死并通过；全部管理页面已切换真实接口。版本变更与已知限制见 [CHANGELOG](CHANGELOG.md)；开发历史与任务口径见 [docs/README.md](docs/README.md)。
 
-**已知限制（预览版边界）**：旧 tenantId 登录已退役，租户登录使用 tenantCode；角色管理页仅维护 BASIC_ROLE（PERSONAL 支持 API 与分配，GROUP_ROLE 写入冻结）；通用 SQL 自动改写未交付（依赖自动授权与报表范围查询已可用）；DDL 由 Flyway 管理（应用启动自动迁移；首个正式版本前重写 V1 后已有库须销毁重建）；bootstrap 与文件存储单实例。
+**已知限制（预览版边界）**：旧 tenantId 登录已退役，租户登录使用 tenantCode；角色管理页仅维护 BASIC_ROLE（PERSONAL 支持 API 与分配，GROUP_ROLE 写入冻结）；通用 SQL 自动改写未交付（依赖自动授权与报表范围查询已可用）；DDL 由 Flyway 管理（应用启动自动迁移；首个正式版本前重写 V1 后已有库须销毁重建）；bootstrap 单实例。
 
 ## 文档
 

@@ -9,7 +9,7 @@ package cn.ac.fage.accessmesh.access.infrastructure;
  * </p>
  * <p>
  * 生命周期：请求拦截器在身份验证成功后 bind，在 afterCompletion 清理；
- * 定时任务通过 {@link #bind(RequestContext)} + finally 清理建立有界作用域；
+ * 无请求上下文的内部执行（固定图初始化、租户开通等）通过 {@link #bind(RequestContext)} + finally 清理建立有界作用域；
  * 异步任务显式传递上下文快照（{@link #snapshot()} / {@link #restore(RequestContext)}），
  * 禁止盲目继承 ThreadLocal。
  * </p>

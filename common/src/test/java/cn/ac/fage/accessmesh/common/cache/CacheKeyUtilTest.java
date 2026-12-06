@@ -23,12 +23,12 @@ class CacheKeyUtilTest {
     @Test
     void build_shouldHandleStringIdentifier() {
         Long tenantId = 100L;
-        String catalogCode = "admin:dict-types";
+        String catalogCode = "access:org-visibility";
         String identifier = "all";
 
         String key = CacheKeyUtil.build(tenantId, catalogCode, identifier);
 
-        assertEquals("100:admin:dict-types:all", key);
+        assertEquals("100:access:org-visibility:all", key);
     }
 
     @Test

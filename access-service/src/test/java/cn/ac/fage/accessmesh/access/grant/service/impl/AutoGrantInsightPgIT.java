@@ -5,7 +5,6 @@ import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.dto.req.PreviewGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp;
 import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
-import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantReconcileDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
@@ -53,7 +52,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 
 /**
- * T-PERM-073 按需来源解释、授撤影响预览、声明诊断与对账验收（真实 PG/Redis + 真实链路）。
+ * T-PERM-073 按需来源解释、授撤影响预览与声明诊断验收（真实 PG/Redis + 真实链路）。
  * <p>
  * 覆盖契约 §12.3.1（explain 共享 DAG/截断/漂移/声明引用/门禁/目标解析）、§11.4.1
  * （preview added/removed/retained + PREVIEW_INLINE 临时身份 + 只读零残留 + 漂移标识 +
@@ -84,7 +83,7 @@ class AutoGrantInsightPgIT {
     @Autowired private DependencyAppService dependencies;
     @Autowired private PermissionManifestAppService manifests;
     @Autowired private ResourceEntitySyncAppService resources;
-    @Autowired private AutoGrantReconcileDomainService reconcile;
+
     @Autowired private JdbcTemplate jdbc;
     @MockitoSpyBean private QueryGate engine;
 
@@ -404,52 +403,6 @@ class AutoGrantInsightPgIT {
             .filter(item -> "RESOLVED".equals(item.compileStatus())).findFirst().orElseThrow();
         assertThat(resolved.rejectReason()).isNull();
         assertThat(resolved.targetResourceCode()).isEqualTo("b");
-    }
-
-    // ========== reconcile：对账只读发现 ==========
-
-    @Test void shouldReconcileCleanThenReportDriftAndGraphIssues() {
-        Fixture f = fixture();
-        publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
-        grantTo(f, "a", "VIEW", null);
-        // 干净态：无漂移、声明与图一致
-        AutoGrantReconcileDomainService.ReconcileReport clean = reconcile.reconcile(1L);
-        assertThat(clean.clean()).as(clean.summary()).isTrue();
-        // 漂移：直插无来源 AUTO 行
-        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,?,?,?,?,false,false,'AUTO_DEP')",
-            f.roleId(), resourceId(f, "d"), f.type(), READ);
-        // 图问题：直改库删编译边（RESOLVED 声明失背书）
-        jdbc.update("UPDATE resource_dependency SET delete_flag=id, deleted_at=now() WHERE tenant_id=1 AND owner_service_code=? AND delete_flag=0", f.source());
-        AutoGrantReconcileDomainService.ReconcileReport drift = reconcile.reconcile(1L);
-        assertThat(drift.clean()).isFalse();
-        assertThat(drift.roleDriftDetails()).anySatisfy(detail ->
-            assertThat(detail).contains("role " + f.roleId()).contains("stale"));
-        assertThat(drift.declarationIssueDetails()).anySatisfy(detail ->
-            assertThat(detail).contains("no compiled edge"));
-        // 对账只读发现：不修复（漂移行仍在，二次对账仍报）
-        AutoGrantReconcileDomainService.ReconcileReport again = reconcile.reconcile(1L);
-        assertThat(again.clean()).isFalse();
-    }
-
-    @Test void shouldReconcileDetectEdgeBitsBeyondDeclaredUnion() {
-        Fixture f = fixture();
-        jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(1,?,'DELETE','Delete',8,0)", f.type());
-        publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
-        grantTo(f, "a", "VIEW", null);
-        // 污染编译边：目标位并入未声明的 DELETE（历史缺陷/迁移脏数据形态）
-        jdbc.update("UPDATE resource_dependency SET required_operation_bits = required_operation_bits | 8 WHERE tenant_id=1 AND owner_service_code=? AND delete_flag=0", f.source());
-        // 角色层补齐污染图的 desired（actual 含 b:DELETE）→ 角色层 clean——声明层聚合比较
-        // 是「编译边多授」的唯一探测器（角色层 desired 由同一张图推导，图被污染时恒一致）
-        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,?,?,?,?,false,false,'AUTO_DEP')",
-            f.roleId(), resourceId(f, "b"), f.type(), 8L);
-        AutoGrantReconcileDomainService.ReconcileReport report = reconcile.reconcile(1L);
-        // 本角色角色层 clean（污染图的 desired 与 actual 一致——角色层探测不到多授）；
-        // 声明层聚合比较是「编译边多授」的唯一探测器。类共享租户库，其他用例遗留漂移
-        // 不属本用例断言面，按角色号收窄
-        assertThat(report.roleDriftDetails())
-            .noneSatisfy(detail -> assertThat(detail).contains("role " + f.roleId() + " "));
-        assertThat(report.declarationIssueDetails()).anySatisfy(detail ->
-            assertThat(detail).contains("do not match declared union"));
     }
 
     @Test void shouldAttributeEdgeDeclarationsToTheirTargetOperation() {

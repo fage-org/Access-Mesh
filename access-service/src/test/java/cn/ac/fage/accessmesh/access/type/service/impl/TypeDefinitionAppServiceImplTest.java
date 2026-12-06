@@ -154,6 +154,37 @@ class TypeDefinitionAppServiceImplTest {
     }
 
     @Test
+    void shouldSkipRetiredTypeValuesWhenAllocatingResourceType() {
+        // 回归锁：resource_type 退役值禁止复用——全新租户种子止于 ORG=29，下一个未退役值是 32（跳过 30/31）
+        when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any()))
+            .thenReturn(true);
+        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
+        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any())).thenReturn(55L);
+        when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(29);
+
+        service.createType(1L, new TypeCreateReq("resource_type", null, "Custom", null, null, null, null, null), 100L);
+
+        ArgumentCaptor<TypeDefinition> captor = ArgumentCaptor.forClass(TypeDefinition.class);
+        verify(typeDefinitionMapper).insert(captor.capture());
+        assertEquals(32, captor.getValue().getTypeValue());
+        assertEquals("RESOURCE_TYPE_32", captor.getValue().getTypeCode());
+    }
+
+    @Test
+    void shouldNotSkipRetiredResourceTypeValuesForOtherTypeKeys() {
+        // 退役值只属于 resource_type：其他类型键的编号空间与之无关，维持 max+1
+        when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any()))
+            .thenReturn(true);
+        when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "group_type")).thenReturn(29);
+
+        service.createType(1L, new TypeCreateReq("group_type", null, "Thirtieth", null, null, null, null, null), 100L);
+
+        ArgumentCaptor<TypeDefinition> captor = ArgumentCaptor.forClass(TypeDefinition.class);
+        verify(typeDefinitionMapper).insert(captor.capture());
+        assertEquals(30, captor.getValue().getTypeValue());
+    }
+
+    @Test
     void shouldRejectDuplicateExplicitTypeCode() {
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any()))
             .thenReturn(true);

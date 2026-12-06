@@ -4,14 +4,14 @@ title: 权限依赖声明与自动授权（简化方案）
 status: adopted
 domain: access-service
 supersedes: docs/archive/2026-09-20/dependency-auto-grant-path-design.md
-last_reviewed: 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
+last_reviewed: 2026-12-06（§13 对账任务随任务设施移除）；此前 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
 ---
 
 # 权限依赖声明与自动授权（简化方案）
 
 > 本稿为已采纳的实施方向：资源同步与依赖声明保持独立，SDK 协调可选；保留写时物化，来源按需解释，不建立逐种子逐完整路径的持久 support。原完整路径存储、强制两步接入和跨 owner 手工 override 口径由本稿取代。
 >
-> 交付状态：070 服务认证与 078 协议校准已完成；071 声明编译、资源共序、生命周期、迁移及 SDK 已于 2026-09-21 收口（全量含 E2E 回归 + 双轨/外评处置完毕，风格清理转出 T-PERM-079）。072 角色物化已于 2026-09-21 落地：共享推导核心（AutoGrantDerivation，§6.3.1 全表单测）、物化器（AutoGrantMaterializationDomainService，完整 desired 重算 + 事实键精确 diff）、触发面六入口接线（apply-grant-plan/manifest/资源 DELETE 与 FULL/操作位与掩码变更/类型删除与所有权变更/角色删除）、操作引用拒绝 20069、INLINE 统一时序回收、M4 共同锁与提交闸门（PgIT 验证）；grant_dep_id 已由 T-PERM-105 退役（T-PERM-103），角色删除回收含授权根（Q-023 留观守卫）。旧 autoGrant 与 20048 已退役。073 解释/界面已于 2026-09-21 落地：来源解释 explain（契约 §12.3.1）、授撤影响预览 preview-grant-plan（§11.4.1，prevalidate 拆纯准备 prepare + 保存阶段 INLINE 物化）、声明诊断 declaration-status（§12.3）、依赖页声明状态与来源解释查看器、授权页「预览影响」手动按钮与 M5 边界说明、对账 AutoGrantReconcileDomainService（只读发现，@JobInvocable + bootstrap 种子默认停用任务，[历史定案原文](../archive/2026-09-26/decision-registry-before.md) 2026-09-21）；AutoGrantInsightPgIT 真实 PG 回归锁定。
+> 交付状态：070 服务认证与 078 协议校准已完成；071 声明编译、资源共序、生命周期、迁移及 SDK 已于 2026-09-21 收口（全量含 E2E 回归 + 双轨/外评处置完毕，风格清理转出 T-PERM-079）。072 角色物化已于 2026-09-21 落地：共享推导核心（AutoGrantDerivation，§6.3.1 全表单测）、物化器（AutoGrantMaterializationDomainService，完整 desired 重算 + 事实键精确 diff）、触发面六入口接线（apply-grant-plan/manifest/资源 DELETE 与 FULL/操作位与掩码变更/类型删除与所有权变更/角色删除）、操作引用拒绝 20069、INLINE 统一时序回收、M4 共同锁与提交闸门（PgIT 验证）；grant_dep_id 已由 T-PERM-105 退役（T-PERM-103），角色删除回收含授权根（Q-023 留观守卫）。旧 autoGrant 与 20048 已退役。073 解释/界面已于 2026-09-21 落地：来源解释 explain（契约 §12.3.1）、授撤影响预览 preview-grant-plan（§11.4.1，prevalidate 拆纯准备 prepare + 保存阶段 INLINE 物化）、声明诊断 declaration-status（§12.3）、依赖页声明状态与来源解释查看器、授权页「预览影响」手动按钮与 M5 边界说明、对账 AutoGrantReconcileDomainService（只读发现，2026-09-21 落地）已于 2026-12-06 随 T-ACCESS-165 连同任务设施删除（§13）；explain / 预览影响 / 声明诊断由 AutoGrantInsightPgIT 真实 PG 回归锁定。
 
 <a id="scope"></a>
 ## 1. 目标与范围
@@ -345,11 +345,7 @@ explain/preview 的条件装载必须带租户；apply 响应同事务新鲜读�
 <a id="reconciliation"></a>
 ## 13. 对账
 
-复用同一推导函数，检查 RESOLVED 声明与编译聚合、资源/声明失效残留、desired 与 actual 授权差异。不检查 support 存在性，不做路径回填或另写权限算法。
-
-后台触发复用既有任务设施，周期/诊断已随 073 定案（2026-09-21 用户定案，[历史定案原文](../archive/2026-09-26/decision-registry-before.md) 同日登记）：**bootstrap 种子默认停用的 sys_job**（invokeTarget=`autoGrantReconcileInvoker.reconcile`、cron 预置每日 03:00、insert-if-absent 不覆盖管理员配置），任务管理页手动触发/按需启用周期——drift 只来自改库/历史脏数据（正常链路同事务保证一致），默认零后台负载。对账只发现异常，正常撤销由主事务保证；自动修复若需新写入口，须先定义其门禁/事务/完整触发行为。诊断通道：逐条差异 log.warn + 汇总经 @JobInvocable String 返回值写入任务执行日志成功消息（任务设施最小扩展，void 方法维持缺省消息）；完整事实经 explain 端点核查。已由 `AutoGrantReconcileDomainService`（声明↔编译边一致/失效残留/逐角色 desired diff，种子与防御层口径同物化器）+ `AutoGrantReconcileJob` 落地（作业入口持 REPEATABLE_READ 只读一致事务，2026-09-21 claude 外评处置补——无注解时整轮多类查询分属不同快照，并发写窗口可现不可复现假漂移），PgIT 锁定干净态/漂移/图问题与只读不修复。
-
-**对账种子接受边界**：sys_job 的 insert-if-absent 存在多副本冷启动双插窗口；目前任务只读，接受重复对账，不为该窄窗口新增 DDL 约束。若任务增加写副作用或重复执行影响扩大，重新核实适用性。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 155 行）。
+> **已移除（2026-12-06，T-ACCESS-165）**：对账任务（`AutoGrantReconcileDomainService` + `AutoGrantReconcileJob` + bootstrap 种子默认停用的 `sys_job`）随 access-service 任务设施（`sys_job`/`sys_job_log`/`sys_task_execution` 与 `@JobInvocable` 调用通道）整体删除，未新建替代入口（用户确认，[重构方案 §11.3](iam-architecture-refactoring-design.md#s11-3-platform-trim)）。原实现复用同一推导函数做只读差异发现（声明↔编译边一致、资源/声明失效残留、逐角色 desired 与 actual diff），不检查 support 存在性、不做路径回填或自动修复；该能力当前不存在，漂移核查按需走 explain（§11）与声明诊断 declaration-status。若重新引入周期对账，须先定义触发载体及其门禁/事务边界；[历史定案原文](../archive/2026-09-26/decision-registry-before.md) 2026-09-21 只作来源。
 
 ## 14. 演进方向（非约束）
 

@@ -40,14 +40,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  * T-ACCESS-037 再删 admin /config 全族（page/detail/update/delete——僵尸端点退役，
  * system_config 管理单入口收敛到 system-config 端点族）；T-FE-058 再删 /role/list
  * （功能角色候选迁 /abstract-role/list keyword+分页，2026-09-23）；T-ACCESS-164 再删租户审计
- * 日志族（操作日志/权限变更日志/登录日志的查询与导出、网关拒绝审计写入端点，平台审计查询保留）。
+ * 日志族（操作日志/权限变更日志/登录日志的查询与导出、网关拒绝审计写入端点，平台审计查询保留）；
+ * T-ACCESS-165 再删字典、公告、文件、定时任务四族（非 IAM 平台杂项剥离，system-config 保留）。
  * 计数不写注释（去计数化）。
  * </p>
  * <p>
  * 契约断言封闭口径（评审修复：堵住空 method 数组与 path()[0] 逃逸）：
  * POST-only 按「方法必须标注 @PostMapping」判定（未限定方法的 @RequestMapping 违规）；
  * 路径枚举覆盖映射的全部 path 值（多路径映射不漏检）。
- * 统一响应：除 /file/download（二进制文件流）外，全部返回 R 包装。
+ * 统一响应：全部返回 R 包装。
  * DTO 签名：路径 → 请求体类型 | 响应泛型类型 快照精确比对（类型级漂移检测；
  * 字段级漂移由既有分散 DTO 测试与后续 T-PERM 任务覆盖，为登记限制）。
  * </p>
@@ -188,42 +189,12 @@ class HttpApiPathSnapshotTest {
 /api/access/auth/oauth2/userinfo
 /api/access/auth/user-menu
 /api/access/auth/userinfo
-/api/access/dict/data/create
-/api/access/dict/data/delete
-/api/access/dict/data/list
-/api/access/dict/data/update
-/api/access/dict/type/create
-/api/access/dict/type/delete
-/api/access/dict/type/list
-/api/access/dict/type/page
-/api/access/file/delete
-/api/access/file/detail
-/api/access/file/download
-/api/access/file/page
-/api/access/file/upload
-/api/access/job/create
-/api/access/job/delete
-/api/access/job/detail
-/api/access/job/log/page
-/api/access/job/page
-/api/access/job/toggle
-/api/access/job/trigger
-/api/access/job/update
 /api/access/sync-status/list
 /api/access/menu/create
 /api/access/menu/delete
 /api/access/menu/detail
 /api/access/menu/tree
 /api/access/menu/update
-/api/access/notice/create
-/api/access/notice/delete
-/api/access/notice/detail
-/api/access/notice/my-notices
-/api/access/notice/page
-/api/access/notice/publish
-/api/access/notice/read
-/api/access/notice/revoke
-/api/access/notice/update
 /api/access/oauth2/client/create
 /api/access/oauth2/client/delete
 /api/access/oauth2/client/detail
@@ -391,42 +362,12 @@ class HttpApiPathSnapshotTest {
 /api/access/auth/oauth2/userinfo|-|common.model.R<access.auth.dto.OAuth2UserInfoResp>
 /api/access/auth/user-menu|-|common.model.R<access.menu.dto.resp.UserMenuResp>
 /api/access/auth/userinfo|-|common.model.R<access.auth.dto.UserInfoResp>
-/api/access/dict/data/create|access.platform.dto.req.DictDataCreateReq|common.model.R<Long>
-/api/access/dict/data/delete|common.model.IdReq|common.model.R<Void>
-/api/access/dict/data/list|common.model.IdReq|common.model.R<perm.common.dto.resp.ItemsResp<access.platform.dto.resp.DictDataResp>>
-/api/access/dict/data/update|access.platform.dto.req.DictDataUpdateReq|common.model.R<Void>
-/api/access/dict/type/create|access.platform.dto.req.DictTypeCreateReq|common.model.R<Long>
-/api/access/dict/type/delete|access.infrastructure.dto.IdsReq|common.model.R<Void>
-/api/access/dict/type/list|-|common.model.R<perm.common.dto.resp.ItemsResp<access.platform.dto.resp.DictTypeResp>>
-/api/access/dict/type/page|common.model.PageReq|common.model.R<perm.common.dto.resp.PageResp<access.platform.dto.resp.DictTypeResp>>
-/api/access/file/delete|access.infrastructure.dto.IdsReq|common.model.R<Void>
-/api/access/file/detail|common.model.IdReq|common.model.R<access.platform.dto.resp.FileResp>
-/api/access/file/download|common.model.IdReq|void
-/api/access/file/page|access.platform.dto.req.FilePageReq|common.model.R<perm.common.dto.resp.PageResp<access.platform.dto.resp.FileResp>>
-/api/access/file/upload|-|common.model.R<Long>
-/api/access/job/create|access.platform.dto.req.JobCreateReq|common.model.R<Long>
-/api/access/job/delete|access.infrastructure.dto.IdsReq|common.model.R<Void>
-/api/access/job/detail|common.model.IdReq|common.model.R<access.platform.dto.resp.JobResp>
-/api/access/job/log/page|access.platform.dto.req.JobLogPageReq|common.model.R<perm.common.dto.resp.PageResp<access.platform.dto.resp.JobLogResp>>
-/api/access/job/page|common.model.PageReq|common.model.R<perm.common.dto.resp.PageResp<access.platform.dto.resp.JobResp>>
-/api/access/job/toggle|access.platform.controller.JobController$ToggleJobReq|common.model.R<Void>
-/api/access/job/trigger|common.model.IdReq|common.model.R<Void>
-/api/access/job/update|access.platform.dto.req.JobUpdateReq|common.model.R<Void>
 /api/access/sync-status/list|access.sync.dto.SyncStatusListReq|common.model.R<perm.common.dto.resp.PageResp<access.sync.dto.SyncStatusResp>>
 /api/access/menu/create|access.menu.dto.req.MenuCreateReq|common.model.R<Long>
 /api/access/menu/delete|common.model.IdReq|common.model.R<Void>
 /api/access/menu/detail|common.model.IdReq|common.model.R<access.menu.dto.resp.MenuResp>
 /api/access/menu/tree|-|common.model.R<perm.common.dto.resp.ItemsResp<access.menu.dto.resp.MenuResp>>
 /api/access/menu/update|access.menu.dto.req.MenuUpdateReq|common.model.R<Void>
-/api/access/notice/create|access.platform.dto.req.NoticeCreateReq|common.model.R<Long>
-/api/access/notice/delete|access.infrastructure.dto.IdsReq|common.model.R<Void>
-/api/access/notice/detail|common.model.IdReq|common.model.R<access.platform.dto.resp.NoticeResp>
-/api/access/notice/my-notices|-|common.model.R<perm.common.dto.resp.ItemsResp<access.platform.service.NoticeAppService$UserNoticeItem>>
-/api/access/notice/page|common.model.PageReq|common.model.R<perm.common.dto.resp.PageResp<access.platform.dto.resp.NoticeResp>>
-/api/access/notice/publish|common.model.IdReq|common.model.R<Void>
-/api/access/notice/read|common.model.IdReq|common.model.R<Void>
-/api/access/notice/revoke|common.model.IdReq|common.model.R<Void>
-/api/access/notice/update|access.platform.dto.req.NoticeUpdateReq|common.model.R<Void>
 /api/access/oauth2/client/create|access.auth.dto.Oauth2ClientCreateReq|common.model.R<Long>
 /api/access/oauth2/client/delete|access.infrastructure.dto.IdsReq|common.model.R<Void>
 /api/access/oauth2/client/detail|common.model.IdReq|common.model.R<access.auth.dto.Oauth2ClientResp>
@@ -462,8 +403,8 @@ class HttpApiPathSnapshotTest {
 /api/access/user/user-menus|common.model.IdReq|common.model.R<access.auth.dto.UserInfoResp>
 """.strip().split("\n"));
 
-    /** 统一响应包装的唯一白名单：二进制文件流直出（void）。 */
-    private static final Set<String> NON_WRAPPER_WHITELIST = Set.of("/api/access/file/download");
+    /** 统一响应包装白名单（当前为空：文件下载直出端点已随 T-ACCESS-165 移除）。 */
+    private static final Set<String> NON_WRAPPER_WHITELIST = Set.of();
 
     /** 已按设计决策退役的路径前缀/路径（快照必须不含；负向防回归）。 */
     private static final List<String> RETIRED_PATHS = List.of(
@@ -485,6 +426,37 @@ class HttpApiPathSnapshotTest {
         "/api/access/internal-audit/gateway-denial",
         "/api/access/login-log/export",
         "/api/access/login-log/page",
+        // T-ACCESS-165：字典/公告/文件/定时任务四族随非 IAM 平台杂项剥离删除
+        "/api/access/dict/data/create",
+        "/api/access/dict/data/delete",
+        "/api/access/dict/data/list",
+        "/api/access/dict/data/update",
+        "/api/access/dict/type/create",
+        "/api/access/dict/type/delete",
+        "/api/access/dict/type/list",
+        "/api/access/dict/type/page",
+        "/api/access/notice/create",
+        "/api/access/notice/delete",
+        "/api/access/notice/detail",
+        "/api/access/notice/my-notices",
+        "/api/access/notice/page",
+        "/api/access/notice/publish",
+        "/api/access/notice/read",
+        "/api/access/notice/revoke",
+        "/api/access/notice/update",
+        "/api/access/file/delete",
+        "/api/access/file/detail",
+        "/api/access/file/download",
+        "/api/access/file/page",
+        "/api/access/file/upload",
+        "/api/access/job/create",
+        "/api/access/job/delete",
+        "/api/access/job/detail",
+        "/api/access/job/log/page",
+        "/api/access/job/page",
+        "/api/access/job/toggle",
+        "/api/access/job/trigger",
+        "/api/access/job/update",
         // T-PERM-043：GROUP_ROLE 写入口删除（含读接口 list，唯一生产者 add 从未成功写入）
         "/api/access/abstract-role/extra-roles/add",
         "/api/access/abstract-role/extra-roles/list",
@@ -606,7 +578,7 @@ class HttpApiPathSnapshotTest {
     }
 
     @Test
-    @DisplayName("统一响应：除文件下载白名单外，全部返回 R 包装")
+    @DisplayName("统一响应：全部返回 R 包装")
     void allMappingsUseUnifiedResponseWrapper() throws Exception {
         List<String> violations = new ArrayList<>();
         for (String sig : scanSignatures()) {
@@ -656,7 +628,7 @@ class HttpApiPathSnapshotTest {
     }
 
     @Test
-    @DisplayName("退役接口负向断言：RETIRED_PATHS 全部路径（/sync-task/*、/audit-log/page、extra-roles/*、admin 侧角色写代理 5 条、role-resource-permission 旧写入口 5 条、admin /config 4 条）无任何 Controller 映射")
+    @DisplayName("退役接口负向断言：RETIRED_PATHS 全部路径（/sync-task/*、/audit-log/page、租户审计日志族、字典/公告/文件/定时任务族、extra-roles/*、admin 侧角色写代理、role-resource-permission 旧写入口、admin /config）无任何 Controller 映射")
     void retiredPaths_haveNoControllerMappings() throws Exception {
         Set<String> actual = new TreeSet<>();
         scanSignatures().forEach(s -> actual.add(s.substring(0, s.indexOf('|'))));

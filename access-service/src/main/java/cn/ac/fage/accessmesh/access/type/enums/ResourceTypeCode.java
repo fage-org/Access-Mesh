@@ -1,5 +1,7 @@
 package cn.ac.fage.accessmesh.access.type.enums;
 
+import java.util.Set;
+
 /**
  * 资源类型编码常量类（唯一常量源，T-ACCESS-016 §13.4 / T-ACCESS-018 合一）。
  * <p>
@@ -7,10 +9,21 @@ package cn.ac.fage.accessmesh.access.type.enums;
  * type_value 终值分配表一一对应；原管理门禁常量类 {@code AdminResourceType}
  * （ADMIN_USER/ADMIN_ORG/ADMIN_ROLE/ADMIN_MENU/ADMIN_CONFIG）已随类型收敛删除，
  * 五组管理类型并入 USER/ORG/ROLE/MENU/SYSTEM_CONFIG，权限引擎与管理门禁共用本类。
- * 退役码值 16/17/18/19/22/28 不复用，后续新类型从 30 起顺延。
+ * 退役码值见 {@link #RETIRED_TYPE_VALUES}，管理面自动分配跳过退役值。
  * </p>
  */
 public final class ResourceTypeCode {
+
+    /**
+     * 已退役、禁止复用的 resource_type type_value（与迁移脚本文件头的 type_value 终值分配表一致）。
+     * <p>
+     * 现用 type_value 不在代码硬编码、运行时经 TypeResolutionService 解析；退役值按定义不出现在
+     * type_definition 表中，只能在此登记。管理面创建资源类型时，自动分配从现用最大值加一顺延并
+     * 跳过本集合：种子止于 ORG=29，30/31 随 T-ACCESS-164 退役，20/21/24/25/26 随 T-ACCESS-165 退役。
+     * </p>
+     */
+    public static final Set<Integer> RETIRED_TYPE_VALUES =
+        Set.of(16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 28, 30, 31);
 
     // ===== 公共基础资源类型 =====
 
@@ -146,34 +159,9 @@ public final class ResourceTypeCode {
     // ===== 管理域保留类型（无重复对象不改名，T-ACCESS-016 §13.1） =====
 
     /**
-     * 字典类型资源编码
-     */
-    public static final String ADMIN_DICT = "ADMIN_DICT";
-
-    /**
-     * 字典数据资源编码
-     */
-    public static final String ADMIN_DICT_DATA = "ADMIN_DICT_DATA";
-
-    /**
      * OAuth2客户端资源编码
      */
     public static final String ADMIN_OAUTH2_CLIENT = "ADMIN_OAUTH2_CLIENT";
-
-    /**
-     * 通知公告资源编码
-     */
-    public static final String ADMIN_NOTICE = "ADMIN_NOTICE";
-
-    /**
-     * 文件资源编码
-     */
-    public static final String ADMIN_FILE = "ADMIN_FILE";
-
-    /**
-     * 定时任务资源编码
-     */
-    public static final String ADMIN_JOB = "ADMIN_JOB";
 
     /**
      * 组织树配置资源编码

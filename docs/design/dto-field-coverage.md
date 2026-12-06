@@ -3,7 +3,7 @@ doc_type: design
 title: DTO 字段对账覆盖
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-05（T-ACCESS-164：租户审计日志 DTO 四组随端点移除）；此前 2026-10-22
+last_reviewed: 2026-12-06（T-ACCESS-165：FileResp 随文件能力移除）；此前 2026-12-05
 ---
 
 # DTO 字段对账覆盖
@@ -62,4 +62,3 @@ RolePermissionItemResp 与其列表信封已由 perm-common 单源供服务端�
 | `TenantCreatedResp` | adminUsername, initialPassword, tenant |
 | `PlatformAccountCreatedResp` | account, initialPassword |
 | `BatchDeleteResp` | deleted, denied, notFound |
-| `FileResp` | bizType, createdAt, fileName, fileSize, fileSuffix, fileType, id, originalName, storagePath |

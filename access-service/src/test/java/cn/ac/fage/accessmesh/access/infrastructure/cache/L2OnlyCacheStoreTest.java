@@ -153,7 +153,7 @@ class L2OnlyCacheStoreTest {
     void orgVisibilityEvictAll_shouldClearOnlyItsNamespaceKeys() {
         redis.store.put("1:access:org-visibility:7",
             new FakeRedis.Entry("\"operator-7\"", System.currentTimeMillis() + 60_000));
-        redis.store.put("1:admin:dict-types:all",
+        redis.store.put("1:perm:role-mutex-rule:other",
             new FakeRedis.Entry("\"dict\"", System.currentTimeMillis() + 60_000));
 
         // ORG_VISIBILITY 是 L2_ONLY——evictAll 走 RedissonBucketStore，
@@ -162,6 +162,6 @@ class L2OnlyCacheStoreTest {
         l2OnlyInstance.evictAll(AccessCacheCatalog.ORG_VISIBILITY, TENANT_ID);
 
         assertThat(redis.store).doesNotContainKey("1:access:org-visibility:7");
-        assertThat(redis.store).containsKey("1:admin:dict-types:all");
+        assertThat(redis.store).containsKey("1:perm:role-mutex-rule:other");
     }
 }

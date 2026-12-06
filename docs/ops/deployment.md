@@ -3,7 +3,7 @@ doc_type: ops
 title: 生产部署基线
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
+last_reviewed: 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
 ---
 
 # 生产部署基线（Deployment Baseline）
@@ -25,7 +25,7 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 - API 外部路径 = 服务路径（单命名空间 `/api/access/**`、`/api/example/**`，Gateway 无 StripPrefix）——LB/nginx 反代**不得改写路径**。
 - 信任边界：业务服务（如 example-service）应**仅 Gateway 可达**（网络隔离是根本保障，身份签名校验是纵深防御）。
 
-同机独立候选部署不能仅指定另一个 Compose project name：仓库编排包含固定容器名、宿主端口和文件卷名。使用覆盖配置时须检查合并后的全部资源和服务发现地址，避免列表合并保留原端口；数据库、Redis、Nacos 与文件卷均使用新资源。回环非默认端口的正式包实测、脱敏配置及复现命令见 [T-ACCESS-131](../archive/2026-10-18/tasks/evidence/candidate-deployment/verification.md)。此记录仅覆盖实际预览拓扑，不替代前述 TLS 终结和多代理部署验证。
+同机独立候选部署不能仅指定另一个 Compose project name：仓库编排包含固定容器名与宿主端口（原文件卷已随 T-ACCESS-165 移除）。使用覆盖配置时须检查合并后的全部资源和服务发现地址，避免列表合并保留原端口；数据库、Redis 与 Nacos 均使用新资源。回环非默认端口的正式包实测、脱敏配置及复现命令见 [T-ACCESS-131](../archive/2026-10-18/tasks/evidence/candidate-deployment/verification.md)。此记录仅覆盖实际预览拓扑，不替代前述 TLS 终结和多代理部署验证。
 
 **应用重启/重建顺序**：当前前端 nginx 的 `proxy_pass http://gateway:8080` 在启动时解析容器地址。并行重启应用可能改变 Gateway IP，前端仍访问旧 IP，即使全部容器健康也会返回 502。维护时先暂停前端入口，完成 access-service/Gateway/example-service 重启或重建并确认依赖就绪，再启动或重建前端，使 nginx 重新解析地址。Gateway 容器地址变动后也须刷新前端。最后从真实前端入口请求 `/api/access/auth/captcha` 并验证 HTTP/信封，再正常登录；静态首页和管理端健康不能替代该检查。[T-ACCESS-134](../archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-134/verification.md)保留失败响应、顺序修正及重验结果；本次未改变 nginx 的解析机制。
 
@@ -74,15 +74,11 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 - 唯一权威 DDL 编辑源：Flyway 迁移脚本 `access-service/src/main/resources/db/migration/V1__init_schema.sql`（T-ACCESS-163；`docs/design/schema/access-service.sql` 仅为索引）。access-service 启动时自动迁移并校验 checksum：空库一次建成全部结构；非空但无 `flyway_schema_history` 的库（切换前手工执行 DDL 的旧库）或 checksum 不一致（重写 V1）一律启动 fail-fast，**不要开启 `spring.flyway.baseline-on-migrate` 收编**——可重建环境先按 §8 备份、演练恢复，再按 [重建手册](../design/access-service-rebuild-runbook.md) 单独重建业务库。bootstrap 固定图加行同样可能令旧库 fail-fast。备份用于恢复旧版本，不能把旧全库 dump 灌入新 DDL 当作升级。持有不可丢数据的环境须停在升级前，不自动执行销毁。避免 `docker compose down -v` 连带删除 Redis/Nacos 卷。
 - 空库首启顺序：空 PostgreSQL（容器不挂载 initdb 脚本）→ access-service（启动时 Flyway 建表；bootstrap 建首管理员与固定图）→ gateway → 注册服务/签发凭证 → 配置业务服务并启动。
 - 数据库账号权限（T-ACCESS-163 起的前置）：建表由应用启动时的 Flyway 执行，access-service 的运行账号不能只有对既有表的 DML 权限——首次启动与后续迁移需要目标 schema（默认 `public`）上的 `CREATE` 权限，`flyway_schema_history` 也建在该 schema。PostgreSQL 16 的 `public` schema 归数据库属主，属主账号天然具备；独立最小权限账号须显式 `GRANT CREATE ON SCHEMA public`。迁移脚本不含 `CREATE EXTENSION`、`CREATE SCHEMA`、`GRANT`，无需超级用户。权限不足时启动报 `permission denied for schema public`，处置见[重建手册](../design/access-service-rebuild-runbook.md)常见问题表。
-- 文件存储（ADMIN_FILE）落在 access-service 本机 `${user.home}/accessmesh-files`——**单实例限制**，多实例需保持单写者（共享存储为非目标）。容器化部署须挂载持久卷：全栈预览档已固定 `FILE_STORAGE_PATH=/var/lib/accessmesh/files` 并挂命名卷 `accessmesh-files`（T-ACCESS-099）——常规 `--profile app up -d --build` 重建容器后既有文件仍可下载；备份见 §8（含该卷），`down -v` 会连带删除该卷。
+- access-service 无文件存储：原 ADMIN_FILE 本地盘文件模块、`FILE_STORAGE_PATH` 与命名卷 `accessmesh-files` 已随 T-ACCESS-165 移除，Compose 全栈预览档不再挂载文件卷（[重构方案 §11.3](../design/iam-architecture-refactoring-design.md#s11-3-platform-trim)）。
 
-### 标准文件能力（T-ACCESS-116 / T-FE-078）
+### 标准文件能力（T-ACCESS-116 / T-FE-078，已随 T-ACCESS-165 移除）
 
-文件下载错误边界修复（T-ACCESS-118）须一并发布 access-service 与前端：前端保留原 MIME 并用 attachment 附件头识别真实文件，服务端只在完整读取成功后设置该头。仅发布新前端、仍使用旧服务实现时，读文件失败可能残留附件头，不能据此完成本版协议验收。
-
-- 本版新建租户自动登记五条 `/api/access/file/*` 准入路由及 `/system/file` 菜单，内置管理员获得本租户全部分类 CREATE/VIEW/DELETE 并可转授；普通用户默认无权。管理员可在现有授权页仅委派 `document` 的 VIEW，授权粒度为分类而非上传者。
-- 对已初始化库不自动补路由或权限：缺固定图仍按现行校验拒绝；先备份数据库与文件卷、验证旧版本可恢复，再由环境负责人按重建手册决定处置。不得把“新版本启动”当作旧库已升级，也不得自行清理文件卷。
-- 上线验收使用正常开通的租户经 Gateway 上传、查询、下载和删除，再检验分类委派与跨租户拒绝。原业务默认大小上限 10 MiB；multipart/nginx 的 100MB 仅为请求信封上限。文件卷和业务数据库必须成套备份。
+> 文件管理能力（`/api/access/file/*` 准入路由、`/system/file` 菜单、`ADMIN_FILE` 分类授权、本地盘文件卷）已整体删除；本节原有的文件卷成套备份、钉名卷一次性迁移、上传验收与下载协议说明随之作废。曾上传过文件的旧环境，其文件卷内容不属于平台数据，重建前由环境负责人自行决定是否留档。
 - Gateway 与 access-service 使用现有 `sa-token-redis-jackson` 时，正式运行包必须包含其 optional Java Time 依赖 `jackson-datatype-jsr310`（Jackson 2，版本由统一 BOM 管理）。Boot 4 的 Jackson 3 不能提供这个类。两个服务已显式补齐 runtime 依赖；发布前须启动正式 JAR 验证，不能只凭测试类路径启动成功判断打包完整。不更换现有会话序列化器或迁移 Redis 数据。
 
 ### 固定图种子来源切换（T-PERM-106）
@@ -110,14 +106,7 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 
 ## 8. PostgreSQL 备份与恢复
 
-以下命令为 Linux/Bash 运维示例，在仓库根目录执行。备份包含用户、授权与凭据哈希，目录须仅运维账号可读；离机副本加密保存。数据库备份之外，另行备份 Nacos 配置、密钥及 ADMIN_FILE 持久目录（Compose 预览档=命名卷，物理卷名已钉死为 `accessmesh-files`——默认卷名带项目前缀且随目录名/COMPOSE_PROJECT_NAME 漂移，钉死后备份命令可移植；备份形态如 `docker run --rm -v accessmesh-files:/data -v <备份目录>:/backup alpine tar czf /backup/accessmesh-files-$(date +%Y%m%d%H%M%S).tgz -C /data .`）。Redis 恢复时清空本平台专用逻辑库，重新登录；不要恢复旧会话、授权缓存和令牌。
-
-**一次性文件迁移（升级到钉名卷形态）**：当前形态固定挂载命名卷 `accessmesh-files`（容器内 `/var/lib/accessmesh/files`）。直接 `up -d` 不会把旧来源内容带进钉名卷——PG 元数据仍在而文件内容全失（下载报物理文件不存在）。已上传过文件的环境按旧来源二选一迁移，共同次序为「先备份留底 → 内容落到钉名卷 → 切换新栈 → 抽样核验既有文件可下载且内容一致 → 清理旧来源」：
-
-- **来源一：无卷形态（T-ACCESS-099 之前，2026-10-14 前的更早部署）**——无文件卷，内容在旧 access-service 容器可写层（容器内 `${user.home}/accessmesh-files`，root 运行时典型为 `/root/accessmesh-files`，以旧部署实际 FILE_STORAGE_PATH 为准；`docker exec accessmesh-access-service sh -c 'ls "${user.home:-/root}/accessmesh-files"'` 可确认）。旧容器一旦删除可写层**不可恢复**——必须先导出再重建：①停止写入（停旧容器即可）；②`docker cp accessmesh-access-service:<上述容器内路径> ./accessmesh-files-backup` 导出留底；③按新版本重建服务（钉名卷自动创建）；④`docker run --rm -v "$(pwd)/accessmesh-files-backup:/src" -v accessmesh-files:/dst alpine sh -c "cp -a /src/. /dst/"`。
-- **来源二：项目前缀卷形态（T-ACCESS-099 已挂卷、钉名之前的部署）**——物理卷名为默认 `<项目名>_accessmesh-files`，Docker 不会改名/迁移旧卷：①停止写入；②对旧物理卷做一次上述 tar 备份留底；③`docker run --rm -v <旧物理卷名>:/src -v accessmesh-files:/dst alpine sh -c "cp -a /src/. /dst/"`（旧卷名用 `docker volume ls` 确认，典型为 `access-mesh_accessmesh-files`）；④核验后删除旧卷。
-
-全新环境无旧来源，直接按钉名卷启动即可。
+以下命令为 Linux/Bash 运维示例，在仓库根目录执行。备份包含用户、授权与凭据哈希，目录须仅运维账号可读；离机副本加密保存。数据库备份之外，另行备份 Nacos 配置与密钥（access-service 已无文件存储：原 ADMIN_FILE 持久目录与命名卷 `accessmesh-files` 已随 T-ACCESS-165 移除）。Redis 恢复时清空本平台专用逻辑库，重新登录；不要恢复旧会话、授权缓存和令牌。
 
 ### 8.1 定时备份
 
@@ -158,9 +147,9 @@ docker compose exec -T postgresql rm "$tmp_restore"
 
 ### 8.3 同版本独立恢复的实测边界
 
-T-ACCESS-134 已使用固定候选应用，在停止全部应用写入后成套备份 PostgreSQL 与文件卷，并恢复到另一套独立 PG/Redis/Nacos/文件卷及网络。恢复端显式配置 `SPRING_DATASOURCE_URL=jdbc:postgresql://postgresql:5432/access_restore`；除配置核对，还用 `pg_stat_activity` 将 JDBC 会话的库名、客户端地址与恢复应用容器对应，防止误连源库。完整命令、备份摘要与耗时见[验收记录](../archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-134/verification.md)。
+T-ACCESS-134 已使用固定候选应用，在停止全部应用写入后成套备份 PostgreSQL 与文件卷，并恢复到另一套独立 PG/Redis/Nacos/文件卷及网络。恢复端显式配置 `SPRING_DATASOURCE_URL=jdbc:postgresql://postgresql:5432/access_restore`；除配置核对，还用 `pg_stat_activity` 将 JDBC 会话的库名、客户端地址与恢复应用容器对应，防止误连源库。完整命令、备份摘要与耗时见[验收记录](../archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-134/verification.md)。该演练时点的版本尚含文件能力：本节涉及的文件卷与文件下载步骤自 T-ACCESS-165 起不再适用（文件模块已移除），数据库部分不变。
 
-复用仓库 Compose 创建恢复 PostgreSQL 时，先创建专用空恢复库（仓库 Compose 的 PostgreSQL 不挂载 initdb 脚本，空卷首启只有空库），再用 `pg_restore --exit-on-error --single-transaction --no-owner` 恢复完整 dump；不在已灌 schema 的库上叠加全库恢复，也不自动删除同名库。恢复完成前不得让任何 access-service 实例连入恢复库：应用启动时的 Flyway 会在空库自动建表，随后的全库恢复即因对象已存在而失败。同版本 dump 自带 `flyway_schema_history`，恢复后应用启动照常校验通过。应用启动前比较备份与恢复端全部表数据及序列，文件目录核对哈希；启动后以新登录重验允许、拒绝及文件下载。数据库备份、文件、匹配镜像版本和密钥配置须一起保管；Windows 本地备份目录本次使用当前用户/SYSTEM 专用 ACL，未制作离机副本。
+复用仓库 Compose 创建恢复 PostgreSQL 时，先创建专用空恢复库（仓库 Compose 的 PostgreSQL 不挂载 initdb 脚本，空卷首启只有空库），再用 `pg_restore --exit-on-error --single-transaction --no-owner` 恢复完整 dump；不在已灌 schema 的库上叠加全库恢复，也不自动删除同名库。恢复完成前不得让任何 access-service 实例连入恢复库：应用启动时的 Flyway 会在空库自动建表，随后的全库恢复即因对象已存在而失败。同版本 dump 自带 `flyway_schema_history`，恢复后应用启动照常校验通过。应用启动前比较备份与恢复端全部表数据及序列，文件目录核对哈希；启动后以新登录重验允许、拒绝及文件下载（其中文件目录与文件下载两步自 T-ACCESS-165 起不适用）。数据库备份、匹配镜像版本和密钥配置须一起保管（演练时另含文件卷，自 T-ACCESS-165 起不存在）；Windows 本地备份目录本次使用当前用户/SYSTEM 专用 ACL，未制作离机副本。
 
 恢复 Redis 使用全新专用卷，不复制源会话或授权缓存；旧源会话被拒绝后，再通过正常验证码和密码登录。源 Nacos 没有配置项，本次保留其冷备份但恢复端使用全新注册中心重新注册服务；这不等同于验证非空 Nacos 配置恢复。example-service 的运行期业务报表在内存中，重启不会保留；数据库中的身份、授权、服务登记和文件元数据及持久文件内容属于本次已验证范围。该演练为同版本匹配数据恢复，不证明跨版本升级、生产容量、RPO/RTO 或自动灾备切换。
 
@@ -236,9 +225,7 @@ OAuth2 链签发时间容忍窗 `access.oauth2.clock-skew-tolerance-seconds`（�
 | 资源 | 当前基线 | 调整入口与关注点 |
 |---|---|---|
 | access-service HikariCP | 未覆盖 HikariCP 默认最大 10 连接 | `spring.datasource.hikari.maximum-pool-size/minimum-idle/connection-timeout`；结合 PG max_connections、事务时长和等待指标设置。上限须 ≥2：应用启动时 Flyway 同时持有主连接与迁移连接，上限为 1 的实例启动失败（T-ACCESS-163） |
-| 业务作业执行器 | core 2 / max 4 / queue 100，keep-alive 60s | `access.task.executor.*`；满时拒绝并记录失败，租约接管按既有规则重试 |
-| 共享调度器 | 2 线程 | `spring.task.scheduling.pool.size`，承载 cron 与扫描；扫描数据库 IO 可能占用线程 |
-| 租约续租调度器 | 独立 1 线程 | 与共享扫描池隔离，避免扫描阻塞误触发接管；本次不增加可配置项 |
+| 共享调度器 | Boot 默认（1 线程） | `spring.task.scheduling.pool.size`；当前仅承载租户门禁修复扫描（`TenantGateRepairScheduler`），原业务作业执行器 `access.task.executor.*` 与租约续租调度器已随 T-ACCESS-165 移除 |
 
 `user-menu` 每次读取租户菜单，再按当前用户权限派生；目前不增加完整用户菜单结果缓存。菜单数量有界、该接口主要在登录/能力刷新时调用，尚无实测瓶颈；整结果缓存还需覆盖菜单编辑、角色变更、条件时间/IP、用户与租户切换的失效面，不能仅把“每次查询”当作引入缓存的依据。引擎事实缓存仍走现有 CacheCatalogEntry。若以后实测菜单目录读取成为热点，先评估租户菜单元数据目录的 L1+L2（提案，不启用），权限派生仍实时，禁止缓存授权结果替代 QueryGate 判定。
 
@@ -250,6 +237,12 @@ OAuth2 链签发时间容忍窗 `access.oauth2.clock-skew-tolerance-seconds`（�
 
 ## 租户旧审计移除后的升级说明
 
-租户操作日志、权限变更日志与登录日志三张表及其查询/导出端点、CSV 导出、保留清理任务已随 T-ACCESS-164 移除，契约与留痕口径见[API 契约 §16](../design/access-service-api-contract.md#contract-section-16)。以下部署参数随功能退役，部署配置或 Nacos 中的同名键应删除（保留也不影响启动）：审计导出容量 `access.audit.export.*`、保留策略 `access.audit.retention.*`、判定证据提交池 `access.query-evidence.executor.*`、审计异步执行器 `spring.task.execution.pool.*`（任务执行器 `access.task.executor.*` 与调度器 `spring.task.scheduling.*` 不受影响）。平台审计 `platform_audit_log` 不受影响，永久保留。
+租户操作日志、权限变更日志与登录日志三张表及其查询/导出端点、CSV 导出、保留清理任务已随 T-ACCESS-164 移除，契约与留痕口径见[API 契约 §16](../design/access-service-api-contract.md#contract-section-16)。以下部署参数随功能退役，部署配置或 Nacos 中的同名键应删除（保留也不影响启动）：审计导出容量 `access.audit.export.*`、保留策略 `access.audit.retention.*`、判定证据提交池 `access.query-evidence.executor.*`、审计异步执行器 `spring.task.execution.pool.*`（任务执行器 `access.task.executor.*` 其后已随 T-ACCESS-165 退役，见下节）。平台审计 `platform_audit_log` 不受影响，永久保留。
 
 升级须按当前权威 DDL（Flyway 迁移脚本）备份/重建，不提供原地迁移脚本；旧库中的三张审计表及其历史数据不迁移，需要留存的先导出备份。代码与测试的实施不会直接改写既有业务数据；但 access-service 启动会对所连数据库执行或校验 Flyway 迁移——空库自动建表，旧库或 checksum 不一致 fail-fast（见 §6）。
+
+## 非 IAM 平台杂项移除后的升级说明
+
+字典、通知公告、文件管理与定时任务四类能力及其表（`sys_dict_type`、`sys_dict_data`、`sys_notice`、`sys_user_notice`、`sys_file`、`sys_job`、`sys_job_log`、`sys_task_execution`）已随 T-ACCESS-165 移除，契约见[API 契约 §17.3](../design/access-service-api-contract.md#contract-section-17-3)。以下部署参数随功能退役，部署配置、Compose 环境变量或 Nacos 中的同名键应删除（保留也不影响启动）：文件存储 `FILE_STORAGE_PATH` / `file.storage.path`、上传请求上限 `spring.servlet.multipart.*`、任务执行器 `access.task.executor.*`、调度线程 `spring.task.scheduling.pool.size`。Compose 全栈预览档不再声明命名卷 `accessmesh-files`，备份范围相应缩小（见 §8）。
+
+升级须按当前权威 DDL（Flyway 迁移脚本）备份/重建，不提供原地迁移脚本：V1 重写后旧库 checksum 不一致即 fail-fast（见 §6）；旧库中上述表的数据与本地盘文件内容不迁移，需要留存的先导出备份。系统参数配置 `system_config` 保留，仅原文件上传内置配置（`admin.FILE_UPLOAD_MAX_SIZE`、`admin.FILE_ALLOWED_TYPES`）随文件能力不再种子化。

@@ -13,7 +13,7 @@ tasks:
   - T-ACCESS-167
   - T-ACCESS-168
 acceptance: "阶段一至阶段五（含子里程碑）按序完成设计落地、存留非设计缺陷复核修复、新一代租户审计与权限排障体系落地、全量回归（含容器与 E2E）通过、受影响权威设计回写且索引一致后归档。"
-last_updated: 2026-12-05
+last_updated: 2026-12-06
 ---
 
 # AccessMesh 通用 IAM 架构重构分阶段计划
@@ -110,7 +110,7 @@ last_updated: 2026-12-05
 |---|---|---|---|
 | [T-ACCESS-163](../tasks/T-ACCESS-163.md) | Flyway 唯一 DDL 基线与测试基建切换 | ✅ | — |
 | [T-ACCESS-164](../tasks/T-ACCESS-164.md) | 移除租户旧审计并保留平台审计与失败切面 | ✅ | T-ACCESS-163 |
-| [T-ACCESS-165](../tasks/T-ACCESS-165.md) | 剥离非 IAM 平台杂项（dict/notice/file/job/TaskLease） | ⚙️ | T-ACCESS-163 |
+| [T-ACCESS-165](../tasks/T-ACCESS-165.md) | 剥离非 IAM 平台杂项（dict/notice/file/job/TaskLease） | ✅ | T-ACCESS-163 |
 | [T-ACCESS-166](../tasks/T-ACCESS-166.md) | 缓存瘦身（移除 L1_L2/RTopic）与 Redis 事务锁有界等待及耗时观测 | ✅ | — |
 | [T-ACCESS-167](../tasks/T-ACCESS-167.md) | 租户门禁云原生化与原生会话 credential_version | ⚙️ | T-ACCESS-163、T-ACCESS-165 |
 | [T-ACCESS-168](../tasks/T-ACCESS-168.md) | 阶段一联合回归验收与基线文档回写 | ⚙️ | T-ACCESS-163、T-ACCESS-164、T-ACCESS-165、T-ACCESS-166、T-ACCESS-167 |
@@ -123,5 +123,5 @@ last_updated: 2026-12-05
 
 ## 当前进度
 
-- **当前状态**：`active`（2026-12-04 目标方案与分阶段计划已定稿；三份暂停计划已完成归档；阶段一 6 张原子任务卡 `T-ACCESS-163` ~ `T-ACCESS-168` 已建卡登记；2026-12-05 `T-ACCESS-163`、`T-ACCESS-164`、`T-ACCESS-166` 完成）。
-- **下一步**：`T-ACCESS-163`、`T-ACCESS-164`、`T-ACCESS-166` 已完成；待启动 [T-ACCESS-165](../tasks/T-ACCESS-165.md)（前置 `T-ACCESS-163` 已就绪）与 [T-ACCESS-167](../tasks/T-ACCESS-167.md)（另依赖 `T-ACCESS-165`）。[T-ACCESS-168](../tasks/T-ACCESS-168.md) 需等 `T-ACCESS-165`、`T-ACCESS-167` 完成后进行联合回归验收。
+- **当前状态**：`active`（2026-12-04 目标方案与分阶段计划已定稿；三份暂停计划已完成归档；阶段一 6 张原子任务卡 `T-ACCESS-163` ~ `T-ACCESS-168` 已建卡登记；2026-12-05 `T-ACCESS-163`、`T-ACCESS-164`、`T-ACCESS-166` 完成，2026-12-06 `T-ACCESS-165` 完成）。
+- **下一步**：`T-ACCESS-163`、`T-ACCESS-164`、`T-ACCESS-165`、`T-ACCESS-166` 已完成；待启动 [T-ACCESS-167](../tasks/T-ACCESS-167.md)（前置 `T-ACCESS-163`、`T-ACCESS-165` 已就绪）。[T-ACCESS-168](../tasks/T-ACCESS-168.md) 需等 `T-ACCESS-167` 完成后进行联合回归验收。

@@ -46,7 +46,7 @@ class TenantNativeSessionTest {
     void restoredOldSessionCannotReviveAfterRedisProcessChanges() {
         when(gates.readForSession(2L)).thenReturn(new TenantGateSnapshot(
             new TenantGateState(TenantGateState.Status.ENABLED,7),"b".repeat(40)));
-        assertThatThrownBy(()->new TenantAccessGuard(gates).requireNativeSession(2,42,token,"/api/access/notice/my-notices"))
+        assertThatThrownBy(()->new TenantAccessGuard(gates).requireNativeSession(2,42,token,"/api/access/user/page"))
             .isInstanceOf(TenantAccessDeniedException.class);
     }
 
@@ -54,7 +54,7 @@ class TenantNativeSessionTest {
     void sessionFromCurrentProcessRemainsUsable() {
         when(gates.readForSession(2L)).thenReturn(new TenantGateSnapshot(
             new TenantGateState(TenantGateState.Status.ENABLED,7),"a".repeat(40)));
-        assertThatCode(()->new TenantAccessGuard(gates).requireNativeSession(2,42,token,"/api/access/notice/my-notices"))
+        assertThatCode(()->new TenantAccessGuard(gates).requireNativeSession(2,42,token,"/api/access/user/page"))
             .doesNotThrowAnyException();
     }
 }

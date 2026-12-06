@@ -79,25 +79,6 @@ public interface LocalProjectionDomainService {
     void deleteAdminMenu(Long tenantId, Long sysMenuId);
 
     /**
-     * 登记 ADMIN_FILE 文件夹资源投影（T-ADMIN-025，insert-if-absent 语义）。
-     * <p>
-     * 文件夹 = {@code sys_file.bucket_name} = {@code resource_entity(ADMIN_FILE).code}，
-     * 单事实源为投影表（无文件夹管理界面）。两条产出链：bootstrap 预置
-     * default/avatar/document/image 四文件夹（{@code name} 传展示标签）与上传新
-     * bizType 惰性登记（首次出现即成为可授权实例，{@code name} 传 code 本身）。
-     * 有效行已存在时<b>不回写</b>（名称以首建为准，避免惰性登记用 code 覆盖预置标签），
-     * 返回既有行 id；软删墓碑不复活（部分唯一索引允许重新插入新行）。
-     * 类型所有权：ADMIN_FILE 种子声明 SYNC+access-service（T-PERM-052 口径），
-     * 本投影与 bootstrap 预置是该类型唯一合法 writer。
-     * </p>
-     *
-     * @param folderCode 文件夹编码（= 上传 bizType，调用方保证格式白名单）
-     * @param name      展示名（仅首次创建生效）
-     * @return resource_entity.id
-     */
-    Long ensureAdminFileFolder(Long tenantId, String folderCode, String name);
-
-    /**
      * BIND sys_user_org 对应的 user_role。
      *
      * @param relationSysOrgId POSITION 时为其所属组织 sys_org.id（ 修复：
@@ -245,8 +226,8 @@ public interface LocalProjectionDomainService {
 
     /**
      * TYPE_DEFINITION 实例投影自愈补种（T-PERM-051，bootstrap 启动调用，幂等可重跑）：
-     * 为全部有效类型定义行中缺少投影的行 insert-if-absent（2026-09-07 用户定案：启动自愈
-     * 对齐 ADMIN_FILE 文件夹投影先例 T-ADMIN-025，部署即生效免手工）。
+     * 为全部有效类型定义行中缺少投影的行 insert-if-absent（2026-09-07 用户定案：启动自愈，
+     * 部署即生效免手工）。
      * <p>
      * 覆盖特性上线前已存在的存量种子行；软删类型行不在有效行内不补种，软删投影墓碑
      * 不复活（部分唯一索引允许重插新行）。仅覆盖 bootstrap 租户（tenant 1，现网唯一），

@@ -2,7 +2,7 @@
 doc_type: problems
 title: 待解决问题清单
 counter: Q-091           # 已分配最大问题号；分配后冻结，不复用不重排
-last_updated: 2026-12-05
+last_updated: 2026-12-06
 ---
 
 # 待解决问题清单（pending problems）
@@ -39,7 +39,7 @@ last_updated: 2026-12-05
 - **来源**：使用者视角评审立项拍板（D9=暂不补写，等接口完全稳定再做）
 - **关联**：[T-API-013](archive/2026-10-06/tasks/T-API-013.md)（已承接的导航件：册首指针/跨册锚链/错误码索引）；[计划](archive/2026-10-06/usage-review-remediation-plan.md)
 
-**现象与证据**：登记时涉及 auth 登录族、dict、notice、job、login-log 与零散入口的形状文档缺口；login-log、审计导出与部署任务（审计保留清理）的契约已随 T-ACCESS-164 整体移除，不再计入补册面。其余未成册入口仍主要通过总册导航查阅 Controller/DTO 源码，不能把已补齐部分继续计作缺失。
+**现象与证据**：登记时涉及 auth 登录族、dict、notice、job、login-log 与零散入口的形状文档缺口；login-log、审计导出与部署任务（审计保留清理）的契约已随 T-ACCESS-164 整体移除，不再计入补册面；dict、notice、job 三族与文件契约（§17.1）已随 T-ACCESS-165 整体移除，补册面收窄为 auth 登录族与零散入口。其余未成册入口仍主要通过总册导航查阅 Controller/DTO 源码，不能把已补齐部分继续计作缺失。
 
 **影响与边界**：剩余未成册接口的第三方接入与脚本消费方仍需读源码；已交付页面及局部契约不计作缺失。补册重访条件=接口完全稳定（避免文档腐化，原取舍理由维持）。
 
@@ -123,7 +123,7 @@ last_updated: 2026-12-05
 | <a id="q-085"></a>Q-085 | 岗位成员使用锁前parent | 已修复：SYS_ORG锁内结构读取与投影写入 | [T-ACCESS-125](archive/2026-10-18/tasks/T-ACCESS-125.md) | 2026-10-18 |
 | <a id="q-086"></a>Q-086 | 主体删除与成员绑定孤儿 | 已修复：共享主体生命周期事务锁 | [T-ACCESS-126](archive/2026-10-18/tasks/T-ACCESS-126.md) | 2026-10-18 |
 | <a id="q-087"></a>Q-087 | 主体FULL使用旧预载 | 已修复：预载与版本应用纳入共同锁，保留CAS | [T-ACCESS-126](archive/2026-10-18/tasks/T-ACCESS-126.md) | 2026-10-18 |
-| <a id="q-088"></a>Q-088 | 字典父子生命周期 | 已修复：父行锁覆盖删除/创建/改绑，并补创建默认值 | [T-ACCESS-127](archive/2026-10-18/tasks/T-ACCESS-127.md) | 2026-10-18 |
+| <a id="q-088"></a>Q-088 | 字典父子生命周期 | 已修复：父行锁覆盖删除/创建/改绑，并补创建默认值；字典能力其后已随 T-ACCESS-165 移除 | [T-ACCESS-127](archive/2026-10-18/tasks/T-ACCESS-127.md) | 2026-10-18 |
 | <a id="q-089"></a>Q-089 | Gateway清理代际回退 | 已修复：删除代际同步提升epoch，拒绝旧token复活 | [T-ACCESS-128](archive/2026-10-18/tasks/T-ACCESS-128.md) | 2026-10-18 |
 | <a id="q-056"></a>Q-056 | API 路由复合键碰撞前提 | closed：正常声明入口的资源编码不允许分隔符，嵌套校验已验证；理论工具碰撞不等于可达缺陷，保留离线脏数据边界 | [T-ACCESS-119](archive/2026-10-18/tasks/T-ACCESS-119.md) | 2026-10-18 |
 | <a id="q-070"></a>Q-070 | 记住我死分支 | 已裁剪：删除未使用状态与动作，保留路由会话标记 | [T-ACCESS-119](archive/2026-10-18/tasks/T-ACCESS-119.md) | 2026-10-18 |

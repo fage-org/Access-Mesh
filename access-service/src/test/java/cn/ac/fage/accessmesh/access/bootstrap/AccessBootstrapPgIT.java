@@ -21,7 +21,6 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.Property;
-import cn.ac.fage.accessmesh.access.infrastructure.task.TaskExecutionContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -105,8 +104,6 @@ class AccessBootstrapPgIT {
     private StringRedisTemplate stringRedisTemplate;
     @Autowired
     private JdbcTemplate jdbc;
-    @Autowired
-    private cn.ac.fage.accessmesh.access.infrastructure.task.JobInvokeDomainService jobInvokeDomainService;
 
     /** 写入组件 spy：两个回滚用例分别在中段 insertGrants 与末段 bindUserOrg 注入故障，其余用例真实执行（用毕 reset）。 */
     @MockitoSpyBean
@@ -220,14 +217,14 @@ class AccessBootstrapPgIT {
             "SELECT count(*) FROM resource_entity WHERE tenant_id = ? "
                 + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'API') "
                 + "AND code IN ('" + String.join("','", expectedApiCodes) + "') AND delete_flag = 0",
-            Long.class, TENANT)).isEqualTo(115L);
+            Long.class, TENANT)).isEqualTo(93L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM resource_api_mapping ram JOIN resource_entity re "
                 + "ON ram.resource_entity_id = re.id AND re.tenant_id = ram.tenant_id "
                 + "WHERE ram.tenant_id = ? AND ram.delete_flag = 0 "
                 + "AND re.resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'API') "
                 + "AND re.code LIKE 'POST:%'",
-            Long.class, TENANT)).isEqualTo(114L);
+            Long.class, TENANT)).isEqualTo(92L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM resource_api_mapping ram JOIN resource_entity re "
                 + "ON ram.resource_entity_id = re.id AND re.tenant_id = ram.tenant_id "
@@ -239,10 +236,7 @@ class AccessBootstrapPgIT {
         // 同样要求先持有）；含 SERVICE 四操作类型级 VIEW/MANAGE/MANAGE_API_MAPPING/SYNC_INTERFACE
         // 与 API:ACCESS 类型级+canGrant、DOMAIN:VIEW、
         // CONFLICT_RULE 与 CONDITION 写各档、DEPENDENCY:VIEW（写档随 T-PERM-071 MANIFEST 独占写入退役）、
-        // TYPE_DEFINITION 写两档、ADMIN_NOTICE 五档类型级（T-ADMIN-029：VIEW/CREATE/UPDATE/DELETE/PUBLISH）、
-        // ADMIN_JOB 最小运营三档类型级（T-ACCESS-054：VIEW/TRIGGER/ENABLE——T-PERM-073 按需手动
-        // 触发/启用周期巡检的正规入口；CREATE/UPDATE/DELETE 维持无种子）、
-        // ADMIN_OAUTH2_CLIENT 四档类型级（2026-10-06 逐任务评审 P1-4：VIEW/CREATE/UPDATE/DELETE）
+        // TYPE_DEFINITION 写两档、ADMIN_OAUTH2_CLIENT 四档类型级（2026-10-06 逐任务评审 P1-4：VIEW/CREATE/UPDATE/DELETE）
         // + 每条在册 API 路由派生一条 API:ACCESS 实例授权（各联调任务按页注册，见
         // BootstrapGraphDefinition.apiRoutes()）；canGrant=true=目标 API 实例、API:ACCESS 类型级
         // 与 T-ACCESS-052 最小集四条（SERVICE:MANAGE/MANAGE_API_MAPPING、ORG:MANAGE_MEMBER、
@@ -250,30 +244,14 @@ class AccessBootstrapPgIT {
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                 + "AND delete_flag = 0 AND grant_source = 'BOOTSTRAP_SEED'",
-            Long.class, TENANT, roleId)).isEqualTo(59L);
+            Long.class, TENANT, roleId)).isEqualTo(48L);
         int serviceType = jdbc.queryForObject("SELECT type_value FROM type_definition WHERE tenant_id=? AND type_key='resource_type' AND type_code='SERVICE' AND delete_flag=0", Integer.class, TENANT);
         assertThat(rolePermissionMapper.selectReferencedOperationBits(TENANT, serviceType, java.util.Set.of(16L)))
             .containsExactly(16L);
 
-        // 系统任务种子（T-PERM-073，2026-09-21 用户定案）：默认停用、预置 cron；invokeTarget
-        // 必须经 @JobInvocable 白名单真实解析（防拼写漂移到首次手动触发才暴露）且 String
-        // 摘要通道回传非空（诊断面契约）；insert-if-absent 不覆盖由种子方法幂等语义保证
-        var jobSeed = jdbc.queryForMap(
-            "SELECT status, cron_expression, job_name FROM sys_job WHERE tenant_id = ? "
-                + "AND invoke_target = 'autoGrantReconcileInvoker.reconcile' AND delete_flag = 0", TENANT);
-        assertThat(((Number) jobSeed.get("status")).intValue()).isZero();
-        assertThat(jobSeed.get("cron_expression")).isEqualTo("0 0 3 * * ?");
-        assertThat(jobSeed.get("job_name")).isEqualTo("自动授权对账");
-        Object invokeSummary = jobInvokeDomainService.invoke("autoGrantReconcileInvoker.reconcile",
-            new TaskExecutionContext(TENANT, 0L, "bootstrap-seed-check", 1, null));
-        assertThat(invokeSummary).isInstanceOf(String.class).asString().contains("reconcile");
-        assertThat(jdbc.queryForObject(
-            "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
-                + "AND delete_flag = 0 AND scope_all = true",
-            Long.class, TENANT, roleId)).isEqualTo(59L);
         // 2026-10-06 逐任务评审 P1-4：ADMIN_OAUTH2_CLIENT 四行精确锁——CREATE bit1/VIEW bit2/
         // UPDATE bit4/DELETE bit8（CRUD 预置码组），scopeAll 类型级、不可转授；负向锁=无其他行
-        // （客户端无资源投影，实例级授权不可构造，类型级即终态形态，同 ADMIN_JOB 锁法）
+        // （客户端无资源投影，实例级授权不可构造，类型级即终态形态）
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                 + "AND delete_flag = 0 AND scope_all = true AND can_grant = false "
@@ -288,28 +266,11 @@ class AccessBootstrapPgIT {
                 + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = ? "
                 + "AND type_key = 'resource_type' AND type_code = 'ADMIN_OAUTH2_CLIENT' AND delete_flag = 0)",
             Long.class, TENANT, roleId, TENANT)).isZero();
-        // T-ACCESS-054（U010 拍板）：ADMIN_JOB 最小运营三行精确锁——VIEW bit2/TRIGGER bit64/
-        // ENABLE bit16（DDL 扩展码组），scopeAll 类型级、不可转授；负向锁=ADMIN_JOB 无其他
-        // scopeAll 行（CREATE/UPDATE/DELETE 无种子为拍板收窄形态，防混入后靠总量断言漏检）
-        assertThat(jdbc.queryForObject(
-            "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
-                + "AND delete_flag = 0 AND scope_all = true AND can_grant = false "
-                + "AND granted_bits IN (2, 16, 64) "
-                + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = ? "
-                + "AND type_key = 'resource_type' AND type_code = 'ADMIN_JOB' AND delete_flag = 0)",
-            Long.class, TENANT, roleId, TENANT)).isEqualTo(3L);
-        assertThat(jdbc.queryForObject(
-            "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
-                + "AND delete_flag = 0 AND scope_all = true "
-                + "AND granted_bits NOT IN (2, 16, 64) "
-                + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = ? "
-                + "AND type_key = 'resource_type' AND type_code = 'ADMIN_JOB' AND delete_flag = 0)",
-            Long.class, TENANT, roleId, TENANT)).isZero();
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                 + "AND delete_flag = 0 AND can_grant = true",
-            Long.class, TENANT, roleId)).isEqualTo(7L);
-        // 原四条转授例外保持；新增三条 ADMIN_FILE 由 TenantOpeningPgIT 精确检查。
+            Long.class, TENANT, roleId)).isEqualTo(4L);
+        // 原四条转授例外保持。
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                 + "AND delete_flag = 0 AND scope_all = true AND can_grant = true "
@@ -343,30 +304,16 @@ class AccessBootstrapPgIT {
             "SELECT count(*) FROM sys_user WHERE tenant_id = ? AND username = ? AND delete_flag = 0",
             Long.class, TENANT, BootstrapGraphDefinition.ADMIN_USERNAME)).isEqualTo(1L);
 
-        // ADMIN_FILE 文件夹预置（T-ADMIN-025）：四文件夹投影（default/avatar/document/image，
-        // owner=access-service）——空库即可在授权页配置文件夹实例级授权；不参与固定图检测
-        // （幂等 insert-if-absent，置于三状态检测之前，no-op 路径同样执行）
-        assertThat(jdbc.queryForObject(
-            "SELECT count(*) FROM resource_entity WHERE tenant_id = ? AND delete_flag = 0 "
-                + "AND resource_type = (SELECT type_value FROM type_definition "
-                + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'ADMIN_FILE') "
-                + "AND code IN ('default','avatar','document','image')", Long.class, TENANT)).isEqualTo(4L);
-        assertThat(jdbc.queryForObject(
-            "SELECT count(*) FROM resource_entity WHERE tenant_id = ? AND delete_flag = 0 "
-                + "AND resource_type = (SELECT type_value FROM type_definition "
-                + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'ADMIN_FILE') "
-                + "AND owner_service_code = 'access-service'", Long.class, TENANT)).isEqualTo(4L);
-
         // 菜单、资源挂接和 MENU 投影保持同步；下面的断言锁定当前固定图。
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0",
-            Long.class, TENANT)).isEqualTo(15L);
+            Long.class, TENANT)).isEqualTo(14L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0 AND menu_type = 'DIR'",
             Long.class, TENANT)).isEqualTo(1L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0 "
-                + "AND resource_type IS NOT NULL", Long.class, TENANT)).isEqualTo(12L);
+                + "AND resource_type IS NOT NULL", Long.class, TENANT)).isEqualTo(11L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0 "
                 + "AND resource_type IS NOT NULL AND resource_code IS NOT NULL",
@@ -375,12 +322,12 @@ class AccessBootstrapPgIT {
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0 "
                 + "AND parent_id = (SELECT id FROM sys_menu WHERE tenant_id = ? AND path = '/system' "
                 + "AND delete_flag = 0)",
-            Long.class, TENANT, TENANT)).isEqualTo(13L);
+            Long.class, TENANT, TENANT)).isEqualTo(12L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM resource_entity WHERE tenant_id = ? AND delete_flag = 0 "
                 + "AND resource_type = (SELECT type_value FROM type_definition "
                 + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'MENU')",
-            Long.class, TENANT)).isEqualTo(15L);
+            Long.class, TENANT)).isEqualTo(14L);
 
         // 默认组织树种子（T-FE-015）：根组织（稳定业务键 root）+ 默认树配置 + admin 直绑根组织
         // （isPrimary）+ ORG 投影 + user_role 投影——/user/page 与 member-candidates 为默认树
@@ -453,12 +400,6 @@ class AccessBootstrapPgIT {
             "SELECT password FROM sys_user WHERE username = 'admin'", String.class))
             .isEqualTo("tampered-hash");
         assertThat(snapshotRowCounts()).isEqualTo(before);
-        // ADMIN_FILE 文件夹预置在 no-op 路径同样幂等（ensure 不重复建号，T-ADMIN-025）
-        assertThat(jdbc.queryForObject(
-            "SELECT count(*) FROM resource_entity WHERE tenant_id = ? AND delete_flag = 0 "
-                + "AND resource_type = (SELECT type_value FROM type_definition "
-                + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'ADMIN_FILE') "
-                + "AND code IN ('default','avatar','document','image')", Long.class, TENANT)).isEqualTo(4L);
     }
 
     @Test

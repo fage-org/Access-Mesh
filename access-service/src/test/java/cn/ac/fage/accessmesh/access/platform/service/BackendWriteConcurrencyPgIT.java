@@ -79,7 +79,7 @@ class BackendWriteConcurrencyPgIT {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactions;
     @Autowired private Oauth2ClientAppService clients;
-    @Autowired private DictAppService dictionaries;
+
     @Autowired private cn.ac.fage.accessmesh.access.user.service.UserManageAppService users;
     @Autowired private cn.ac.fage.accessmesh.access.user.service.AbstractUserSyncAppService sync;
     @Autowired private AbstractRoleSyncAppService roleSync;
@@ -193,53 +193,6 @@ class BackendWriteConcurrencyPgIT {
             caches.put(token, 1L, cacheKey, java.util.Map.of(code, oldType.getTypeValue()));
             assertThat(caches.get(AccessCacheCatalog.TYPE_VALUE, 1L, cacheKey)).containsEntry(code, oldValue);
             return oldValue + 1;
-        } finally {
-            AccessRequestContext.clear();
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void dictionaryParentAndChildWritesMustShareALifecycleBoundary(boolean deletionFirst) throws Exception {
-        String code = "dict-" + UUID.randomUUID();
-        long id = jdbc.queryForObject("""
-            INSERT INTO sys_dict_type(tenant_id, dict_type, dict_name, status, delete_flag)
-            VALUES (1, ?, 'dictionary', 1, 0) RETURNING id
-            """, Long.class, code);
-        String originalCode = "from-" + UUID.randomUUID();
-        jdbc.update("INSERT INTO sys_dict_type(tenant_id,dict_type,dict_name) VALUES (1,?,'original')", originalCode);
-        long dataId = jdbc.queryForObject("""
-            INSERT INTO sys_dict_data(tenant_id,dict_type,dict_label,dict_value)
-            VALUES (1,?,'label','value') RETURNING id
-            """, Long.class, originalCode);
-        Runnable create = () -> dictionaries.updateDictData(
-            new cn.ac.fage.accessmesh.access.platform.dto.req.DictDataUpdateReq(dataId, id, "label", "value", 1, 1, null));
-        Runnable remove = () -> dictionaries.deleteDictType(new cn.ac.fage.accessmesh.access.infrastructure.dto.IdsReq(java.util.List.of(id)));
-        RuntimeException failure = raceApplicationTransactions(RequestContext.user(1L, 99L),
-            deletionFirst ? remove : create, deletionFirst ? create : remove);
-        assertThat(jdbc.queryForObject("""
-            SELECT count(*) FROM sys_dict_data d JOIN sys_dict_type t
-              ON t.tenant_id=d.tenant_id AND t.dict_type=d.dict_type
-            WHERE t.id=? AND t.delete_flag<>0 AND d.delete_flag=0
-            """, Integer.class, id)).isZero();
-        assertThat(failure).isInstanceOf(BizException.class);
-        assertThat(((BizException) failure).getErrorCode()).isEqualTo(deletionFirst
-            ? cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.DICT_TYPE_NOT_FOUND.getCode()
-            : cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.DICT_TYPE_HAS_DATA.getCode());
-    }
-
-    @Test
-    void dictionaryCreationMustApplyRequiredSchemaDefaults() {
-        long typeId = jdbc.queryForObject("INSERT INTO sys_dict_type(tenant_id,dict_type,dict_name) VALUES (1,?,'defaults') RETURNING id",
-            Long.class, "defaults-" + UUID.randomUUID());
-        AccessRequestContext.bind(RequestContext.user(1L, 99L));
-        try {
-            long dataId = dictionaries.createDictData(
-                new cn.ac.fage.accessmesh.access.platform.dto.req.DictDataCreateReq(typeId, "label", "value", null, null, null));
-            var row = jdbc.queryForMap("SELECT sort_order,is_default,status FROM sys_dict_data WHERE id=?", dataId);
-            assertThat(row.get("sort_order")).isEqualTo(0);
-            assertThat(row.get("is_default")).isEqualTo(false);
-            assertThat(row.get("status")).isEqualTo(1);
         } finally {
             AccessRequestContext.clear();
         }

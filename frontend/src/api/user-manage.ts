@@ -41,7 +41,7 @@ export type OrgTreeNode = {
   code: string;
   parentOrgId: number | null;
   parentOrgName?: string | null;
-  orgType: number; // 字典值（后端 Integer）
+  orgType: number; // 1=组织、2=岗位（后端 Integer 线格式）
   status: number;
   sort: number;
   children: OrgTreeNode[];

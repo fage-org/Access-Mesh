@@ -37,11 +37,11 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomain
  *       codex 二轮复评 P1-1 定案——事实链路类型翻转后事实写入方照旧写即双 writer）；
  *       自定义类型在类型下存在有效资源行时有效值不得变更（20056，含删除键隐式切回
  *       MANAGED）。</li>
- *   <li>内部来源声明（2026-09-05 补充定案；T-ADMIN-025 增 ADMIN_FILE、T-PERM-051 增
+ *   <li>内部来源声明（2026-09-05 补充定案；T-PERM-051 增
  *       TYPE_DEFINITION、T-PERM-048 增 CONDITION）：事实链路类型
- *       （USER/ORG/MENU/ROLE/ADMIN_FILE/TYPE_DEFINITION/CONDITION）
+ *       （USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION）
  *       由种子声明 SYNC + syncSourceService=access-service——外部同步一律拒绝（来源不匹配）、
- *       管理面资源 CRUD 一律 20055（行由用户/组织/菜单/角色管理、文件夹预置/惰性登记、
+ *       管理面资源 CRUD 一律 20055（行由用户/组织/菜单/角色管理、
  *       类型定义管理、条件管理（MANAGED 条件投影，T-PERM-048）自动维护），收编原类型保留
  *       清单与行级 owner=access-service 投影防线两套旧机制。API 类型同款种子声明（T-PERM-069，
  *       2026-09-18「仅 API 收紧」定案）：唯一事实入口=service-config/sync-v2 接口声明通道
@@ -338,7 +338,7 @@ public class ResourceTypeOwnershipGuard {
                         + sourceText);
             }
             // 内部来源豁免：access-service 不是 service_config 注册行（rejectInternalSourceService
-            // 同时禁止外部 sync 冒充），仅系统预置类型可声明——事实链路类型（含 T-ADMIN-025 增的 ADMIN_FILE）
+            // 同时禁止外部 sync 冒充），仅系统预置类型可声明——事实链路类型
             if (LocalProjectionOwner.SERVICE_CODE.equals(sourceText)) {
                 if (!isSystemType) {
                     throw new IllegalArgumentException("内部来源 " + LocalProjectionOwner.SERVICE_CODE
@@ -484,12 +484,12 @@ public class ResourceTypeOwnershipGuard {
 
     private static void rejectIfSyncOwned(Ownership ownership, String resourceTypeCode) {
         if (ownership != null && MODE_SYNC.equals(ownership.managedMode())) {
-            // 内部来源（事实链路类型：USER/ORG/MENU/ROLE、ADMIN_FILE 文件夹（T-ADMIN-025）、
+            // 内部来源（事实链路类型：USER/ORG/MENU/ROLE、
             // TYPE_DEFINITION 类型定义实例投影（T-PERM-051）、CONDITION 管理页条件投影（T-PERM-048）
             // 及 API 接口资源（T-PERM-069——事实入口 service-config/sync-v2 与 bootstrap，领域直写））
             if (LocalProjectionOwner.SERVICE_CODE.equals(ownership.syncSourceService())) {
                 throw new BizException(AccessErrorCode.RESOURCE_EXTERNALLY_MAINTAINED.getCode(),
-                        "资源由系统事实链路维护（用户/组织/菜单/角色/类型定义/条件管理、文件上传/预置、"
+                        "资源由系统事实链路维护（用户/组织/菜单/角色/类型定义/条件管理、"
                                 + "服务接口同步 service-config/sync-v2），资源管理面只读: resourceTypeCode="
                                 + resourceTypeCode);
             }

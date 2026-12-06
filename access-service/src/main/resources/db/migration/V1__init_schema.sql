@@ -17,7 +17,7 @@
 --   delete_flag BIGINT：0 = 未删除，删除时填本行 id（确保唯一约束不冲突）
 --   deleted_at TIMESTAMPTZ：纯审计字段，记录删除时间，不参与索引条件
 --   租户业务唯一索引和业务查询使用 WHERE delete_flag = 0；sys_tenant.code 全局唯一且不复用
---   例外：sys_job_log、platform_audit_log 不做软删除
+--   例外：platform_audit_log 不做软删除
 --
 -- 本地投影所有权（access-service-architecture §4.2）：
 --   abstract_user / abstract_role / user_role 增加可空列 owner_service_code：
@@ -31,7 +31,8 @@
 --   sys_oauth2_client：不预置客户端，各租户经管理入口自行注册。
 --   type_definition：user_type/role_type/resource_type 三组；type_value 为权威数值，按
 --     T-ACCESS-016 §13 定稿重编（T-ACCESS-018 落地）；代码不硬编码数值，运行时经
---     TypeResolutionService 动态解析；退役值 16/17/18/19/22/28/30/31 不复用
+--     TypeResolutionService 动态解析；退役值 16/17/18/19/20/21/22/24/25/26/28/30/31 不复用
+--     （自动分配时跳过；退役值不出现在本表，清单登记于 ResourceTypeCode.RETIRED_TYPE_VALUES）
 --   operation_permission：三组——①全部静态 resource_type 各预置 CRUD 四操作（CREATE bit=1/
 --     VIEW bit=2/UPDATE bit=4 继承2/DELETE bit=8 继承2，CROSS JOIN 派生，DDL 直接种入的类型
 --     不会触发运行时生成必须在初始化阶段种入）；②非预置扩展操作（ORG 六码同名同 bit 迁移自
@@ -50,7 +51,7 @@
 --   迁移只建结构与函数，不创建租户、管理员或 OAuth2 客户端。
 --
 -- type_value 终值分配表（T-ACCESS-016 定稿 2026-08-23，T-ACCESS-018 已落地重编；
--- 本注释是终态权威，INSERT 与本表一致，退役值不复用、后续新类型取现用最大值 +1 顺延）：
+-- 本注释是终态权威，INSERT 与本表一致，退役值不复用、后续新类型取大于现用最大值的未退役值顺延）：
 --   user_type：USER=1 / SERVICE=2 / LOCAL_USER=3（原 ADMIN_USER 更名，值不变；
 --     主体来源语义，不再兼任资源类型；subjectTypeCode 与保留业务键 subject 侧同步更名，无兼容别名。
 --     保留业务键终态（T-ACCESS-016）：subject 侧 ADMIN_USER→LOCAL_USER；role 侧 ORG|POSITION 与
@@ -62,13 +63,13 @@
 --     （role_type.ORG=1 与 resource_type.ORG=29 属不同 type_key，不冲突）
 --   resource_type（终态）：MENU=1 / BUTTON=2 / API=3 / DATA=4 / ROLE=5 / USER=6 /
 --     RESOURCE=7 / SERVICE=8 / DOMAIN=9 / TYPE_DEFINITION=10 / SYSTEM_CONFIG=11 /
---     OPERATION=12 / CONDITION=13 / CONFLICT_RULE=14 / DEPENDENCY=15 / ADMIN_DICT=20 /
---     ADMIN_DICT_DATA=21 / ADMIN_OAUTH2_CLIENT=23 / ADMIN_NOTICE=24 / ADMIN_FILE=25 /
---     ADMIN_JOB=26 / ADMIN_ORG_TREE_CONFIG=27 / ORG=29（新值，退役值 17 不复用）
+--     OPERATION=12 / CONDITION=13 / CONFLICT_RULE=14 / DEPENDENCY=15 /
+--     ADMIN_OAUTH2_CLIENT=23 / ADMIN_ORG_TREE_CONFIG=27 / ORG=29（新值，退役值 17 不复用）
 --   收敛映射：ADMIN_USER(16)→USER(6)、ADMIN_ROLE(18)→ROLE(5)、ADMIN_MENU(19)→MENU(1)、
 --     ADMIN_CONFIG(22)→SYSTEM_CONFIG(11)、ADMIN_ORG(17)→ORG(29)；ADMIN_SYNC_TASK(28) 删除；
---     退役段 16/17/18/19/22/28/30/31 不复用（30/31 为随 T-ACCESS-164 移除的租户审计日志查询门禁类型）；
---     ADMIN_DICT/ADMIN_DICT_DATA/ADMIN_OAUTH2_CLIENT/ADMIN_NOTICE/ADMIN_FILE/ADMIN_JOB/ADMIN_ORG_TREE_CONFIG 无重复对象不改名
+--     退役段 16/17/18/19/20/21/22/24/25/26/28/30/31 不复用（30/31 为随 T-ACCESS-164 移除的租户审计日志查询门禁类型；
+--     20/21/24/25/26 为随 T-ACCESS-165 移除的字典/通知公告/文件/定时任务管理类型）；
+--     ADMIN_OAUTH2_CLIENT/ADMIN_ORG_TREE_CONFIG 无重复对象不改名
 --   扩展操作归属与 bit 终值（uk_operation_permission_typed_bit 要求同类型 code/bit 均唯一）：
 --     ADMIN_USER:ENABLE bit16→USER:ENABLE bit32（USER 下 16 曾被 MANAGE 占用，该码随
 --     T-ACCESS-034 退役后位空闲不复用）；
@@ -194,7 +195,7 @@ CREATE INDEX idx_org_path ON sys_org (tenant_id, path) WHERE delete_flag = 0;
 
 COMMENT ON TABLE sys_org IS '统一组织表：部门/岗位/团队同表；默认组织树承担用户目录语义，非默认树只管理成员关系；组织/岗位同步为 ORG resource_entity（管理权限，T-ACCESS-018 收敛，原 ADMIN_ORG 并入）和 ORG/POSITION abstract_role（角色容器），均使用业务键定位，不存权限面内部 ID';
 COMMENT ON COLUMN sys_org.parent_id IS '父节点ID，管理面创建与初始化以0表示根节点';
-COMMENT ON COLUMN sys_org.org_type IS '组织类型标签（字典管理），仅分类用';
+COMMENT ON COLUMN sys_org.org_type IS '组织类型标签，仅分类用';
 COMMENT ON COLUMN sys_org.code IS '组织编码，租户内唯一';
 COMMENT ON COLUMN sys_org.path IS '物化路径（如 /1/3/7/），加速树查询';
 COMMENT ON COLUMN sys_org.level IS '层级深度（根节点=1），最大 10 层';
@@ -294,203 +295,6 @@ COMMENT ON COLUMN sys_menu.source_service IS '业务服务标识（链路追溯�
 COMMENT ON COLUMN sys_menu.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
 -- -----------------------------------------------------------------------------
--- 8. sys_dict_type - 字典类型
--- -----------------------------------------------------------------------------
-CREATE TABLE sys_dict_type (
-    id          BIGSERIAL PRIMARY KEY,
-    tenant_id   BIGINT NOT NULL,
-    dict_type   VARCHAR(64) NOT NULL,
-    dict_name   VARCHAR(128) NOT NULL,
-    status      SMALLINT NOT NULL DEFAULT 1,
-    remark      VARCHAR(512),
-    created_by  BIGINT,
-    updated_by  BIGINT,
-    deleted_by  BIGINT,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at  TIMESTAMPTZ,
-    delete_flag BIGINT NOT NULL DEFAULT 0
-);
-
-CREATE UNIQUE INDEX uk_dict_type ON sys_dict_type (tenant_id, dict_type) WHERE delete_flag = 0;
-
-COMMENT ON TABLE sys_dict_type IS '字典类型';
-COMMENT ON COLUMN sys_dict_type.dict_type IS '字典类型编码，租户内唯一';
-COMMENT ON COLUMN sys_dict_type.status IS '状态：0=停用，1=启用';
-COMMENT ON COLUMN sys_dict_type.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
-
--- -----------------------------------------------------------------------------
--- 9. sys_dict_data - 字典数据
--- -----------------------------------------------------------------------------
-CREATE TABLE sys_dict_data (
-    id          BIGSERIAL PRIMARY KEY,
-    tenant_id   BIGINT NOT NULL,
-    dict_type   VARCHAR(64) NOT NULL,
-    dict_label  VARCHAR(128) NOT NULL,
-    dict_value  VARCHAR(128) NOT NULL,
-    sort_order  INT NOT NULL DEFAULT 0,
-    css_class   VARCHAR(128),
-    list_class  VARCHAR(128),
-    is_default  BOOLEAN NOT NULL DEFAULT false,
-    status      SMALLINT NOT NULL DEFAULT 1,
-    remark      VARCHAR(512),
-    created_by  BIGINT,
-    updated_by  BIGINT,
-    deleted_by  BIGINT,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at  TIMESTAMPTZ,
-    delete_flag BIGINT NOT NULL DEFAULT 0
-);
-
-CREATE INDEX idx_dict_data_type ON sys_dict_data (tenant_id, dict_type) WHERE delete_flag = 0;
-
-COMMENT ON TABLE sys_dict_data IS '字典数据';
-COMMENT ON COLUMN sys_dict_data.dict_type IS '关联的字典类型编码';
-COMMENT ON COLUMN sys_dict_data.dict_label IS '字典标签（显示值）';
-COMMENT ON COLUMN sys_dict_data.dict_value IS '字典值（存储值）';
-COMMENT ON COLUMN sys_dict_data.css_class IS '样式类名';
-COMMENT ON COLUMN sys_dict_data.list_class IS '表格回显样式';
-COMMENT ON COLUMN sys_dict_data.is_default IS '是否默认值';
-COMMENT ON COLUMN sys_dict_data.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
-
--- -----------------------------------------------------------------------------
--- 10. sys_notice - 通知/公告
--- -----------------------------------------------------------------------------
-CREATE TABLE sys_notice (
-    id           BIGSERIAL PRIMARY KEY,
-    tenant_id    BIGINT NOT NULL,
-    notice_type  VARCHAR(32) NOT NULL,
-    title        VARCHAR(256) NOT NULL,
-    content      TEXT,
-    target_type  VARCHAR(32) NOT NULL DEFAULT 'ALL',
-    target_ids   JSONB,
-    status       SMALLINT NOT NULL DEFAULT 0,
-    published_at TIMESTAMPTZ,
-    created_by   BIGINT,
-    updated_by   BIGINT,
-    deleted_by   BIGINT,
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at   TIMESTAMPTZ,
-    delete_flag  BIGINT NOT NULL DEFAULT 0
-);
-
-CREATE INDEX idx_notice_tenant_status ON sys_notice (tenant_id, status) WHERE delete_flag = 0;
-
-COMMENT ON TABLE sys_notice IS '通知/公告';
-COMMENT ON COLUMN sys_notice.notice_type IS '类型：1=通知，2=公告（T-ADMIN-029 勘误：对齐代码实际存储的数字字符串口径，旧注释 ANNOUNCEMENT/NOTIFICATION 为未落地设计措辞）';
-COMMENT ON COLUMN sys_notice.target_type IS '目标类型：ALL=全员，USER=指定用户（T-ADMIN-029 定案：ORG 受众预留未实现、传值拒绝——按组织成员动态展开属独立产品语义，另行立项）';
-COMMENT ON COLUMN sys_notice.target_ids IS '目标用户ID列表（targetType=USER 时有值，ALL 时为 NULL），JSONB 数字数组（T-ADMIN-029 typed IDs 落库形态，如 [101,102]）';
-COMMENT ON COLUMN sys_notice.status IS '状态：0=草稿，1=已发布，2=已撤回';
-COMMENT ON COLUMN sys_notice.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
-
--- -----------------------------------------------------------------------------
--- 11. sys_user_notice - 用户通知状态
--- -----------------------------------------------------------------------------
-CREATE TABLE sys_user_notice (
-    id        BIGSERIAL PRIMARY KEY,
-    tenant_id BIGINT NOT NULL,
-    notice_id BIGINT NOT NULL,
-    user_id   BIGINT NOT NULL,
-    is_read   BOOLEAN NOT NULL DEFAULT false,
-    read_at   TIMESTAMPTZ
-);
-
-CREATE UNIQUE INDEX uk_user_notice ON sys_user_notice (tenant_id, notice_id, user_id);
-CREATE INDEX idx_user_notice_user ON sys_user_notice (tenant_id, user_id, is_read);
-
-COMMENT ON TABLE sys_user_notice IS '用户通知状态（已读/未读）';
-
--- -----------------------------------------------------------------------------
--- 12. sys_file - 文件元信息
--- -----------------------------------------------------------------------------
-CREATE TABLE sys_file (
-    id            BIGSERIAL PRIMARY KEY,
-    tenant_id     BIGINT NOT NULL,
-    original_name VARCHAR(256) NOT NULL,
-    file_name     VARCHAR(256) NOT NULL,
-    file_path     VARCHAR(512) NOT NULL,
-    file_url      VARCHAR(1024),
-    file_size     BIGINT NOT NULL DEFAULT 0,
-    file_type     VARCHAR(128),
-    bucket_name   VARCHAR(128),
-    created_by    BIGINT,
-    updated_by    BIGINT,
-    deleted_by    BIGINT,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at    TIMESTAMPTZ,
-    delete_flag   BIGINT NOT NULL DEFAULT 0
-);
-
-CREATE INDEX idx_file_tenant ON sys_file (tenant_id) WHERE delete_flag = 0;
-
-COMMENT ON TABLE sys_file IS '文件元信息，实际文件存储在本地磁盘（file.storage.path，单实例约束：多实例部署下本地盘不可共享，T-ADMIN-023 登记）';
-COMMENT ON COLUMN sys_file.original_name IS '原始文件名';
-COMMENT ON COLUMN sys_file.file_name IS '存储文件名（UUID）';
-COMMENT ON COLUMN sys_file.file_path IS '存储相对路径（{bizType}/yyyy/MM/dd/{uuid}{ext}，读取时经路径安全校验必须位于存储根内）';
-COMMENT ON COLUMN sys_file.file_url IS '历史保留字段，不再写入或对外返回；文件访问统一走鉴权下载';
-COMMENT ON COLUMN sys_file.file_size IS '文件大小（字节）';
-COMMENT ON COLUMN sys_file.file_type IS 'MIME 类型';
-COMMENT ON COLUMN sys_file.bucket_name IS '业务类型（文件夹）= resource_entity(ADMIN_FILE).code，文件夹实例级授权判定键（T-ADMIN-025）：投影由 bootstrap 预置 + 上传惰性登记产出，无投影的历史脏桶实例级校验 fail-closed 拒绝';
-COMMENT ON COLUMN sys_file.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
-
--- -----------------------------------------------------------------------------
--- 13. sys_job - 定时任务配置
--- -----------------------------------------------------------------------------
-CREATE TABLE sys_job (
-    id              BIGSERIAL PRIMARY KEY,
-    tenant_id       BIGINT NOT NULL,
-    job_name        VARCHAR(128) NOT NULL,
-    job_group       VARCHAR(64),
-    invoke_target   VARCHAR(256) NOT NULL,
-    cron_expression VARCHAR(128) NOT NULL,
-    misfire_policy  SMALLINT NOT NULL DEFAULT 0,
-    run_as_user_id  BIGINT,
-    status          SMALLINT NOT NULL DEFAULT 1,
-    remark          VARCHAR(512),
-    created_by      BIGINT,
-    updated_by      BIGINT,
-    deleted_by      BIGINT,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at      TIMESTAMPTZ,
-    delete_flag     BIGINT NOT NULL DEFAULT 0
-);
-
-CREATE INDEX idx_job_tenant_status ON sys_job (tenant_id, status) WHERE delete_flag = 0;
-
-COMMENT ON TABLE sys_job IS '定时任务配置';
-COMMENT ON COLUMN sys_job.invoke_target IS '调用目标（Bean 名称 + 方法，或 HTTP 回调 URL）';
-COMMENT ON COLUMN sys_job.cron_expression IS 'Cron 表达式';
-COMMENT ON COLUMN sys_job.misfire_policy IS '错过策略：0=忽略，1=立即执行一次';
-COMMENT ON COLUMN sys_job.run_as_user_id IS '执行身份用户ID，NULL 时以任务创建者身份执行';
-COMMENT ON COLUMN sys_job.status IS '状态：0=停用，1=启用';
-COMMENT ON COLUMN sys_job.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
-
--- -----------------------------------------------------------------------------
--- 14. sys_job_log - 任务执行日志（不做软删除）
--- -----------------------------------------------------------------------------
-CREATE TABLE sys_job_log (
-    id            BIGSERIAL PRIMARY KEY,
-    tenant_id     BIGINT NOT NULL,
-    job_id        BIGINT NOT NULL,
-    job_name      VARCHAR(128),
-    invoke_target VARCHAR(256),
-    status        SMALLINT NOT NULL DEFAULT 0,
-    message       TEXT,
-    cost_time     INT,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX idx_job_log_job ON sys_job_log (tenant_id, job_id, created_at DESC);
-
-COMMENT ON TABLE sys_job_log IS '任务执行日志，不做软删除';
-COMMENT ON COLUMN sys_job_log.status IS '执行结果：0=失败，1=成功';
-COMMENT ON COLUMN sys_job_log.cost_time IS '耗时（毫秒）';
-
--- -----------------------------------------------------------------------------
 -- 15. system_config - 系统配置（合并 sys_config + 原 system_config，字段取超集）
 --     键使用 admin.* / permission.* / access.* 命名空间；存量种子键迁移至
 --     admin.* 前缀（T-ACCESS-007），新增键经 upsert 入口校验前缀
@@ -565,7 +369,7 @@ COMMENT ON COLUMN type_definition.name IS '显示名称';
 COMMENT ON COLUMN type_definition.description IS '描述';
 COMMENT ON COLUMN type_definition.is_system IS '是否系统预置：true=预置不可删改，false=租户自定义可扩展';
 COMMENT ON COLUMN type_definition.sort_order IS '排序';
-COMMENT ON COLUMN type_definition.extra IS '扩展配置(JSON)，如 {"max_depth": 5} 控制资源树深度。resource_type 类型承载类型级所有权声明（T-PERM-052，2026-09-05 定案）：managedMode=MANAGED(缺省,管理面维护)/SYNC(外部同步维护)，SYNC 时必填 syncSourceService（须为已注册有效服务，type_key 非 resource_type 携带此二键保存拒绝）；声明有效值变更（含删键隐式切回 MANAGED）——系统预置类型钉死不可变更、自定义类型在类型下存在有效资源行时拒绝（20056），保存边界校验已知键结构（显式 null 拒绝），未知键开放不视为声明（拼错键=无声明按缺省 MANAGED）；读取侧 extra 损坏按 MANAGED 处理（对外部同步 fail-closed、对管理面可写=可恢复方向）。内部来源 syncSourceService=access-service 仅 is_system 预置类型可声明（USER/ORG/MENU/ROLE/ADMIN_FILE/TYPE_DEFINITION/CONDITION 七类事实链路类型，种子声明 SYNC+access-service；ADMIN_FILE 文件夹实例由 bootstrap 预置+上传惰性登记产出，T-ADMIN-025；TYPE_DEFINITION 类型定义实例投影由写路径同事务维护+bootstrap 自愈补种产出，T-PERM-051；CONDITION 管理页条件投影由条件写路径同事务维护+bootstrap 自愈补种产出（仅 source=MANAGED），T-PERM-048；API 类型同款种子声明（T-PERM-069，2026-09-18 Q-008 定案「仅 API 收紧」）——唯一事实入口=service-config/sync-v2 接口声明通道+bootstrap 固定图，管理面资源 CRUD 20055，SERVICE 维持 MANAGED）。授权根所有者指针（T-PERM-062）：grantOriginRole={"roleTypeCode":..,"roleExternalId":..}（服务端管理键——create 请求经 ownerRoleTypeCode/ownerRoleExternalId 字段注入、extra 自带该键拒绝 20044；仅自定义 resource_type 携带，缺省 BASIC_ROLE/bootstrap-admin，roleTypeCode 值域仅 BASIC_ROLE 功能角色（容器角色拒绝 20044，2026-09-12 claude 外评定案）；指针无清除语义，变更=所有者迁移（同事务先清后种重整化 AUTHORITY_ROOT 行））';
+COMMENT ON COLUMN type_definition.extra IS '扩展配置(JSON)，如 {"max_depth": 5} 控制资源树深度。resource_type 类型承载类型级所有权声明（T-PERM-052，2026-09-05 定案）：managedMode=MANAGED(缺省,管理面维护)/SYNC(外部同步维护)，SYNC 时必填 syncSourceService（须为已注册有效服务，type_key 非 resource_type 携带此二键保存拒绝）；声明有效值变更（含删键隐式切回 MANAGED）——系统预置类型钉死不可变更、自定义类型在类型下存在有效资源行时拒绝（20056），保存边界校验已知键结构（显式 null 拒绝），未知键开放不视为声明（拼错键=无声明按缺省 MANAGED）；读取侧 extra 损坏按 MANAGED 处理（对外部同步 fail-closed、对管理面可写=可恢复方向）。内部来源 syncSourceService=access-service 仅 is_system 预置类型可声明（USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION 六类事实链路类型，种子声明 SYNC+access-service；TYPE_DEFINITION 类型定义实例投影由写路径同事务维护+bootstrap 自愈补种产出，T-PERM-051；CONDITION 管理页条件投影由条件写路径同事务维护+bootstrap 自愈补种产出（仅 source=MANAGED），T-PERM-048；API 类型同款种子声明（T-PERM-069，2026-09-18 Q-008 定案「仅 API 收紧」）——唯一事实入口=service-config/sync-v2 接口声明通道+bootstrap 固定图，管理面资源 CRUD 20055，SERVICE 维持 MANAGED）。授权根所有者指针（T-PERM-062）：grantOriginRole={"roleTypeCode":..,"roleExternalId":..}（服务端管理键——create 请求经 ownerRoleTypeCode/ownerRoleExternalId 字段注入、extra 自带该键拒绝 20044；仅自定义 resource_type 携带，缺省 BASIC_ROLE/bootstrap-admin，roleTypeCode 值域仅 BASIC_ROLE 功能角色（容器角色拒绝 20044，2026-09-12 claude 外评定案）；指针无清除语义，变更=所有者迁移（同事务先清后种重整化 AUTHORITY_ROOT 行））';
 COMMENT ON COLUMN type_definition.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
 -- 预置类型种子（tenant 1；type_value 为权威数值，与文件头 type_value 终值分配表一致——
@@ -576,9 +380,6 @@ COMMENT ON COLUMN type_definition.delete_flag IS '逻辑删除：0=未删除，�
 -- T-PERM-052 内部来源声明（2026-09-05 定案）：事实链路类型——资源行由用户/组织/菜单/角色管理
 -- 经 LocalProjectionDomainService 同事务自动维护（SYNC + 来源=access-service），外部同步一律拒绝
 -- （来源不匹配）、管理面资源 CRUD 一律 20055；收编原类型保留清单与行级 owner=access-service 防线。
--- T-ADMIN-025（2026-09-06）增 ADMIN_FILE：文件夹实例（code=bucket_name）由 bootstrap 预置
--- default/avatar/document/image 四文件夹 + 上传新 bizType 惰性登记两条事实链产出，人工不得
--- 经 resource-entity 管理入口构造（管理面 CRUD 20055，与惰性登记 upsert 双 writer 冲突同向）。
 -- T-PERM-051（2026-09-07）增 TYPE_DEFINITION：类型定义自身实例（code={typeKey}:{typeCode} 复合
 -- 业务键）由 type-definition 写路径同事务投影维护 + bootstrap 自愈补种，人工不得构造（同款 20055）。
 -- T-PERM-048（2026-09-11）增 CONDITION：管理页条件实例（code=条件 code，租户内唯一无需复合键）
@@ -1291,42 +1092,6 @@ COMMENT ON COLUMN permission_conflict_rule.first_abstract_role_id IS '互斥角�
 COMMENT ON COLUMN permission_conflict_rule.second_abstract_role_id IS '互斥角色二（ROLE_MUTEX 时使用）';
 
 -- -----------------------------------------------------------------------------
--- 33. sys_task_execution - 任务执行表（T-ACCESS-009 任务租约预建）
---     多实例任务协调（access-service-architecture §8.1）：
---       同一计划触发使用稳定 execution_key + 唯一约束，数据库原子抢占保证同一时刻
---       最多一个活动执行者；lease_owner/lease_until 承载租约与故障接管；
---       execution_key 即幂等标识，外部副作用携带执行键。
---     本任务只建表与基础字段映射；原子抢占/续租/接管/条件完成 SQL 由 T-ACCESS-009 扩展。
--- -----------------------------------------------------------------------------
-CREATE TABLE sys_task_execution (
-    id            BIGSERIAL PRIMARY KEY,
-    tenant_id     BIGINT NOT NULL,
-    execution_key VARCHAR(192) NOT NULL,   -- 计划实例稳定键（如 jobId_scheduledTime）
-    status        VARCHAR(32) NOT NULL DEFAULT 'PENDING',  -- PENDING/RUNNING/SUCCESS/FAILED
-    lease_owner   VARCHAR(128),            -- 租约持有实例标识
-    lease_until   TIMESTAMPTZ,             -- 租约截止（数据库时间原子更新）
-    attempt_count INT NOT NULL DEFAULT 0,  -- 幂等重试次数
-    last_error    VARCHAR(1024),
-    started_at    TIMESTAMPTZ,
-    finished_at   TIMESTAMPTZ,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at    TIMESTAMPTZ,
-    delete_flag   BIGINT NOT NULL DEFAULT 0
-);
-
-CREATE UNIQUE INDEX uk_task_execution ON sys_task_execution (tenant_id, execution_key) WHERE delete_flag = 0;
-
-COMMENT ON TABLE sys_task_execution IS '任务执行记录：多实例下同一执行键最多一个活动执行者（唯一约束保证），租约由 lease_owner/lease_until 承载，execution_key 即幂等标识；本表由 T-ACCESS-009 使用，原子并发 SQL 在 T-ACCESS-009 扩展';
-COMMENT ON COLUMN sys_task_execution.execution_key IS '计划实例稳定执行键（如 jobId + scheduledTime），租户内唯一；外部副作用携带该键实现幂等';
-COMMENT ON COLUMN sys_task_execution.status IS '执行状态：PENDING/RUNNING/SUCCESS/FAILED';
-COMMENT ON COLUMN sys_task_execution.lease_owner IS '租约持有实例标识（如 host:pid），故障后其他实例可接管';
-COMMENT ON COLUMN sys_task_execution.lease_until IS '租约截止时间；过期后其他实例可原子抢占（T-ACCESS-009 实现）';
-COMMENT ON COLUMN sys_task_execution.attempt_count IS '已尝试执行次数（幂等重试计数）';
-COMMENT ON COLUMN sys_task_execution.last_error IS '最近一次失败原因';
-COMMENT ON COLUMN sys_task_execution.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
-
--- -----------------------------------------------------------------------------
 -- 34. service_credential - 服务凭证表（T-PERM-070 per-service 静态凭证，设计稿
 --     docs/design/service-authentication.md §3.1）
 --     M2M 服务身份认证的存储面：credential_id 全局唯一（认证先于租户解析——
@@ -1447,9 +1212,7 @@ VALUES
     (p_tenant_id, 'admin.LOGIN_FAIL_LOCK_MINUTES', '30',        '锁定时长（分钟）',         true, 0, now(), now()),
     (p_tenant_id, 'admin.LOGIN_SINGLE_DEVICE',     'false',     '单设备登录',               true, 0, now(), now()),
     (p_tenant_id, 'admin.LOGIN_REMOTE_ALERT',      'false',     '异地登录提醒',             true, 0, now(), now()),
-    (p_tenant_id, 'admin.MENU_MAX_DEPTH',          '7',         '菜单树最大深度',           true, 0, now(), now()),
-    (p_tenant_id, 'admin.FILE_UPLOAD_MAX_SIZE',    '10485760',  '文件上传大小限制（字节）', true, 0, now(), now()),
-    (p_tenant_id, 'admin.FILE_ALLOWED_TYPES',      '["image/jpeg","image/png","image/gif","application/pdf","application/zip","text/plain"]', '允许的文件类型列表', true, 0, now(), now());
+    (p_tenant_id, 'admin.MENU_MAX_DEPTH',          '7',         '菜单树最大深度',           true, 0, now(), now());
 
 INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, is_system, sort_order, created_by, created_at, updated_at) VALUES
     -- user_type（USER=外部人员 / SERVICE=外部服务 / LOCAL_USER=本地访问主体，
@@ -1465,7 +1228,7 @@ INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, i
     (p_tenant_id, 'role_type', 'BASIC_ROLE', 6, '基本角色', true, 6, 0, now(), now()),
     -- resource_type（T-ACCESS-016 §13.1 终态：五组管理类型已并入 USER/ROLE/MENU/
     --   SYSTEM_CONFIG/ORG，ADMIN_SYNC_TASK 删除；
-    --   退役值 16/17/18/19/22/28/30/31 不复用；全表见文件头部终值分配表）
+    --   退役值 16/17/18/19/20/21/22/24/25/26/28/30/31 不复用；全表见文件头部终值分配表）
     (p_tenant_id, 'resource_type', 'MENU',                1,  '菜单',         true,  1, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'BUTTON',              2,  '按钮',         true,  2, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'API',                 3,  'API接口',      true,  3, 0, now(), now()),
@@ -1481,19 +1244,14 @@ INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, i
     (p_tenant_id, 'resource_type', 'CONDITION',          13,  '权限条件',     true, 13, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'CONFLICT_RULE',      14,  '冲突规则',     true, 14, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'DEPENDENCY',         15,  '资源依赖',     true, 15, 0, now(), now()),
-    (p_tenant_id, 'resource_type', 'ADMIN_DICT',         20,  '字典类型',     true, 20, 0, now(), now()),
-    (p_tenant_id, 'resource_type', 'ADMIN_DICT_DATA',    21,  '字典数据',     true, 21, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'ADMIN_OAUTH2_CLIENT', 23, 'OAuth2客户端', true, 23, 0, now(), now()),
-    (p_tenant_id, 'resource_type', 'ADMIN_NOTICE',       24,  '通知公告',     true, 24, 0, now(), now()),
-    (p_tenant_id, 'resource_type', 'ADMIN_FILE',         25,  '文件管理',     true, 25, 0, now(), now()),
-    (p_tenant_id, 'resource_type', 'ADMIN_JOB',          26,  '定时任务',     true, 26, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'ADMIN_ORG_TREE_CONFIG', 27, '组织树配置', true, 27, 0, now(), now()),
     (p_tenant_id, 'resource_type', 'ORG',                29, '组织管理',     true, 29, 0, now(), now());
 
 UPDATE type_definition
 SET extra = '{"managedMode":"SYNC","syncSourceService":"access-service"}'
 WHERE tenant_id = p_tenant_id AND type_key = 'resource_type'
-  AND type_code IN ('USER', 'ORG', 'MENU', 'ROLE', 'ADMIN_FILE', 'TYPE_DEFINITION', 'CONDITION', 'API');
+  AND type_code IN ('USER', 'ORG', 'MENU', 'ROLE', 'TYPE_DEFINITION', 'CONDITION', 'API');
 
 INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, created_by, updated_by, delete_flag)
 SELECT p_tenant_id, td.type_value, ops.code, ops.name, ops.binary_bit, ops.inherit_mask, 0, 0, 0
@@ -1518,11 +1276,6 @@ INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_b
     -- T-ACCESS-034 退役后空闲不复用；用户列表查看由 CRUD 预置 VIEW 覆盖）
     (p_tenant_id, 6,  'ENABLE',              '启用/禁用用户',  32,  2, 0, 0, 0),
     (p_tenant_id, 6,  'RESET_PASSWORD',      '重置密码',       64,  2, 0, 0, 0),
-    -- ADMIN_NOTICE(24)：发布公告
-    (p_tenant_id, 24, 'PUBLISH',             '发布公告',       16,  2, 0, 0, 0),
-    -- ADMIN_JOB(26)：启停任务 + 触发执行
-    (p_tenant_id, 26, 'ENABLE',              '启用/禁用任务',  16,  2, 0, 0, 0),
-    (p_tenant_id, 26, 'TRIGGER',             '触发执行',       64,  2, 0, 0, 0),
     -- ADMIN_ORG_TREE_CONFIG(27)：切换默认树/单关联
     (p_tenant_id, 27, 'TOGGLE',              '切换默认树/单关联', 16, 2, 0, 0, 0),
     -- ROLE(5)：双层门禁关键操作码（权限中心内部角色管理）

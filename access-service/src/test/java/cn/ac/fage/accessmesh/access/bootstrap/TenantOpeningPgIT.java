@@ -35,20 +35,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
     "spring.cloud.nacos.discovery.enabled=false","accessmesh.sync.scheduler.enabled=false",
     "access.platform.bootstrap.enabled=false","access.tenant.gate-repair.enabled=false"})
 class TenantOpeningPgIT {
-    @Test
-    void normalTenantOpeningProvidesFileRoutesMenuAndDelegableFolderPermissions() throws Exception {
-        String code = "files-" + UUID.randomUUID().toString().substring(0,8);
-        JsonNode opened = call("/api/access/tenant/create", Map.of("code",code,"name","Files tenant"));
-        assertThat(opened.path("code").asInt()).isEqualTo(200);
-        long tenant = opened.path("data").path("tenant").path("id").asLong();
-        assertThat(jdbc.queryForList("SELECT path_pattern FROM resource_api_mapping WHERE tenant_id=? AND delete_flag=0 AND enabled=true AND path_pattern LIKE '/api/access/file/%'", String.class, tenant))
-            .containsExactlyInAnyOrder("/api/access/file/upload", "/api/access/file/download", "/api/access/file/detail", "/api/access/file/delete", "/api/access/file/page");
-        assertThat(jdbc.queryForList("SELECT p.granted_bits FROM role_resource_permission p JOIN abstract_role r ON r.id=p.abstract_role_id AND r.tenant_id=p.tenant_id "
-            + "JOIN type_definition t ON t.tenant_id=p.tenant_id AND t.type_key='resource_type' AND t.type_code='ADMIN_FILE' AND t.type_value=p.resource_type "
-            + "WHERE p.tenant_id=? AND r.external_id='bootstrap-admin' AND p.delete_flag=0 AND p.scope_all=true AND p.can_grant=true AND p.grant_source='BOOTSTRAP_SEED'", Long.class, tenant))
-            .containsExactlyInAnyOrder(1L,2L,8L);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM sys_menu WHERE tenant_id=? AND path='/system/file' AND delete_flag=0", Integer.class, tenant)).isEqualTo(1);
-    }
     @DynamicPropertySource static void configure(DynamicPropertyRegistry registry) { ItInfra.register(registry,TenantOpeningPgIT.class); }
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -58,6 +44,7 @@ class TenantOpeningPgIT {
     @Autowired cn.ac.fage.accessmesh.access.tenant.service.TenantGateRepairAppService repair;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean cn.ac.fage.accessmesh.common.security.RedisTenantGateStore gates;
     @Autowired cn.ac.fage.accessmesh.access.tenant.service.TenantAppService tenants;
+    @Autowired cn.ac.fage.accessmesh.access.type.service.TypeDefinitionAppService types;
     private String platformToken;
 
     @BeforeEach
@@ -87,8 +74,8 @@ class TenantOpeningPgIT {
         long admin=data.path("tenant").path("adminUserId").asLong();
         assertThat(tenant).isPositive();
         assertThat(data.path("tenant").path("accessState").asText()).isEqualTo("ENABLED");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM type_definition WHERE tenant_id=?",Long.class,tenant)).isEqualTo(31L);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM operation_permission WHERE tenant_id=?",Long.class,tenant)).isEqualTo(115L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM type_definition WHERE tenant_id=?",Long.class,tenant)).isEqualTo(26L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM operation_permission WHERE tenant_id=?",Long.class,tenant)).isEqualTo(92L);
         assertThat(jdbc.queryForObject("SELECT force_reset_pwd FROM sys_user WHERE tenant_id=? AND id=?",Boolean.class,tenant,admin)).isTrue();
         String hash=jdbc.queryForObject("SELECT password FROM sys_user WHERE tenant_id=? AND id=?",String.class,tenant,admin);
         assertThat(cn.dev33.satoken.secure.BCrypt.checkpw(data.path("initialPassword").asText(),hash)).isTrue();
@@ -97,6 +84,31 @@ class TenantOpeningPgIT {
         assertThat(second.path("data").path("tenant").path("id").asLong()).isNotEqualTo(tenant);
         assertThat(call("/api/access/tenant/create",Map.of("code",code,"name","duplicate")).path("code").asInt()).isEqualTo(11111);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM platform_audit_log WHERE action='TENANT_CREATE' AND target_tenant_id=?",Long.class,tenant)).isEqualTo(1L);
+    }
+
+    @Test
+    void firstCustomResourceTypeSkipsRetiredValues() throws Exception {
+        // 新开通租户的资源类型种子止于 ORG=29；30/31 是退役值，管理面自动分配须跳过（T-ACCESS-164/165）
+        JsonNode created=call("/api/access/tenant/create",Map.of("code","tenant-"+UUID.randomUUID().toString().substring(0,8),"name","Tenant C"));
+        assertThat(created.path("code").asInt()).as(created.toString()).isEqualTo(200);
+        long tenant=created.path("data").path("tenant").path("id").asLong();
+        long admin=created.path("data").path("tenant").path("adminUserId").asLong();
+        assertThat(jdbc.queryForObject("SELECT max(type_value) FROM type_definition WHERE tenant_id=? AND type_key='resource_type'",Integer.class,tenant)).isEqualTo(29);
+        var previous=cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.snapshot();
+        try {
+            // 以租户首管理员身份走管理面创建入口（与类型定义页新建资源类型同一服务方法）
+            cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.bind(
+                cn.ac.fage.accessmesh.access.infrastructure.RequestContext.user(tenant,admin));
+            var first=types.createType(tenant,new cn.ac.fage.accessmesh.access.type.dto.req.TypeCreateReq(
+                "resource_type",null,"Custom A",null,null,null,null,null),admin);
+            var second=types.createType(tenant,new cn.ac.fage.accessmesh.access.type.dto.req.TypeCreateReq(
+                "resource_type",null,"Custom B",null,null,null,null,null),admin);
+            assertThat(first.typeValue()).isEqualTo(32);
+            assertThat(first.typeCode()).isEqualTo("RESOURCE_TYPE_32");
+            assertThat(second.typeValue()).isEqualTo(33);
+        } finally {
+            cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext.restore(previous);
+        }
     }
 
     @Test
@@ -125,16 +137,19 @@ class TenantOpeningPgIT {
         JsonNode login=tenantLogin(code,initial);
         assertThat(login.path("forceResetPwd").asBoolean()).isTrue();
         String first=login.path("accessToken").asText();
-        JsonNode forced=asTenant(first,"/api/access/notice/my-notices",Map.of());
+        // 受保护样本端点：MockMvc 直连下只有豁免会话入口族能凭登录令牌到达会话校验，
+        // 取不在强制改密放行清单内的 oauth2/authorize（原公告自助端点已随 T-ACCESS-165 移除）
+        JsonNode forced=asTenant(first,"/api/access/auth/oauth2/authorize",Map.of());
         assertThat(forced.path("code").asInt()).isEqualTo(10012);
         assertThat(forced.path("requestId").isTextual()).isTrue();
         assertThat(forced.path("traceId").asText()).isEqualTo(forced.path("requestId").asText());
-        assertThat(asTenant(first,"/api/access/auth/oauth2/authorize",Map.of()).path("code").asInt()).isEqualTo(10012);
         assertThat(asTenant(first,"/api/access/user/reset-password",Map.of("userId",admin,"newPassword",initial)).path("code").asInt()).isEqualTo(10011);
         assertThat(asTenant(first,"/api/access/user/reset-password",Map.of("userId",admin,"newPassword","Customer-pass123")).path("code").asInt()).isEqualTo(200);
         assertThat(asTenant(first,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
         String current=tenantLogin(code,"Customer-pass123").path("accessToken").asText();
-        assertThat(asTenant(current,"/api/access/notice/my-notices",Map.of()).path("code").asInt()).isEqualTo(200);
+        assertThat(asTenant(current,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(200);
+        // 改密后同一受保护端点不再被强制改密拦截（空请求体落到参数校验）
+        assertThat(asTenant(current,"/api/access/auth/oauth2/authorize",Map.of()).path("code").asInt()).isNotEqualTo(10012);
         assertThat(call("/api/access/tenant/update-status",Map.of("id",id,"status",0)).path("code").asInt()).isEqualTo(200);
         assertThat(asTenant(current,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(11112);
         assertThat(call("/api/access/tenant/update-status",Map.of("id",id,"status",1)).path("code").asInt()).isEqualTo(200);

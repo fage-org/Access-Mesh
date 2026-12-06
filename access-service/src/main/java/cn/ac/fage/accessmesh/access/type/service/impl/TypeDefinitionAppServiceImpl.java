@@ -125,7 +125,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
     /**
      * 创建类型定义
      * <p>
-     * typeValue 由服务端在 tenant+typeKey 内自动分配（全量行含软删行 max+1，软删不复用）；
+     * typeValue 由服务端在 tenant+typeKey 内自动分配（全量行含软删行 max+1，软删不复用；resource_type 另跳过 {@link ResourceTypeCode#RETIRED_TYPE_VALUES 退役值}）；
      * typeCode 留空时按 {@code <TYPEKEY大写>_<typeValue>} 生成（如 resource_type 的 12 号 → RESOURCE_TYPE_12，经 BusinessKeyUtil.generatedTypeCode 构造），显式提供时校验 tenant+typeKey 内唯一；
      * isSystem 固定 false——系统预置类型仅走租户初始化种子，不可由 API 创建。
      * 同事务维护 TYPE_DEFINITION 实例投影（code={typeKey}:{typeCode}，T-PERM-051）。
@@ -157,9 +157,15 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         }
 
-        // typeValue 自动分配：全量行（含软删行）max+1，软删不复用（T-PERM-023，收敛 T-PERM-019 D1）
+        // typeValue 自动分配：全量行（含软删行）max+1，软删不复用（T-PERM-023，收敛 T-PERM-019 D1）；
+        // resource_type 另跳过退役值——种子止于 ORG=29，30/31 等退役值禁止复用（T-ACCESS-164/165）
         Integer maxTypeValue = typeDefinitionMapper.selectMaxTypeValueAllRows(tenantId, req.typeKey());
         int typeValue = (maxTypeValue != null ? maxTypeValue : 0) + 1;
+        if ("resource_type".equals(req.typeKey())) {
+            while (ResourceTypeCode.RETIRED_TYPE_VALUES.contains(typeValue)) {
+                typeValue++;
+            }
+        }
 
         String typeCode = req.typeCode();
         if (typeCode == null || typeCode.isBlank()) {
@@ -490,7 +496,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
         if (type == null) throw new BizException(AccessErrorCode.TYPE_DEFINITION_NOT_FOUND.getCode(), "Type not found: " + req.typeId());
         // T-PERM-052：extra 所有权声明结构校验 + 有效值变更守卫（类型下存在有效资源行时
         // managedMode/syncSourceService 不得变更，含删键隐式切回 MANAGED；20056）。
-        // is_system 类型允许声明内部来源 access-service（事实链路类型种子同款，含 T-ADMIN-025 的 ADMIN_FILE）
+        // is_system 类型允许声明内部来源 access-service（事实链路类型种子同款）
         if (req.extra() != null) JsonValidationUtils.validateJson(req.extra());
         try {
             resourceTypeOwnershipGuard.validateExtraDeclaration(tenantId, type.getTypeKey(),

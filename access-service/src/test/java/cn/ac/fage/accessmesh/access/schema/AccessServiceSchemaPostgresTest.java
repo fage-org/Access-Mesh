@@ -117,7 +117,7 @@ class AccessServiceSchemaPostgresTest {
                  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
                      + "AND table_name <> 'flyway_schema_history'")) {
             rs.next();
-            assertEquals(38, rs.getLong(1));
+            assertEquals(30, rs.getLong(1));
         }
     }
 
@@ -155,15 +155,15 @@ class AccessServiceSchemaPostgresTest {
             statement.execute("SELECT initialize_tenant_baseline(27)");
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM type_definition WHERE tenant_id=27")) {
                 rows.next();
-                assertEquals(31, rows.getLong(1));
+                assertEquals(26, rows.getLong(1));
             }
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM operation_permission WHERE tenant_id=27")) {
                 rows.next();
-                assertEquals(115, rows.getLong(1));
+                assertEquals(92, rows.getLong(1));
             }
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM type_definition WHERE tenant_id=1")) {
                 rows.next();
-                assertEquals(31, rows.getLong(1), "其他租户的种子不能受新租户初始化影响");
+                assertEquals(26, rows.getLong(1), "其他租户的种子不能受新租户初始化影响");
             }
             assertEquals(0, countRows("sys_oauth2_client"));
             Savepoint beforeDuplicate = conn.setSavepoint();
@@ -191,22 +191,29 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
-    @DisplayName("sys_sync_task 与租户审计日志三表已删除；平台审计表保留")
+    @DisplayName("sys_sync_task、租户审计日志表与平台杂项各表已删除；平台审计表与 system_config 保留")
     void shouldNotHaveRetiredTables() throws SQLException {
         assertFalse(tableExists("sys_sync_task"), "T-ACCESS-005 删除同步链路后 sys_sync_task 不得再出现在最终 DDL");
         for (String table : java.util.List.of("operation_log", "permission_change_log", "sys_login_log")) {
             assertFalse(tableExists(table), "T-ACCESS-164 移除租户审计后 " + table + " 不得再出现在最终 DDL");
         }
+        for (String table : java.util.List.of("sys_dict_type", "sys_dict_data", "sys_notice", "sys_user_notice",
+            "sys_file", "sys_job", "sys_job_log", "sys_task_execution")) {
+            assertFalse(tableExists(table), "T-ACCESS-165 移除非 IAM 平台杂项后 " + table + " 不得再出现在最终 DDL");
+        }
         assertTrue(tableExists("platform_audit_log"), "平台审计表保留");
+        assertTrue(tableExists("system_config"), "系统配置表保留");
     }
 
     @Test
     @DisplayName("种子数据齐备")
     void shouldHaveAllSeedRows() throws SQLException {
-        assertEquals(31, countRows("type_definition"));
-        assertEquals(115, countRows("operation_permission")); // DEPENDENCY:SYNC 随 T-PERM-071 退役删除；
-        // OPERATION_LOG/PERMISSION_CHANGE_LOG 两个资源类型随 T-ACCESS-164 移除（各 4 条 CRUD）
-        assertEquals(9, countRows("system_config"));
+        assertEquals(26, countRows("type_definition"));
+        assertEquals(92, countRows("operation_permission")); // DEPENDENCY:SYNC 随 T-PERM-071 退役删除；
+        // OPERATION_LOG/PERMISSION_CHANGE_LOG 两个资源类型随 T-ACCESS-164 移除（各 4 条 CRUD）；
+        // ADMIN_DICT/ADMIN_DICT_DATA/ADMIN_NOTICE/ADMIN_FILE/ADMIN_JOB 五个资源类型及其 3 条扩展操作码
+        // 随 T-ACCESS-165 移除
+        assertEquals(7, countRows("system_config"));
         assertEquals(0, countRows("sys_oauth2_client"));
     }
 
@@ -240,7 +247,8 @@ class AccessServiceSchemaPostgresTest {
         try (Statement s = conn.createStatement();
              ResultSet rs = s.executeQuery(
                  "SELECT type_code, type_value FROM type_definition "
-                     + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_value IN (16,17,18,19,22,28,30,31)")) {
+                     + "WHERE tenant_id = 1 AND type_key = 'resource_type' "
+                     + "AND type_value IN (16,17,18,19,20,21,22,24,25,26,28,30,31)")) {
             while (rs.next()) {
                 leaked.append(rs.getString(1)).append('=').append(rs.getInt(2)).append(' ');
             }
@@ -266,8 +274,6 @@ class AccessServiceSchemaPostgresTest {
             {"ORG", "DELETE_POSITION"}, {"ORG", "ASSIGN_POSITION_USER"},
             {"ORG", "MANAGE_MEMBER"}, {"ORG", "VIEW_POSITION"},
             {"USER", "ENABLE"}, {"USER", "RESET_PASSWORD"},
-            {"ADMIN_NOTICE", "PUBLISH"},
-            {"ADMIN_JOB", "ENABLE"}, {"ADMIN_JOB", "TRIGGER"},
             {"ADMIN_ORG_TREE_CONFIG", "TOGGLE"},
         };
         StringBuilder missing = new StringBuilder();
@@ -371,20 +377,6 @@ class AccessServiceSchemaPostgresTest {
     void shouldEnforceSystemConfigUniqueKey() throws SQLException {
         assertConstraintViolation("23505", "uk_system_config",
             "INSERT INTO system_config (tenant_id, config_key, config_value, config_name, is_system) VALUES (1, 'admin.LOGIN_CAPTCHA_ENABLED', 'true', '重复键测试', false)");
-    }
-
-    @Test
-    @DisplayName("sys_task_execution 租约列与执行键唯一约束")
-    void shouldHaveTaskExecutionTable() throws SQLException {
-        assertTrue(tableExists("sys_task_execution"));
-        for (String column : new String[]{"execution_key", "lease_owner", "lease_until", "attempt_count"}) {
-            assertTrue(columnExists("sys_task_execution", column), column);
-        }
-        String insert = "INSERT INTO sys_task_execution (tenant_id, execution_key, status) VALUES (1, 'job-1_t1', 'PENDING')";
-        try (Statement s = conn.createStatement()) {
-            s.execute(insert);
-        }
-        assertConstraintViolation("23505", "uk_task_execution", insert);
     }
 
     @Test
