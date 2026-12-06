@@ -12,6 +12,15 @@ tasks:
   - T-ACCESS-166
   - T-ACCESS-167
   - T-ACCESS-168
+  - T-ACCESS-169
+  - T-ACCESS-170
+  - T-ACCESS-171
+  - T-ACCESS-172
+  - T-ACCESS-173
+  - T-ACCESS-174
+  - T-ACCESS-175
+  - T-ACCESS-176
+  - T-ACCESS-177
 acceptance: "阶段一至阶段五（含子里程碑）按序完成设计落地、存留非设计缺陷复核修复、新一代租户审计与权限排障体系落地、全量回归（含容器与 E2E）通过、受影响权威设计回写且索引一致后归档。"
 last_updated: 2026-12-06
 ---
@@ -24,7 +33,7 @@ last_updated: 2026-12-06
 
 ## 非目标
 
-- 本计划当前已进入阶段一拆卡就绪状态，阶段二至阶段五任务卡按阶段推进时拆出并回填至 `tasks:[]`。
+- 本计划已完成阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）并拆出阶段二（`T-ACCESS-169` ~ `T-ACCESS-177`），阶段三至阶段五任务卡按阶段推进时拆出并回填至 `tasks:[]`。
 - 不建设多租户时区体系，不拆分新微服务，不引入外部消息队列，全库不使用物理外键。
 - 不承担历史生产库在线迁移兼容（项目尚未上线；首个正式版本发布前允许重写 Flyway `V1`，暂不建设老租户增量升级版本链）。
 - 不预先建设轻量同步协议、L2 缓存抖动/single-flight、新租约表或无审计承载期的 `AUDIT_ONLY` 空扩展点。
@@ -104,7 +113,7 @@ last_updated: 2026-12-06
 
 ## 任务清单
 
-唯一权威任务清单与状态见[任务看板](../tasks/README.md)。阶段一已拆出 6 张原子任务卡并登记；阶段二至阶段五按阶段准入拆卡回填。
+唯一权威任务清单与状态见[任务看板](../tasks/README.md)。阶段一（6 卡）已完成，阶段二（里程碑 2A/2B/2C 及联合验收，共 9 卡）已拆出并登记；阶段三至阶段五按阶段准入拆卡回填。
 
 | ID | 标题 | 状态 | 直接依赖 |
 |---|---|---|---|
@@ -114,6 +123,15 @@ last_updated: 2026-12-06
 | [T-ACCESS-166](../tasks/T-ACCESS-166.md) | 缓存瘦身（移除 L1_L2/RTopic）与 Redis 事务锁有界等待及耗时观测 | ✅ | — |
 | [T-ACCESS-167](../tasks/T-ACCESS-167.md) | 租户门禁云原生化与原生会话 credential_version | ✅ | T-ACCESS-163、T-ACCESS-165 |
 | [T-ACCESS-168](../tasks/T-ACCESS-168.md) | 阶段一联合回归验收与基线文档回写 | ✅ | T-ACCESS-163、T-ACCESS-164、T-ACCESS-165、T-ACCESS-166、T-ACCESS-167 |
+| [T-ACCESS-169](../tasks/T-ACCESS-169.md) | 类型强约束列结构化、去物理外键、类型关系表与业务域简化（2A-1） | ⚙️ | T-ACCESS-168 |
+| [T-ACCESS-170](../tasks/T-ACCESS-170.md) | 主体/组织/角色规范化、取消菜单投影与统一投影清理（2A-2） | ⚙️ | T-ACCESS-168 |
+| [T-ACCESS-171](../tasks/T-ACCESS-171.md) | 统一资源删除、授权乐观锁独立版本表与授权管线拆解（2A-3，含 2A 端到端回归） | ⚙️ | T-ACCESS-169、T-ACCESS-170 |
+| [T-ACCESS-172](../tasks/T-ACCESS-172.md) | 操作模型去位掩码、操作蕴含 DAG 与依赖图操作 ID 化（2B-1） | ⚙️ | T-ACCESS-171 |
+| [T-ACCESS-173](../tasks/T-ACCESS-173.md) | 共享内核与三执行器权限查询引擎重写（2B-2） | ⚙️ | T-ACCESS-172 |
+| [T-ACCESS-174](../tasks/T-ACCESS-174.md) | preview-grant-plan 有效操作/来源链后端增强与前端操作 ID 端到端切透（2B-3，含 2B 端到端回归） | ⚙️ | T-ACCESS-173 |
+| [T-ACCESS-175](../tasks/T-ACCESS-175.md) | Google CEL 共享运行时、授权行内联条件与互斥规则即时失效（2C-1） | ⚙️ | T-ACCESS-174 |
+| [T-ACCESS-176](../tasks/T-ACCESS-176.md) | Gateway CEL 求值与快照显式条件身份协议及前端 CEL 编辑器（2C-2，含 2C 端到端回归） | ⚙️ | T-ACCESS-175 |
+| [T-ACCESS-177](../tasks/T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ⚙️ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176 |
 
 ## 归档条件
 
@@ -123,5 +141,5 @@ last_updated: 2026-12-06
 
 ## 当前进度
 
-- **当前状态**：`active`（2026-12-04 目标方案与分阶段计划已定稿；三份暂停计划已完成归档；阶段一 6 张原子任务卡 `T-ACCESS-163` ~ `T-ACCESS-168` 已于 2026-12-05 ~ 2026-12-06 全部完成，全量回归含容器/heavy/E2E 与前端门禁通过，阶段一达成准出条件）。
-- **下一步**：按里程碑 2A 设计锚点核对受影响权威文档与架构测试，拆出阶段二里程碑 2A 原子任务卡并回填至 `tasks:[]`。
+- **当前状态**：`active`（2026-12-04 目标方案与分阶段计划已定稿；三份暂停计划已完成归档；阶段一 6 张原子任务卡 `T-ACCESS-163` ~ `T-ACCESS-168` 已于 2026-12-05 ~ 2026-12-06 全部完成并提交；阶段二 9 张原子任务卡 `T-ACCESS-169` ~ `T-ACCESS-177` 已拆卡登记）。
+- **下一步**：启动阶段二里程碑 2A 首批可并行任务卡 [T-ACCESS-169](../tasks/T-ACCESS-169.md) 与 [T-ACCESS-170](../tasks/T-ACCESS-170.md)。
