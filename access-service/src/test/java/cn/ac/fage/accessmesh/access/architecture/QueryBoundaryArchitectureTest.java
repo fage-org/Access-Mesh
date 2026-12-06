@@ -35,15 +35,15 @@ class QueryBoundaryArchitectureTest {
 
     private static final String BASE = "cn.ac.fage.accessmesh.access";
 
-    /** 能力包（§8.1；sync/engine/projection/bootstrap/infrastructure 非能力包不在此列） */
+    /** 能力包（§8.1；sync/engine/projection/bootstrap/infrastructure 非能力包不在此列；platform 随 system_config 剥离清空） */
     static final List<String> CAPABILITY_PACKAGES = List.of(
         "auth", "user", "org", "menu", "role", "grant",
-        "resource", "type", "domain", "rule", "audit", "platform", "tenant");
+        "resource", "type", "domain", "rule", "audit", "tenant");
 
     /** 登记的顶层包（落位兜底断言的允许集合；§8.1） */
     static final List<String> TOP_LEVEL_PACKAGES = List.of(
         "auth", "user", "org", "menu", "role", "grant",
-        "resource", "type", "domain", "rule", "audit", "platform", "tenant",
+        "resource", "type", "domain", "rule", "audit", "tenant",
         "sync", "engine", "projection", "bootstrap", "infrastructure");
 
     private static JavaClasses classes;

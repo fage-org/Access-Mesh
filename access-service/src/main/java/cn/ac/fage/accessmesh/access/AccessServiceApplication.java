@@ -28,7 +28,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
     "cn.ac.fage.accessmesh.access.domain.mapper",
     "cn.ac.fage.accessmesh.access.rule.mapper",
     "cn.ac.fage.accessmesh.access.audit.mapper",
-    "cn.ac.fage.accessmesh.access.platform.mapper",
     "cn.ac.fage.accessmesh.access.sync.mapper",
     "cn.ac.fage.accessmesh.access.infrastructure.mapper",
     "cn.ac.fage.accessmesh.access.infrastructure.credential.mapper"

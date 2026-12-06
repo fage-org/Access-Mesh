@@ -4,7 +4,7 @@ package cn.ac.fage.accessmesh.access.infrastructure;
  * 唯一可信请求上下文持有者（T-ACCESS-004）。
  * <p>
  * 使用 ThreadLocal 承载当前执行线程的 {@link RequestContext}（tenantId / operatorId /
- * callerType / verifiedServiceCode / delegatedClientId / requestId 六要素）。只有统一安全入口
+ * callerType / verifiedServiceCode / requestId 五要素）。只有统一安全入口
  * （{@link RequestContextInterceptor}）可以绑定；业务代码只能读取。
  * </p>
  * <p>
@@ -70,12 +70,6 @@ public final class AccessRequestContext {
     public static String getServiceCode() {
         RequestContext ctx = CTX.get();
         return ctx == null ? null : ctx.serviceCode();
-    }
-
-    /** OAuth2 委托客户端标识；非 OAuth2 JWT 委托调用或未绑定时返回 null（T-ACCESS-013）。 */
-    public static String getDelegatedClientId() {
-        RequestContext ctx = CTX.get();
-        return ctx == null ? null : ctx.delegatedClientId();
     }
 
     /**

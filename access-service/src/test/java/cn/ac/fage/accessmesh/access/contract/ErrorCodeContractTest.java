@@ -77,7 +77,9 @@ class ErrorCodeContractTest {
         Map.entry("DEPLOYMENT_JOB_READONLY", 10603),
         Map.entry("AUDIT_EXPORT_LIMIT_EXCEEDED", 11201),
         Map.entry("NOTICE_STATUS_CONFLICT", 10402),
-        Map.entry("JOB_CRON_INVALID", 10602));
+        Map.entry("JOB_CRON_INVALID", 10602),
+        Map.entry("CONFIG_KEY_NAMESPACE_INVALID", 20047),
+        Map.entry("CONFIG_KEY_SYSTEM_IMMUTABLE", 20064));
 
     /**
      * 归并前基线（git 5f1e65dd5^，管理段 + 权限段全量条目）。T-ACCESS-038 合一后键 =

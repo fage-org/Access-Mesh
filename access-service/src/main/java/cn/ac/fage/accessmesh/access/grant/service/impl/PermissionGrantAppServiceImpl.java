@@ -142,6 +142,12 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
 
         List<RoleResourcePermission> allPermissions = rolePermMapper
             .selectValidByRoleId(tenantId, roleId);
+        log.info("IAM_AUDIT tenantId={} operatorId={} action=GRANT_PLAN_APPLY roleId={} creates={} updates={} removes={} totalPermissions={}",
+            tenantId, operatorId, roleId,
+            req.plan() == null ? 0 : req.plan().createItems().size(),
+            req.plan() == null ? 0 : req.plan().updateItems().size(),
+            req.plan() == null ? 0 : req.plan().removeIds().size(),
+            allPermissions.size());
         return toItemRespList(tenantId, allPermissions);
     }
 

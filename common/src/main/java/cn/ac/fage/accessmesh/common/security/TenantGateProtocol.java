@@ -40,6 +40,14 @@ public final class TenantGateProtocol {
         return "access:tenant-gate:" + tenantId;
     }
 
+    /** Redis 对非字符串键执行 GET 时回复 WRONGTYPE：这是格式非法的门禁记录，不是 Redis 故障。 */
+    public static boolean isWrongType(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause.getMessage() != null && cause.getMessage().startsWith("WRONGTYPE")) return true;
+        }
+        return false;
+    }
+
     static String scriptText() {
         return SCRIPT_TEXT;
     }

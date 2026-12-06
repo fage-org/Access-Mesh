@@ -4,6 +4,8 @@ import cn.ac.fage.accessmesh.common.lock.RedisTransactionLocks;
 import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
+
 /**
  * 树结构写路径分布式锁（T-PERM-044：四棵树 move 并发成环窗口收口）。
  * <p>
@@ -22,8 +24,8 @@ import org.springframework.stereotype.Component;
  * 由 watchdog 停止后的 lease TTL 兜底释放。
  * </p>
  * <p>
- * 等待有界（T-ACCESS-166）：等待竞争锁最多 {@code accessmesh.lock.wait-timeout}（默认 8s），按
- * 每把锁各计一次，同一事务串行取多把树锁的入口不共享预算；超时抛
+ * 等待有界（T-ACCESS-166，阶段一评审加固）：同一事务内所有树写锁与主体锁共享一份总等待预算
+ * {@code accessmesh.lock.wait-timeout}（默认 8s），串行取多把锁不再放大为 N 倍；预算耗尽抛
  * {@link cn.ac.fage.accessmesh.common.lock.LockBusyException}，事务回滚并由
  * {@link LockBusyExceptionHandler} 映射为 HTTP 409 + 并发繁忙码——持锁事务滞留时并发请求
  * 不再无限排队耗尽 Servlet 线程与数据库连接。取锁与持锁耗时经
@@ -91,8 +93,10 @@ public class TreeWriteLockSupport {
      */
     public void lockTreeWrites(Long tenantId, TreeLockTarget target) {
         String key = lockKey(tenantId, target);
+        Duration budget = lockObservation.remainingWaitBudget("tree:" + key, lockProperties.waitTimeout());
+        Duration effectiveWait = budget != null ? budget : lockProperties.waitTimeout();
         long started = lockObservation.start();
-        RedisTransactionLocks.lock(redissonClient, key, lockProperties.waitTimeout());
+        RedisTransactionLocks.lock(redissonClient, key, effectiveWait);
         lockObservation.acquired("tree:" + key, tenantId, started);
     }
 

@@ -64,7 +64,7 @@ public final class RedisTenantGateStore {
             });
         } catch (RedisPipelineException exception) {
             // 流水线中任一命令出错即整体失败；类型不符的记录不是 Redis 故障，退回逐键读取
-            if (!isWrongType(exception)) throw exception;
+            if (!TenantGateProtocol.isWrongType(exception)) throw exception;
             return readOneByOne(ids);
         }
         if (values == null || values.size() != ids.size()) {
@@ -91,17 +91,9 @@ public final class RedisTenantGateStore {
         try {
             return redis.opsForValue().get(TenantGateProtocol.key(tenantId));
         } catch (DataAccessException exception) {
-            if (!isWrongType(exception)) throw exception;
+            if (!TenantGateProtocol.isWrongType(exception)) throw exception;
             return null;
         }
-    }
-
-    /** Redis 对非字符串键执行 GET 时回复 WRONGTYPE：这是格式非法的门禁记录，不是 Redis 故障。 */
-    private static boolean isWrongType(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause.getMessage() != null && cause.getMessage().startsWith("WRONGTYPE")) return true;
-        }
-        return false;
     }
 
     /** 预阻断：须在数据库租户行锁内、写入状态变更之前调用；记录带过期时间，遗留阻断由修复或过期收敛。 */

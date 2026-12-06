@@ -51,7 +51,7 @@ import java.util.UUID;
  *       租户门禁回源端点 /internal/tenant-gate/resolve → 匿名上下文（端点自带数据库读取）</li>
  *   <li>OAuth2 JWT（Bearer 三段式，仅显式配置的开放路径 access.oauth2.resource-paths，
  *       默认仅 /api/access/auth/oauth2/userinfo）→ 验签 + 撤销黑名单 + 客户端启用校验 + 路径门禁
- *       （clientIds/scope/audience，T-ACCESS-013 独立映射）→ USER + delegatedClientId；
+ *       （clientIds/scope/audience，T-ACCESS-013 独立映射）→ USER；
  *       未配置路径上委托令牌默认拒绝（业务 API 逐项显式放开，不得通配 /auth/oauth2/**）</li>
  *   <li>Sa-Token 会话 → USER（会话权威：operatorId=loginId、tenantId=session 租户；
  *       X-Tenant-Id / X-User-Id 头存在必须与会话一致，否则 403 拒绝伪造头）</li>
@@ -425,7 +425,7 @@ public class RequestContextInterceptor implements AsyncHandlerInterceptor {
      * （sys_oauth2_client 租户内唯一键点查，按载荷 tenant_id claim 定位，不经缓存，
      * 禁用立即失效；T-ACCESS-097）→ 路径门禁
      * （clientIds 限定 / requiredScopes 子集校验 / audience 匹配，独立映射模型，
-     * 不接入权限判定面）→ 绑定委托用户上下文（USER + delegatedClientId）。
+     * 不接入权限判定面）→ 绑定用户上下文（USER）。
      * 认证失败（验签/黑名单/客户端禁用）→ 401；授权不足（scope/audience/clientIds）→ 403。
      */
     private boolean authenticateOAuth2Jwt(HttpServletRequest request, HttpServletResponse response,
@@ -543,7 +543,7 @@ public class RequestContextInterceptor implements AsyncHandlerInterceptor {
 
         tenantAccess.requireEpoch(tenantId,OAuth2JwtSupport.tenantEpochOf(payloads));
         AccessRequestContext.bind(
-            RequestContext.delegatedUser(tenantId, operatorId, clientId).withRequestId(requestId));
+            RequestContext.user(tenantId, operatorId).withRequestId(requestId));
         setMdc(requestId, String.valueOf(operatorId),
             tenantId == null ? null : String.valueOf(tenantId), null);
         return true;

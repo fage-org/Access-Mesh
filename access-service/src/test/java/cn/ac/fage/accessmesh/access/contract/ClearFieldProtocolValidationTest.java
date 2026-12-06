@@ -51,7 +51,6 @@ class ClearFieldProtocolValidationTest {
     static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> remainingFields() {
         return java.util.stream.Stream.of(
             org.junit.jupiter.params.provider.Arguments.of(cn.ac.fage.accessmesh.access.rule.dto.req.ConditionUpdateReq.class, "description", "{\"code\":\"condition\"}"),
-            org.junit.jupiter.params.provider.Arguments.of(cn.ac.fage.accessmesh.access.platform.dto.req.SystemConfigReq.class, "description", "{\"configKey\":\"access.test\",\"configValue\":\"{}\"}"),
             org.junit.jupiter.params.provider.Arguments.of(cn.ac.fage.accessmesh.access.menu.dto.req.MenuUpdateReq.class, "icon", "{\"id\":1}"),
             org.junit.jupiter.params.provider.Arguments.of(cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientUpdateReq.class, "redirectUris", "{\"id\":1}"),
             org.junit.jupiter.params.provider.Arguments.of(cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientUpdateReq.class, "scopes", "{\"id\":1}"),
@@ -167,7 +166,6 @@ class ClearFieldProtocolValidationTest {
             JsonMapper.builder().configureForJackson2().build();
         java.util.List<Class<?>> dtos = java.util.List.of(
             cn.ac.fage.accessmesh.access.rule.dto.req.ConditionUpdateReq.class,
-            cn.ac.fage.accessmesh.access.platform.dto.req.SystemConfigReq.class,
             cn.ac.fage.accessmesh.access.menu.dto.req.MenuUpdateReq.class,
             cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientUpdateReq.class,
             UserUpdateReq.class, AbstractUserUpdateReq.class, TypeUpdateReq.class,

@@ -3,6 +3,9 @@ package cn.ac.fage.accessmesh.access.characterization;
 import cn.ac.fage.accessmesh.access.menu.mapper.SysMenuMapper;
 import cn.ac.fage.accessmesh.access.org.mapper.SysOrgMapper;
 import cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator;
+import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
+import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainServiceImpl;
+import cn.ac.fage.accessmesh.access.user.mapper.AbstractUserMapper;
 import cn.ac.fage.accessmesh.access.menu.dto.req.MenuCreateReq;
 import cn.ac.fage.accessmesh.access.menu.dto.req.MenuUpdateReq;
 import cn.ac.fage.accessmesh.access.menu.service.domain.MenuDomainService;
@@ -97,6 +100,10 @@ class TreeCycleHardeningPgIT {
 
     @Autowired
     private AbstractRoleMapper abstractRoleMapper;
+    @Autowired
+    private AbstractUserMapper abstractUserMapper;
+    @Autowired
+    private SubjectDomainService subjectDomainService;
     @Autowired
     private SysOrgMapper sysOrgMapper;
     @Autowired
@@ -372,6 +379,49 @@ class TreeCycleHardeningPgIT {
             // 持有者事务结束（两次重入各自释放、配平）：锁完全释放，恢复可取
             assertThat(probe.tryLock()).as("持有者事务结束后锁应完全释放").isTrue();
             probe.unlock();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("主体锁等待有界：持锁事务未释放时，PG lock_timeout 触发 55P03 并转换为 LockBusyException")
+    void subjectAdvisoryLockTimesOutIntoLockBusyException() throws Exception {
+        var shortProps = new LockProperties(Duration.ofMillis(200), new LockProperties.Observe(0, 0));
+        var shortObserve = new LockObserveSupport(shortProps, System::nanoTime);
+        var impatientSubjects = new SubjectDomainServiceImpl(
+            abstractUserMapper, abstractRoleMapper, null, null, null, shortObserve);
+
+        TransactionTemplate txn = new TransactionTemplate(transactionManager);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch locked = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            Future<?> holder = pool.submit(() -> txn.executeWithoutResult(status -> {
+                subjectDomainService.lockUserWrites(TENANT);
+                locked.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<LockBusyException> waiter = pool.submit(() -> {
+                try {
+                    txn.executeWithoutResult(status -> impatientSubjects.lockUserWrites(TENANT));
+                    return null;
+                } catch (LockBusyException busy) {
+                    return busy;
+                }
+            });
+            assertThat(waiter.get(10, TimeUnit.SECONDS))
+                .as("主体锁竞争超时必须抛出 LockBusyException（HTTP 409/11114）")
+                .isNotNull();
+
+            release.countDown();
+            holder.get(5, TimeUnit.SECONDS);
         } finally {
             pool.shutdownNow();
         }

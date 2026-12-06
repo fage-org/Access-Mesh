@@ -22,11 +22,6 @@ import {
   TYPE_DEF_VIEW_PERMS
 } from "../src/views/system/type-def/utils/perms";
 import {
-  SYSTEM_CONFIG_PERMS as SCP,
-  SYSTEM_CONFIG_PERM_LIST,
-  SYSTEM_CONFIG_VIEW_PERMS
-} from "../src/views/system/config/utils/perms";
-import {
   BIZ_DOMAIN_PERMS as BDP,
   BIZ_DOMAIN_PERM_LIST,
   BIZ_DOMAIN_VIEW_PERMS
@@ -109,7 +104,6 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     ...ORG_USER_PERM_LIST,
     ...ROLE_MANAGE_PERM_LIST,
     ...TYPE_DEF_PERM_LIST,
-    ...SYSTEM_CONFIG_PERM_LIST,
     ...BIZ_DOMAIN_PERM_LIST,
     ...SERVICE_INTERFACE_PERM_LIST,
     ...RESOURCE_OPERATION_PERM_LIST,
@@ -123,7 +117,6 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     ...ORG_USER_VIEW_PERMS,
     ...ROLE_MANAGE_VIEW_PERMS,
     ...TYPE_DEF_VIEW_PERMS,
-    ...SYSTEM_CONFIG_VIEW_PERMS,
     P.ORG_ADD,
     P.ORG_EDIT,
     P.ORG_DELETE,
@@ -152,7 +145,6 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     ...ORG_USER_VIEW_PERMS,
     ...ROLE_MANAGE_VIEW_PERMS,
     ...TYPE_DEF_VIEW_PERMS,
-    ...SYSTEM_CONFIG_VIEW_PERMS,
     P.USER_ROLE_ASSIGN,
     P.USER_ROLE_REVOKE,
     RP.ROLE_ADD,
@@ -160,7 +152,6 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     TP.TYPE_ADD,
     TP.TYPE_EDIT,
     TP.TYPE_DELETE,
-    SCP.CONFIG_SAVE,
     BDP.DOMAIN_VIEW,
     BDP.CONFIG_SAVE,
     SIP.SERVICE_VIEW,
@@ -190,7 +181,6 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     ...ORG_USER_VIEW_PERMS,
     ...ROLE_MANAGE_VIEW_PERMS,
     ...TYPE_DEF_VIEW_PERMS,
-    ...SYSTEM_CONFIG_VIEW_PERMS,
     ...BIZ_DOMAIN_VIEW_PERMS,
     ...SERVICE_INTERFACE_VIEW_PERMS,
     ...RESOURCE_OPERATION_VIEW_PERMS,

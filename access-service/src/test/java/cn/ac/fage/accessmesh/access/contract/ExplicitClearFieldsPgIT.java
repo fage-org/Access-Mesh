@@ -83,35 +83,11 @@ class ExplicitClearFieldsPgIT {
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     private cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator adminPermissionValidator;
     @Autowired
-    private cn.ac.fage.accessmesh.access.platform.service.SystemConfigAppService systemConfigs;
-    @Autowired
     private cn.ac.fage.accessmesh.access.rule.service.ConditionAppService conditions;
     @Autowired
     private cn.ac.fage.accessmesh.access.menu.service.MenuWriteAppService menus;
     @Autowired
     private cn.ac.fage.accessmesh.access.auth.service.Oauth2ClientAppService oauthClients;
-
-    @Test
-    void shouldPersistDescriptionClear_andKeepNullOmissionConsistentWithResponse() {
-        var created = systemConfigs.upsertSystemConfig(TENANT,
-            new cn.ac.fage.accessmesh.access.platform.dto.req.SystemConfigReq("access.clear-description", "{}", "before", null));
-        var unchanged = systemConfigs.upsertSystemConfig(TENANT,
-            new cn.ac.fage.accessmesh.access.platform.dto.req.SystemConfigReq(created.configKey(), "{}", null, false));
-        assertThat(unchanged.description()).isEqualTo("before");
-        var cleared = systemConfigs.upsertSystemConfig(TENANT,
-            new cn.ac.fage.accessmesh.access.platform.dto.req.SystemConfigReq(created.configKey(), "{}", null, true));
-        assertThat(cleared.description()).isNull();
-        assertThat(systemConfigs.getSystemConfig(TENANT, created.configKey()).description()).isNull();
-    }
-
-    @Test
-    void shouldRejectClear_whenCreatingSystemConfig() {
-        assertThatThrownBy(() -> systemConfigs.upsertSystemConfig(TENANT,
-            new cn.ac.fage.accessmesh.access.platform.dto.req.SystemConfigReq("access.clear-new", "{}", null, true)))
-            .isInstanceOf(BizException.class);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM system_config WHERE tenant_id=? AND config_key=?",
-            Long.class, TENANT, "access.clear-new")).isZero();
-    }
 
     @Test
     void shouldPersistConditionDescriptionClear() {

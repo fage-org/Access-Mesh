@@ -33,8 +33,7 @@ last_reviewed: 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更
 | **ServiceIntegration（服务集成）** | `service_config`, `resource_api_mapping`, `resource_dependency` | 接入服务的注册信息和接口清单；接口与 Gateway 路径的映射储存在 `resource_api_mapping`；资源依赖规则表 `resource_dependency` 表达"授权源资源时自动补全目标资源权限"。API 类型资源由同步自动创建，标记 `ownerServiceCode` 和 `maintainSource=SERVICE_SYNC`。 |
 | **DomainConfig（域配置）**         | `biz_domain`, `domain_config`, `type_definition`                | 业务域是管理分区而非子租户；仅用于角色、资源、操作和子权限的分类与后台管理视角隔离；域配置约束域内允许的角色、资源、操作和子权限；类型定义（type_definition）完成 code-to-value 的稳定映射。                                                              |
 | **PermissionRule（权限规则）**     | `permission_condition`, `permission_conflict_rule`              | 可复用权限条件（时间范围/IP 白名单/黑名单）和冲突规则（角色互斥/权限互斥），在权限查询引擎管线中统一评估。                                                                                                                                       |
-| **Audit（审计）** | —（`platform_audit_log` 为独立平台审计，不属于引擎） | 租户侧旧审计（`permission_change_log`、`operation_log`、`sys_login_log`）已随 T-ACCESS-164 移除，入口日志与内部动态日志机制不再存在，引擎冲突证据改为 `CONFLICT_DETECTED` 本地 WARN 日志。> **2026-06-20 审计 S-001**：`permission_version` 表与机制已决策完全删除（design-review §A'-3 + v3.5 §9.2），缓存失效改由 Redis pub/sub 主动广播 + TTL 兜底，详见 core-flows.md「缓存与一致性」。
-| **SystemConfig（系统配置）**       | `system_config`                                                 | 租户级配置（角色唯一性、默认策略等）。                                                                                                                                                                                                                    |
+| **Audit（审计）** | —（`platform_audit_log` 为独立平台审计，不属于引擎） | 租户侧旧审计（`permission_change_log`、`operation_log`、`sys_login_log`）已随 T-ACCESS-164 移除，入口日志与内部动态日志机制不再存在，引擎冲突证据改为 `CONFLICT_DETECTED` 本地 WARN 日志。> **2026-06-20 审计 S-001**：`permission_version` 表与机制已决策完全删除（design-review §A'-3 + v3.5 §9.2），缓存失效改由 Redis pub/sub 主动广播 + TTL 兜底，详见 core-flows.md「缓存与一致性」。 |
 
 ## 分层架构
 

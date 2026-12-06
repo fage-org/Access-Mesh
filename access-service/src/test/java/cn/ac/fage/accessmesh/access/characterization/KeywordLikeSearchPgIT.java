@@ -2,7 +2,6 @@ package cn.ac.fage.accessmesh.access.characterization;
 
 import cn.ac.fage.accessmesh.access.org.mapper.SysOrgMapper;
 import cn.ac.fage.accessmesh.access.user.mapper.SysUserMapper;
-import cn.ac.fage.accessmesh.access.platform.mapper.SystemConfigMapper;
 import cn.ac.fage.accessmesh.access.tenant.mapper.TenantMapper;
 import cn.ac.fage.accessmesh.access.audit.mapper.PlatformAuditLogMapper;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
@@ -67,8 +66,6 @@ class KeywordLikeSearchPgIT {
     @Autowired
     private TypeDefinitionMapper typeDefinitionMapper;
     @Autowired
-    private SystemConfigMapper systemConfigMapper;
-    @Autowired
     private BizDomainMapper bizDomainMapper;
     @Autowired
     private AbstractRoleMapper abstractRoleMapper;
@@ -90,16 +87,6 @@ class KeywordLikeSearchPgIT {
             typeDefinitionMapper.selectPageByCondition(TENANT, null, "LOCAL", 10, 0);
         assertThat(rows).extracting(cn.ac.fage.accessmesh.access.type.entity.TypeDefinition::getTypeCode)
             .contains("LOCAL_USER");
-    }
-
-    @Test
-    @DisplayName("system-config keyword：config_key/description LIKE 命中")
-    void shouldSearchSystemConfigByKeyword() {
-        jdbc.update("INSERT INTO system_config (tenant_id, config_key, config_value, description) "
-            + "VALUES (1, 'kwtest.cfg', '{}', 'keyword 回归夹具')");
-        assertThat(systemConfigMapper.selectPageByCondition(TENANT, "kwtest", 10, 0))
-            .extracting(cn.ac.fage.accessmesh.access.platform.entity.SystemConfig::getConfigKey)
-            .contains("kwtest.cfg");
     }
 
     @Test

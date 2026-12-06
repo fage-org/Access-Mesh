@@ -23,6 +23,7 @@ import cn.ac.fage.accessmesh.access.tenant.dto.TenantStatusReq;
 import cn.ac.fage.accessmesh.access.tenant.entity.SysTenant;
 import cn.ac.fage.accessmesh.access.tenant.service.TenantAppService;
 import cn.ac.fage.accessmesh.access.tenant.service.TenantGateFacts;
+import cn.ac.fage.accessmesh.access.tenant.service.TenantGateRepairAppService;
 import cn.ac.fage.accessmesh.access.tenant.service.TenantGateUnavailableException;
 import cn.ac.fage.accessmesh.access.tenant.service.TenantSessionCredentials;
 import cn.ac.fage.accessmesh.access.tenant.service.domain.TenantDomainService;
@@ -47,6 +48,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 开通和状态变更拥有显式提交边界，数据库与审计先提交，再发布运行时门禁。
@@ -69,6 +71,7 @@ public class TenantAppServiceImpl implements TenantAppService {
     private final AccessBootstrapInitializer graph;
     private final PlatformAuditDomainService audit;
     private final RedisTenantGateStore gates;
+    private final TenantGateRepairAppService repair;
     private final TenantSessionCredentials sessionCredentials;
     private final LoginFailureStore failures;
     private final PasswordResetLockSupport passwordResetLocks;
@@ -77,6 +80,7 @@ public class TenantAppServiceImpl implements TenantAppService {
     public TenantAppServiceImpl(TenantDomainService tenants, PlatformAccountGuard guard, UserDomainService users,
                                 TenantBaselineInitializer baseline, AccessBootstrapInitializer graph,
                                 PlatformAuditDomainService audit, RedisTenantGateStore gates,
+                                TenantGateRepairAppService repair,
                                 TenantSessionCredentials sessionCredentials,
                                 LoginFailureStore failures, PlatformTransactionManager manager,
                                 PasswordResetLockSupport passwordResetLocks) {
@@ -87,6 +91,7 @@ public class TenantAppServiceImpl implements TenantAppService {
         this.graph = graph;
         this.audit = audit;
         this.gates = gates;
+        this.repair = repair;
         this.sessionCredentials = sessionCredentials;
         this.failures = failures;
         this.passwordResetLocks = passwordResetLocks;
@@ -171,19 +176,31 @@ public class TenantAppServiceImpl implements TenantAppService {
         if (req.status() == null || (req.status() != 0 && req.status() != 1)) {
             throw error(AccessErrorCode.ADMIN_INVALID_PARAM);
         }
-        StatusChange change = Objects.requireNonNull(transaction.execute(status -> {
-            tenants.lock(req.id());
-            var actor = guard.requireOperator();
-            // 行锁内读到的即最新事实（锁查询已清理 MyBatis 会话缓存）；状态不变时不触碰门禁。
-            SysTenant before = requireTenant(req.id());
-            boolean changed = !Objects.equals(before.getStatus(), req.status());
-            if (changed) block(req.id(), before);
-            tenants.updateStatus(req.id(), req.status(), actor.id());
-            audit.record(actor, req.id(), "sys_tenant", String.valueOf(req.id()),
-                req.status() == 0 ? "TENANT_DISABLE" : "TENANT_ENABLE_REQUESTED", "SUCCESS",
-                req.status() == 0 ? "租户停用已提交" : "租户启用已登记，待门禁就绪");
-            return new StatusChange(requireTenant(req.id()), changed);
-        }));
+        AtomicBoolean blocked = new AtomicBoolean(false);
+        StatusChange change;
+        try {
+            change = Objects.requireNonNull(transaction.execute(status -> {
+                tenants.lock(req.id());
+                var actor = guard.requireOperator();
+                // 行锁内读到的即最新事实（锁查询已清理 MyBatis 会话缓存）；状态不变时不触碰门禁。
+                SysTenant before = requireTenant(req.id());
+                boolean changed = !Objects.equals(before.getStatus(), req.status());
+                if (changed) {
+                    block(req.id(), before);
+                    blocked.set(true);
+                }
+                tenants.updateStatus(req.id(), req.status(), actor.id());
+                audit.record(actor, req.id(), "sys_tenant", String.valueOf(req.id()),
+                    req.status() == 0 ? "TENANT_DISABLE" : "TENANT_ENABLE_REQUESTED", "SUCCESS",
+                    req.status() == 0 ? "租户停用已提交" : "租户启用已登记，待门禁就绪");
+                return new StatusChange(requireTenant(req.id()), changed);
+            }));
+        } catch (RuntimeException exception) {
+            if (blocked.get()) {
+                repairAfterRollback(req.id());
+            }
+            throw exception;
+        }
         if (change.changed()) publish(change.tenant());
         Map<Long, TenantGateState> states = change.changed() ? null : readStates(List.of(req.id()));
         return TenantResp.from(change.tenant(), change.changed() ? TenantGateFacts.of(change.tenant())
@@ -219,7 +236,7 @@ public class TenantAppServiceImpl implements TenantAppService {
                 patch.setUpdatedAt(LocalDateTime.now());
                 patch.setUpdatedBy(PLATFORM_ACTOR_ID);
                 users.update(patch);
-                sessionCredentials.rotate(admin.getId(), credentialVersion, false);
+                sessionCredentials.rotate(admin.getId(), credentialVersion);
             } finally {
                 AccessRequestContext.restore(previous);
             }
@@ -245,6 +262,15 @@ public class TenantAppServiceImpl implements TenantAppService {
             gates.block(id, TenantGateFacts.of(current));
         } catch (RuntimeException exception) {
             throw new TenantGateUnavailableException(exception);
+        }
+    }
+
+    /** 事务回滚后立即触发一次持行锁修复，消除遗留 BLOCKED 导致的持续回源穿透；失败只告警不覆盖原异常。 */
+    private void repairAfterRollback(long tenantId) {
+        try {
+            repair.repair(List.of(tenantId));
+        } catch (RuntimeException repairFailure) {
+            log.warn("Immediate tenant gate repair after rollback failed tenantId={}", tenantId, repairFailure);
         }
     }
 

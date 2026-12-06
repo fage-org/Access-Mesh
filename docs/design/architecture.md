@@ -206,9 +206,8 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 | 4   | 菜单管理    | ~6         | sys_menu                     | 菜单树CRUD + 权限标识配置                                       |
 | 5   | 角色管理    | ~4         | -（权限面表）               | 功能角色列表经 role 能力只读查询（UserRoleQueryAppService，原 application.query）；角色/授权管理直接使用权限面接口，旧 admin 侧代理端点已删除（T-ADMIN-024，无映射 404） |
 | 6   | 审计    | ~3         | platform_audit_log           | 平台审计：平台运营写操作的同事务成功审计与失败/PENDING 切面；租户旧审计三表已随 T-ACCESS-164 移除，失败尝试与网关拒绝改本地 WARN 日志 |
-| 7   | 系统设置    | ~3         | system_config（合并表）      | 系统级参数配置 CRUD（`admin.*`/`permission.*`/`access.*` 命名空间） |
 
-**接口总数不在此维护**（2026-08 口径：文档不携带活计数，实际路径/DTO 清单以 `HttpApiPathSnapshotTest` 快照为唯一载体；管理面 sys_* 表以权威 DDL 为准；sys_config/sys_audit_log 曾并入合并表 system_config/operation_log，sys_sync_task 已随 T-ACCESS-005 退役，operation_log 与另两张租户审计表已随 T-ACCESS-164 退役，字典/公告/文件/定时任务四族的表已随 T-ACCESS-165 退役）
+**接口总数不在此维护**（2026-08 口径：文档不携带活计数，实际路径/DTO 清单以 `HttpApiPathSnapshotTest` 快照为唯一载体；管理面 sys_* 表以权威 DDL 为准；sys_config/sys_audit_log 曾并入合并表 system_config/operation_log，sys_sync_task 已随 T-ACCESS-005 退役，operation_log 与另两张租户审计表已随 T-ACCESS-164 退役，字典/公告/文件/定时任务四族的表已随 T-ACCESS-165 退役，零消费的 `system_config` 表已随 T-ACCESS-168 退役）
 
 ### 3.3 核心模型设计概要
 

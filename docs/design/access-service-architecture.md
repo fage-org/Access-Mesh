@@ -158,16 +158,12 @@ cn.ac.fage.accessmesh.access
 
 ### 5.2 表合并边界
 
-| 目标表 | 来源 | 约束 |
-|---|---|---|
-| `system_config` | `sys_config` + 原 `system_config` | `tenant_id + config_key` 唯一；JSONB 值；键使用 `admin.*`、`permission.*`、`access.*` 命名空间 |
+> **`system_config` 已移除（T-ACCESS-168）**：原合并表 `system_config`（`sys_config` + 原 `system_config`，含 `admin.*`/`permission.*`/`access.*` 命名空间校验与 7 条未消费种子行）在阶段一评审确认零运行期消费方后整链删除，不再出现在最终 DDL。
 
 以下表保持独立：
 
 - 管理事实表与权限计算表：因语义不同不强行合并。
 - 原 `sys_dict_*`（业务字典）与 `type_definition`（权限类型定义）分别建表；`sys_dict_*` 已随 T-ACCESS-165 移除。
-
-**配置键命名空间（T-ACCESS-007 §5.2 落地）**：`system_config.config_key` 的唯一合法前缀为 `admin.`/`permission.`/`access.` 三值。存量种子键已全部迁移至 `admin.*`；`SystemConfigAppServiceImpl.upsertSystemConfig` 在权限校验后、触达数据访问前校验前缀，非法键 fail-closed 抛 `BizException`（`CONFIG_KEY_NAMESPACE_INVALID`），防止无命名空间键扩散。
 
 **租户旧审计表已移除（T-ACCESS-164）**：原合并列 `operation_log`（`sys_audit_log` + 原 `operation_log`，T-ACCESS-007）与独立的 `sys_login_log`、`permission_change_log` 已整体删除，不再出现在最终 DDL；仅 `platform_audit_log`（独立平台审计）保留，审计与留痕边界见 §8.2。
 
@@ -200,14 +196,13 @@ T-ACCESS-148 的实现把目录适用性放入资源领域，将其交给现有�
 
 ### 6.1 唯一请求上下文
 
-`access-service` 内只保留一个可信请求上下文 `AccessRequestContext`（infrastructure，T-ACCESS-004 落地），承载六要素：
+`access-service` 内只保留一个可信请求上下文 `AccessRequestContext`（infrastructure，T-ACCESS-004 落地；T-ACCESS-168 移除零消费的 `delegatedClientId`），承载五要素：
 
 - `tenantId`（已验证租户 ID）
 - `operatorId`（已验证操作者 ID）
 - `callerType`（五态：`PLATFORM` 独立平台运营账号 / `USER` 租户用户 / `SERVICE` 注册业务服务 / `TASK` 后台任务（固定图初始化等无请求上下文的内部执行）/ `ANONYMOUS` 公开路径）
 - `verifiedServiceCode`（已验证服务编码，仅 SERVICE 调用非 null）
-- `delegatedClientId`（OAuth2 委托客户端标识，仅 OAuth2 JWT 分支非 null，T-ACCESS-013 第五要素）
-- `requestId`（请求 ID：X-Request-Id 头值或拦截器兜底生成 UUID，仅 HTTP 入口绑定——T-PERM-021 F1.d 第六要素 2026-09-12；与 MDC traceId 单源同值，平台审计 `platform_audit_log.request_id` 的关联取值入口，无上下文写入由平台审计落库点合成）
+- `requestId`（请求 ID：X-Request-Id 头值或拦截器兜底生成 UUID，仅 HTTP 入口绑定——T-PERM-021 F1.d 2026-09-12；与 MDC traceId 单源同值，平台审计 `platform_audit_log.request_id` 的关联取值入口，无上下文写入由平台审计落库点合成）
 
 只有统一安全入口 `RequestContextInterceptor` 可以绑定上下文，业务代码只能读取（`AccessRequestContext` 提供便捷 getter 与 `snapshot()/restore()` 快照 API）。原始请求头不能未经验证直接成为租户、操作人或服务身份。`TenantContextHolder` 保留为兼容门面（set/get/clear 委托新上下文，约 60 处存量引用零迁移；T-ACCESS-012 收口时扁平化）。管理面与权限面共用一套 MyBatis-Flex 租户配置（`MybatisFlexTenantConfig` 的 TenantFactory 从 `TenantContextHolder` 取值；原共用 `TenantIdProvider` 已随 T-ACCESS-009 跨租户批量加载删除）。
 
@@ -225,7 +220,7 @@ T-ACCESS-148 的实现把目录适用性放入资源领域，将其交给现有�
 
 操作者绑定规则（T-ACCESS-004 落地；T-ACCESS-013 扩展 OAuth2 JWT 资源服务器）：`operatorId` 只在 Sa-Token 会话、签名验证通过或 OAuth2 JWT 验签通过后绑定（JWT 来源：`OAuth2JwtSupport`（Nimbus JOSE + JWT） HS256 + loginType + 超时校验 + `oauth2:blacklist:<jti>` 撤销检查）；内部凭证单独不授予操作者身份（SERVICE 调用 operatorId=null，管理接口权限判定 fail-closed）。服务身份绑定规则：内部凭证验证通过后 `X-Service-Code` 视为凭证持有者声明的服务身份（防无凭证外部伪造）；凭证持有者互冒充为已知限制，T-ACCESS-005/010 服务白名单收敛。**主体 ID 语义（§12 定稿）**：统一后 `operatorId` 承载的即主体 ID（`abstract_user.id` = `sys_user.id`），会话 `loginId` 与审计操作者同源，无需转换。
 
-OAuth2 密码代际与生命周期（T-ACCESS-082）：授权码、刷新记录和 JWT 同携密码盐前缀指纹、链首次签发时间及固定到期时间；兑换/刷新/JWT 入口复用 `OAuth2JwtSupport` 检查当前密码指纹和绝对期限，不新增用户表列、不使用 updated_at。首次授权以客户端 refresh TTL 固定链期限，轮换不续长、访问 JWT 不超出剩余期限。旧凭据缺字段即拒绝；管理员非自身重置与强制改密在原写事务内递增凭据代次并调用 Sa-Token logout 吊销目标租户原生会话，普通自身改密保留当前设备的原生会话（该账号其它设备上的会话因凭据代次落后失效，T-ACCESS-167）。完整线格式与发布影响见 [契约 §6.1/§7.7](access-service-api-contract.md#61-授权端点authoauth2)。
+OAuth2 密码代际与生命周期（T-ACCESS-082）：授权码、刷新记录和 JWT 同携密码盐前缀指纹、链首次签发时间及固定到期时间；兑换/刷新/JWT 入口复用 `OAuth2JwtSupport` 检查当前密码指纹和绝对期限，不新增用户表列、不使用 updated_at。首次授权以客户端 refresh TTL 固定链期限，轮换不续长、访问 JWT 不超出剩余期限。旧凭据缺字段即拒绝；全部密码修改与重置路径（含非自身重置、强制改密与普通自助改密）在原写事务内递增凭据代次并调用 Sa-Token logout 吊销目标账号全部租户原生会话（T-ACCESS-167 / T-ACCESS-168）。完整线格式与发布影响见 [契约 §6.1/§7.7](access-service-api-contract.md#61-授权端点authoauth2)。
 
 OAuth2 资源服务器与开放路径清单（T-ACCESS-013 落地，2026-08-22 设计定案）：
 
@@ -233,7 +228,7 @@ OAuth2 资源服务器与开放路径清单（T-ACCESS-013 落地，2026-08-22 �
 - **授权链**（`RequestContextInterceptor.authenticateOAuth2Jwt`）：验签 → 必填 claim（loginId/jti/client_id）→ 撤销黑名单（对全部开放路径生效，路径限定不产生绕过）→ 客户端启用动态校验（`OAuth2ClientDomainService.findActiveByClientId(tenantId, clientId)` 按验签载荷 tenant_id claim 租户内唯一键点查〔T-ACCESS-097：跨租户同名互不可见〕，不经缓存保证禁用立即失效；客户端禁用/删除 → 401）→ 路径门禁三重校验（`clientIds` 限定 / `requiredScopes` 令牌 scope 子集校验 / `audience` 令牌 aud 匹配；不满足 → 403 授权不足）→ 绑定委托用户上下文。
 - **scope → 权限映射采用独立映射模型**（设计定案，不接入权限判定面）：scope 保持 OAuth2 标准委托范围语义（签发时空格分隔、授权时校验 ⊆ 客户端注册 scopes），授权判定即"开放路径声明所需 scope、令牌 scope 必须全部包含"；委托主体是客户端而非用户，与平台权限正交互不冲突。
 - **audience**（设计定案：客户端注册配置加列）：`sys_oauth2_client.audiences`（逗号分隔资源服务器标识）非空时签发写入 JWT `aud` claim（List 形态）；`/api/access/auth/oauth2/userinfo` 默认豁免 audience 校验（旧令牌无 aud 兼容）；其他开放路径**强制** audience 匹配（令牌 aud 缺失或不含路径声明的受众 → 403）。不预置客户端（各租户经管理入口自行注册，audiences 按需配置）。
-- **委托上下文第五要素**：`RequestContext` 增加 `delegatedClientId`（仅 OAuth2 JWT 分支非 null，callerType 维持 USER——operatorId=JWT loginId 委托用户身份）；原操作审计经 `AccessRequestContext.getDelegatedClientId()` 区分第三方委托调用与用户直调；该审计已随 T-ACCESS-164 移除，字段暂留（主代码当前无消费方）。
+- **委托上下文**：OAuth2 JWT 验签与门禁通过后绑定 `USER` 上下文（`operatorId=JWT loginId`、`tenantId=JWT 载荷租户`；原第五要素 `delegatedClientId` 在租户审计移除后零消费，已随 T-ACCESS-168 删除）。
 - **Gateway 透传**（设计定案：同步支持；评审 P1 修复：仅委托 JWT 启用）：`gateway.oauth2.passthrough-paths`（外部路径口径，默认为空 = 无业务路径默认开放）命中**且 Authorization 为 Bearer 三段式 JWT**（形态识别与下游 JWT 分支同口径，不验签——伪造 JWT 透传后下游验签 401）时 `OAuth2PassthroughFilter`（order -79）设 skipAuth=true——跳过会话校验（否则 OAuth2 JWT 被 uuid 会话校验 401）、权限校验与身份头注入/签名，Authorization 头原样透传下游验签。**租户用户 uuid 会话令牌与无 Authorization 头的请求不启用透传**（skipAuth 不设置）：走正常 AuthTokenFilter 会话校验 + PermissionFilter 接口鉴权，租户原生会话认证路径不变——否则透传路径上 uuid 会话会被下游共享 Redis 会话分支接受，绕过 Gateway 接口权限（评审 P1）。公开/自服务入口与 `/api/access/auth/oauth2/**` 按 Gateway 精确白名单覆盖（oauth2/userinfo 无需重复配置），运行时查询不在此豁免范围。**双侧路径口径（T-ACCESS-042 起同形）**：无 StripPrefix，Gateway 与下游匹配同一路径，开放业务路径双侧配置天然同形；`InternalSecretFilter` 在未带服务凭证头时向透传请求注入 X-Internal-Secret——原「启动防护禁止开放路径位于 `/api/access/**`」已随单命名空间退役（双凭证并存不构成机制冲突），仅 SecurityWebMvcConfig 的精确 excludePathPatterns 入口（含 oauth2/**）豁免服务密钥；其他开放业务路径直连仍须通过服务认证，JWT 校验独立执行。
 
 租户用户会话只保留一套：`/api/access/auth` 下的登录与自服务端点承担会话入口（同前缀还包括运行时查询，并非整族会话端点），Gateway 负责校验并向 `access-service` 注入可信身份。Gateway 与 `access-service` 在 Redis logical DB 0 上使用兼容且唯一的 Sa-Token 权威配置（T-ACCESS-003 落实）：`token-name=Authorization`、`token-style=uuid`（uuid 模式无会话密钥概念，会话身份来自共享 Redis 条目，并同时核对租户门禁、租户代次与凭据代次——令牌会话保存签发时的标记，账号会话镜像数据库当前凭据代次，两者相等才放行（T-ACCESS-167）；Redis 清空后旧原生会话失效。协议不再绑定 Redis 进程，Redis 重启不再使原生会话整体失效，旧快照复活会话的防线是部署基线，见[租户生命周期](tenant-lifecycle.md#redis-gate)）、`timeout=7200`（2 小时绝对有效期）、`active-timeout=1800`（30 分钟无操作滑动续期）、`is-concurrent=true`、`is-share=false`、token-prefix 均为 `Bearer`（Gateway 配置，access 签发返回 tokenType=Bearer）；登录类型两侧均为 `StpUtil.login()` 默认 `login`（Sa-Token 无 login-type 配置键，文档口径而非配置项）。`jwt-secret-key` 仅用于 OAuth2 访问令牌签发（HS256，`OAuth2JwtSupport`（Nimbus JOSE + JWT）），不属于租户用户会话密钥。租户用户会话固定为 2 小时绝对有效期和 30 分钟无操作有效期，登录、校验、续期、注销和失效必须端到端一致。Sa-Token 键命名空间只与业务缓存隔离，不得在 Gateway 与 `access-service` 之间相互隔离。两端配置一致性由部署配置约束保障，代码不实现跨进程启动校验（T-ACCESS-003 设计定案：运维部署部分不影响代码逻辑）；`jwt-secret-key` 配置无默认值（`${JWT_SECRET_KEY}`），缺失时 Spring 占位符解析失败导致启动失败。
@@ -253,7 +248,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 | 入口 | 调用方要求 | 关键约束 | 实现 |
 |---|---|---|---|
 | `/api/access/auth/**` 公开子集 | 匿名/会话/OAuth2 JWT | 精确拆分：{captcha, login, oauth2/token, oauth2/refresh, oauth2/revoke, logout} 匿名放行（logout 保持未登录 200 幂等）；{userinfo, user-menu, oauth2/authorize} 需会话 → USER 分支；{oauth2/userinfo} 需 OAuth2 JWT（验签 + 撤销黑名单 + 客户端启用校验后绑定；revoke 验签后写黑名单防匿名 Redis 键 DoS） | ANONYMOUS / USER 上下文；登录会话键 tenantId + subjectTypeCode |
-| OAuth2 开放业务路径（`access.oauth2.resource-paths` 显式配置，默认零开放） | OAuth2 JWT（验签 + 黑名单 + 客户端启用 + scope/audience/clientIds 门禁） | 默认拒绝；启动防护禁覆盖保留会话端点；userinfo 豁免 audience、业务路径强制 requiredScopes 与 audience | USER + delegatedClientId 委托上下文 |
+| OAuth2 开放业务路径（`access.oauth2.resource-paths` 显式配置，默认零开放） | OAuth2 JWT（验签 + 黑名单 + 客户端启用 + scope/audience/clientIds 门禁） | 默认拒绝；启动防护禁覆盖保留会话端点；userinfo 豁免 audience、业务路径强制 requiredScopes 与 audience | USER 上下文 |
 | 用户管理接口（`/api/access/user/**` 等） | 有效用户会话 | 租户与会话一致；X-Tenant-Id/X-User-Id 头存在必须与会话一致（不一致 403）；未登录显式 401 | 会话权威：operatorId=loginId、tenantId=session 租户 |
 | `/api/access/auth/**` | 已验证 Gateway 或注册业务服务 | 保持现有 SDK 请求头兼容；按服务和操作授权 | 内部凭证 → SERVICE（或签名用户态）；请求体主体非操作者 |
 | `/api/access/**/sync`、`/full-sync` | 已验证服务身份 | `sourceService` 必须等于已验证服务身份（凭证通过后绑定的 X-Service-Code，`SyncAuthVerifier` 从上下文比对） | SERVICE 上下文；不匹配 → SECURITY_DENIED |
@@ -685,7 +680,7 @@ bootstrap 的 §14.4 最小集（`RESOURCE:VIEW`/`OPERATION:VIEW` scopeAll + `RO
   无续期时锁被逐出而事务仍在跑，窗口复现（概率极低）；②Redis 不可用时取锁失败即写入口
   失败（fail-closed；跳锁等于窗口大开，不可选）。正确性依赖 READ_COMMITTED（PG 语句级
   快照，拿到锁后的校验查询可见他人已提交数据）；若改 REPEATABLE_READ 需把锁提到事务外层。
-- **等待上限**（T-ACCESS-166，取代 2026-09-06「不加等待保险丝」的定案，依据[重构方案 §11.2](iam-architecture-refactoring-design.md#s11-2-cache-lock)）：取锁经 `tryLockAsync(waitTime, -1, unit)` 有界等待，上限 `accessmesh.lock.wait-timeout`（默认 8s，按每把锁各计）。默认值须低于前端请求超时（10s）并留余量：等满一把锁的请求才能把明确的「请稍后重试」在浏览器超时前送到；调到同值或更长则浏览器先超时，用户看到的只是请求超时提示。同一事务串行取多把树锁的入口不共享预算，最坏累计为上限的 N 倍（组织新建/修改/删除取 3 把，角色全量同步、单角色同步、角色删除、类型定义删除取 2 把）；累计等待或临近上限才取到锁的请求，可能在浏览器超时后仍执行并提交。默认值原定 10~15s，2026-12-05 按 T-ACCESS-166 的 claude 外评 P2-1 经用户确认改为 8s，不引入请求级共享等待预算。等待耗尽抛 `LockBusyException`，事务回滚并由 `LockBusyExceptionHandler` 映射为 HTTP 409 + `11114 LOCK_BUSY`（[契约总册 §2.6](access-service-api-contract.md#contract-section-2-6)）。目的：持锁事务滞留时并发请求不再无限排队耗尽 Servlet 线程与数据库连接。与 §17.2 不配置 statement_timeout 互不影响——后者约束单条 SQL，本项约束取锁排队。故障恢复仍可依靠重启持锁实例或 watchdog 停止后的 lease TTL 释放。锁模型或 full-sync 执行边界变化时复核。原定案来源：[决策登记快照](../archive/2026-09-26/decision-registry-before.md)（原第 41 行）。
+- **等待上限**（T-ACCESS-166；T-ACCESS-168 阶段一评审加固，依据[重构方案 §11.2](iam-architecture-refactoring-design.md#s11-2-cache-lock)）：同一事务内所有树写锁（`tryLockAsync(waitTime, -1, unit)`）与 PostgreSQL 主体咨询锁（`SET LOCAL lock_timeout`，`55P03` 转译为 `LockBusyException`）**共享同一份事务级总等待预算** `accessmesh.lock.wait-timeout`（默认 8s，仅扣减取锁实际等待耗时）。默认值须低于前端请求超时（10s）并留余量，使串行取多把锁的请求总等待同样受控在单预算内、可在浏览器超时前返回明确的 409 + `11114 LOCK_BUSY`（[契约总册 §2.6](access-service-api-contract.md#contract-section-2-6)）。目的：持锁事务滞留时并发请求不再无限排队耗尽 Servlet 线程与数据库连接。与 §17.2 不配置 statement_timeout 互不影响——后者约束单条 SQL，本项约束取锁排队。故障恢复仍可依靠重启持锁实例或 watchdog 停止后的 lease TTL 释放。锁模型或 full-sync 执行边界变化时复核。原定案来源：[决策登记快照](../archive/2026-09-26/decision-registry-before.md)（原第 41 行）。
 
 - **历史注记**：首个实现为 `pg_advisory_xact_lock`（随事务原子释放），同日按定案变更切换为
   Redisson。advisory 路径经 MyBatis mapper 执行才有效（JdbcTemplate 直连在事务内拿到的连接
@@ -706,10 +701,9 @@ bootstrap 的 §14.4 最小集（`RESOURCE:VIEW`/`OPERATION:VIEW` scopeAll + `RO
   （相同即 no-op 跳过校验）。资源实体同步判环先于版本写入（拒绝不推进同步版本，full-sync
   内存图判环 + 已应用边镜像，经 cyclePreChecked 跳过逐项 DB 判环防 N+1）。事务外调用
   fail-fast 拒绝。
-- **代价**：持锁事务（如 full-sync 批量单事务）期间并发 move 在锁上排队，至多等待
+- **代价**：持锁事务（如 full-sync 批量单事务）期间并发写操作在锁上排队，同事务全部树写锁与主体咨询锁总等待不超过
   `accessmesh.lock.wait-timeout`，超过即以 409 + `11114` 被拒绝、由调用方稍后重试——管理操作低频，
-  可接受。主体锁是 PostgreSQL 事务咨询锁，不在有界等待范围内（全量同步期间的排队表现见
-  [运维手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)）。
+  可接受（全量同步期间的排队表现与分批纪律见[运维手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)）。
 - **验证**：`TreeCycleHardeningPgIT` 锁互斥用例（持锁事务提交前同键 tryLock false、事务
   afterCompletion 释放后 true）+ 双线程同瞬交叉移动用例（恰好一成一败 10207，2-环不落库）。
 
@@ -759,7 +753,7 @@ T-ACCESS-120：密码重置锁与树写锁共同通过异步 Redisson 命令获�
 
 进入获取前已中断的线程直接失败，不发送取锁命令。等待中被中断时保留中断标记，等待该命令结果确定；若实际取得锁，先在原 owner 线程尝试释放并等待结果，再抛出技术异常，不能进入业务写入。未中断且成功时注册 afterCompletion；注册失败立即尝试释放。解锁也等待异步结果完成，不因线程已有中断标记丢弃结果；失败只告警，不覆盖原错误或已确定的事务结果。
 
-“非等待重置”只表示不排队竞争已被占用的锁，仍需等待 Redis 命令结果；树写锁在等待上限内等待前一持有者释放（T-ACCESS-166 起 `accessmesh.lock.wait-timeout`，默认 8s、按每把锁各计，耗尽按[§17.1 等待上限](#tree-write-lock)拒绝），包括获取过程中被中断时等待结果确定的阶段——有界等待下该阶段至多持续到等待上限，上述中断处理不因之改变。此处不添加固定 TTL、后台补偿队列或自动重试，不改变三个重置入口及树写入的键空间、门禁和正常事务释放时机。等待与持锁耗时的观测口径见[等待上限与耗时观测](redis-transaction-locks.md#lock-wait-bound)。
+“非等待重置”只表示不排队竞争已被占用的锁，仍需等待 Redis 命令结果；树写锁与主体咨询锁在事务级共享等待上限内等待前一持有者释放（T-ACCESS-166 / T-ACCESS-168 起 `accessmesh.lock.wait-timeout`，默认 8s、同事务多锁共享总预算，耗尽按[§17.1 等待上限](#tree-write-lock)拒绝），包括获取过程中被中断时等待结果确定的阶段——有界等待下该阶段至多持续到剩余等待预算，上述中断处理不因之改变。此处不添加固定 TTL、后台补偿队列或自动重试，不改变三个重置入口及树写入的键空间、门禁和正常事务释放时机。等待与持锁耗时的观测口径见[等待上限与耗时观测](redis-transaction-locks.md#lock-wait-bound)。
 
 
 <a id="backend-write-concurrency"></a>

@@ -10,6 +10,7 @@ import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
 import cn.ac.fage.accessmesh.access.user.mapper.AbstractUserMapper;
 import cn.ac.fage.accessmesh.access.role.mapper.UserRoleMapper;
 import cn.ac.fage.accessmesh.common.exception.BizException;
+import cn.ac.fage.accessmesh.common.lock.LockBusyException;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.sql.SQLException;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -78,14 +81,34 @@ class SubjectDomainServiceImplTest {
     void lockUserWritesShouldRecordWaitObservationAfterAcquiringTheLock() {
         org.springframework.transaction.support.TransactionSynchronizationManager
             .setActualTransactionActive(true);
+        when(lockObservation.remainingWaitBudget("subject:1", null)).thenReturn(Duration.ofSeconds(8));
         when(lockObservation.start()).thenReturn(42L);
+        when(abstractUserMapper.currentLockTimeout()).thenReturn("0");
 
         service.lockUserWrites(1L);
 
         var order = org.mockito.Mockito.inOrder(lockObservation, abstractUserMapper);
         order.verify(lockObservation).start();
+        order.verify(abstractUserMapper).currentLockTimeout();
+        order.verify(abstractUserMapper).setLocalLockTimeout("8000ms");
         order.verify(abstractUserMapper).lockUserWrites(1L);
+        order.verify(abstractUserMapper).setLocalLockTimeout("0");
         order.verify(lockObservation).acquired("subject", 1L, 42L);
+    }
+
+    @Test
+    void lockUserWritesShouldTranslatePostgresLockTimeoutToLockBusyException() {
+        org.springframework.transaction.support.TransactionSynchronizationManager
+            .setActualTransactionActive(true);
+        when(lockObservation.remainingWaitBudget("subject:1", null)).thenReturn(Duration.ofMillis(200));
+        when(lockObservation.start()).thenReturn(42L);
+        when(abstractUserMapper.currentLockTimeout()).thenReturn("0");
+        when(abstractUserMapper.lockUserWrites(1L)).thenThrow(
+            new RuntimeException("lock timeout", new SQLException("canceling statement due to lock timeout", "55P03")));
+
+        assertThrows(LockBusyException.class, () -> service.lockUserWrites(1L));
+
+        verify(lockObservation, never()).acquired(any(), any(), anyLong());
     }
 
     @Test

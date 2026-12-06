@@ -8,10 +8,9 @@
 --
 -- 表覆盖以 AccessServiceSchemaPostgresTest 为准；资源归属/整类引用由 resource_association 承载。
 --
--- 合并说明（access-service-architecture §5.2）：
---   system_config = sys_config + 原 system_config（字段取超集；tenant_id+config_key 唯一；
---                   键使用 admin.*/permission.*/access.* 命名空间；存量种子键已迁移至 admin.* 前缀
---                   （T-ACCESS-007），见下方 INSERT 种子，新增键经 upsert 入口 fail-closed 校验前缀）
+-- 剥离说明（阶段一）：
+--   sys_sync_task 已移除（T-ACCESS-005）；租户三张旧审计表已移除（T-ACCESS-164）；
+--   dict/notice/file/job/TaskLease 与零业务消费的 system_config 已移除（T-ACCESS-165 / 阶段一评审）。
 --
 -- 软删约定（与旧库一致）：
 --   delete_flag BIGINT：0 = 未删除，删除时填本行 id（确保唯一约束不冲突）
@@ -26,7 +25,7 @@
 --   resource_entity 复用既有 owner_service_code/maintain_source 字段，不复制到其他表
 --
 -- 种子数据（各组计数以 AccessServiceSchemaPostgresTest 断言为准，注释不复制数字——project-rules §文档治理去计数化）：
---   system_config / type_definition / operation_permission：由本文件末尾
+--   type_definition / operation_permission：由本文件末尾
 --     initialize_tenant_baseline(p_tenant_id) 在租户开通事务中显式初始化；执行 DDL 不种租户。
 --   sys_oauth2_client：不预置客户端，各租户经管理入口自行注册。
 --   type_definition：user_type/role_type/resource_type 三组；type_value 为权威数值，按
@@ -296,42 +295,7 @@ COMMENT ON COLUMN sys_menu.resource_code IS '关联业务资源实例（不参�
 COMMENT ON COLUMN sys_menu.source_service IS '业务服务标识（链路追溯，替代原 service_code）';
 COMMENT ON COLUMN sys_menu.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
--- -----------------------------------------------------------------------------
--- 15. system_config - 系统配置（合并 sys_config + 原 system_config，字段取超集）
---     键使用 admin.* / permission.* / access.* 命名空间；存量种子键迁移至
---     admin.* 前缀（T-ACCESS-007），新增键经 upsert 入口校验前缀
---     （access-service-architecture §5.2）
--- -----------------------------------------------------------------------------
-CREATE TABLE system_config (
-    id           BIGSERIAL PRIMARY KEY,
-    tenant_id    BIGINT NOT NULL,
-    config_key   VARCHAR(128) NOT NULL,
-    config_value JSONB NOT NULL DEFAULT '{}',
-    description  VARCHAR(512),          -- 原 permission system_config
-    config_name  VARCHAR(256),          -- 原 admin sys_config
-    remark       VARCHAR(512),          -- 原 admin sys_config
-    is_system    BOOLEAN NOT NULL DEFAULT false,  -- 原 admin sys_config
-    created_by   BIGINT,
-    updated_by   BIGINT,
-    deleted_by   BIGINT,
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at   TIMESTAMPTZ,
-    delete_flag  BIGINT NOT NULL DEFAULT 0
-);
-
-CREATE UNIQUE INDEX uk_system_config ON system_config (tenant_id, config_key) WHERE delete_flag = 0;
-
-COMMENT ON TABLE system_config IS '系统配置，支持租户级覆盖；合并自 sys_config（admin）与 system_config（permission）：config_key 租户内唯一，config_value 为 JSONB；is_system=true 表示系统内置不可删除';
-COMMENT ON COLUMN system_config.config_key IS '配置键；按 admin.*/permission.*/access.* 命名空间组织；存量种子键已迁移至 admin.* 前缀（T-ACCESS-007），新增键经 upsert 入口校验前缀';
-COMMENT ON COLUMN system_config.config_value IS '配置值（JSON）';
-COMMENT ON COLUMN system_config.description IS '配置描述（permission 侧语义）';
-COMMENT ON COLUMN system_config.config_name IS '配置名称（admin 侧语义）';
-COMMENT ON COLUMN system_config.is_system IS '是否系统内置（不可删除）';
-COMMENT ON COLUMN system_config.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
-
--- 预置配置项（原 sys_config 种子，T-ACCESS-007 迁移至 admin.* 命名空间）
--- 基础种子统一见文件末尾 initialize_tenant_baseline(p_tenant_id)。
+-- 15. system_config 已随阶段一评审移除（全仓零业务消费；SYSTEM_CONFIG 门禁资源类型保留供 biz-domain/domain-config 复用）。
 
 -- -----------------------------------------------------------------------------
 -- 17. type_definition - 类型定义表（预置 + 租户可扩展，is_system 区分）
@@ -1208,15 +1172,6 @@ BEGIN
     IF p_tenant_id IS NULL OR p_tenant_id <= 0 THEN
         RAISE EXCEPTION 'tenant id must be positive' USING ERRCODE = '22023';
     END IF;
-INSERT INTO system_config (tenant_id, config_key, config_value, config_name, is_system, created_by, created_at, updated_at)
-VALUES
-    (p_tenant_id, 'admin.LOGIN_CAPTCHA_ENABLED',   'true',      '是否开启图形验证码',       true, 0, now(), now()),
-    (p_tenant_id, 'admin.LOGIN_SMS_ENABLED',       'false',     '是否开启短信验证码',       true, 0, now(), now()),
-    (p_tenant_id, 'admin.LOGIN_FAIL_LOCK_COUNT',   '5',         '密码错误锁定次数',         true, 0, now(), now()),
-    (p_tenant_id, 'admin.LOGIN_FAIL_LOCK_MINUTES', '30',        '锁定时长（分钟）',         true, 0, now(), now()),
-    (p_tenant_id, 'admin.LOGIN_SINGLE_DEVICE',     'false',     '单设备登录',               true, 0, now(), now()),
-    (p_tenant_id, 'admin.LOGIN_REMOTE_ALERT',      'false',     '异地登录提醒',             true, 0, now(), now()),
-    (p_tenant_id, 'admin.MENU_MAX_DEPTH',          '7',         '菜单树最大深度',           true, 0, now(), now());
 
 INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, is_system, sort_order, created_by, created_at, updated_at) VALUES
     -- user_type（USER=外部人员 / SERVICE=外部服务 / LOCAL_USER=本地访问主体，

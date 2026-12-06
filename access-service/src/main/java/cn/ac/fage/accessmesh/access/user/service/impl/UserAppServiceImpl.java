@@ -429,10 +429,10 @@ public class UserAppServiceImpl implements UserAppService {
         patch.setCredentialVersion(credentialVersion);
         patch.setUpdatedAt(LocalDateTime.now());
         userMapper.update(patch);
-        // 自助改密（自身且非强制）：当前会话续用，该用户其它令牌的标记落后于新代次，下一请求失效；
-        // 管理员重置与强制改密：登出目标用户全部令牌（2026-12-06 用户确认）
-        sessionCredentials.rotate(userId, credentialVersion,
-            userId.equals(currentUserId) && !Boolean.TRUE.equals(user.getForceResetPwd()));
+        // 统一登出目标用户全部旧会话（自助改密、强制改密、管理员重置同口径，方案 A）
+        sessionCredentials.rotate(userId, credentialVersion);
+        log.info("IAM_AUDIT tenantId={} operatorId={} action={} targetId={} self={}",
+            tenantId, currentUserId, "USER_PASSWORD_RESET", userId, userId.equals(currentUserId));
 
         return new ResetPasswordResp(effectivePassword);
     }

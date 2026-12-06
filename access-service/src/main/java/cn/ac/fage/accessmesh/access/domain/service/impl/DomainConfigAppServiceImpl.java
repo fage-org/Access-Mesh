@@ -13,7 +13,7 @@ import cn.ac.fage.accessmesh.access.domain.mapper.DomainConfigMapper;
 import cn.ac.fage.accessmesh.access.domain.service.DomainConfigAppService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
-import cn.ac.fage.accessmesh.access.audit.util.JsonValidationUtils;
+import cn.ac.fage.accessmesh.access.infrastructure.util.JsonValidationUtils;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorUtil;
 import org.springframework.dao.DataIntegrityViolationException;

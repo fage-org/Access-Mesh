@@ -1,12 +1,14 @@
 ---
 doc_type: design
 title: 6.2 系统配置页 前端设计
-status: adopted
+status: superseded
 domain: frontend
-last_reviewed: 2026-10-04
+last_reviewed: 2026-12-06
 ---
 
 # 6.2 系统配置页 前端设计
+
+> **已废弃（2026-12-06，T-ACCESS-168，[重构方案 §11.3](../iam-architecture-refactoring-design.md#s11-3-platform-trim)）**：`system_config` 表、后端 `/api/access/system-config/*` 接口及前端系统配置页经核实零运行期消费方，已整体移除；下文仅作历史追溯。
 
 > **T-FE-022 联调注记（2026-09-03）**：api/system-config.ts 三端点（detail 页面不消费）切 Gateway `/api/access/system-config/*`；mock/system-config.ts 整删；ConfigForm configKey 校验由 `^[A-Z][A-Z0-9_]*$` 对齐后端 T-ACCESS-007 §5.2 命名空间前缀强制（`^(admin|permission|access)\.[A-Z][A-Z0-9_]*$`，旧 Pattern 与后端互斥致新建链路必被前端挡死）；后端 list keyword 过滤 CAST 修复（见 TypeDefinitionMapper 锚点注释）。
 

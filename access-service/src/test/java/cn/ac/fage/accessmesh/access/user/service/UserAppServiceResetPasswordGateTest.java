@@ -26,7 +26,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -37,7 +36,7 @@ import static org.mockito.Mockito.when;
  * /user/reset-password 门禁与凭据代次单测（T-PERM-067 Q-002 收窄定案 + T-ACCESS-167）：
  * 自身路径为自助改密通道——免 RESET_PASSWORD 门禁与默认树边界（豁免显式定位保留）；
  * 非自身为管理员重置，须持 USER:RESET_PASSWORD 实例级操作位。密码写入同时把凭据代次 +1，
- * 并按入口轮换会话：自助改密续用当前令牌（其它设备凭代次落后失效），管理员重置与强制改密登出全部令牌。
+ * 并统一登出目标用户全部旧会话（自助改密、强制改密与管理员重置同口径，方案 A）。
  */
 @ExtendWith(MockitoExtension.class)
 class UserAppServiceResetPasswordGateTest {
@@ -93,12 +92,12 @@ class UserAppServiceResetPasswordGateTest {
         }
         verify(userDomainService, never()).lockValidById(any(), any());
         verify(userMapper, never()).update(any(SysUser.class));
-        verify(sessionCredentials, never()).rotate(anyLong(), anyLong(), anyBoolean());
+        verify(sessionCredentials, never()).rotate(anyLong(), anyLong());
     }
 
     @Test
-    @DisplayName("自助改密通道：自身重置免 RESET_PASSWORD 门禁（豁免定位保留，T-PERM-067），当前会话续用")
-    void selfResetPasswordSkipsGateAndKeepsCurrentSession() {
+    @DisplayName("自助改密通道：自身重置免 RESET_PASSWORD 门禁（豁免定位保留，T-PERM-067），并登出该用户全部旧会话")
+    void selfResetPasswordSkipsGateAndLogsOutAllSessions() {
         when(userDomainService.lockValidById(Mockito.any(), eq(OPERATOR))).thenReturn(user(OPERATOR));
 
         try (MockedStatic<StpUtil> stp = Mockito.mockStatic(StpUtil.class)) {
@@ -106,15 +105,13 @@ class UserAppServiceResetPasswordGateTest {
 
             var resp = service.resetPassword(OPERATOR, "new-pass-123");
             assertThat(resp.newPassword()).isEqualTo("new-pass-123");
-            // 自助改密不整体登出：其它设备凭代次落后失效，由代次校验拒绝（2026-12-06 用户确认）
-            stp.verify(() -> StpUtil.logout(OPERATOR), never());
         }
 
         verify(permissionValidator, never()).checkInstanceLevel(any(), any(), any());
         // T-PERM-067 外评 claude P3 处置：自身改密置 false（旧实现一律置 true，本断言必红）
         assertThat(writtenPatch().getForceResetPwd()).isFalse();
         assertThat(writtenPatch().getCredentialVersion()).isEqualTo(CURRENT_VERSION + 1);
-        verify(sessionCredentials).rotate(OPERATOR, CURRENT_VERSION + 1, true);
+        verify(sessionCredentials).rotate(OPERATOR, CURRENT_VERSION + 1);
     }
 
     @Test
@@ -130,7 +127,7 @@ class UserAppServiceResetPasswordGateTest {
         }
 
         assertThat(writtenPatch().getCredentialVersion()).isEqualTo(CURRENT_VERSION + 1);
-        verify(sessionCredentials).rotate(OPERATOR, CURRENT_VERSION + 1, false);
+        verify(sessionCredentials).rotate(OPERATOR, CURRENT_VERSION + 1);
     }
 
     @Test
@@ -145,7 +142,7 @@ class UserAppServiceResetPasswordGateTest {
                 .isInstanceOf(BizException.class).hasMessageContaining("当前密码");
         }
         verify(userMapper, never()).update(any(SysUser.class));
-        verify(sessionCredentials, never()).rotate(anyLong(), anyLong(), anyBoolean());
+        verify(sessionCredentials, never()).rotate(anyLong(), anyLong());
     }
 
     @Test
@@ -163,7 +160,7 @@ class UserAppServiceResetPasswordGateTest {
         }
 
         verify(userDomainService, never()).update(any(SysUser.class));
-        verify(sessionCredentials, never()).rotate(anyLong(), anyLong(), anyBoolean());
+        verify(sessionCredentials, never()).rotate(anyLong(), anyLong());
     }
 
     @Test
@@ -183,7 +180,7 @@ class UserAppServiceResetPasswordGateTest {
         // 非自身重置维持「管理员重置后须改密」语义（密码经管理员之手）
         assertThat(writtenPatch().getForceResetPwd()).isTrue();
         assertThat(writtenPatch().getCredentialVersion()).isEqualTo(CURRENT_VERSION + 1);
-        verify(sessionCredentials).rotate(TARGET, CURRENT_VERSION + 1, false);
+        verify(sessionCredentials).rotate(TARGET, CURRENT_VERSION + 1);
     }
 
     @Test
@@ -209,7 +206,7 @@ class UserAppServiceResetPasswordGateTest {
                 .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo(10010);
         }
         verify(userMapper, never()).update(any(SysUser.class));
-        verify(sessionCredentials, never()).rotate(anyLong(), anyLong(), anyBoolean());
+        verify(sessionCredentials, never()).rotate(anyLong(), anyLong());
     }
 
     @Test

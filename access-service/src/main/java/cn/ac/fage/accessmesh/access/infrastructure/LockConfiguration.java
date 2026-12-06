@@ -14,6 +14,6 @@ public class LockConfiguration {
 
     @Bean
     public LockObserveSupport lockObserveSupport(LockProperties properties) {
-        return new LockObserveSupport(properties.observe(), System::nanoTime);
+        return new LockObserveSupport(properties, System::nanoTime);
     }
 }

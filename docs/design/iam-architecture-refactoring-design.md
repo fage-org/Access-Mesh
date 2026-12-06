@@ -357,11 +357,12 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
     - 写路径在 PG 事务内更新状态并递增 `gate_revision`（停用时同步递增 `session_epoch`），随后用不含 `INFO` 的单 Key Lua 按 **`new_gate_revision > current_gate_revision`**（严格大于）条件写入；
     - `TenantGateRepairScheduler` 维持纯 `@Scheduled` + PG `FOR UPDATE SKIP LOCKED`，**只修不一致**：巡检只把「记录存在但落后于数据库」的租户交修复流程，修复在行锁内从 PG 重读最新 `status`/`session_epoch`/`gate_revision` 后按单 Key 条件写入；键缺失是短过期时间下的常态，由读路径按需回源，巡检不重建也不续期（2026-12-06 用户确认，取代原「续期前核对一致再写入」口径；消除多 Key `READ_BATCH` Lua）。
   - **防旧快照复活替代边界**：① 部署基线要求承载门禁与会话的 Redis 实例关闭旧 RDB 快照自动恢复（或故障恢复放流量前清空门禁与会话键）；② 原生会话（`TenantSessionStamp`/`TenantAccessGuard`）核对 `session_epoch` 与 `credential_version`，OAuth2 令牌在阶段三嵌入并核对该两项、此前旧链按密码盐前缀指纹核对密码代际；③ 接受极端主从异步复制丢失最近停用写操作时最多一个短 TTL（15~30s）收敛窗口。
-  - **实施口径（T-ACCESS-167 落地，2026-12-06 用户确认）**：
-     - 自助改密（非强制）续用当前设备的会话，该账号在其它设备上的会话因凭据代次落后失效；管理员重置、强制改密与平台重置首管理员密码登出该账号全部会话。
+  - **实施口径（T-ACCESS-167 / T-ACCESS-168 阶段一评审加固落地，2026-12-06 用户确认）**：
+     - 全部密码修改/重置路径（含非强制自助改密、强制首次改密、管理员重置及平台重置首管理员密码）统一递增 `credential_version`、同步账号镜像并登出该账号全部原生会话（前端改密页已自动退出跳转登录页）；`AuthTokenFilter` 在刷新 `last-active` 前完成会话与 `credential_version` 核对，旧凭据令牌直接 401 且不续期。
      - 令牌会话保存签发时的租户代次、凭据代次与强制改密标记；账号会话镜像数据库当前凭据代次，由登录与改密在用户行锁内写入。网关与 access-service 读取已加载的账号会话完成比对，不增加 Redis 往返。
-     - 状态变更在租户行锁内先写预阻断记录（`BLOCKED`，带行内读到的代次），提交后按严格大于条件发布；读路径回源不持行锁，回填受同一条件约束，同代次预阻断只由持行锁的修复替换。
-     - `/internal/tenant-gate/resolve` 不在网关路由表内，只接受内部密钥的纯服务调用；网关回源超时默认 500ms（上限 5 秒），Redis 读取故障不回源，直接返回 503。
+     - 状态变更在租户行锁内先写预阻断记录（`BLOCKED`，带行内读到的代次），提交后按严格大于条件发布；若写入 `BLOCKED` 后数据库事务回滚，立即在回滚路径触发 `TenantGateRepairAppService` 修复该租户键，不再等待下轮定时巡检。
+     - 读路径回源不持行锁，回填受同一条件约束，同代次预阻断只由持行锁的修复替换；`access-service` 的 `TenantGateResolver` 与 Gateway 两侧均对同租户并发回源做进程内请求合并；Gateway 的 `TenantGateFilter` 遇 Redis `WRONGTYPE` 与 `access-service` 统一按 `UNAVAILABLE` 触发受控回源，其余读取故障维持 503。
+     - `/internal/tenant-gate/resolve` 不在网关路由表内，只接受内部密钥的纯服务调用；网关回源超时默认 500ms（上限 5 秒）。
      - 部署基线见[部署说明](../ops/deployment.md)：承载门禁与会话的 Redis 不得自动加载旧快照后直接对外服务。
 - **认证防爆破限流**：为登录、图形验证码、OAuth2 令牌端点补充 Redis 滑动窗口限流（IP + 账号/客户端双维度），并同步修正登录锁定校验前置（先判锁再执行 BCrypt 验密，触锁刷新完整锁定 TTL）。
 
@@ -424,7 +425,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 
 <a id="s11-1-audit-boundary"></a>
 
-- **移除租户侧旧审计设施**：删除 `operation_log`、`permission_change_log`、`sys_login_log` 三张表、租户侧 `AuditDomainService.recordChangeLog`/`asyncRecordLog` 全部调用点、CSV 导出、审计保留清理任务及网关 403 同步审计调用；新一代租户审计体系、可选 `ROLE_MUTEX` `AUDIT_ONLY` 告警模式与管理员只读权限排障面板（[Q-060](../pending-problems.md#q-060)）在核心架构重构完成后另行设计。
+- **移除租户侧旧审计设施**：删除 `operation_log`、`permission_change_log`、`sys_login_log` 三张表、租户侧 `AuditDomainService.recordChangeLog`/`asyncRecordLog` 全部调用点、CSV 导出、审计保留清理任务及网关 403 同步审计调用；过渡期在核心高危写入口（改密/重置密码、授权计划保存、角色分配/批量分配/批量撤销、用户删除/启停）输出单行 `IAM_AUDIT` `INFO` 结构化日志；新一代租户审计体系、可选 `ROLE_MUTEX` `AUDIT_ONLY` 告警模式与管理员只读权限排障面板（[Q-060](../pending-problems.md#q-060)）在核心架构重构完成后另行设计。
 - **完整保留平台审计**：保留 `platform_audit_log` 单表、平台运营同事务成功审计、**平台专用失败/PENDING 独立切面**（仅移除 `@OperationLog` 切面的租户分支，保留平台异常回滚与 `TenantGateUnavailableException` 的 `FAILURE`/`PENDING` 落库）及平台运营审计查询界面，完整维持 [tenant-lifecycle.md](tenant-lifecycle.md#platform-audit) 契约。
 
 ### 11.2 缓存瘦身与 Redis 锁超时保护
@@ -432,9 +433,9 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 <a id="s11-2-cache-lock"></a>
 
 - **删除 `L1_L2` 复合存储层**：彻底删除 `CombinedL1L2Store` 与 `RedissonCacheInvalidationBroadcaster`，全平台收敛为 `access-service(L2_ONLY)` + `gateway(L1_ONLY)`（保持 `L2_ONLY` 简洁实现，不预先引入 TTL 抖动与进程内 single-flight）。
-- **Redis 事务锁有界等待契约**：
-  - `RedisTransactionLocks.lock` 改为基于 `tryLockAsync(waitTime, -1, ...)` 的有界等待（默认 8 秒，可配置，须低于前端请求超时 10 秒并留余量；等待按每把锁各计，同一请求串行取多把树锁不共享预算，口径见[公共锁规范](redis-transaction-locks.md#lock-wait-bound)。2026-12-05 T-ACCESS-166 外评 P2-1 后经用户确认，由原「默认 10~15 秒」修订）；
-  - 超时抛出专用非受检异常 `LockBusyException`（`common.lock` 定义），触发 Spring `@Transactional` 完整回滚，由 `access-service` 全局异常处理器统一映射为并发繁忙业务错误码与 HTTP 409（或 503）友好提示，保留 `tryLock` 立即返回 `false` 的语义；同步覆盖 `TreeWriteLockSupport` 等全部 `lock` 调用方；
+- **Redis 事务锁与主体锁共享有界等待契约**：
+  - `RedisTransactionLocks.lock` 改为基于 `tryLockAsync(waitTime, -1, ...)` 的有界等待，同一事务内串行获取的所有树写锁与 PostgreSQL 主体咨询锁（`SubjectDomainServiceImpl.lockUserWrites`，经 `SET LOCAL lock_timeout` 约束并在取锁后恢复原值，SQLState `55P03` 转译为 `LockBusyException`）**共享同一份事务级总等待预算** `accessmesh.lock.wait-timeout`（默认 8 秒，可配置，须低于前端请求超时 10 秒并留余量，口径见[公共锁规范](redis-transaction-locks.md#lock-wait-bound)）；
+  - 预算耗尽抛出专用非受检异常 `LockBusyException`（`common.lock` 定义），触发 Spring `@Transactional` 完整回滚，由 `access-service` 全局异常处理器统一映射为并发繁忙业务错误码（`11114 LOCK_BUSY`）与 HTTP 409 友好提示，保留 `tryLock` 立即返回 `false` 的语义；同步覆盖 `TreeWriteLockSupport` 与 `SubjectDomainServiceImpl.lockUserWrites`；
   - 在 `SubjectDomainServiceImpl.lockUserWrites` 与 `TreeWriteLockSupport.lockTreeWrites` 补充锁等待耗时（`waitMs`）与事务结束时持锁耗时（`holdMs`）结构化日志（同事务同锁去重记录；超可配置阈值 `accessmesh.lock.observe.warn-wait-ms`/`warn-hold-ms` 输出 WARN，否则 DEBUG，日志失败不影响事务结果）。
 
 ### 11.3 非 IAM 平台杂项剥离
@@ -445,5 +446,6 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
   - `dict`（字典类型/数据）；
   - `notice`（站内公告，含 Gateway 白名单与 `SecurityWebMvcConfig` 排除路径）；
   - `file`（单实例本地磁盘文件及前端独立文件管理页）；
-  - `job` 与 `TaskLease`（动态 `sys_job`/`sys_job_log` 调度器、对账器、接管器及 `sys_task_execution` 租约表；`TenantGateRepairScheduler` 维持现有纯 `@Scheduled` + PostgreSQL `FOR UPDATE SKIP LOCKED`，不新建轻量租约表）。
+  - `job` 与 `TaskLease`（动态 `sys_job`/`sys_job_log` 调度器、对账器、接管器及 `sys_task_execution` 租约表；`TenantGateRepairScheduler` 维持现有纯 `@Scheduled` + PostgreSQL `FOR UPDATE SKIP LOCKED`，不新建轻量租约表）；
+  - `system_config`（零运行期消费方的 `system_config` 表、7 条预置种子行、`platform` CRUD、`/api/access/system-config/*` 端点、错误码 `20047`/`20064` 与前端系统配置页；保留 `ResourceTypeCode.SYSTEM_CONFIG` 及其 `VIEW`/`MANAGE` 操作与自举授权，供业务域与域配置写门禁继续使用；2026-12-06 阶段一评审用户确认，T-ACCESS-168 落地）。
   - 自动授权对账任务（`AutoGrantReconcileJob`、`AutoGrantReconcileDomainService` 与 bootstrap 的 `sys_job` 种子）：唯一触发通道是上述任务设施，随之一并删除且不新建替代入口；对账只做只读差异发现、无写副作用，完整事实的按需核查仍走 explain 与声明诊断（[dependency-auto-grant.md §13](dependency-auto-grant.md#reconciliation)；2026-12-06 用户确认，T-ACCESS-165）。

@@ -163,9 +163,6 @@ class HttpApiPathSnapshotTest {
 /api/access/service-credential/list
 /api/access/service-credential/remove
 /api/access/service-credential/update
-/api/access/system-config/detail
-/api/access/system-config/list
-/api/access/system-config/save
 /api/access/type-definition/create
 /api/access/type-definition/detail
 /api/access/type-definition/list
@@ -337,9 +334,6 @@ class HttpApiPathSnapshotTest {
 /api/access/service-credential/remove|common.model.IdReq|common.model.R<Void>
 /api/access/service-credential/update|access.infrastructure.credential.dto.req.ServiceCredentialUpdateReq|common.model.R<access.infrastructure.credential.dto.resp.ServiceCredentialResp>
 /api/access/service-config/sync-v2|access.resource.dto.req.ServiceConfigSyncV2Req|common.model.R<access.resource.dto.resp.ServiceConfigSyncResp>
-/api/access/system-config/detail|access.platform.dto.req.SystemConfigGetReq|common.model.R<access.platform.dto.resp.SystemConfigResp>
-/api/access/system-config/list|access.platform.dto.req.SystemConfigListReq|common.model.R<perm.common.dto.resp.PageResp<access.platform.dto.resp.SystemConfigResp>>
-/api/access/system-config/save|access.platform.dto.req.SystemConfigReq|common.model.R<access.platform.dto.resp.SystemConfigResp>
 /api/access/type-definition/create|access.type.dto.req.TypeCreateReq|common.model.R<access.type.dto.resp.TypeDefinitionResp>
 /api/access/type-definition/detail|perm.common.dto.req.IdReq|common.model.R<access.type.dto.resp.TypeDefinitionResp>
 /api/access/type-definition/list|access.type.dto.req.TypeListReq|common.model.R<perm.common.dto.resp.PageResp<access.type.dto.resp.TypeDefinitionResp>>
@@ -482,8 +476,11 @@ class HttpApiPathSnapshotTest {
         "/api/access/role-resource-permission/children",
         "/api/access/role-resource-permission/add-child",
         "/api/access/role-resource-permission/remove-child",
-        // T-ACCESS-037：admin /config 僵尸端点退役（前端/e2e/gateway 主代码零消费；
-        // system_config 管理单入口收敛到 /api/access/system-config）
+        // 阶段一评审：零业务消费的 system-config 三端点退役
+        "/api/access/system-config/detail",
+        "/api/access/system-config/list",
+        "/api/access/system-config/save",
+        // T-ACCESS-037：admin /config 僵尸端点退役
         "/config/page",
         "/config/detail",
         "/config/update",

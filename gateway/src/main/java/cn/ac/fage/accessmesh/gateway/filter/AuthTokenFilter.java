@@ -121,19 +121,12 @@ public class AuthTokenFilter implements GlobalFilter, Ordered {
                 return "登录已过期";
             }
 
-            // 滑动续期：网关是全部业务请求的唯一入口，每次认证通过即视为「操作」，
-            // 更新 last-active（与 access-service getLoginIdAsLong 续期口径一致，
-            // 双端幂等时间戳写无害）；否则仅使用 example-service 的活跃用户
-            // 会被无操作超时误冻结
-            StpUtil.stpLogic.updateLastActiveToNow(token);
-
-            exchange.getAttributes().put(USER_ID_ATTR, loginId);
-
             // 会话身份从共享 Redis 的 SaSession 读取（access-service AuthAppServiceImpl 登录时
             // 写入 tenantId/subjectTypeCode/operatorName；键格式 Authorization:login:session:<loginId>）。
             // T-ACCESS-011 P0 修复：不可使用 StpUtil.getExtra(loginId,key)——默认 StpLogic
             // 下该 API 无条件抛 ApiDisabledException（仅 sa-token-jwt 插件支持），导致
             // 所有合法令牌请求恒 401「租户信息缺失」。
+            // 先完整校核会话、标记与凭据代次再执行滑动续期：避免已失效或信息缺失的令牌白写一次 Redis 续期。
             String loginIdStr = loginId.toString();
             SaSession session = StpUtil.getSessionByLoginId(loginIdStr, false);
 
@@ -148,24 +141,33 @@ public class AuthTokenFilter implements GlobalFilter, Ordered {
                 tokenSession.get(TenantSessionStamp.FORCE_RESET));
             if (stamp == null) return "登录已过期，请重新登录";
             // 账号会话镜像用户当前凭据代次（登录/改密在用户行锁内写入，T-ACCESS-167）；
-            // 缺失的会话（升级前签发、数据不完整）一律重新登录，不猜测代次
+            // 缺失或已落后的令牌在续期前直接按会话失效拒绝，不延长失效令牌存活时间
             long currentCredentialVersion = TenantSessionStamp.currentCredentialVersion(
                 session.get(TenantSessionStamp.CREDENTIAL_VERSION));
-            if (currentCredentialVersion <= 0) return "登录已过期，请重新登录";
-            exchange.getAttributes().put(STAMP_ATTR, stamp);
-            exchange.getAttributes().put(CREDENTIAL_VERSION_ATTR, currentCredentialVersion);
-            exchange.getAttributes().put(TENANT_ID_ATTR, tenantId);
+            if (currentCredentialVersion <= 0 || stamp.credentialVersion() != currentCredentialVersion) {
+                return "登录已过期，请重新登录";
+            }
 
-            Object subjectTypeCode = session != null ? session.get("subjectTypeCode") : null;
+            Object subjectTypeCode = session.get("subjectTypeCode");
             if (subjectTypeCode == null || subjectTypeCode.toString().isBlank()) {
                 log.warn("主体类型为空，loginId={}", loginIdStr);
                 return "登录信息缺失";
             }
+
+            // 滑动续期：网关是全部业务请求的唯一入口，确认令牌与凭据代次有效后更新 last-active
+            // （与 access-service getLoginIdAsLong 续期口径一致，双端幂等时间戳写无害）；
+            // 否则仅使用 example-service 的活跃用户会被无操作超时误冻结
+            StpUtil.stpLogic.updateLastActiveToNow(token);
+
+            exchange.getAttributes().put(USER_ID_ATTR, loginId);
+            exchange.getAttributes().put(STAMP_ATTR, stamp);
+            exchange.getAttributes().put(CREDENTIAL_VERSION_ATTR, currentCredentialVersion);
+            exchange.getAttributes().put(TENANT_ID_ATTR, tenantId);
             exchange.getAttributes().put(SUBJECT_TYPE_CODE_ATTR, subjectTypeCode.toString());
 
             // access-service 登录时写入的会话键 operatorName（供 X-User-Name 头透传）；
             // 缺失不阻断（历史会话/旧版本兼容），仅不设置 userName 属性
-            Object operatorName = session != null ? session.get("operatorName") : null;
+            Object operatorName = session.get("operatorName");
             if (operatorName != null) {
                 exchange.getAttributes().put(USER_NAME_ATTR, operatorName.toString());
             }

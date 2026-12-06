@@ -217,14 +217,14 @@ class AccessBootstrapPgIT {
             "SELECT count(*) FROM resource_entity WHERE tenant_id = ? "
                 + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'API') "
                 + "AND code IN ('" + String.join("','", expectedApiCodes) + "') AND delete_flag = 0",
-            Long.class, TENANT)).isEqualTo(93L);
+            Long.class, TENANT)).isEqualTo(91L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM resource_api_mapping ram JOIN resource_entity re "
                 + "ON ram.resource_entity_id = re.id AND re.tenant_id = ram.tenant_id "
                 + "WHERE ram.tenant_id = ? AND ram.delete_flag = 0 "
                 + "AND re.resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'API') "
                 + "AND re.code LIKE 'POST:%'",
-            Long.class, TENANT)).isEqualTo(92L);
+            Long.class, TENANT)).isEqualTo(90L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM resource_api_mapping ram JOIN resource_entity re "
                 + "ON ram.resource_entity_id = re.id AND re.tenant_id = ram.tenant_id "
@@ -307,13 +307,13 @@ class AccessBootstrapPgIT {
         // 菜单、资源挂接和 MENU 投影保持同步；下面的断言锁定当前固定图。
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0",
-            Long.class, TENANT)).isEqualTo(14L);
+            Long.class, TENANT)).isEqualTo(13L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0 AND menu_type = 'DIR'",
             Long.class, TENANT)).isEqualTo(1L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0 "
-                + "AND resource_type IS NOT NULL", Long.class, TENANT)).isEqualTo(11L);
+                + "AND resource_type IS NOT NULL", Long.class, TENANT)).isEqualTo(10L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0 "
                 + "AND resource_type IS NOT NULL AND resource_code IS NOT NULL",
@@ -322,12 +322,12 @@ class AccessBootstrapPgIT {
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0 "
                 + "AND parent_id = (SELECT id FROM sys_menu WHERE tenant_id = ? AND path = '/system' "
                 + "AND delete_flag = 0)",
-            Long.class, TENANT, TENANT)).isEqualTo(12L);
+            Long.class, TENANT, TENANT)).isEqualTo(11L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM resource_entity WHERE tenant_id = ? AND delete_flag = 0 "
                 + "AND resource_type = (SELECT type_value FROM type_definition "
                 + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'MENU')",
-            Long.class, TENANT)).isEqualTo(14L);
+            Long.class, TENANT)).isEqualTo(13L);
 
         // 默认组织树种子（T-FE-015）：根组织（稳定业务键 root）+ 默认树配置 + admin 直绑根组织
         // （isPrimary）+ ORG 投影 + user_role 投影——/user/page 与 member-candidates 为默认树

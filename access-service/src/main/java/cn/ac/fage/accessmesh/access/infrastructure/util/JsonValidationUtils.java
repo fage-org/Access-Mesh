@@ -1,4 +1,4 @@
-package cn.ac.fage.accessmesh.access.audit.util;
+package cn.ac.fage.accessmesh.access.infrastructure.util;
 
 import tools.jackson.databind.json.JsonMapper;
 

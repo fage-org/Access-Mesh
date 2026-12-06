@@ -11,6 +11,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,6 +38,7 @@ class TreeWriteLockSupportTest {
 
     @AfterEach
     void clearTransaction() {
+        TransactionSynchronizationManager.unbindResourceIfPossible(LockObserveSupport.class);
         TransactionSynchronizationManager.clear();
     }
 
@@ -46,6 +48,7 @@ class TreeWriteLockSupportTest {
     }
 
     private TreeWriteLockSupport support(Duration waitTimeout) {
+        when(observation.remainingWaitBudget(any(), any())).thenAnswer(inv -> inv.getArgument(1));
         return new TreeWriteLockSupport(redis, new LockProperties(waitTimeout, null), observation);
     }
 
@@ -104,5 +107,33 @@ class TreeWriteLockSupportTest {
             .isInstanceOf(IllegalStateException.class);
 
         verifyNoInteractions(redis, lock);
+    }
+
+    @Test
+    void consecutiveLocksInOneTransactionShouldShareTotalWaitBudget() {
+        transaction();
+        AtomicLong clock = new AtomicLong(0);
+        LockProperties props = new LockProperties(Duration.ofSeconds(8), new LockProperties.Observe(0, 0));
+        LockObserveSupport realObserve = new LockObserveSupport(props, clock::get);
+        TreeWriteLockSupport realSupport = new TreeWriteLockSupport(redis, props, realObserve);
+
+        String orgKey = TreeWriteLockSupport.lockKey(TENANT, TreeWriteLockSupport.TreeLockTarget.SYS_ORG);
+        String roleKey = TreeWriteLockSupport.lockKey(TENANT, TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
+        RLock orgLock = mock(RLock.class);
+        RLock roleLock = mock(RLock.class);
+        when(redis.getLock(orgKey)).thenReturn(orgLock);
+        when(redis.getLock(roleKey)).thenReturn(roleLock);
+        when(orgLock.tryLockAsync(8_000L, -1L, TimeUnit.MILLISECONDS)).thenAnswer(inv -> {
+            clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(5_500L));
+            return new CompletableFutureWrapper<>(true);
+        });
+        when(roleLock.tryLockAsync(2_500L, -1L, TimeUnit.MILLISECONDS))
+            .thenReturn(new CompletableFutureWrapper<>(true));
+
+        realSupport.lockTreeWrites(TENANT, TreeWriteLockSupport.TreeLockTarget.SYS_ORG);
+        realSupport.lockTreeWrites(TENANT, TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
+
+        verify(orgLock).tryLockAsync(8_000L, -1L, TimeUnit.MILLISECONDS);
+        verify(roleLock).tryLockAsync(2_500L, -1L, TimeUnit.MILLISECONDS);
     }
 }

@@ -161,6 +161,27 @@ class AuthTokenFilterTest {
     }
 
     @Test
+    void staleCredentialVersionTokenIsRejectedWithoutRenewingLastActive() {
+        String token = loginAsAccessService(true, true, true);
+        // 模拟改密后账号会话镜像已升至 7，但旧令牌仍停留在 6
+        StpUtil.getSessionByLoginId(LOGIN_ID, false).set("credentialVersion", 7L);
+        // 把 last-active 回退到过去时间点，验证拒绝路径不会改写 last-active
+        String activeKey = StpUtil.stpLogic.splicingKeyLastActiveTime(token);
+        long oldActive = System.currentTimeMillis() - 500;
+        SaManager.getSaTokenDao().set(activeKey, String.valueOf(oldActive), 7200);
+
+        AtomicBoolean chained = new AtomicBoolean(false);
+        MockServerWebExchange exchange = exchangeWithBearer(token);
+        filter.filter(exchange, chainOf(chained)).block();
+
+        assertThat(chained.get()).isFalse();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(StpUtil.stpLogic.getTokenLastActiveTime(token))
+            .as("凭据代次落后的失效令牌不得在拒绝前被续期")
+            .isEqualTo(oldActive);
+    }
+
+    @Test
     void stampAndCurrentCredentialVersionAreHandedToTenantGate() {
         String token = loginAsAccessService(true, true, true);
         AtomicBoolean chained = new AtomicBoolean(false);

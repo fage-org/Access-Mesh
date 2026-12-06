@@ -61,13 +61,14 @@ public class TenantGateFilter implements GlobalFilter, Ordered {
     }
 
     /**
-     * 共享门禁的当前事实：正常流量是普通单键 GET；键缺失、格式非法或处于预阻断时经 access-service
-     * 回源（同一租户并发请求合并）。Redis 读取失败不回源——会话本身已无法校验，直接 fail-closed。
+     * 共享门禁的当前事实：正常流量是普通单键 GET；键缺失、格式非法、类型不符（WRONGTYPE）或处于预阻断时
+     * 经 access-service 回源（同一租户并发请求合并）。真正的 Redis 读取失败不回源，直接 fail-closed。
      */
     private Mono<TenantGateState> gate(long tenantId) {
         return Mono.defer(() -> redis.opsForValue().get(TenantGateProtocol.key(tenantId)))
             .map(TenantGateState::fromWire)
             .defaultIfEmpty(TenantGateState.unavailable())
+            .onErrorResume(TenantGateProtocol::isWrongType, ignored -> Mono.just(TenantGateState.unavailable()))
             .onErrorMap(exception -> new GateUnavailableException(exception))
             .flatMap(state -> state.needsResolve()
                 ? resolver.resolve(tenantId)

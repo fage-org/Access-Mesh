@@ -14,7 +14,7 @@ import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConditionMapper;
 import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.BatchConditionEvaluator;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
-import cn.ac.fage.accessmesh.access.audit.util.JsonValidationUtils;
+import cn.ac.fage.accessmesh.access.infrastructure.util.JsonValidationUtils;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import cn.ac.fage.accessmesh.perm.common.util.ConditionEvalUtils;
 import tools.jackson.databind.JsonNode;

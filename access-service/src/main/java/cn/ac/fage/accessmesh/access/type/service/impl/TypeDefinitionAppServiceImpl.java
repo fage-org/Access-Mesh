@@ -15,7 +15,7 @@ import cn.ac.fage.accessmesh.access.resource.entity.ResourceApiMapping;
 import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
 import com.mybatisflex.core.util.UpdateEntity;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
-import cn.ac.fage.accessmesh.access.audit.util.JsonValidationUtils;
+import cn.ac.fage.accessmesh.access.infrastructure.util.JsonValidationUtils;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService;

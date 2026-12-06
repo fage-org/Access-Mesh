@@ -42,9 +42,9 @@ public static boolean tryLock(RedissonClient client, String key);
 
 有界等待（T-ACCESS-166，[重构方案 §11.2](iam-architecture-refactoring-design.md#s11-2-cache-lock)）取代原「树写锁不设等待保险丝」的口径：持锁事务滞留时，并发请求不再无限排队耗尽 Servlet 线程与数据库连接。
 
-- **等待上限**：`TreeWriteLockSupport` 取树写锁的等待上限为 `accessmesh.lock.wait-timeout`（access-service 配置，默认 8s，须为正数，可被 Nacos 覆盖），按**每把锁**各计一次。默认值须低于前端请求超时（10s）并留出余量（网关转发、鉴权与返回），等满一把锁的请求才能把「请稍后重试」送到浏览器；调到同值或更长时浏览器先超时，用户看到的只是请求超时提示。同一事务串行取多把树锁的入口不共享预算，最坏累计为上限的 N 倍：组织新建/修改/删除取 3 把（默认 24s），角色全量同步、单角色同步、角色删除、类型定义删除取 2 把（默认 16s）；累计等待、或临近上限才取到锁的请求，可能在浏览器超时后仍执行并提交。默认值原定 10~15 秒，2026-12-05 按 T-ACCESS-166 的 claude 外评 P2-1 经用户确认改为 8s；不引入请求级共享等待预算——共享预算会把两把锁之间的业务处理时间一并计入，长事务后段才取第二把锁时预算可能已近耗尽。
-- **超时对外形态**：`LockBusyException` 由 access-service 的 `LockBusyExceptionHandler` 以高于 common 兜底的优先级映射为 HTTP 409 + `11114 LOCK_BUSY`（[契约总册 §2.6](access-service-api-contract.md#contract-section-2-6)）。锁竞争是调用方稍后重试即可恢复的并发冲突，不落 5xx、不计入服务错误率告警；对外只回友好提示，锁键只进日志。Redis 取锁的技术失败不走该映射，仍为 500 + 系统错误码。
-- **范围**：有界等待只覆盖公共 Redis 事务锁的等待式获取，当前唯一调用方是树写锁。主体锁（`pg_advisory_xact_lock`，PostgreSQL 事务咨询锁）不在本机制内，仍按[主体生命周期与同步](#subject-lifecycle-lock)排队，全量同步期间的排队表现见[运维手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)。
+- **等待上限（事务级共享总预算）**：同一事务内所有树写锁（`TreeWriteLockSupport`）与主体咨询锁（`SubjectDomainServiceImpl.lockUserWrites`）**共享同一份总等待预算** `accessmesh.lock.wait-timeout`（access-service 配置，默认 8s，须为正数，可被 Nacos 覆盖）。预算仅扣减取锁实际等待耗时（不把锁间业务处理耗时计入等待预算），避免组织写路径串行取 3 把树锁时累计放大为 3 倍（24s）超过浏览器 10s 请求超时。默认值须低于前端请求超时（10s）并留出余量（网关转发、鉴权与返回），等满预算的请求才能把「请稍后重试」送到浏览器；2026-12-06 阶段一评审经用户确认由「每把锁独立计」收敛为「同事务共享等待预算」并覆盖 PG 主体锁。
+- **超时对外形态**：`LockBusyException` 由 access-service 的 `LockBusyExceptionHandler` 以高于 common 兜底的优先级映射为 HTTP 409 + `11114 LOCK_BUSY`（[契约总册 §2.6](access-service-api-contract.md#contract-section-2-6)）。锁竞争是调用方稍后重试即可恢复的并发冲突，不落 5xx、不计入服务错误率告警；对外只回友好提示，锁键只进日志。Redis 取锁或数据库非超时类技术失败不走该映射，仍为 500 + 系统错误码。
+- **范围**：覆盖公共 Redis 事务锁的等待式获取（树写锁）以及 PostgreSQL 主体事务咨询锁（`SubjectDomainServiceImpl.lockUserWrites`：取锁前经 `SET LOCAL lock_timeout` 写入剩余等待预算毫秒数，取锁成功后立即恢复原 `lock_timeout`，遇 PostgreSQL `55P03` 锁等待超时统一转译为 `LockBusyException`）。全量同步期间的排队表现与分批纪律仍见[运维手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)。
 - **耗时观测**（承接原 T-PERM-127 的纯日志需求）：`SubjectDomainServiceImpl.lockUserWrites` 与 `TreeWriteLockSupport.lockTreeWrites` 取得锁后经 `LockObserveSupport` 记录——
   - 等待耗时 `waitMs`：取锁调用的耗时，取到后立即输出；持锁耗时 `holdMs`：事务内首次取得该锁到事务结束，在事务结束回调里输出，事务结果取自 afterCompletion 状态（`COMMIT` / `ROLLBACK` / 其余 `UNKNOWN`）。
   - 字段为 `lock`（主体锁 `subject`，树锁 `tree:{锁键}`）、`tenantId`、`requestId`、`waitMs` 或 `holdMs`、`outcome`，单行结构化输出，不含业务数据。`requestId` 取自请求上下文，非 HTTP 线程如实为 null。
@@ -111,7 +111,7 @@ Redis 互斥不是数据库提交或外部副作用的强一致证明。原有�
 
 ### 请求字段与有效行
 
-OAuth2 客户端、条件、互斥规则、已有系统配置、域配置以及类型编辑，在更新前通过 Mapper 的有效行锁查询取得当前事实，持锁至事务结束。查询显式带租户、身份与 delete_flag=0，flushCache=true 保证实际执行；原查询入口保留给只读调用。行锁保护读取后至更新期间的有效性，不能被并发软删除穿过；读到不存在沿用已有业务错误。业务域编辑复用既有域行锁。
+OAuth2 客户端、条件、互斥规则、域配置以及类型编辑，在更新前通过 Mapper 的有效行锁查询取得当前事实，持锁至事务结束。查询显式带租户、身份与 delete_flag=0，flushCache=true 保证实际执行；原查询入口保留给只读调用。行锁保护读取后至更新期间的有效性，不能被并发软删除穿过；读到不存在沿用已有业务错误。业务域编辑复用既有域行锁。
 
 通常仅写请求触达列和必要审计字段；显式清空通过 UpdateEntity 记录 NULL。互斥规则的归一字段、条件组合校验及类型的服务端授权根指针使用锁内最新状态，不能仅改 patch 就省掉组合校验的互斥。主体及投影的部分更新在下述共同主体锁内完成，避免事实与投影各自拼接不同时间的值。
 
@@ -128,7 +128,7 @@ OAuth2 客户端、条件、互斥规则、已有系统配置、域配置以及�
 <a id="subject-lifecycle-lock"></a>
 ### 主体生命周期与同步
 
-`SubjectDomainService.lockUserWrites` 是共同领域入口，`LocalProjectionDomainService` 仅提供既有跨能力门面的委托。实际 SQL 单源为 `AbstractUserMapper.lockUserWrites`，沿用原管理员连续性锁的 PostgreSQL 事务咨询键 `(106, hashtext(tenantId))`；原 SysUserMapper 注解 SQL 入口删除。查询经 Mapper 执行并清理会话缓存，不能改为不参与 Flex 事务的裸 JdbcTemplate。事务外调用拒绝。取得锁后的等待与持锁耗时经 `LockObserveSupport` 记录（[等待上限与耗时观测](#lock-wait-bound)）。
+`SubjectDomainService.lockUserWrites` 是共同领域入口，`LocalProjectionDomainService` 仅提供既有跨能力门面的委托。实际 SQL 单源为 `AbstractUserMapper.lockUserWrites`，沿用原管理员连续性锁的 PostgreSQL 事务咨询键 `(106, hashtext(tenantId))`；原 SysUserMapper 注解 SQL 入口删除。查询经 Mapper 执行并清理会话缓存，不能改为不参与 Flex 事务的裸 JdbcTemplate。事务外调用拒绝。取锁受事务级共享等待预算约束（取锁前通过 `SET LOCAL lock_timeout` 限制最大等待，取得后恢复原值，PostgreSQL `55P03` 转译为 `LockBusyException`），取得锁后的等待与持锁耗时经 `LockObserveSupport` 记录（[等待上限与耗时观测](#lock-wait-bound)）。
 
 同一租户的原生主体创建/更新/启停/删除、管理主体创建/更新/删除、用户组织 assign/remove、管理角色成员分配/撤回、主体 single/FULL 同步和 user-role single/FULL 同步共用此边界；已有管理员连续性 begin 委托该入口，资格判定与错误码不变。锁必须先于目标读取、FULL 预载及版本 CAS；FULL 与 single 不会在版本仲裁后继续应用旧预载。绑定与删除持有至事务结束，绑定不能在删除清理后依据旧主体身份补入新关联。初始固定图仍由原开通/初始化隔离机制保护。
 

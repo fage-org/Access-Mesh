@@ -98,6 +98,15 @@ class TenantGateFilterTest {
     }
 
     @Test
+    void wrongTypeKeyInRedisIsResolvedAndNotTreatedAsOutage() {
+        when(values.get(KEY)).thenReturn(Mono.error(
+            new IllegalStateException("WRONGTYPE Operation against a key holding the wrong kind of value")));
+        when(resolver.resolve(TENANT)).thenReturn(Mono.just(TenantGateState.fromWire("ENABLED|7|3")));
+        assertThat(passed(exchange("/api/access/user/page", 7, 6, 6, false))).isTrue();
+        verify(resolver).resolve(TENANT);
+    }
+
+    @Test
     void redisFailureRejectsWithoutResolving() {
         // Redis 不可用时会话本身已无法校验：不回源，直接 fail-closed
         when(values.get(KEY)).thenReturn(Mono.error(new IllegalStateException("unavailable")));

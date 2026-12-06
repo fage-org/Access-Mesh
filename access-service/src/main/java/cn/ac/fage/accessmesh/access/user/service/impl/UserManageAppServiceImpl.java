@@ -521,6 +521,8 @@ public class UserManageAppServiceImpl implements UserManageAppService {
             PermissionChangeContext.markUsers(tenantId, affectedUserIds);
         }
         tenantAdminContinuity.finish(adminBefore);
+        log.info("IAM_AUDIT tenantId={} operatorId={} action=ROLE_ASSIGN affectedUsers={} inserted={} updated={}",
+            tenantId, operatorId, affectedUserIds.size(), toInsert.size(), toUpdate.size());
 
     }
 
@@ -611,6 +613,8 @@ public class UserManageAppServiceImpl implements UserManageAppService {
             PermissionChangeContext.markUsers(tenantId, affectedUserIds);
         }
         tenantAdminContinuity.finish(adminBefore);
+        log.info("IAM_AUDIT tenantId={} operatorId={} action=ROLE_ASSIGN_BATCH roleId={} affectedUsers={} inserted={} updated={}",
+            tenantId, operatorId, targetRoleId, affectedUserIds.size(), toInsert.size(), toUpdate.size());
 
     }
 
@@ -835,6 +839,8 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         // 登记受影响用户，afterCommit 失效与广播由 @PermissionChange AOP 统一处理（铁律 P1-B）
         PermissionChangeContext.markUsers(tenantId, uniqueUsers);
         tenantAdminContinuity.finish(adminBefore);
+        log.info("IAM_AUDIT tenantId={} operatorId={} action=ROLE_REVOKE_BATCH affectedUsers={} revoked={}",
+            tenantId, operatorId, uniqueUsers.size(), revoked);
 
     }
 

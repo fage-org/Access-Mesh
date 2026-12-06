@@ -47,7 +47,7 @@ class AccessServiceSchemaPostgresTest {
         jdbcUrl = ItInfra.createStandaloneDatabase("schema_postgres_test");
         assertEquals(1, ItInfra.migrate(jdbcUrl), "空库首跑应执行且只执行 V1 一个迁移");
         conn = DriverManager.getConnection(jdbcUrl, ItInfra.username(), ItInfra.password());
-        for (String table : java.util.List.of("type_definition", "operation_permission", "system_config", "sys_oauth2_client")) {
+        for (String table : java.util.List.of("type_definition", "operation_permission", "sys_oauth2_client")) {
             freshDdlRows.put(table, countRows(table));
         }
         // 下方既有约束验证使用租户 1 的显式夹具；不是 DDL 自动种租户。
@@ -117,7 +117,7 @@ class AccessServiceSchemaPostgresTest {
                  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
                      + "AND table_name <> 'flyway_schema_history'")) {
             rs.next();
-            assertEquals(30, rs.getLong(1));
+            assertEquals(29, rs.getLong(1));
         }
     }
 
@@ -223,18 +223,17 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
-    @DisplayName("sys_sync_task、租户审计日志表与平台杂项各表已删除；平台审计表与 system_config 保留")
+    @DisplayName("sys_sync_task、租户审计日志表与平台杂项各表（含 system_config）已删除；平台审计表保留")
     void shouldNotHaveRetiredTables() throws SQLException {
         assertFalse(tableExists("sys_sync_task"), "T-ACCESS-005 删除同步链路后 sys_sync_task 不得再出现在最终 DDL");
         for (String table : java.util.List.of("operation_log", "permission_change_log", "sys_login_log")) {
             assertFalse(tableExists(table), "T-ACCESS-164 移除租户审计后 " + table + " 不得再出现在最终 DDL");
         }
         for (String table : java.util.List.of("sys_dict_type", "sys_dict_data", "sys_notice", "sys_user_notice",
-            "sys_file", "sys_job", "sys_job_log", "sys_task_execution")) {
-            assertFalse(tableExists(table), "T-ACCESS-165 移除非 IAM 平台杂项后 " + table + " 不得再出现在最终 DDL");
+            "sys_file", "sys_job", "sys_job_log", "sys_task_execution", "system_config")) {
+            assertFalse(tableExists(table), "阶段一剥离非 IAM 平台杂项后 " + table + " 不得再出现在最终 DDL");
         }
         assertTrue(tableExists("platform_audit_log"), "平台审计表保留");
-        assertTrue(tableExists("system_config"), "系统配置表保留");
     }
 
     @Test
@@ -245,7 +244,6 @@ class AccessServiceSchemaPostgresTest {
         // OPERATION_LOG/PERMISSION_CHANGE_LOG 两个资源类型随 T-ACCESS-164 移除（各 4 条 CRUD）；
         // ADMIN_DICT/ADMIN_DICT_DATA/ADMIN_NOTICE/ADMIN_FILE/ADMIN_JOB 五个资源类型及其 3 条扩展操作码
         // 随 T-ACCESS-165 移除
-        assertEquals(7, countRows("system_config"));
         assertEquals(0, countRows("sys_oauth2_client"));
     }
 
@@ -333,18 +331,18 @@ class AccessServiceSchemaPostgresTest {
         // 使用 PreparedStatement#setString：模拟实体 String 字段经 MyBatis 绑定到 JSONB 列的真实路径
         // （Statement 拼接字面量会被 PG 直接推断为 JSONB，不经过 PGJDBC setString，无法验证修复）
         try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO system_config (tenant_id, config_key, config_value, config_name, is_system) VALUES (?, ?, ?, ?, ?)")) {
+            "INSERT INTO domain_config (tenant_id, biz_domain_id, config_type, extra) VALUES (?, ?, ?, ?)")) {
             ps.setLong(1, 1L);
-            ps.setString(2, "admin.JSONB_ROUNDTRIP_TEST");
-            ps.setString(3, "{\"mode\":\"test\"}");
-            ps.setString(4, "往返测试");
-            ps.setBoolean(5, false);
+            ps.setLong(2, 9999L);
+            ps.setString(3, "JSONB_ROUNDTRIP_TEST");
+            ps.setString(4, "{\"mode\":\"test\"}");
             ps.executeUpdate();
         }
         try (PreparedStatement ps = conn.prepareStatement(
-            "SELECT config_value FROM system_config WHERE tenant_id = ? AND config_key = ?")) {
+            "SELECT extra FROM domain_config WHERE tenant_id = ? AND biz_domain_id = ? AND config_type = ?")) {
             ps.setLong(1, 1L);
-            ps.setString(2, "admin.JSONB_ROUNDTRIP_TEST");
+            ps.setLong(2, 9999L);
+            ps.setString(3, "JSONB_ROUNDTRIP_TEST");
             try (ResultSet rs = ps.executeQuery()) {
                 assertTrue(rs.next(), "插入后应能读取");
                 String value = rs.getString(1);
@@ -405,13 +403,6 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
-    @DisplayName("system_config 唯一约束拦截重复 config_key")
-    void shouldEnforceSystemConfigUniqueKey() throws SQLException {
-        assertConstraintViolation("23505", "uk_system_config",
-            "INSERT INTO system_config (tenant_id, config_key, config_value, config_name, is_system) VALUES (1, 'admin.LOGIN_CAPTCHA_ENABLED', 'true', '重复键测试', false)");
-    }
-
-    @Test
     @DisplayName("本地投影所有权列存在")
     void shouldHaveOwnerServiceCodeColumns() throws SQLException {
         for (String table : new String[]{"abstract_user", "abstract_role", "user_role"}) {
@@ -431,20 +422,6 @@ class AccessServiceSchemaPostgresTest {
                  "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '" + table + "' AND column_name = '" + column + "'")) {
             rs.next();
             return rs.getLong(1) > 0;
-        }
-    }
-
-    @Test
-    @DisplayName("system_config 种子键均符合命名空间前缀 admin./permission./access.（T-ACCESS-007）")
-    void shouldHaveNamespacedSeedKeys() throws SQLException {
-        try (Statement s = conn.createStatement();
-             ResultSet rs = s.executeQuery(
-                 "SELECT config_key FROM system_config WHERE tenant_id = 1 AND delete_flag = 0")) {
-            while (rs.next()) {
-                String key = rs.getString(1);
-                assertTrue(key.startsWith("admin.") || key.startsWith("permission.") || key.startsWith("access."),
-                    "种子键应带合法命名空间前缀（admin./permission./access.），实际：" + key);
-            }
         }
     }
 
@@ -482,15 +459,6 @@ class AccessServiceSchemaPostgresTest {
             assertTrue(rs.next(), "缺少类型种子 " + typeKey + ":" + typeCode);
             assertEquals(expected, rs.getInt(1), typeKey + ":" + typeCode + " 数值");
         }
-    }
-
-    @Test
-    @DisplayName("system_config 合并超集字段：description/config_name/remark/is_system 齐备")
-    void shouldHaveSystemConfigMergedColumns() throws SQLException {
-        assertTrue(columnExists("system_config", "description"));
-        assertTrue(columnExists("system_config", "config_name"));
-        assertTrue(columnExists("system_config", "remark"));
-        assertTrue(columnExists("system_config", "is_system"));
     }
 
     @Test

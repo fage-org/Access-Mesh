@@ -2,7 +2,6 @@ import { PERMISSION_CODE } from "@/constants/access";
 import { ORG_USER_PERM_LIST } from "@/views/system/user/utils/perms";
 import { ROLE_MANAGE_PERM_LIST } from "@/views/system/role/utils/perms";
 import { TYPE_DEF_PERM_LIST } from "@/views/system/type-def/utils/perms";
-import { SYSTEM_CONFIG_PERM_LIST } from "@/views/system/config/utils/perms";
 import { BIZ_DOMAIN_PERM_LIST } from "@/views/system/biz-domain/utils/perms";
 import { SERVICE_INTERFACE_PERM_LIST } from "@/views/system/service-interface/utils/perms";
 import { RESOURCE_OPERATION_PERM_LIST } from "@/views/system/resource-operation/utils/perms";
@@ -88,18 +87,6 @@ export default {
         title: "类型定义",
         // 单一事实源派生：见 views/system/type-def/utils/perms.ts
         auths: [...TYPE_DEF_PERM_LIST]
-      }
-    },
-    {
-      path: "/system/config",
-      name: "SystemConfig",
-      component: () => import("@/views/system/config/index.vue"),
-      meta: {
-        showLink: false, // T-FE-041 长期隐藏（导航收敛，路由保留）
-        icon: "ep/tools",
-        title: "系统配置",
-        // 单一事实源派生：见 views/system/config/utils/perms.ts
-        auths: [...SYSTEM_CONFIG_PERM_LIST]
       }
     },
     {

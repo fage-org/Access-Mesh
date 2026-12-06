@@ -146,7 +146,7 @@ for (let pageNum = 1; ; pageNum++) {
 }
 ```
 
-JSON 字符串字段（type extra、domain-config extra、system-config configValue、conditionRules）在保存前必须是完整单根 JSON，UTF-8 长度不超过 64 KiB；尾随第二根值与超限统一 HTTP 200 + `code=20044`。从数据库读回的 JSON 字段只做语法校验，不套用外部字段长度限制。
+JSON 字符串字段（type extra、domain-config extra、conditionRules）在保存前必须是完整单根 JSON，UTF-8 长度不超过 64 KiB；尾随第二根值与超限统一 HTTP 200 + `code=20044`。从数据库读回的 JSON 字段只做语法校验，不套用外部字段长度限制。
 
 <a id="contract-section-2-4"></a>
 ### 2.4 标准标识字段
@@ -201,20 +201,20 @@ JSON 字符串字段（type extra、domain-config extra、system-config configVa
 - **§2.2 路径**: T-ACCESS-042 起 URL 单命名空间——全部端点（管理面与权限面）统一挂载 `/api/access/<资源>/<动作>`, 外部路径=服务路径（Gateway `Path=/api/access/**` 单路由, 无 StripPrefix）. 本契约文档中所有路径即请求方实际使用的路径.
 - **请求体禁止 `tenantId`**: 服务端统一从 `X-Tenant-Id` Header 与 SecurityContext 读取. 前端经网关后无需感知.
 - **§1.2 业务错误码**: access-service 管理面（裸路径族）业务错误使用 `10001-19999` 段; 系统公共错误 (参数校验/系统异常) 使用 `90001-99999` 段, 由 `common` 模块统一定义.
-- **事务锁并发繁忙（T-ACCESS-166）**: 四棵树（组织/角色/菜单/资源实体）的写入口与资源/类型/接口同步写入口共用树写锁，等待竞争锁有上限 `accessmesh.lock.wait-timeout`（默认 8s，按每把锁各计，同一请求串行取多把树锁不共享预算）。等待耗尽仍未取得时本事务已回滚、未写入任何数据，返回 **HTTP 409** + `11114 LOCK_BUSY` 信封，调用方稍后重试即可；锁竞争是可重试的并发冲突，不落 5xx，也不计入服务错误率。Redis 取锁的技术失败不返回本码（仍为 500 + `99999`）；密码重置的非等待锁冲突维持 HTTP 200 + `10015`（见[重置并发边界](#password-reset-concurrency)）。等待上限的取值依据与锁耗时观测见[服务架构 §17.1](access-service-architecture.md#tree-write-lock)。
+- **事务锁并发繁忙（T-ACCESS-166；T-ACCESS-168 共享等待预算加固）**: 四棵树（组织/角色/菜单/资源实体）写入口、资源/类型/接口同步写入口与租户主体写锁共用事务级共享总等待预算 `accessmesh.lock.wait-timeout`（默认 8s，同一事务内多把树锁与主体锁共享一份等待预算，仅扣减取锁实际等待耗时）。预算耗尽仍未取得时本事务已回滚、未写入任何数据，返回 **HTTP 409** + `11114 LOCK_BUSY` 信封，调用方稍后重试即可；锁竞争是可重试的并发冲突，不落 5xx，也不计入服务错误率。Redis 取锁或数据库非超时类技术失败不返回本码（仍为 500 + `99999`）；密码重置的非等待锁冲突维持 HTTP 200 + `10015`（见[重置并发边界](#password-reset-concurrency)）。等待上限的取值依据与锁耗时观测见[服务架构 §17.1](access-service-architecture.md#tree-write-lock)。
 - **§3.2 异常**: 业务拒绝 (资源不存在/状态冲突/默认树边界违规等) 抛 `BizException`; 安全拒绝 (操作者身份缺失/权限不足/越权) 抛 `SecurityException`; 技术故障 (DB/RPC/序列化) 抛 `SystemException`. **禁止**用 `SecurityException` 表达"资源不存在"或"参数非法".
 
 <a id="contract-section-2-7"></a>
 ### 2.7 可编辑字段显式清空协议（T-API-004，U006 拍板 2026-09-24）
 
-**扩展字段协议（T-API-005 定案，[T-API-006](../archive/2026-10-04/tasks/T-API-006.md) 实施）**：condition.description 与 system-config.description 采用 descriptionClear，遵循本节 null 不更新、空白拒绝、值与 Clear 冲突拒绝、显式 NULL 持久化。role/resource.extra 的空白宽松边界退出，清空只走既有 extraClear；DTO 校验与显式 NULL 持久化统一执行。
+**扩展字段协议（T-API-005 定案，[T-API-006](../archive/2026-10-04/tasks/T-API-006.md) 实施）**：condition.description 采用 descriptionClear（原 system-config.description 随 T-ACCESS-168 移除），遵循本节 null 不更新、空白拒绝、值与 Clear 冲突拒绝、显式 NULL 持久化。role/resource.extra 的空白宽松边界退出，清空只走既有 extraClear；DTO 校验与显式 NULL 持久化统一执行。
 
 菜单字段仅增加 iconClear，按相同冲突/空白规则真实置 NULL；path 与 resourceType/resourceCode 不提供清空通道，保留当前更新语义，不将菜单路由置空或把资源关联隐式解绑（T-API-005，2026-10-04 确认）。
 
 可选字段更新统一「三态」：**未传/null=不修改**（保持原值）；**非空值=设置**；**`xxxClear=true`=清空为 NULL**（JSON null 无法区分「未传」与「清空」，显式布尔标志是唯一清空通道）。统一规则：
 
 - **冲突拒绝（全端点）**：新值与 `xxxClear=true` 同传 → Bean Validation 400（90001）。取代 role/resource 旧「Clear 优先于 extra」的静默丢值口径（同批对齐，既有单用形态消费者不回退）。
-- **空串拒绝**：空白拒绝覆盖**全部入口（新建+更新）**的可选字段——范围=六字段+perm 轨 extra（phone/email/type description+extra/service basePath+description+extra/mapping extra/abstract-user extra），及 T-API-006 扩展的 condition/system-config `description`、menu `icon`、oauth2-client `clientSecret/clientName/grantTypes/redirectUris/scopes/audiences` 与 role/resource `extra`——传空串或纯空白 → 400——杜绝空串入库与唯一索引空串撞车（`uk_user_phone` 部分索引含空串行）；清空唯一通道=`xxxClear`；新建入口可选字段缺省传 null（2026-10-04 拍板 A：create 面同批补齐空白拒绝，前端新建表单留空提交 null；`ResourceBatchCreateReq` 嵌套项沿 T-PERM-065 宽容收集拍板不级联校验，唯一例外）。
+- **空串拒绝**：空白拒绝覆盖**全部入口（新建+更新）**的可选字段——范围=六字段+perm 轨 extra（phone/email/type description+extra/service basePath+description+extra/mapping extra/abstract-user extra），及 T-API-006 扩展的 condition `description`（原 system-config `description` 随 T-ACCESS-168 移除）、menu `icon`、oauth2-client `clientSecret/clientName/grantTypes/redirectUris/scopes/audiences` 与 role/resource `extra`——传空串或纯空白 → 400——杜绝空串入库与唯一索引空串撞车（`uk_user_phone` 部分索引含空串行）；清空唯一通道=`xxxClear`；新建入口可选字段缺省传 null（2026-10-04 拍板 A：create 面同批补齐空白拒绝，前端新建表单留空提交 null；`ResourceBatchCreateReq` 嵌套项沿 T-PERM-065 宽容收集拍板不级联校验，唯一例外）。
 - **false/缺省无清空作用**：仅 `true` 触发清空。
 - **落库语义**：清空经 MyBatis-Flex `UpdateEntity` 显式 NULL 列写入（`update(entity)` 默认忽略 null 列——T-PERM-028 起先例）。
 - **覆盖面**：user `phoneClear`/`emailClear`（§7.4）、abstract-user `extraClear`（§7.8）、type `descriptionClear`（§13.1——**type `extraClear` 任何非 null 值 20044（PERM_INVALID_PARAM）拒绝**：extra 含服务端管理键 managedMode/syncSourceService/grantOriginRole，不支持清空，U006 拍板）、service `basePathClear`/`descriptionClear`/`extraClear`（§12.2——创建分支携带任一 true 拒绝 20044〔PERM_INVALID_PARAM〕；extraClear 语义=撤销 syncTypes 同步白名单，该服务同步通道全拒 fail-closed）、api-mapping `extraClear`（§12.2）、role `extraClear`（§10.3）、resource `extraClear`（§12.1）。
@@ -224,7 +224,7 @@ JSON 字符串字段（type extra、domain-config extra、system-config configVa
 
 | 后续字段族 | 清空通道/限制 | 清空后果 |
 |---|---|---|
-| condition.description、system-config.description | descriptionClear；null 不更新、空白/值与 Clear 冲突拒绝 | 真实 NULL；系统配置响应与重查一致。upsert 新建 Clear=true 按 service/save 既有先例拒绝 |
+| condition.description | descriptionClear；null 不更新、空白/值与 Clear 冲突拒绝 | 真实 NULL（原 system-config.description 已随 T-ACCESS-168 移除） |
 | menu.icon | iconClear，同一协议 | 不显示图标 |
 | menu.path、resourceType/resourceCode | 不提供 Clear，保持既有更新语义 | 不置空路由、不隐式转为纯展示菜单 |
 | OAuth2 redirectUris | redirectUrisClear | 新 authorize 无合法回调而拒绝；不因此撤销既有授权码/令牌 |
@@ -439,7 +439,7 @@ OAuth2 委托令牌访问业务 API 由显式配置的路径白名单 + 三重�
 - 配置：`access.oauth2.resource-paths`（application.yml；默认仅 `/api/access/auth/oauth2/userinfo`；Ant 通配允许；显式配置为全量替换；启动防护禁止覆盖 `/api/access/auth/**` 会话端点（原「内部凭证空间重叠」防护已随 T-ACCESS-042 单命名空间退役，见架构 §6.1），且**业务开放路径必须声明 requiredScopes 与 audience**——缺失启动失败，防配置遗漏静默放行）。
 - 每条规则：`path` + `requiredScopes`（令牌 scope 子集校验，独立映射模型——不接入权限判定面）+ `audience`（业务路径强制；userinfo 豁免）+ `clientIds`（可选客户端限定，条目为结构化身份 `tenantId:clientId` 如 `1:trusted-app`——T-ACCESS-097 外评 P2 拍板：client_id 租户内唯一后限定对象是身份不是名字，按已解析客户端行精确比较，他租户同名客户端不通过；条目格式启动 fail-fast 校验）。
 - 恒定校验（无需配置）：验签 + 必填 claim（loginId/jti/client_id）+ 撤销黑名单 + 客户端启用动态校验（禁用立即失效 → 401）。门禁不满足 → 403。
-- 委托调用绑定 `USER + delegatedClientId` 上下文（`AccessRequestContext.getDelegatedClientId()` 可读；原供操作审计区分第三方委托，租户审计已随 T-ACCESS-164 移除，字段暂留）。
+- 委托调用绑定 `USER` 上下文（原 `delegatedClientId` 字段在租户审计移除后零消费，已随 T-ACCESS-168 删除）。
 - Gateway 侧配套 `gateway.oauth2.passthrough-paths`（外部路径口径，默认空；**仅对 Bearer 三段式 JWT 启用透传**，平台 uuid 会话仍走 Gateway 正常鉴权）透传 Authorization；双侧路径口径差异与部署约束见架构文档 §6。
 
 <a id="contract-section-6-3"></a>
@@ -493,7 +493,7 @@ OAuth2 委托令牌访问业务 API 由显式配置的路径白名单 + 三重�
 
 租户原生 token 的单令牌会话同时保存租户代次、凭据代次和强制改密标记，账号会话镜像数据库当前凭据代次（T-ACCESS-167）。原生请求要求令牌的凭据代次等于账号当前值：改密或密码重置之后仍持旧标记的 token 按会话失效处理。会话与门禁不再绑定 Redis 进程，Redis 重启不再使原生 token 整体失效；旧快照复活会话的防线是部署基线（见[租户生命周期](tenant-lifecycle.md#redis-gate)）。正常原生请求仍只通过 Redis 获取门禁事实，仅门禁记录缺失、无法识别或处于预阻断时回源数据库。
 
-首次改密由后端强制：带强制标记的原生会话只可访问 userinfo、user-menu、logout 与自身 reset-password；非自身重置仍拒绝。强制改密新密码不得等于当前密码，完成后撤销全部旧原生会话，必须重新登录。尚未改密用户不能签发或使用 OAuth2 委托凭据。普通自助改密保留当前设备的原生会话，该账号在其它设备上的会话因凭据代次落后而失效（2026-12-06 用户确认）。
+首次改密由后端强制：带强制标记的原生会话只可访问 userinfo、user-menu、logout 与自身 reset-password；非自身重置仍拒绝。强制改密新密码不得等于当前密码。全部密码修改/重置路径（强制改密、普通自助改密、管理员重置、平台重置首管理员）完成后统一撤销该账号全部原生会话，必须重新登录（2026-12-06 阶段一评审用户确认）。尚未改密用户不能签发或使用 OAuth2 委托凭据。
 
 OAuth2 授权码、刷新记录携带签发时租户代次；JWT 使用字符串 `tenant_epoch` claim。兑换、刷新及资源请求同时验证启用状态和代次，缺字段或停用前的旧代次拒绝，恢复后不复活；服务凭证只检查租户启用状态及自身有效性。
 
@@ -787,7 +787,7 @@ name、phone、email 长度上限分别为 128、32、128；null 保留原值，
 
 **密码 UTF-8 字节上限（T-PERM-110）**：BCrypt 仅参与前 72 字节，字符数规则通过的全角密码（24 汉字+字母+数字 = 74 字节）尾部差异会被静默忽略。全部密码写入口（本端点、平台 `/platform/change-password`、平台首装 `ACCESS_PLATFORM_ADMIN_PASSWORD`）统一先拒超限输入：HTTP 200 + `10013 PASSWORD_TOO_LONG`（先于 10010 判定）；离线恢复工具 `tools/ops/PasswordHash.java` 同步该边界。历史超限密码不回溯——登录验证两侧同样截断比对，仍可正常登录。
 
-**会话吊销与凭据代次（T-ACCESS-082；T-ACCESS-167 起按凭据代次）**：每次成功的密码写入在同一写事务内把 `sys_user.credential_version` 加一，并同步账号会话里镜像的当前凭据代次；Redis 写入失败则数据库事务回滚，不返回重置成功。非自身重置与强制首次改密另在事务内登出目标的全部租户原生会话（`StpUtil.logout(userId)`）。普通自身改密只刷新当前令牌的标记：当前设备续用，该账号其它设备上的 token 因标记落后在下次请求时失效（HTTP 401）。强制首次改密必须使用不同密码。OAuth2 旧链仍因密码代际变化而失效。Redis 会话操作与数据库并非分布式事务：若后续数据库提交失败，已登出的会话不恢复，用户重新登录即可。
+**会话吊销与凭据代次（T-ACCESS-082；T-ACCESS-167 / T-ACCESS-168 统一口径）**：每次成功的密码写入（含非自身重置、强制首次改密与普通自助改密）均在同一写事务内把 `sys_user.credential_version` 加一，同步账号会话里镜像的当前凭据代次，并调用 `StpUtil.logout(userId)` 登出该账号全部租户原生会话；Redis 写入失败则数据库事务回滚，不返回成功。强制首次改密必须使用不同密码。OAuth2 旧链仍因密码代际变化而失效。Redis 会话操作与数据库并非分布式事务：若后续数据库提交失败，已登出的会话不恢复，用户重新登录即可。
 
 <a id="password-reset-concurrency"></a>
 **重置并发边界（T-ACCESS-119，2026-10-18 确认）**：通过身份及原有权限门禁后，重置入口对目标账号获取 Redis 非等待锁；锁已被其他请求持有时返回 HTTP 200 + `10015 PASSWORD_RESET_IN_PROGRESS`，不修改密码、不吊销会话。锁先于可能阻塞的目标行锁获取，持有至事务提交或回滚。租户内本端点与平台 `tenant/reset-admin-password` 对同一租户用户共用锁；`platform-account/reset-password` 使用独立平台账号命名空间。Redis 取锁异常不得跳锁继续写，仍按技术异常处理，不伪装成重置冲突。原有数据库行锁和会话吊销语义保持。
@@ -2145,26 +2145,9 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 > **已移除（2026-12-06，T-ACCESS-165，[重构方案 §11.3](iam-architecture-refactoring-design.md#s11-3-platform-trim)）**：文件管理能力——`/api/access/file/{upload,detail,page,download,delete}` 端点、`ADMIN_FILE` 资源类型（`resource_type=25`）与文件夹实例投影、`sys_file` 表、本地盘存储配置 `file.storage.path`、前端文件管理页——作为非 IAM 平台杂项整体删除。本节仅保留原章节锚点作历史定位，不再作为实现依据。退役负向锁：全部路径登记 `HttpApiPathSnapshotTest.RETIRED_PATHS`，错误码 10501~10507 入 `ErrorCodeContractTest` 退役登记（码值不复用），`sys_file` 表与 `ADMIN_FILE` 类型码入 `AccessServiceSchemaPostgresTest` 退役断言。
 
 <a id="contract-section-17-2"></a>
-### 17.2 system-config（/api/access/system-config/*）
+### 17.2 system-config（/api/access/system-config/*，已移除）
 
-| 接口                                                   | 说明                                                   |
-| ------------------------------------------------------ | ------------------------------------------------------ |
-| `POST /api/access/system-config/list`                    | 查询系统配置                                           |
-| `POST /api/access/system-config/detail`                  | 查询系统配置详情                                       |
-| `POST /api/access/system-config/save`                    | 保存系统配置                                           |
-
-> **system-config 错误码**：`system-config/save`（upsert）在权限校验后、触达数据前 fail-closed 校验配置键命名空间前缀（`admin.`/`permission.`/`access.`），非法键返回 **20047 `CONFIG_KEY_NAMESPACE_INVALID`**（配置键只能使用 admin./permission./access. 命名空间前缀，T-ACCESS-007）。update 分支命中已有系统内置行（`is_system=true` 种子行）返回 **20064 `CONFIG_KEY_SYSTEM_IMMUTABLE`**——「系统内置仅走种子」的运行时强制（T-ACCESS-037 外评存量观察修正，2026-09-13；原 admin `/config` 侧 10702 校验随僵尸端点退役，本码不复用其码值）。
-
-> **单入口口径（T-ACCESS-037，2026-09-13）**：本族为 system_config 唯一管理入口——原 admin `/config` 双入口（同表 ConfigController，UPDATE/DELETE 实例级门禁）已整链退役（见 §17.3 注记），无迁移端点、无兼容层。
-
-**system-config 契约要点（T-PERM-024 收口，2026-08-28）**：
-
-- `save`（upsert）：`{configKey, configValue, description?, descriptionClear?}`——按 `configKey` 查存在则 update、不存在则 insert（新建固定 `isSystem=false` 租户自定义，系统内置仅走种子）；`configValue` 为 JSON 字符串（`JsonValidationUtils` 校验合法性）；`configKey` 命名空间前缀校验 20047（见上）。无 create/update/remove——`save` 幂等覆盖新建/编辑，配置项不可删除（键稳定，防误删回退默认）。
-- `detail`：`{configKey}`（按业务键 configKey 查询，非 id）。
-- `list`：`{keyword?, pageNum?, pageSize?}` → 分页结构（§2.3）；`keyword` 匹配 configKey/description（LIKE，大小写敏感），排序 `config_key, id`；分页参数均不传 = 字典首批（上限 200，更多数据按 hasNext 翻页；本端点为字典全量族先例锚，族内其余端点引用本锚）。
-- **isSystem 行标识（T-ACCESS-037 后续修正，2026-09-13）**：detail/save 响应与 list 行均携带 `isSystem`（Boolean，映射 `is_system` 列）——`true` 为系统内置（仅走种子，save 拒改 20064，见上）；前端据此以「系统预置/自定义」标签展示并对内置行隐藏编辑入口（type-def 同款形态）。
-- **configValue JSONB 语义（SystemConfigJsonbPgIT 实证）**：读出为 DB 规范化后的 JSON 文本——与提交值**语义等价**（解析树相等，含中文/嵌套/数组），但非字节回显（JSONB 规范化空白与键序）；展示值可直接再提交（规范化幂等），无截断/转义问题。
-- 权限门禁：`list`/`detail` 需 `SYSTEM_CONFIG:VIEW`，`save` 需 `SYSTEM_CONFIG:MANAGE`（操作位种子已由权威 DDL CRUD 预置组覆盖，租户 1）。
+> **已移除（2026-12-06，T-ACCESS-168 阶段一评审收敛，[重构方案 §11.3](iam-architecture-refactoring-design.md#s11-3-platform-trim)）**：`/api/access/system-config/{list,detail,save}` 端点、`system_config` 表及其 7 条未消费预置种子行、`platform` CRUD 代码、前端系统配置页整体删除。本节仅保留原章节锚点作历史定位，不再作为实现依据。`ResourceTypeCode.SYSTEM_CONFIG`（`type_value=11`）及其 `VIEW`/`MANAGE` 操作与自举授权继续保留，供业务域与域配置写入口作权限门禁。退役负向锁：三路径登记 `HttpApiPathSnapshotTest.RETIRED_PATHS`，错误码 `20047 CONFIG_KEY_NAMESPACE_INVALID`、`20064 CONFIG_KEY_SYSTEM_IMMUTABLE` 入 `ErrorCodeContractTest` 退役登记（码值不复用），`system_config` 表入 `AccessServiceSchemaPostgresTest` 退役断言。
 
 <a id="notice-contract"></a>
 <a id="contract-section-17-3"></a>
@@ -3149,7 +3132,6 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 | `20044` | PERM_INVALID_PARAM | [§2.3](#contract-section-2-3)、[§2.7](#contract-section-2-7)、[§11.4](#contract-section-11-4)、[§12.1](#contract-section-12-1)、[§12.2](#contract-section-12-2)、[§13.1](#contract-section-13-1)、[§19.9](#contract-section-19-9)、[§24.2](#contract-section-24-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20045` | LOCAL_PROJECTION_IMMUTABLE | [§5](#contract-section-5)、[§10.4](#contract-section-10-4)、[§19.1](#contract-section-19-1)、[§19.3](#contract-section-19-3)、[§19.4](#contract-section-19-4)、[§19.9](#contract-section-19-9)、[§21.2](#contract-section-21-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20046` | LOCAL_PROJECTION_DEPENDENCY_MISSING | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
-| `20047` | CONFIG_KEY_NAMESPACE_INVALID | [§17.2](#contract-section-17-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20049` | TYPE_DEFINITION_CODE_DUPLICATE | [§13.1](#contract-section-13-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20050` | ROLE_PARENT_INVALID | [§10.3](#contract-section-10-3) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20051` | DOMAIN_DELETE_CONFLICT | [§14.1](#contract-section-14-1)、[§14.2](#contract-section-14-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
@@ -3165,7 +3147,6 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 | `20061` | AUTHORITY_ROOT_READONLY | [§11.4](#contract-section-11-4)、[§12.1](#contract-section-12-1)、[§13.1](#contract-section-13-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20062` | ROLE_MUTEX_ASSIGN_CONFLICT | [§10.4](#contract-section-10-4)、[§15.2](#contract-section-15-2)、[§19.4](#contract-section-19-4) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20063` | ROLE_MUTEX_EXISTING_HOLDERS | [§15.2](#contract-section-15-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
-| `20064` | CONFIG_KEY_SYSTEM_IMMUTABLE | [§17.2](#contract-section-17-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20065` | SERVICE_CREDENTIAL_INVALID | [§24.1](#contract-section-24-1)、[§24.2](#contract-section-24-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20066` | SERVICE_CREDENTIAL_EXPIRED | [§24.1](#contract-section-24-1)、[§24.2](#contract-section-24-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20067` | SERVICE_CREDENTIAL_DISABLED | [§24.1](#contract-section-24-1)、[§24.2](#contract-section-24-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |

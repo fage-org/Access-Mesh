@@ -329,7 +329,7 @@ public class AccessBootstrapInitializer {
             if (!missingOperationRefs.isEmpty()) {
                 conflicts.add("API 映射缺业务操作引用（serviceCode=" + BootstrapGraphDefinition.API_SERVICE_CODE
                     + "，OPERATION_ADMISSION 必填）: " + missingOperationRefs
-                    + "——请执行 docs/ops/operation-admission-migrate-059.sql");
+                    + "；旧库迁移已停止支持，请按当前 schema 重建开发库（见 access-service-rebuild-runbook.md）");
             }
             List<String> missingMappings = mappedRoutes.stream()
                 .filter(route -> apiResourceIds.containsKey(

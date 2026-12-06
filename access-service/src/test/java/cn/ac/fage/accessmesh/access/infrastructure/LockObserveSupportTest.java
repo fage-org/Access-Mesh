@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.infrastructure;
 
+import cn.ac.fage.accessmesh.common.lock.LockBusyException;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -12,12 +13,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 事务锁耗时观测回归锁（T-ACCESS-166，承接原 T-PERM-127）。
@@ -250,6 +253,22 @@ class LockObserveSupportTest {
         assertThat(holds).hasSize(2);
         // 持锁耗时仍自外层首次取得（时钟 10ms）起算，到外层事务结束（时钟 2010ms）止
         assertThat(message(holds.get(1))).contains("outcome=COMMIT").contains("holdMs=2000");
+    }
+
+    @Test
+    void sharedWaitBudgetShouldDeductElapsedWaitAcrossLocksAndThrowWhenExhausted() {
+        support = new LockObserveSupport(
+            new LockProperties(Duration.ofSeconds(8), new LockProperties.Observe(1000, 5000)), nanos::get);
+        transaction();
+
+        assertThat(support.remainingWaitBudget("tree:org", null)).isEqualTo(Duration.ofSeconds(8));
+        acquire("tree:org", 5_000);
+        // 消耗 5s 后，同一事务下一把锁仅剩 3s 预算
+        assertThat(support.remainingWaitBudget("tree:role", null)).isEqualTo(Duration.ofSeconds(3));
+        acquire("tree:role", 3_000);
+        // 预算耗尽后，第三把锁立即抛出 LockBusyException，不再放大等待
+        assertThatThrownBy(() -> support.remainingWaitBudget("tree:res", null))
+            .isInstanceOf(LockBusyException.class);
     }
 
     private static RecordingAppender attach() {

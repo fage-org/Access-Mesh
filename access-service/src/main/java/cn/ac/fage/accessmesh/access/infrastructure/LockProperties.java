@@ -6,12 +6,11 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import java.time.Duration;
 
 /**
- * 事务锁配置（T-ACCESS-166）。
+ * 事务锁配置（T-ACCESS-166，阶段一评审加固：事务级共享等待预算 + 主体锁 PG lock_timeout）。
  * <p>
- * {@code wait-timeout}：树写锁等待竞争锁的上限，按<b>每把锁</b>各计一次；等待耗尽按并发繁忙拒绝
- * （HTTP 409 + 11114）。默认 8s 须低于前端请求超时（10s）并留出余量，等满一把锁的请求才能把
- * 「请稍后重试」送到浏览器——与前端超时同值或更长时浏览器必然先超时。同一事务串行取多把树锁的
- * 入口不共享预算，最坏累计为该值的 N 倍（组织写取 3 把，角色同步、角色删除与类型定义删除取 2 把）。
+ * {@code wait-timeout}：同一事务内所有事务锁（树写锁与主体锁）共享的等待总预算；预算耗尽按并发繁忙拒绝
+ * （HTTP 409 + 11114）。默认 8s 须低于前端请求超时（10s）并留出余量，即使串行获取多把锁也不会累计超过
+ * 浏览器超时上限。
  * {@code observe.warn-wait-ms} / {@code warn-hold-ms}：锁等待/持锁耗时观测的告警阈值，
  * 达到阈值输出 WARN、否则 DEBUG，0 表示该项不告警。
  * </p>

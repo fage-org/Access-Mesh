@@ -53,7 +53,6 @@ class TenantOpeningPgIT {
         if (jdbc.queryForObject("SELECT count(*) FROM sys_tenant",Long.class)==0) {
             jdbc.update("DELETE FROM operation_permission WHERE tenant_id=1");
             jdbc.update("DELETE FROM type_definition WHERE tenant_id=1");
-            jdbc.update("DELETE FROM system_config WHERE tenant_id=1");
         }
         bootstrap.initialize("operator","Operator-pass123");
         JsonNode captcha=call("/api/access/platform-auth/captcha",Map.of()).path("data");
@@ -174,7 +173,7 @@ class TenantOpeningPgIT {
     }
 
     @Test
-    void credentialVersionRetiresOnlyOtherDevicesOnSelfChangeAndEveryDeviceOnPlatformReset() throws Exception {
+    void credentialVersionRetiresEveryDeviceOnSelfChangeAndPlatformReset() throws Exception {
         String code="devices-"+UUID.randomUUID().toString().substring(0,8);
         JsonNode opened=call("/api/access/tenant/create",Map.of("code",code,"name","Devices"));
         assertThat(opened.path("code").asInt()).as(opened.toString()).isEqualTo(200);
@@ -190,16 +189,15 @@ class TenantOpeningPgIT {
         String deviceA=tenantLogin(code,"Customer-pass123").path("accessToken").asText();
         String deviceB=tenantLogin(code,"Customer-pass123").path("accessToken").asText();
         assertThat(asTenant(deviceB,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(200);
-        // 自助改密（非强制）：当前设备续用，其它设备的令牌标记落后而失效
+        // 自助改密（非强制）：统一登出该用户全部设备令牌，重新登录获取新会话（方案 A）
         assertThat(asTenant(deviceA,"/api/access/user/reset-password",Map.of("userId",admin,"newPassword","Customer-pass456")).path("code").asInt()).isEqualTo(200);
         assertThat(credentialVersion(id,admin)).isEqualTo(3L);
-        assertThat(asTenant(deviceA,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(200);
+        assertThat(asTenant(deviceA,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
         assertThat(asTenant(deviceB,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
         String deviceC=tenantLogin(code,"Customer-pass456").path("accessToken").asText();
         // 平台重置首管理员密码：该账号全部令牌失效
         assertThat(call("/api/access/tenant/reset-admin-password",Map.of("id",id)).path("code").asInt()).isEqualTo(200);
         assertThat(credentialVersion(id,admin)).isEqualTo(4L);
-        assertThat(asTenant(deviceA,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
         assertThat(asTenant(deviceC,"/api/access/auth/userinfo",Map.of()).path("code").asInt()).isEqualTo(401);
     }
 
@@ -259,7 +257,7 @@ class TenantOpeningPgIT {
     }
 
     @Test
-    void failedSuspensionKeepsTheCommittedFactWhileTheLeftoverBlockIsReadThroughAndThenRepaired() throws Exception {
+    void failedSuspensionKeepsTheCommittedFactAndImmediatelyRepairsLeftoverBlock() throws Exception {
         String code="rollback-state-"+UUID.randomUUID().toString().substring(0,8);
         JsonNode opened=call("/api/access/tenant/create",Map.of("code",code,"name","State rollback"));
         assertThat(opened.path("code").asInt()).as(opened.toString()).isEqualTo(200);
@@ -270,15 +268,11 @@ class TenantOpeningPgIT {
             assertThat(jdbc.queryForObject("SELECT status FROM sys_tenant WHERE id=?",Integer.class,id)).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT session_epoch FROM sys_tenant WHERE id=?",Long.class,id)).isEqualTo(1L);
             assertThat(jdbc.queryForObject("SELECT gate_revision FROM sys_tenant WHERE id=?",Long.class,id)).isEqualTo(1L);
-            // 预阻断记录随回滚残留（带过期时间）；读路径回源得到已提交事实，门禁放行后才轮到强制改密拦截
+            // 事务回滚后立即触发持行锁修复：预阻断记录被替换回已提交的 ENABLED|1|1，消除回源打穿窗口
             assertThat(gates.read(id)).isEqualTo(new cn.ac.fage.accessmesh.common.security.TenantGateState(
-                cn.ac.fage.accessmesh.common.security.TenantGateState.Status.BLOCKED,1,1));
+                cn.ac.fage.accessmesh.common.security.TenantGateState.Status.ENABLED,1,1));
             JsonNode login=tenantLogin(code,opened.path("data").path("initialPassword").asText());
             assertThat(asTenant(login.path("accessToken").asText(),"/api/access/auth/oauth2/authorize",Map.of()).path("code").asInt()).isEqualTo(10012);
-            // 无锁回源受严格代次约束：同代次预阻断不被清除，由持行锁的修复流程替换
-            assertThat(gates.read(id).status()).isEqualTo(cn.ac.fage.accessmesh.common.security.TenantGateState.Status.BLOCKED);
-            repair.repair(java.util.List.of(id));
-            assertThat(gates.read(id).permitsSession(1)).isTrue();
         } finally { jdbc.execute("ALTER TABLE platform_audit_log DROP CONSTRAINT tenant_disable_failure_probe"); }
     }
 

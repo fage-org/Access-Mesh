@@ -51,7 +51,6 @@ flowchart LR
 | 2    | `POST /api/access/biz-domain/create`           | `code=admin`                                 | 建立业务域                             |
 | 3    | `POST /api/access/operation-permission/create` | `resourceTypeCode + operationCode`           | 建立 VIEW/EDIT/ACCESS/DATA_READ 等操作 |
 | 4    | `POST /api/access/domain-config/save`          | `configType=SUB_PERM/CLASSIFY`（仅此两类已实现，写入白名单校验拒绝其余值） | 约束域内允许的子权限策略与资源类型分类 |
-| 5    | `POST /api/access/system-config/save`          | 租户级配置                                   | 保存角色唯一性、默认策略等配置         |
 
 关键逻辑：
 

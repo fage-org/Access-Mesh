@@ -24,6 +24,14 @@ public interface AbstractUserMapper extends BaseMapper<AbstractUser> {
     /** 主体生命周期与成员写共用的租户事务锁，沿用原连续性守卫键。 */
     String lockUserWrites(@Param("tenantId") Long tenantId);
 
+    /** 读取当前会话/事务的 PostgreSQL lock_timeout，供主体锁临时设定后恢复。 */
+    @Select("SELECT current_setting('lock_timeout')")
+    String currentLockTimeout();
+
+    /** 仅对当前事务设置 PostgreSQL lock_timeout（SET LOCAL 语义，事务结束自动复位）。 */
+    @Select("SELECT set_config('lock_timeout', #{timeout}, true)")
+    String setLocalLockTimeout(@Param("timeout") String timeout);
+
     /**
      * 显式 id 插入（T-ORG-001 本地主体创建专用）。
      * <p>

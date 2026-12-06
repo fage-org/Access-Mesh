@@ -14,11 +14,14 @@ import cn.ac.fage.accessmesh.access.role.mapper.UserRoleQueryMapper;
 import cn.ac.fage.accessmesh.access.role.dto.projection.UserRoleProjection;
 import cn.ac.fage.accessmesh.common.cache.CacheReadToken;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
+import cn.ac.fage.accessmesh.common.lock.LockBusyException;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.infrastructure.LockObserveSupport;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.SQLException;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -50,9 +53,39 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
         if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("主体写守卫必须在事务中调用");
         }
+        String lockKey = SUBJECT_LOCK_NAME + ":" + tenantId;
+        Duration budget = lockObservation.remainingWaitBudget(lockKey, null);
+        long waitMillis = budget != null ? budget.toMillis() : 0L;
         long started = lockObservation.start();
-        abstractUserMapper.lockUserWrites(tenantId);
+        String previousTimeout = null;
+        boolean timeoutApplied = false;
+        if (waitMillis > 0) {
+            previousTimeout = abstractUserMapper.currentLockTimeout();
+            abstractUserMapper.setLocalLockTimeout(waitMillis + "ms");
+            timeoutApplied = true;
+        }
+        try {
+            abstractUserMapper.lockUserWrites(tenantId);
+        } catch (RuntimeException exception) {
+            if (isPostgresLockTimeout(exception)) {
+                throw new LockBusyException(lockKey, budget != null ? budget : Duration.ofMillis(waitMillis));
+            }
+            throw exception;
+        }
+        if (timeoutApplied && previousTimeout != null) {
+            abstractUserMapper.setLocalLockTimeout(previousTimeout);
+        }
         lockObservation.acquired(SUBJECT_LOCK_NAME, tenantId, started);
+    }
+
+    /** PostgreSQL lock_timeout 触发 SQLState 55P03（lock_not_available）。 */
+    private static boolean isPostgresLockTimeout(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql && "55P03".equals(sql.getSQLState())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 耗时观测日志中的主体锁名（租户级事务锁，按 tenantId 字段区分）。 */

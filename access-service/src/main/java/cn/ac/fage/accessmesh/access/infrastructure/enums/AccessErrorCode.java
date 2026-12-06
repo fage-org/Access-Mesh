@@ -550,11 +550,7 @@ public enum AccessErrorCode {
      */
     LOCAL_PROJECTION_DEPENDENCY_MISSING(20046, "本地投影依赖缺失（父组织角色/所属组织角色不存在）"),
 
-    /**
-     * 配置键必须使用 admin./permission./access. 命名空间前缀（T-ACCESS-007 §5.2）。
-     */
-    CONFIG_KEY_NAMESPACE_INVALID(20047, "配置键必须使用 admin./permission./access. 命名空间前缀"),
-
+    // 20047 已退役：CONFIG_KEY_NAMESPACE_INVALID 随零消费 system_config 移除，编号不复用。
     // 20048 已退役：原 autoGrant 开关随 MANIFEST 独占写入移除，编号不复用。
 
 
@@ -666,13 +662,7 @@ public enum AccessErrorCode {
      */
     ROLE_MUTEX_EXISTING_HOLDERS(20063, "存在同时持有互斥角色对的用户，不可创建/更新该规则（请先解绑，用户清单见 message）"),
 
-    /**
-     * 系统内置配置不可经保存入口覆盖（T-ACCESS-037 外评存量观察修正，2026-09-13 用户拍板）：
-     * system-config/save 的 update 分支命中 is_system=true 种子行拒绝——契约「系统内置仅走种子」
-     * 的运行时强制（原 admin /config 侧 CONFIG_SYSTEM_IMMUTABLE(10702) 随僵尸端点退役，perm 侧
-     * 自落地起无守卫；本码不复用 10702 退役码值）。
-     */
-    CONFIG_KEY_SYSTEM_IMMUTABLE(20064, "系统内置配置不可修改（仅经种子维护，租户自定义键请换新键）"),
+    // 20064 已退役：CONFIG_KEY_SYSTEM_IMMUTABLE 随零消费 system_config 移除，编号不复用。
 
     /**
      * 服务凭证无效（T-PERM-070，2026-09-20 拍板三码细分）：凭证定位失败（credential_id

@@ -326,6 +326,8 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
             PermissionChangeContext.markUsers(tenantId, abstractUserIds);
         }
         tenantAdminContinuity.finish(adminBefore);
+        log.info("IAM_AUDIT tenantId={} operatorId={} action=USER_DELETE targetIds={}",
+            tenantId, currentUserId, userIdSet);
 
     }
 
@@ -379,6 +381,8 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
             }
         }
         tenantAdminContinuity.finish(adminBefore);
+        log.info("IAM_AUDIT tenantId={} operatorId={} action=USER_STATUS_UPDATE targetIds={} status={}",
+            tenantId, AccessRequestContext.getOperatorId(), validIds, req.status());
     }
 
     // 默认树范围解析走领域共享入口（claude 外评 P3 类推收敛——与 UserAppServiceImpl 的

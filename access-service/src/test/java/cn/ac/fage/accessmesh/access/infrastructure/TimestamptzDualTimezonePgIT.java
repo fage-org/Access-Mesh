@@ -1,7 +1,7 @@
 package cn.ac.fage.accessmesh.access.infrastructure;
 
-import cn.ac.fage.accessmesh.access.platform.entity.SystemConfig;
-import cn.ac.fage.accessmesh.access.platform.mapper.SystemConfigMapper;
+import cn.ac.fage.accessmesh.access.domain.entity.BizDomain;
+import cn.ac.fage.accessmesh.access.domain.mapper.BizDomainMapper;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -75,7 +75,7 @@ class TimestamptzDualTimezonePgIT {
     }
 
     @Autowired
-    private SystemConfigMapper systemConfigMapper;
+    private BizDomainMapper bizDomainMapper;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -128,23 +128,22 @@ class TimestamptzDualTimezonePgIT {
         }
     }
 
-    private Long insertMarkerRow(String configKey) {
-        SystemConfig config = new SystemConfig();
-        config.setTenantId(TENANT);
-        config.setConfigKey(configKey);
-        config.setConfigValue("{}");
-        config.setConfigName("T-ACCESS-024 双时区验证标记");
-        config.setIsSystem(false);
-        config.setDeleteFlag(0L);
-        config.setCreatedAt(MARKER);
-        config.setUpdatedAt(MARKER);
-        systemConfigMapper.insert(config);
-        assertThat(config.getId()).isNotNull();
-        return config.getId();
+    private Long insertMarkerRow(String code) {
+        BizDomain domain = new BizDomain();
+        domain.setTenantId(TENANT);
+        domain.setCode(code);
+        domain.setName("T-ACCESS-024 双时区验证标记");
+        domain.setGlobal(false);
+        domain.setDeleteFlag(0L);
+        domain.setCreatedAt(MARKER);
+        domain.setUpdatedAt(MARKER);
+        bizDomainMapper.insert(domain);
+        assertThat(domain.getId()).isNotNull();
+        return domain.getId();
     }
 
     private LocalDateTime readCreatedAt(Long id) {
-        SystemConfig reloaded = systemConfigMapper.selectOneById(id);
+        BizDomain reloaded = bizDomainMapper.selectOneById(id);
         assertThat(reloaded).isNotNull();
         return reloaded.getCreatedAt();
     }
@@ -152,7 +151,7 @@ class TimestamptzDualTimezonePgIT {
     /** 绕过 TypeHandler，经 pgjdbc 原生 OffsetDateTime 直读库内瞬时 */
     private OffsetDateTime readStoredInstant(Long id) {
         return jdbcTemplate.query(
-            "SELECT created_at FROM system_config WHERE id = ?",
+            "SELECT created_at FROM biz_domain WHERE id = ?",
             rs -> rs.next() ? rs.getObject(1, OffsetDateTime.class) : null,
             id);
     }

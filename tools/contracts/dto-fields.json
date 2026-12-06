@@ -40,26 +40,6 @@
     ]
   },
   {
-    "name": "SystemConfigResp",
-    "targets": [
-      {
-        "kind": "java",
-        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/platform/dto/resp/SystemConfigResp.java",
-        "name": "SystemConfigResp"
-      },
-      {
-        "kind": "typescript",
-        "file": "frontend/src/api/system-config.ts",
-        "name": "SystemConfigResp"
-      },
-      {
-        "kind": "markdown",
-        "file": "docs/design/dto-field-coverage.md",
-        "name": "SystemConfigResp"
-      }
-    ]
-  },
-  {
     "name": "RoleResp",
     "targets": [
       {
@@ -411,26 +391,6 @@
         "kind": "markdown",
         "file": "docs/design/dto-field-coverage.md",
         "name": "DomainConfigReq"
-      }
-    ]
-  },
-  {
-    "name": "SystemConfigReq",
-    "targets": [
-      {
-        "kind": "java",
-        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/platform/dto/req/SystemConfigReq.java",
-        "name": "SystemConfigReq"
-      },
-      {
-        "kind": "typescript",
-        "file": "frontend/src/api/system-config.ts",
-        "name": "SystemConfigSaveReq"
-      },
-      {
-        "kind": "markdown",
-        "file": "docs/design/dto-field-coverage.md",
-        "name": "SystemConfigReq"
       }
     ]
   },
