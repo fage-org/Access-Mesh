@@ -40,20 +40,14 @@ function makeNode(over: Partial<RoleTreeNode>): RoleTreeNode {
   };
 }
 
-describe("filterVisibleTree（评审问题 5；T-PERM-043 后仅 BASIC_ROLE）", () => {
-  it("过滤非角色类型与 GROUP_ROLE（写入口已删除），仅保留 BASIC_ROLE 且 kind=ROLE", () => {
+describe("filterVisibleTree（评审问题 5；仅 BASIC_ROLE）", () => {
+  it("过滤非 BASIC_ROLE 类型，仅保留 BASIC_ROLE 且 kind=ROLE", () => {
     const roots = [
       makeNode({
         id: 101,
         roleTypeCode: "BASIC_ROLE",
         externalId: "B1",
         name: "基础"
-      }),
-      makeNode({
-        id: 201,
-        roleTypeCode: "GROUP_ROLE",
-        externalId: "G1",
-        name: "分组（T-PERM-043 后不展示）"
       }),
       makeNode({
         id: 301,
@@ -125,7 +119,7 @@ describe("filterVisibleTree（评审问题 5；T-PERM-043 后仅 BASIC_ROLE）",
     expect(result[0].externalId).toBe("B1");
   });
 
-  it("递归保留嵌套真实 children（BASIC_101 -> BASIC_103；GROUP_ROLE 嵌套已随 T-PERM-043 整棵裁掉）", () => {
+  it("递归保留嵌套真实 children（BASIC_101 -> BASIC_103；非 BASIC 子节点裁掉）", () => {
     const nested = makeNode({
       id: 201,
       roleTypeCode: "BASIC_ROLE",
@@ -141,9 +135,9 @@ describe("filterVisibleTree（评审问题 5；T-PERM-043 后仅 BASIC_ROLE）",
         }),
         makeNode({
           id: 204,
-          roleTypeCode: "GROUP_ROLE",
-          externalId: "GROUP_401",
-          name: "分组子节点（不展示）",
+          roleTypeCode: "PERSONAL",
+          externalId: "PERSONAL_401",
+          name: "个人子节点（不展示）",
           children: []
         })
       ]
@@ -155,23 +149,23 @@ describe("filterVisibleTree（评审问题 5；T-PERM-043 后仅 BASIC_ROLE）",
     expect(result[0].children![0].kind).toBe("ROLE");
   });
 
-  it("GROUP_ROLE 父节点整棵裁掉（其下 BASIC_ROLE 子节点不残留，T-PERM-043）", () => {
-    const groupWithBasicChild = makeNode({
+  it("非 BASIC_ROLE 父节点整棵裁掉（其下 BASIC_ROLE 子节点不残留）", () => {
+    const personalWithBasicChild = makeNode({
       id: 201,
-      roleTypeCode: "GROUP_ROLE",
-      externalId: "GROUP_401",
-      name: "分组（写入口已删除）",
+      roleTypeCode: "PERSONAL",
+      externalId: "PERSONAL_401",
+      name: "个人（不属角色入口）",
       children: [
         makeNode({
           id: 202,
           roleTypeCode: "BASIC_ROLE",
           externalId: "BASIC_UNDER_GROUP",
-          name: "组内基础角色",
+          name: "子级基础角色",
           children: []
         })
       ]
     });
-    const result = filterVisibleTree([groupWithBasicChild]);
+    const result = filterVisibleTree([personalWithBasicChild]);
     expect(result).toHaveLength(0);
   });
 

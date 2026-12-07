@@ -6,6 +6,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.PermInvalidationPublisher;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
+import cn.dev33.satoken.stp.StpUtil;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -207,5 +208,82 @@ class PermissionChangeAspectTest {
         verify(roleResourcePermissionDomainService, never())
             .selectServiceCodesByConditionGrantTypes(anyLong(), any());
         verify(publisher).publish(eq(1L), eq(Set.of(200L)), any(), eq(Set.of()));
+    }
+
+    /**
+     * T-ACCESS-170：登记了待登出用户时，事务提交前不登出，提交后逐个登出其原生会话。
+     */
+    @Test
+    @org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
+    void shouldLogoutMarkedUsersOnlyAfterCommit() throws Throwable {
+        when(joinPoint.proceed()).thenAnswer(inv -> {
+            PermissionChangeContext.markLogoutUsers(1L, Set.of(7L, 8L));
+            return "ok";
+        });
+        org.mockito.ArgumentCaptor<TransactionSynchronization> syncCaptor =
+            org.mockito.ArgumentCaptor.forClass(TransactionSynchronization.class);
+
+        try (MockedStatic<StpUtil> stp = org.mockito.Mockito.mockStatic(StpUtil.class);
+             MockedStatic<TransactionSynchronizationManager> txMock =
+                 org.mockito.Mockito.mockStatic(TransactionSynchronizationManager.class)) {
+            txMock.when(TransactionSynchronizationManager::isSynchronizationActive).thenReturn(true);
+
+            aspect.around(joinPoint, pc);
+
+            // 事务提交前：登出不得先于提交（回滚的停用/删除不应踢掉会话）
+            stp.verify(() -> StpUtil.logout(any()), never());
+            txMock.verify(() -> TransactionSynchronizationManager.registerSynchronization(syncCaptor.capture()));
+
+            syncCaptor.getValue().afterCommit();
+
+            stp.verify(() -> StpUtil.logout(7L));
+            stp.verify(() -> StpUtil.logout(8L));
+        }
+    }
+
+    /** T-ACCESS-170：未登记待登出用户时不触碰会话。 */
+    @Test
+    @org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
+    void shouldNotLogoutWhenNoLogoutUsersMarked() throws Throwable {
+        when(joinPoint.proceed()).thenAnswer(inv -> {
+            PermissionChangeContext.markRoles(1L, 200L);
+            return "ok";
+        });
+
+        try (MockedStatic<StpUtil> stp = org.mockito.Mockito.mockStatic(StpUtil.class);
+             MockedStatic<TransactionSynchronizationManager> txMock =
+                 org.mockito.Mockito.mockStatic(TransactionSynchronizationManager.class)) {
+            txMock.when(TransactionSynchronizationManager::isSynchronizationActive).thenReturn(false);
+
+            aspect.around(joinPoint, pc);
+
+            stp.verify(() -> StpUtil.logout(any()), never());
+        }
+    }
+
+    /** T-ACCESS-170：单个用户登出失败只告警，其余用户照常登出、缓存失效与广播不被阻断。 */
+    @Test
+    @org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
+    void shouldContinueWhenLogoutThrows() throws Throwable {
+        when(joinPoint.proceed()).thenAnswer(inv -> {
+            PermissionChangeContext.markLogoutUsers(1L, Set.of(7L, 8L));
+            PermissionChangeContext.markRoles(1L, 200L);
+            return "ok";
+        });
+
+        try (MockedStatic<StpUtil> stp = org.mockito.Mockito.mockStatic(StpUtil.class);
+             MockedStatic<TransactionSynchronizationManager> txMock =
+                 org.mockito.Mockito.mockStatic(TransactionSynchronizationManager.class)) {
+            stp.when(() -> StpUtil.logout(7L)).thenThrow(new IllegalStateException("redis down"));
+            txMock.when(TransactionSynchronizationManager::isSynchronizationActive).thenReturn(false);
+
+            aspect.around(joinPoint, pc);
+
+            stp.verify(() -> StpUtil.logout(8L));
+        }
+
+        verify(subjectDomainService).invalidateRoleCacheByRoles(eq(1L), eq(Set.of(200L)));
+        verify(publisher).publish(eq(1L), eq(Set.of(200L)), any(), any());
+        assertNull(PermissionChangeContext.snapshot());
     }
 }

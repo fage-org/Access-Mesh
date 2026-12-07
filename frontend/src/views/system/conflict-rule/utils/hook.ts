@@ -37,7 +37,7 @@ import type { ConflictFormData } from "./types";
  * - CONFLICT_RULE:CREATE/UPDATE/DELETE 门控写操作，三档独立（非 MANAGE，对齐后端）。
  * - loadList 内置 VIEW 短路，无权限直接清空返回。
  *
- * 引用数据（设计 §Q1/Q3）：页面加载时并行请求角色列表（BASIC_ROLE+GROUP_ROLE，
+ * 引用数据（设计 §Q1/Q3）：页面加载时并行请求角色列表（BASIC_ROLE，
  * 按 hasNext 循环拉全分页——单页上限 200，只取首页会截断）、操作权限列表、
  * 类型定义列表（筛 resource_type），建立 id->name 映射供表格展示与表单选择器。
  * 三路请求独立成败（allSettled），单路失败不影响其余两路；映射缺失名称回退显示 #ID。
@@ -55,7 +55,7 @@ export async function loadAllRoles(): Promise<RoleResp[]> {
   let pageNum = 1;
   for (;;) {
     const res = await getRoleList({
-      roleTypeCodes: ["BASIC_ROLE", "GROUP_ROLE"],
+      roleTypeCodes: ["BASIC_ROLE"],
       pageNum,
       pageSize: ENUM_PAGE_SIZE
     });
@@ -126,7 +126,7 @@ export function useConflictRule() {
   const operationMap = ref<Map<number, OperationPermissionResp>>(new Map());
   const resourceTypeMap = ref<Map<number, TypeDefResp>>(new Map());
 
-  /** 角色选项（BASIC_ROLE + GROUP_ROLE，表单选择器用） */
+  /** 角色选项（BASIC_ROLE，表单选择器用） */
   const roleOptions = computed(() =>
     Array.from(roleMap.value.values()).sort((a, b) => a.sortOrder - b.sortOrder)
   );

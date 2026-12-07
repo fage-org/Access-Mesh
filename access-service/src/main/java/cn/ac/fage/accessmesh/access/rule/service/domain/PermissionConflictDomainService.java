@@ -117,7 +117,7 @@ public interface PermissionConflictDomainService {
      * 存量双持查询（T-PERM-063 规则写路径守卫；T-PERM-075 口径扩展）
      * <p>
      * 候选超集经 {@link SubjectDomainService#findUserIdsByEffectiveRoles} 按角色反查用户
-     * （ROLE 直绑；存量组绑定行不参与反查——GROUP_ROLE 运行时展开已退役，T-PERM-123），
+     * （ROLE 直绑），
      * 再经 {@link SubjectDomainService#batchResolveRawHoldings} 收敛到原始持有窗口做
      * 区间交判定——未过期（含未来窗口）、含禁用持有，且两个互斥角色的
      * 持有窗口真正重叠才计双持：与全部用户-角色写守卫同口径（U002 写时堵死），

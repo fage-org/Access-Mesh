@@ -43,7 +43,7 @@ public record UserRoleBatchRevokeReq(
          */
         @NotBlank String subjectExternalId,
         /**
-         * 业务域码：功能角色（BASIC_ROLE/GROUP_ROLE/PERSONAL）允许 null 表示全局域；
+         * 业务域码：功能角色（BASIC_ROLE/PERSONAL）允许 null 表示全局域；
          * ORG/POSITION 必填（由服务端跨字段业务校验保证）。
          * 空串不合法（须传 null 表示全局域，T-API-004 空串拒先例）。
          */

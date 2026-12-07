@@ -19,7 +19,7 @@ public interface UserRoleQueryAppService {
     /**
      * 查询用户角色列表（/user-role/view）。
      * <p>
-     * 返回全类型角色（ORG/POSITION/BASIC_ROLE/GROUP_ROLE/PERSONAL），
+     * 返回全类型角色（ORG/POSITION/BASIC_ROLE/PERSONAL），
      * POSITION 角色补充所属组织名；门禁 USER:VIEW@userId。
      * </p>
      *

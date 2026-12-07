@@ -15,7 +15,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionOwner;
-import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -30,9 +29,9 @@ import java.util.List;
  * sys_menu 仅承载 UI 路由元数据与资源 link：BUTTON 类型与 perm_code 唯一性
  * 校验已随权威 DDL 移除；唯一性由 uk_sys_menu_tenant_path /
  * uk_sys_menu_tenant_resource 承接（写前预查 + 唯一索引冲突按约束名映射错误码）。
- * MENU 投影对 DIR/MENU/EXTERNAL/IFRAME/HIDDEN 全量维护
- * （实例级管理门禁依赖投影行授权到具体菜单实例；菜单可见性由 v3.5 §4.1
- * 派生公式在 UserMenuQueryAppService 读链路决定，不消费投影）。
+ * 菜单不做资源投影（T-ACCESS-170）：管理与访问控制统一走类型级 MENU:* 门禁，
+ * 不在 resource_entity 维护菜单树镜像；菜单可见性由 v3.5 §4.1 派生公式在
+ * UserMenuQueryAppService 读链路决定。
  * </p>
  */
 @Service
@@ -45,16 +44,13 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
 
     private final MenuDomainService menuDomainService;
     private final AdminPermissionValidator permissionValidator;
-    private final LocalProjectionDomainService localProjectionDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
 
     public MenuWriteAppServiceImpl(MenuDomainService menuDomainService,
                                    AdminPermissionValidator permissionValidator,
-                                   LocalProjectionDomainService localProjectionDomainService,
                                    TreeWriteLockSupport treeWriteLockSupport) {
         this.menuDomainService = menuDomainService;
         this.permissionValidator = permissionValidator;
-        this.localProjectionDomainService = localProjectionDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
     }
 
@@ -66,7 +62,8 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
         // 树写锁先于门禁与首次树读取（T-ADMIN-031 补，对齐 updateMenu 与 §17.1 锁序约束）：
         // 无锁窗口内并发「删父（hasChildren 查子后软删）+ 挂子（checkParentExists 读父后插入）」
         // 交叉通过校验，子节点落成指向软删父的存活孤儿（Q-048）；锁后进锁者可见先进锁者
-        // 已提交的删除/插入，两方向交错分别收敛为 10201（父已删）与 10204（父仍有子）
+        // 已提交的删除/插入，两方向交错分别收敛为 10201（父已删）与 10204（父仍有子）。
+        // 菜单不再写 resource_entity（T-ACCESS-170），本锁只保护菜单树自身，不与其他树锁同事务出现
         treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.SYS_MENU);
         permissionValidator.checkTypeLevel(ResourceTypeCode.MENU, OperationCode.CREATE);
         // 空白字符串规范化为 null（用户决策 2026-08-22）：空串入库会命中部分唯一索引
@@ -102,7 +99,6 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
         } catch (DuplicateKeyException e) {
             rethrowIfUniqueViolation(e);
         }
-        projectMenu(tenantId, menu);
         return menu.getId();
     }
 
@@ -116,8 +112,8 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
         // 若锁晚于读取，读取-拿锁-写回窗口内完成的合法移动会被旧快照静默回滚、经两步合法
         // 移动+回写可闭合成环——锁覆盖读与写后，锁内快照在临界区内无并发变更
         treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.SYS_MENU);
-        permissionValidator.checkInstanceLevel(
-            ResourceTypeCode.MENU, String.valueOf(req.id()), OperationCode.UPDATE);
+        // 类型级门禁（T-ACCESS-170）：菜单不做资源投影，无实例可授权
+        permissionValidator.checkTypeLevel(ResourceTypeCode.MENU, OperationCode.UPDATE);
         SysMenu menu = menuDomainService.selectValidById(tenantId, req.id());
         if (menu == null) {
             throw new BizException(AccessErrorCode.MENU_NOT_FOUND.getCode(),
@@ -201,7 +197,6 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
         } catch (DuplicateKeyException e) {
             rethrowIfUniqueViolation(e);
         }
-        projectMenu(tenantId, menu);
     }
 
     @Override
@@ -213,8 +208,7 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
         // 与 createMenu 的挂子窗口互斥——查子（hasChildren）与软删必须在锁内，否则并发挂子
         // 在本事务提交后落成指向软删父的存活孤儿（Q-048）
         treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.SYS_MENU);
-        permissionValidator.checkInstanceLevel(
-            ResourceTypeCode.MENU, String.valueOf(id), OperationCode.DELETE);
+        permissionValidator.checkTypeLevel(ResourceTypeCode.MENU, OperationCode.DELETE);
         SysMenu menu = menuDomainService.selectValidById(tenantId, id);
         if (menu == null) {
             throw new BizException(AccessErrorCode.MENU_NOT_FOUND.getCode(),
@@ -225,7 +219,6 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
                 AccessErrorCode.MENU_HAS_CHILDREN.getMessage());
         }
         menuDomainService.softDeleteBatch(tenantId, List.of(id));
-        localProjectionDomainService.deleteAdminMenu(tenantId, id);
     }
 
     /**
@@ -262,15 +255,6 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
                 AccessErrorCode.MENU_RESOURCE_EXISTS.getMessage());
         }
         throw e;
-    }
-
-    /**
-     * MENU 投影全量维护（v3.5 五值枚举无 BUTTON 短路）。
-     */
-    private void projectMenu(Long tenantId, SysMenu menu) {
-        localProjectionDomainService.upsertAdminMenu(
-            tenantId, menu.getId(), menu.getDisplayName(), menu.getParentId(),
-            menu.getStatus());
     }
 
     /**

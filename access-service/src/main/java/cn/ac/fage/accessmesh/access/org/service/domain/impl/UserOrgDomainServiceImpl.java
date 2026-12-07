@@ -4,9 +4,11 @@ import cn.ac.fage.accessmesh.access.engine.constant.OrgOperationCodeMapper;
 import cn.ac.fage.accessmesh.access.user.dto.resp.UserPageItemResp;
 import cn.ac.fage.accessmesh.access.org.entity.SysOrg;
 import cn.ac.fage.accessmesh.access.org.entity.SysUserOrg;
+import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.org.mapper.SysUserOrgMapper;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.UserOrgDomainService;
+import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -138,31 +140,44 @@ public class UserOrgDomainServiceImpl implements UserOrgDomainService {
     }
 
     /**
-     * 设置用户的主组织
+     * 设置用户在指定组织树内的主组织
      * <p>
-     * 将指定组织设为用户的主组织，同时将其他组织设为非主组织。
-     * 使用两条批量更新SQL，确保只有一个主组织。
-     * 多组织树设计下，主组织首期只属于默认组织树；该方法当前会影响
-     * 用户所有组织关系，后续需要按默认树范围收敛。
+     * 先把同树旧主置为非主，再把目标关系置为主；其他组织树的 {@code is_primary} 不动。
+     * 目标关系更新 0 行时抛 {@code USER_ORG_RELATION_NOT_FOUND}——否则只剩「清掉旧主、未置新主」，
+     * 用户在该树的主归属静默丢失。
      * </p>
      *
-     * @param tenantId 租户ID，用于租户隔离
-     * @param userId   用户ID
-     * @param orgId    组织ID
+     * @param tenantId     租户ID，用于租户隔离
+     * @param userId       用户ID
+     * @param orgId        组织ID
+     * @param treeConfigId orgId 所属组织树配置ID
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void setPrimaryOrg(Long tenantId, Long userId, Long orgId) {
-        if (userId == null || orgId == null) {
+    public void setPrimaryOrgInTree(Long tenantId, Long userId, Long orgId, Long treeConfigId) {
+        if (userId == null || orgId == null || treeConfigId == null) {
             return;
         }
         LocalDateTime now = LocalDateTime.now();
+        userOrgMapper.clearPrimaryByUserIdAndTreeConfigId(tenantId, userId, treeConfigId, now);
+        int updated = userOrgMapper.updatePrimaryByUserIdAndOrgId(tenantId, userId, orgId, true, now);
+        if (updated != 1) {
+            throw new BizException(AccessErrorCode.USER_ORG_RELATION_NOT_FOUND.getCode(),
+                AccessErrorCode.USER_ORG_RELATION_NOT_FOUND.getMessage());
+        }
+    }
 
-        // 将目标组织设为主组织
-        userOrgMapper.updatePrimaryByUserIdAndOrgId(tenantId, userId, orgId, true, now);
-
-        // 将其他组织设为非主组织
-        userOrgMapper.updateNonPrimaryByUserIdExclOrgId(tenantId, userId, orgId, false, now);
+    /**
+     * 清除用户在指定组织树内的主标记
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void clearPrimaryInTree(Long tenantId, Long userId, Long treeConfigId) {
+        if (userId == null || treeConfigId == null) {
+            return;
+        }
+        userOrgMapper.clearPrimaryByUserIdAndTreeConfigId(
+            tenantId, userId, treeConfigId, LocalDateTime.now());
     }
 
     /**
@@ -177,17 +192,6 @@ public class UserOrgDomainServiceImpl implements UserOrgDomainService {
      * @return 组织简要信息列表
      */
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void setPrimaryOrgInScope(Long tenantId, Long userId, Long orgId, List<Long> scopeOrgIds) {
-        if (userId == null || orgId == null || scopeOrgIds == null || scopeOrgIds.isEmpty()) {
-            return;
-        }
-        LocalDateTime now = LocalDateTime.now();
-        userOrgMapper.updatePrimaryByUserIdAndOrgIds(tenantId, userId, scopeOrgIds, false, now);
-        userOrgMapper.updatePrimaryByUserIdAndOrgId(tenantId, userId, orgId, true, now);
-    }
-
-    @Override
     public List<UserPageItemResp.OrgBrief> getUserOrgBriefs(Long tenantId, Long userId) {
         List<SysUserOrg> userOrgs = findByUserId(tenantId, userId);
         if (userOrgs.isEmpty()) {
@@ -201,9 +205,7 @@ public class UserOrgDomainServiceImpl implements UserOrgDomainService {
         return userOrgs.stream().map(uo -> {
             SysOrg org = orgMap.get(uo.getOrgId());
             String orgName = org != null ? org.getName() : null;
-            Integer orgType = org != null
-                ? OrgOperationCodeMapper.parseWireOrgType(org.getOrgType())
-                : null;
+            Integer orgType = org != null ? org.getOrgType() : null;
             return new UserPageItemResp.OrgBrief(uo.getOrgId(), orgName, orgType, Boolean.TRUE.equals(uo.getIsPrimary()));
         }).collect(Collectors.toList());
     }

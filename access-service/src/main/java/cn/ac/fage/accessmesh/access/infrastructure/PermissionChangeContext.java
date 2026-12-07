@@ -197,6 +197,24 @@ public final class PermissionChangeContext {
     }
 
     /**
+     * 登记事务提交后须吊销原生会话的用户（T-ACCESS-170：停用/删除租户用户后，已登录会话不随
+     * sys_user 状态或软删自动失效，须经本登记在 afterCommit 立即登出）。
+     *
+     * @param userIds 被停用或删除的 sys_user.id（即原生会话的登录 ID）
+     */
+    public static void markLogoutUsers(Long tenantId, Set<Long> userIds) {
+        Accumulator acc = HOLDER.get();
+        if (acc == null) {
+            log.debug("markLogoutUsers called without bound context (tenantId={}, userIds={}) — no-op", tenantId, userIds);
+            return;
+        }
+        acc.ensureTenant(tenantId);
+        if (userIds != null) {
+            acc.logoutUserIds.addAll(userIds);
+        }
+    }
+
+    /**
      * 累积快照（不可变视图，供 AOP flush 读取）。
      */
     public static final class Accumulator {
@@ -206,6 +224,7 @@ public final class PermissionChangeContext {
         private final Set<Long> conditionIds = new HashSet<>();
         private final Set<Long> roleSnapshotIds = new HashSet<>();
         private final Set<String> serviceCodes = new HashSet<>();
+        private final Set<Long> logoutUserIds = new HashSet<>();
         private boolean visibilityChanged;
 
         void ensureTenant(Long tenantId) {
@@ -238,10 +257,15 @@ public final class PermissionChangeContext {
             return Collections.unmodifiableSet(serviceCodes);
         }
 
+        /** 事务提交后须吊销原生会话的登录 ID（sys_user.id）。 */
+        public Set<Long> logoutUserIds() {
+            return Collections.unmodifiableSet(logoutUserIds);
+        }
+
         public boolean isEmpty() {
             return roleIds.isEmpty() && userIds.isEmpty()
                 && conditionIds.isEmpty() && roleSnapshotIds.isEmpty()
-                && serviceCodes.isEmpty()
+                && serviceCodes.isEmpty() && logoutUserIds.isEmpty()
                 && !visibilityChanged;
         }
     }

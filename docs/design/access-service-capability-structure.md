@@ -3,7 +3,7 @@ doc_type: design
 title: access-service 能力包结构与两域融合
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
+last_reviewed: 2026-12-07（T-ACCESS-170：菜单双轨对移除，projection 包增 ProjectionCleanupDomainService）；此前 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
 ---
 
 # access-service 能力包结构与两域融合
@@ -78,7 +78,7 @@ last_reviewed: 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，
 
 ### 4.1 表级维持
 
-双轨表全部维持（用户 sys_user↔abstract_user、组织 sys_org↔abstract_role 容器、菜单 sys_menu↔resource_entity(MENU)；原字典 sys_dict_*↔type_definition、文件 sys_file↔ADMIN_FILE 两对已随 T-ACCESS-165 移除，日志三表已随 T-ACCESS-164 移除）；**引擎零直读 sys_\* 管理事实表**的不变量保持（引擎输入面 = 投影表）。
+双轨表维持（用户 sys_user↔abstract_user、组织 sys_org↔abstract_role 容器；菜单 sys_menu 自 T-ACCESS-170 起不再投影 resource_entity，访问控制走类型级 MENU:* 门禁；原字典 sys_dict_*↔type_definition、文件 sys_file↔ADMIN_FILE 两对已随 T-ACCESS-165 移除，日志三表已随 T-ACCESS-164 移除）；**引擎零直读 sys_\* 管理事实表**的不变量保持（引擎输入面 = 投影表）。
 
 ### 4.2 必须留的字段与双写（评估结论）
 
@@ -139,7 +139,7 @@ last_reviewed: 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，
 | 5 | application.query 三对 QueryService | 随 033 改名 `UserMenuQueryAppService` / `UserRoleQueryAppService` / `OrgVisibilityQueryAppService`（对齐 §2.5 唯一调度层命名；只读语义由方法注解表达） |
 | 6 | bootstrap 设施 | **独立顶层 bootstrap 包**（BootstrapSeedWriter 接口与实现随包迁入；断言排除集收敛为单包） |
 | 7 | 门禁设施与操作码常量面 | **都归 engine**：AdminPermissionValidator（含 Impl）为引擎门面；AdminOperationCode + OperationCodeConstants 033 先两册随迁 engine、034 合一为单册 |
-| 8 | LocalProjectionDomainService + PermConstants | **独立顶层 projection 包**（内部事实投影统一门面，横跨五能力不可拆；两个 ProjectionWriter 各随实体） |
+| 8 | LocalProjectionDomainService + PermConstants | **独立顶层 projection 包**（内部事实投影统一门面，横跨 user/org/type/condition 四能力不可拆；两个 ProjectionWriter 各随实体；T-ACCESS-170 增 ProjectionCleanupDomainService 承接投影软删级联清理） |
 | 9 | 存量跨能力 mapper 直读（双轨评审发现） | **已收敛退役**（2026-09-13 拍板冻结白名单锁「不得新增」；2026-09-15 Q-009 转出 T-ACCESS-043~046 四批全量收敛 19 类 30 边至零，白名单退役为**零容忍绝对禁断**，断言负向自证改测试源集夹具形态；定案与硬契约见 [历史定案原文](../archive/2026-09-26/decision-registry-before.md) 2026-09-15 两行） |
 | 10 | 僵尸 DTO 扩面（双轨评审发现） | `BatchResultResp`、`OperationDetailReq` 与 `PermissionCheckReq` 同批随 033 删除（全仓零消费实测，「无消费即删」政策） |
 
@@ -394,7 +394,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 
 | 源 | 目标 | 说明 |
 |---|---|---|
-| permission.service.domain.LocalProjectionDomainService/Impl | projection | 内部事实投影统一门面（user/org/menu/type/condition 五能力投影写路径；消费方横跨写编排、管理面与 bootstrap，跨包调用） |
+| permission.service.domain.LocalProjectionDomainService/Impl | projection | 内部事实投影统一门面（user/org/type/condition 四能力投影写路径，菜单不做投影；消费方横跨写编排、管理面与 bootstrap，跨包调用）；同包 ProjectionCleanupDomainService/Impl 承接 USER/ORG/ROLE 投影软删级联清理（T-ACCESS-170） |
 | permission.constant.PermConstants | projection | 跨能力共享投影常量（消费面实测含 engine.core、grant/resource/role/user 诸能力与 bootstrap，非仅写编排） |
 
 #### bootstrap（裁决 6）
@@ -442,7 +442,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 1. 能力包类不依赖**其他能力包**的 mapper 包（`..{capA}..` → `..{capB}.mapper..` 全组合禁断、**零容忍**——Q-009 收敛后冻结白名单已退役，见豁免 6 终态注记）。**断言面=mapper 包**：跨能力实体 import（如 grant 侧 import AbstractRole）为既有普遍形态、不禁止——「互不直读 Mapper/实体」的「实体」半句不落断言（architecture §3 / project-rules §8.2 同口径）。负向样例=测试源集夹具 `menu.fixture.BoundaryViolationFixture`（import `role.mapper.UserRoleMapper`，专用 ClassFileImporter 导入自证拒绝能力；DO_NOT_INCLUDE_TESTS 使其不进主扫描面）。
 2. 豁免声明（显式白名单，逐条注释依据）：
    - **engine** 直读投影/映射表 mapper（PermissionView/QueryAppServiceImpl→ResourceEntityMapper、PermissionCheckAppServiceImpl→ResourceApiMappingMapper 等既有输入面装载形态）与 `engine.service`→能力包 DomainService 同层调用（DomainClassifyService/PermissionConflictDomainService）——engine 非能力包，mapper 豁免面之外的类依赖走同层通用约束；
-   - **projection**（LocalProjectionDomainServiceImpl）直读投影目标表 mapper——投影写路径职责（裁决 8）；
+   - **projection**（LocalProjectionDomainServiceImpl）直读投影目标表 mapper——投影写路径职责（裁决 8）；同包 ProjectionCleanupDomainServiceImpl 只经各能力 DomainService 读写，不直读 mapper；
    - **sync.metadata** 记账数据访问以 SyncMetadataDomainService 封装为主；ResourceEntitySyncAppServiceImpl 存量同时直读 SyncMetadataMapper 一处（033 机械保留，白名单登记）；
    - **bootstrap**（BootstrapSeedWriterImpl）直读 6 mapper——既有豁免，由 bootstrapSeedWriterIsBootstrapOnly 断言单独锁定；
    - **QueryMapper XML 直读跨能力表**（UserMenuQueryMapper.xml 读 sys_user_org 等）是 XML 面非 Java 类依赖，不属本断言；XML 语义由 QueryMapperXmlContractTest 继续 lock。

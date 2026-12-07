@@ -5,13 +5,14 @@ import cn.ac.fage.accessmesh.access.menu.dto.req.MenuUpdateReq;
 import cn.ac.fage.accessmesh.access.menu.entity.SysMenu;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator;
+import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.menu.service.domain.MenuDomainService;
 import cn.ac.fage.accessmesh.access.menu.service.impl.MenuWriteAppServiceImpl;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
+import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import com.mybatisflex.core.update.UpdateWrapper;
 import org.junit.jupiter.api.AfterEach;
@@ -39,9 +40,8 @@ import static org.mockito.Mockito.when;
 /**
  * T-ACCESS-015：菜单写链路 v3.5 终态语义。
  * <p>
- * 覆盖：五值枚举全量投影（无 BUTTON 短路）、path/resource 唯一性预查错误码、
- * 可选字段部分更新（null 跳过）、sourceService 缺省与不可改、
- * 删除日志 entityId 使用投影主键。
+ * 覆盖：path/resource 唯一性预查错误码、可选字段部分更新（null 跳过）、
+ * sourceService 缺省与不可改、类型级 MENU:* 门禁（T-ACCESS-170 起菜单不做资源投影）。
  * </p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -53,7 +53,6 @@ class MenuWriteAppServiceTest {
 
     @Mock private MenuDomainService menuDomainService;
     @Mock private AdminPermissionValidator permissionValidator;
-    @Mock private LocalProjectionDomainService localProjectionDomainService;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
 
     private MenuWriteAppServiceImpl service;
@@ -63,7 +62,6 @@ class MenuWriteAppServiceTest {
         service = new MenuWriteAppServiceImpl(
             menuDomainService,
             permissionValidator,
-            localProjectionDomainService,
             treeWriteLockSupport
         );
         TenantContextHolder.setTenantId(TENANT);
@@ -94,18 +92,14 @@ class MenuWriteAppServiceTest {
     }
 
     @Test
-    @DisplayName("创建：五值枚举（含 HIDDEN/DIR）全部投影 MENU，无 BUTTON 短路")
-    void createProjectsAllMenuTypes() {
+    @DisplayName("创建：五值枚举（含 HIDDEN/DIR）均可创建，菜单不做资源投影（T-ACCESS-170）")
+    void createAcceptsAllMenuTypesWithoutProjection() {
         when(menuDomainService.calculateDepth(eq(TENANT), isNull())).thenReturn(1);
-        when(localProjectionDomainService.upsertAdminMenu(
-            eq(TENANT), isNull(), eq("菜单X"), eq(0L), eq(1))).thenReturn(400L);
 
         service.createMenu(new MenuCreateReq("HIDDEN", "菜单X", null, "/hidden/x",
             null, null, null, null, null, null));
 
-        verify(localProjectionDomainService).upsertAdminMenu(
-            anyLong(), isNull(), eq("菜单X"), anyLong(), any());
-        verify(localProjectionDomainService, never()).deleteAdminMenu(anyLong(), anyLong());
+        verify(menuDomainService).insert(any(SysMenu.class));
     }
 
     @Test
@@ -135,19 +129,16 @@ class MenuWriteAppServiceTest {
     }
 
     @Test
-    @DisplayName("更新：菜单类型在五值内切换（MENU→DIR）仅投影不删除")
-    void typeSwitchWithinFiveValuesUpsertsProjection() {
+    @DisplayName("更新：菜单类型在五值内切换（MENU→DIR）直接更新菜单行")
+    void typeSwitchWithinFiveValuesUpdatesMenu() {
         when(menuDomainService.selectValidById(TENANT, MENU_ID)).thenReturn(menu("MENU"));
         when(menuDomainService.pathExists(eq(TENANT), eq("/x"), eq(MENU_ID))).thenReturn(false);
         when(menuDomainService.resourceExists(eq(TENANT), eq("USER"), eq("5"), eq(MENU_ID)))
             .thenReturn(false);
-        when(localProjectionDomainService.upsertAdminMenu(
-            eq(TENANT), eq(MENU_ID), eq("菜单X"), eq(0L), eq(1))).thenReturn(400L);
 
         service.updateMenu(new MenuUpdateReq(MENU_ID, "DIR", null, null, null, null, null, null, null, null, null));
 
-        verify(localProjectionDomainService).upsertAdminMenu(anyLong(), anyLong(), anyString(), anyLong(), any());
-        verify(localProjectionDomainService, never()).deleteAdminMenu(anyLong(), anyLong());
+        verify(menuDomainService).update(any(SysMenu.class));
     }
 
     @Test
@@ -157,8 +148,6 @@ class MenuWriteAppServiceTest {
         when(menuDomainService.pathExists(eq(TENANT), eq("/x"), eq(MENU_ID))).thenReturn(false);
         when(menuDomainService.resourceExists(eq(TENANT), eq("USER"), eq("5"), eq(MENU_ID)))
             .thenReturn(false);
-        when(localProjectionDomainService.upsertAdminMenu(
-            eq(TENANT), eq(MENU_ID), eq("菜单X"), eq(0L), eq(1))).thenReturn(400L);
 
         service.updateMenu(new MenuUpdateReq(MENU_ID, null, null, null, null, null,
             null, null, null, null, true));
@@ -196,9 +185,6 @@ class MenuWriteAppServiceTest {
         assertThat(updated.getResourceType()).isEqualTo("USER");
         assertThat(updated.getResourceCode()).isEqualTo("5");
         assertThat(updated.getSourceService()).isEqualTo("access-service"); // 不可改
-        // 投影按更新后事实同步（名称保持旧值）
-        verify(localProjectionDomainService).upsertAdminMenu(
-            eq(TENANT), eq(MENU_ID), eq("菜单X"), eq(0L), eq(1));
     }
 
     @Test
@@ -242,8 +228,6 @@ class MenuWriteAppServiceTest {
         when(menuDomainService.pathExists(eq(TENANT), eq("/x"), eq(MENU_ID))).thenReturn(false);
         when(menuDomainService.resourceExists(eq(TENANT), eq("USER"), eq("5"), eq(MENU_ID)))
             .thenReturn(false);
-        when(localProjectionDomainService.upsertAdminMenu(
-            eq(TENANT), eq(MENU_ID), eq("新名称"), eq(0L), eq(1))).thenReturn(400L);
 
         service.updateMenu(new MenuUpdateReq(MENU_ID, null, "新名称", null, null, null, null, null, null, null, null));
 
@@ -254,8 +238,6 @@ class MenuWriteAppServiceTest {
     @DisplayName("创建：可选字符串字段空白规范化为 null（空串不落库、不参与唯一性判定）")
     void createNormalizesBlankStringsToNull() {
         when(menuDomainService.calculateDepth(eq(TENANT), isNull())).thenReturn(1);
-        when(localProjectionDomainService.upsertAdminMenu(
-            anyLong(), isNull(), eq("菜单X"), eq(0L), eq(1))).thenReturn(400L);
 
         service.createMenu(new MenuCreateReq("MENU", "菜单X", null, "  ",
             " ", null, null, "", "", "  "));
@@ -279,8 +261,6 @@ class MenuWriteAppServiceTest {
         when(menuDomainService.selectValidById(TENANT, MENU_ID)).thenReturn(menu("MENU"));
         when(menuDomainService.resourceExists(eq(TENANT), eq("USER"), eq("5"), eq(MENU_ID)))
             .thenReturn(false);
-        when(localProjectionDomainService.upsertAdminMenu(
-            eq(TENANT), eq(MENU_ID), eq("菜单X"), eq(0L), eq(1))).thenReturn(400L);
 
         service.updateMenu(new MenuUpdateReq(MENU_ID, null, null, null, "  ", null, null, null, null, null, null));
 
@@ -308,8 +288,6 @@ class MenuWriteAppServiceTest {
     void createUnderFourthLevelParentAllowed() {
         when(menuDomainService.selectValidById(TENANT, 40L)).thenReturn(menu("MENU"));
         when(menuDomainService.calculateDepth(TENANT, 40L)).thenReturn(4);
-        when(localProjectionDomainService.upsertAdminMenu(
-            anyLong(), isNull(), eq("第5层"), eq(40L), eq(1))).thenReturn(400L);
 
         service.createMenu(new MenuCreateReq("MENU", "第5层", 40L, "/lv5",
             null, null, null, null, null, null));
@@ -407,8 +385,6 @@ class MenuWriteAppServiceTest {
         when(menuDomainService.pathExists(eq(TENANT), eq("/x"), eq(MENU_ID))).thenReturn(false);
         when(menuDomainService.resourceExists(eq(TENANT), eq("USER"), eq("5"), eq(MENU_ID)))
             .thenReturn(false);
-        when(localProjectionDomainService.upsertAdminMenu(
-            eq(TENANT), eq(MENU_ID), eq("菜单X"), eq(30L), eq(1))).thenReturn(400L);
 
         service.updateMenu(new MenuUpdateReq(MENU_ID, null, null, 30L, null, null, null, null, null, null, null));
 
@@ -425,8 +401,6 @@ class MenuWriteAppServiceTest {
         when(menuDomainService.pathExists(eq(TENANT), eq("/x"), eq(MENU_ID))).thenReturn(false);
         when(menuDomainService.resourceExists(eq(TENANT), eq("USER"), eq("5"), eq(MENU_ID)))
             .thenReturn(false);
-        when(localProjectionDomainService.upsertAdminMenu(
-            eq(TENANT), eq(MENU_ID), eq("菜单X"), eq(0L), eq(1))).thenReturn(400L);
 
         service.updateMenu(new MenuUpdateReq(MENU_ID, null, null, 0L, null, null, null, null, null, null, null));
 
@@ -456,15 +430,40 @@ class MenuWriteAppServiceTest {
     }
 
     @Test
-    @DisplayName("删除：清理投影并记日志，entityId 用投影主键")
-    void deleteCleansProjectionWithResourceId() {
+    @DisplayName("删除：软删菜单行，门禁为类型级 MENU:DELETE（T-ACCESS-170，菜单不做资源投影）")
+    void deleteSoftDeletesMenuBehindTypeLevelGate() {
         when(menuDomainService.selectValidById(TENANT, MENU_ID)).thenReturn(menu("HIDDEN"));
         when(menuDomainService.hasChildren(TENANT, MENU_ID)).thenReturn(false);
 
         service.deleteMenu(MENU_ID);
 
+        verify(permissionValidator).checkTypeLevel(ResourceTypeCode.MENU, OperationCode.DELETE);
+        verify(permissionValidator, never()).checkInstanceLevel(any(), any(), any());
         verify(menuDomainService).softDeleteBatch(TENANT, java.util.List.of(MENU_ID));
-        verify(localProjectionDomainService).deleteAdminMenu(TENANT, MENU_ID);
+    }
+
+    @Test
+    @DisplayName("更新：门禁为类型级 MENU:UPDATE，不再按菜单实例判权")
+    void updateUsesTypeLevelGateInsteadOfInstanceGate() {
+        when(menuDomainService.selectValidById(TENANT, MENU_ID)).thenReturn(menu("MENU"));
+
+        service.updateMenu(new MenuUpdateReq(MENU_ID, null, null, null, null, null, null, null, null, null, null));
+
+        verify(permissionValidator).checkTypeLevel(ResourceTypeCode.MENU, OperationCode.UPDATE);
+        verify(permissionValidator, never()).checkInstanceLevel(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("更新：无类型级 MENU:UPDATE 时拒绝，且不读取菜单行（不暴露实例是否存在）")
+    void updateRejectedByTypeLevelGateBeforeReadingMenu() {
+        org.mockito.Mockito.doThrow(new SecurityException("denied"))
+            .when(permissionValidator).checkTypeLevel(ResourceTypeCode.MENU, OperationCode.UPDATE);
+
+        assertThatThrownBy(() -> service.updateMenu(
+            new MenuUpdateReq(MENU_ID, null, null, null, null, null, null, null, null, null, null)))
+            .isInstanceOf(SecurityException.class);
+        verify(menuDomainService, never()).selectValidById(anyLong(), anyLong());
+        verify(menuDomainService, never()).update(any());
     }
 
     @Test
@@ -485,8 +484,6 @@ class MenuWriteAppServiceTest {
     void createAcquiresTreeWriteLockBeforeFirstTreeRead() {
         when(menuDomainService.selectValidById(TENANT, 40L)).thenReturn(menu("MENU"));
         when(menuDomainService.calculateDepth(TENANT, 40L)).thenReturn(4);
-        when(localProjectionDomainService.upsertAdminMenu(
-            anyLong(), isNull(), eq("子菜单"), eq(40L), eq(1))).thenReturn(400L);
 
         service.createMenu(new MenuCreateReq("MENU", "子菜单", 40L, null,
             null, null, null, null, null, null));

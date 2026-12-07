@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -117,6 +118,8 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
      * 更新组织树配置的名称、规则定义等属性。
      * 执行实例级权限校验(UPDATE)。
      * 本入口不改默认标记——默认切换只能经 set-default（默认树归属守卫约束）。
+     * 改根：默认配置走身份目录归属损失判定；非默认配置走成员归属快照守卫——被移出树的组织范围
+     * （旧根子树 − 新根子树）内存在成员关系则拒绝（T-ACCESS-170）。
      * </p>
      *
      * @param config 组织树配置实体，包含配置ID和新属性值
@@ -149,10 +152,14 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
         }
         if (req.orgId() != null && !req.orgId().equals(existing.getRootOrgId())) {
             orgTreeConfigDomainService.guardNonOverlappingRoot(tenantId, req.orgId(), req.id());
-        }
-        if (req.orgId() != null && !req.orgId().equals(existing.getRootOrgId())
-                && Boolean.TRUE.equals(existing.getIsDefault())) {
-            guardDefaultTreeRescope(tenantId, req.orgId(), "修改默认组织树根", false);
+            if (Boolean.TRUE.equals(existing.getIsDefault())) {
+                guardDefaultTreeRescope(tenantId, req.orgId(), "修改默认组织树根", false);
+            } else if (existing.getRootOrgId() != null) {
+                // 非默认树：被移出范围（旧根子树 − 新根子树）内不得留有成员关系（快照守卫）
+                guardNoMembersLeavingTree(tenantId, List.of(existing.getRootOrgId()),
+                    new HashSet<>(orgDomainService.getDescendantIdsIncludingSelf(tenantId, req.orgId())),
+                    "修改组织树根", "将移出组织树的组织下");
+            }
         }
 
         String treeType = req.treeType() != null ? req.treeType() : existing.getTreeType();
@@ -171,7 +178,8 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
      * 批量删除组织树配置
      * <p>
      * 执行批量实例级权限校验后软删除配置方案。
-     * 使用单条批量SQL提高性能。
+     * 使用单条批量SQL提高性能。默认配置行无条件拒绝；非默认配置树下存在成员关系同样拒绝
+     * （成员归属快照守卫，T-ACCESS-170）。
      * </p>
      *
      * @param req ID集合请求，包含待删除的配置ID列表
@@ -203,6 +211,15 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
                     "默认组织树配置不允许删除（身份目录结构性存在），请先切换默认: configId=" + defaultConfig.getId());
             }
         }
+
+        // 成员归属快照守卫（T-ACCESS-170）：默认行已在上方拒绝，此处只命中非默认配置——
+        // 树下留有关系行时删除配置，会使这些关系行指向已删除的树，组织游离后的归属快照失配
+        List<Long> leavingTreeRoots = orgTreeConfigMapper.selectAllValid(TenantContextHolder.getTenantId()).stream()
+            .filter(config -> req.ids().contains(config.getId()) && config.getRootOrgId() != null)
+            .map(SysOrgTreeConfig::getRootOrgId)
+            .toList();
+        guardNoMembersLeavingTree(TenantContextHolder.getTenantId(), leavingTreeRoots, Set.of(),
+            "删除组织树配置", "组织树下");
 
         // 性能优化：使用批量软删除替代循环更新
         LocalDateTime now = LocalDateTime.now();
@@ -335,6 +352,31 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
                 strict
                     ? action + "被拒绝：旧默认树存在 " + losingUserIds.size() + " 名用户归属，请先迁移成员后切换"
                     : action + "将使 " + losingUserIds.size() + " 名用户失去默认组织树身份目录归属，请先迁移成员");
+        }
+    }
+
+    /**
+     * 非默认树成员归属快照守卫（T-ACCESS-170；调用方须已持 SYS_ORG 树锁）。
+     * <p>
+     * sys_user_org.tree_config_id 是关系写入时的快照：组织移出树后，留在原处的关系行仍指向原树。
+     * 改根收窄后被移出范围（旧根子树 − 新根子树）内留有关系行时，用户再被追加到该树新根下的组织
+     * 会被单关联校验误拒；树配置删除后同一批组织另建新树时，旧关系行不计入新树，单关联被绕过。
+     * 故被移出范围内存在任一成员关系即整体拒绝并提示受影响人数；安全扩围（新根子树 ⊇ 旧根子树）
+     * 移出范围为空，放行。默认树不走本守卫：其改根由 {@link #guardDefaultTreeRescope} 按
+     * T-ORG-002 拍板的归属损失判定约束（多关联默认树收窄时的残留边界见 docs/pending-problems Q-094）。
+     * </p>
+     */
+    private void guardNoMembersLeavingTree(Long tenantId, Collection<Long> treeRootOrgIds,
+                                           Set<Long> retainedOrgIds, String action, String leavingScope) {
+        if (treeRootOrgIds.isEmpty()) {
+            return;
+        }
+        Set<Long> memberUserIds = orgTreeConfigDomainService.findUsersInRemovedRange(
+            tenantId, treeRootOrgIds, retainedOrgIds);
+        if (!memberUserIds.isEmpty()) {
+            throw new BizException(AccessErrorCode.ORG_TREE_MEMBERS_EXIST.getCode(),
+                action + "被拒绝：" + leavingScope + "存在 " + memberUserIds.size()
+                    + " 名用户归属，请先移除相关成员关系");
         }
     }
 

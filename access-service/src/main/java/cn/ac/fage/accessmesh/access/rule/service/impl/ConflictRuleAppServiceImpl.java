@@ -93,7 +93,7 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
     /**
      * 结构角色对拒绝（T-PERM-064）：ROLE_MUTEX 规则角色对不得为 ORG/POSITION 类型——
      * 本地投影通道（组织/岗位成员关系投影）只写 ORG/POSITION 目标行，规则面拒绝后
-     * 该通道结构性造不出违规持有；UI 选择器本就只提供 BASIC_ROLE/GROUP_ROLE。
+     * 该通道结构性造不出违规持有；UI 选择器只提供功能角色（BASIC_ROLE）。
      * 角色行缺失时不拒（维持既有惰性规则语义，存在性校验属存量观察不随本任务收口）。
      */
     private void rejectStructuralRolePair(Long tenantId, Long firstRoleId, Long secondRoleId) {

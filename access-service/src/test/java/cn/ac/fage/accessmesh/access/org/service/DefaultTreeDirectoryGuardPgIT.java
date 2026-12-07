@@ -1,6 +1,7 @@
 package cn.ac.fage.accessmesh.access.org.service;
 
 import cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator;
+import cn.ac.fage.accessmesh.access.infrastructure.dto.IdsReq;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
@@ -32,6 +33,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -50,6 +53,11 @@ import static org.mockito.Mockito.verify;
  * 成功路径；另一租户同 ID 拒绝；守卫通过后投影故障事务回滚；默认根墓碑定点恢复演练
  * （恢复 SQL 可操作性副本验证——业务删除记录不被启动逻辑自动复活，恢复为人工 SQL）。
  * 门禁 mock 放行（守卫语义不依赖操作者权限数据，权限矩阵另由 SecurityMatrixIT 覆盖）。
+ * </p>
+ * <p>
+ * 非默认树成员归属快照守卫（T-ACCESS-170）：sys_user_org.tree_config_id 是关系写入时的快照，
+ * 非默认树改根后被移出范围内存在成员、或删除树下存在成员的树配置时拒绝（11019）；
+ * 成员全部留在保留范围与安全扩围放行。
  * </p>
  */
 @Tag("testcontainers")
@@ -143,16 +151,33 @@ class DefaultTreeDirectoryGuardPgIT {
     private void insertOrg(long orgId, Long parentId, String code) {
         jdbcTemplate.update(
             "INSERT INTO sys_org (id, tenant_id, parent_id, org_type, code, name, level, sort_order, status, delete_flag)"
-                + " VALUES (?, ?, ?, '1', ?, ?, ?, 0, 1, 0)",
+                + " VALUES (?, ?, ?, 1, ?, ?, ?, 0, 1, 0)",
             orgId, TENANT, parentId, code, code + "-name",
             (parentId == null || parentId == 0L) ? 1 : 2);
     }
 
+    /** 构造管理事实：sys_user_org 成员关系行；tree_config_id 沿父链取最近的已配置树根，游离组织落 0。 */
     private void insertUserOrg(long userId, long orgId) {
         jdbcTemplate.update(
-            "INSERT INTO sys_user_org (tenant_id, user_id, org_id, is_primary, delete_flag)"
-                + " VALUES (?, ?, ?, false, 0)",
-            TENANT, userId, orgId);
+            "INSERT INTO sys_user_org (tenant_id, user_id, org_id, tree_config_id, is_primary, delete_flag)"
+                + " VALUES (?, ?, ?, ?, false, 0)",
+            TENANT, userId, orgId, treeConfigIdOf(orgId));
+    }
+
+    private long treeConfigIdOf(long orgId) {
+        return jdbcTemplate.query("""
+                SELECT c.id FROM sys_org_tree_config c
+                WHERE c.tenant_id = ? AND c.delete_flag = 0
+                  AND c.root_org_id IN (
+                      WITH RECURSIVE chain AS (
+                          SELECT id, parent_id FROM sys_org WHERE tenant_id = ? AND id = ?
+                          UNION ALL
+                          SELECT o.id, o.parent_id FROM sys_org o
+                          JOIN chain ON o.id = chain.parent_id WHERE o.tenant_id = ?)
+                      SELECT id FROM chain)
+                ORDER BY c.id LIMIT 1
+                """, (rs, i) -> rs.getLong(1), TENANT, TENANT, orgId, TENANT)
+            .stream().findFirst().orElse(0L);
     }
 
     private long count(String table, String where) {
@@ -290,8 +315,8 @@ class DefaultTreeDirectoryGuardPgIT {
         insertUserOrg(5100L, 502L);
         localProjectionDomainService.upsertAdminUser(TENANT, 5100L, "迁移用户", true);
         // 父（根 500）投影先行，子（叶子 501）投影按父链补齐
-        localProjectionDomainService.upsertAdminOrg(TENANT, 500L, "1", "根", null, null, 1);
-        localProjectionDomainService.upsertAdminOrg(TENANT, 501L, "1", "叶子A", 500L, "1", 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, 500L, 1, "根", null, null, 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, 501L, 1, "叶子A", 500L, 1, 1);
 
         // 成员在默认树仍有其他归属（502）→ 删 501 放行
         orgWriteAppService.deleteOrg(501L);
@@ -311,7 +336,7 @@ class DefaultTreeDirectoryGuardPgIT {
         insertOrg(600L, null, "ext-600");
         insertUserOrg(6100L, 600L);
         localProjectionDomainService.upsertAdminUser(TENANT, 6100L, "外部用户", true);
-        localProjectionDomainService.upsertAdminOrg(TENANT, 600L, "1", "外部组织", null, null, 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, 600L, 1, "外部组织", null, null, 1);
 
         orgWriteAppService.deleteOrg(600L);
 
@@ -361,13 +386,115 @@ class DefaultTreeDirectoryGuardPgIT {
         insertUserOrg(11000L, 1002L); // 用户只挂 1002，不属于 1001
         // 投影齐全（unbind 对投影缺失 fail-closed 是另一语义；本用例锁守卫候选集）
         localProjectionDomainService.upsertAdminUser(TENANT, 11000L, "非成员用户", true);
-        localProjectionDomainService.upsertAdminOrg(TENANT, 1000L, "1", "根", null, null, 1);
-        localProjectionDomainService.upsertAdminOrg(TENANT, 1001L, "1", "叶子A", 1000L, "1", 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, 1000L, 1, "根", null, null, 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, 1001L, 1, "叶子A", 1000L, 1, 1);
 
         // 移除其在 1001 上的（不存在的）关系：旧内联实现会误拒 11013，共享守卫候选集不含该用户 → 幂等放行
         userOrgWriteAppService.removeUserFromOrg(11000L, 1001L);
 
         assertThat(count("sys_user_org", "tenant_id = 1 AND user_id = 11000 AND delete_flag = 0")).isEqualTo(1);
+    }
+
+    private long rootOf(long configId) {
+        return jdbcTemplate.queryForObject("SELECT root_org_id FROM sys_org_tree_config WHERE id = ?",
+            Long.class, configId);
+    }
+
+    @Test
+    @DisplayName("非默认树改根：被移出范围存在成员 → 拒绝（11019 提示人数），配置根不变")
+    void nonDefaultTreeRescopeWithMemberLeavingRejected() {
+        seedDefaultTree(999L, 250L, 500L);
+        insertOrg(800L, 0L, "ext-root");
+        insertOrg(801L, 800L, "ext-retained");
+        insertOrg(802L, 800L, "ext-leaving");
+        Long extTree = orgTreeConfigAppService.createOrgTreeConfig(
+            new OrgTreeConfigCreateReq(800L, "外部树", "CUSTOM", false));
+        insertUserOrg(8100L, 802L);
+
+        assertThatThrownBy(() -> orgTreeConfigAppService.updateOrgTreeConfig(
+                new OrgTreeConfigUpdateReq(extTree, 801L, null, null, null)))
+            .isInstanceOf(BizException.class)
+            .extracting("errorCode").isEqualTo(11019);
+        assertThat(rootOf(extTree)).isEqualTo(800L);
+        assertThat(treeConfigIdOf(802L)).isEqualTo(extTree);
+    }
+
+    @Test
+    @DisplayName("非默认树收窄：成员同时挂在保留范围与移出范围（不失去归属）→ 同样拒绝（快照判定，损失判定会放行）")
+    void nonDefaultTreeRescopeRejectsMemberSpanningBothRanges() {
+        seedDefaultTree(999L, 250L, 500L);
+        insertOrg(800L, 0L, "ext-root");
+        insertOrg(801L, 800L, "ext-retained");
+        insertOrg(802L, 800L, "ext-leaving");
+        Long extTree = orgTreeConfigAppService.createOrgTreeConfig(
+            new OrgTreeConfigCreateReq(800L, "外部树", "CUSTOM", false));
+        insertUserOrg(8100L, 801L);
+        insertUserOrg(8100L, 802L);
+
+        BizException error = org.assertj.core.api.Assertions.catchThrowableOfType(
+            () -> orgTreeConfigAppService.updateOrgTreeConfig(
+                new OrgTreeConfigUpdateReq(extTree, 801L, null, null, null)), BizException.class);
+
+        assertThat(error).isNotNull();
+        assertThat(error).extracting("errorCode").isEqualTo(11019);
+        assertThat(error.getMessage()).contains("将移出组织树的组织下存在 1 名用户归属");
+        assertThat(rootOf(extTree)).isEqualTo(800L);
+    }
+
+    @Test
+    @DisplayName("非默认树收窄：成员全部留在保留范围 → 放行")
+    void nonDefaultTreeNarrowingWithMembersRetainedAllowed() {
+        seedDefaultTree(999L, 250L, 500L);
+        insertOrg(800L, 0L, "ext-root");
+        insertOrg(801L, 800L, "ext-retained");
+        insertOrg(802L, 800L, "ext-leaving");
+        Long extTree = orgTreeConfigAppService.createOrgTreeConfig(
+            new OrgTreeConfigCreateReq(800L, "外部树", "CUSTOM", false));
+        insertUserOrg(8100L, 801L);
+
+        orgTreeConfigAppService.updateOrgTreeConfig(new OrgTreeConfigUpdateReq(extTree, 801L, null, null, null));
+
+        assertThat(rootOf(extTree)).isEqualTo(801L);
+        assertThat(count("sys_user_org", "tenant_id = 1 AND user_id = 8100 AND delete_flag = 0")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("非默认树安全扩围（新根为旧根祖先）：成员全部留在树内 → 放行，关系行快照不变")
+    void nonDefaultTreeWideningWithMembersAllowed() {
+        seedDefaultTree(999L, 250L, 500L);
+        insertOrg(800L, 0L, "ext-root");
+        insertOrg(801L, 800L, "ext-child");
+        Long extTree = orgTreeConfigAppService.createOrgTreeConfig(
+            new OrgTreeConfigCreateReq(801L, "外部树", "CUSTOM", null));
+        insertUserOrg(8100L, 801L);
+
+        orgTreeConfigAppService.updateOrgTreeConfig(new OrgTreeConfigUpdateReq(extTree, 800L, null, null, null));
+
+        assertThat(rootOf(extTree)).isEqualTo(800L);
+        assertThat(jdbcTemplate.queryForObject(
+            "SELECT tree_config_id FROM sys_user_org WHERE tenant_id = 1 AND user_id = 8100 AND delete_flag = 0",
+            Long.class)).isEqualTo(extTree);
+    }
+
+    @Test
+    @DisplayName("删除非默认树配置：树下存在成员 → 拒绝（11019），配置保留；成员移除后可删")
+    void deleteNonDefaultTreeConfigWithMembersRejected() {
+        seedDefaultTree(999L, 250L, 500L);
+        insertOrg(800L, 0L, "ext-root");
+        insertOrg(801L, 800L, "ext-child");
+        Long extTree = orgTreeConfigAppService.createOrgTreeConfig(
+            new OrgTreeConfigCreateReq(800L, "外部树", "CUSTOM", null));
+        insertUserOrg(8100L, 801L);
+
+        assertThatThrownBy(() -> orgTreeConfigAppService.deleteOrgTreeConfigs(new IdsReq(List.of(extTree))))
+            .isInstanceOf(BizException.class)
+            .extracting("errorCode").isEqualTo(11019);
+        assertThat(count("sys_org_tree_config", "tenant_id = 1 AND delete_flag = 0")).isEqualTo(2);
+
+        // 成员移除后同一配置可删：删除后原树下组织游离，不残留指向已删树配置的成员关系快照
+        jdbcTemplate.update("DELETE FROM sys_user_org WHERE tenant_id = 1 AND user_id = 8100");
+        orgTreeConfigAppService.deleteOrgTreeConfigs(new IdsReq(List.of(extTree)));
+        assertThat(count("sys_org_tree_config", "tenant_id = 1 AND delete_flag = 0")).isEqualTo(1);
     }
 
     @Test

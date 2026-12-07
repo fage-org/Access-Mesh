@@ -65,7 +65,7 @@ public interface SysUserOrgMapper extends BaseMapper<SysUserOrg> {
                                 @Param("orgId") Long orgId);
 
     /**
-     * 将指定组织设为用户的主组织（租户隔离 + 未删除）
+     * 将用户的指定组织关系设为主/非主组织（租户隔离 + 未删除）
      *
      * @param tenantId  租户ID
      * @param userId    用户ID
@@ -81,26 +81,18 @@ public interface SysUserOrgMapper extends BaseMapper<SysUserOrg> {
                                       @Param("updatedAt") LocalDateTime updatedAt);
 
     /**
-     * 将用户的其他组织设为非主组织（租户隔离 + 未删除，排除指定组织）
+     * 将用户在同一棵组织树内的全部关系设为非主组织（租户隔离 + 未删除；T-ACCESS-170）。
      *
-     * @param tenantId  租户ID
-     * @param userId    用户ID
-     * @param orgId     排除的组织ID
-     * @param isPrimary 是否主组织
-     * @param updatedAt 更新时间
+     * @param tenantId     租户ID
+     * @param userId       用户ID
+     * @param treeConfigId 组织树配置ID（{@code sys_user_org.tree_config_id}）
+     * @param updatedAt    更新时间
      * @return 更新行数
      */
-    int updateNonPrimaryByUserIdExclOrgId(@Param("tenantId") Long tenantId,
-                                          @Param("userId") Long userId,
-                                          @Param("orgId") Long orgId,
-                                          @Param("isPrimary") Boolean isPrimary,
-                                          @Param("updatedAt") LocalDateTime updatedAt);
-
-    int updatePrimaryByUserIdAndOrgIds(@Param("tenantId") Long tenantId,
-                                       @Param("userId") Long userId,
-                                       @Param("orgIds") List<Long> orgIds,
-                                       @Param("isPrimary") Boolean isPrimary,
-                                       @Param("updatedAt") LocalDateTime updatedAt);
+    int clearPrimaryByUserIdAndTreeConfigId(@Param("tenantId") Long tenantId,
+                                            @Param("userId") Long userId,
+                                            @Param("treeConfigId") Long treeConfigId,
+                                            @Param("updatedAt") LocalDateTime updatedAt);
 
     /**
      * 批量查询多个用户的组织关联（租户隔离 + 未删除）

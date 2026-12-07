@@ -141,31 +141,32 @@ class SubjectDomainServiceImplTest {
     }
 
     /**
-     * T-PERM-123：GROUP_ROLE 运行时展开退役——user_role 中 target_type='GROUP_ROLE' 的存量绑定行
-     * 被忽略：有效角色与原始持有候选都只含直接持有，角色表只读一次启用状态，不再查询组角色树。
-     * 旧实现经组树展开把组内基础角色计入持有（本用例在旧实现下失败）。
+     * 有效角色与原始持有候选都按 user_role 直接持有行装载（T-ACCESS-170：分组角色及其存量行兼容分支
+     * 已移除，user_role 行即直接持有）；角色表只在有效角色解析时读一次启用状态，
+     * 原始持有候选装载不触碰角色表。
      */
     @Test
-    void legacyGroupBindingShouldBeIgnoredByEffectiveRolesAndRawHoldings() {
-        UserRole direct = new UserRole();
-        direct.setAbstractUserId(1L);
-        direct.setTargetType(PermConstants.TargetType.ROLE);
-        direct.setTargetId(30L);
-        UserRole legacyGroupBinding = new UserRole();
-        legacyGroupBinding.setAbstractUserId(1L);
-        legacyGroupBinding.setTargetType(PermConstants.TargetType.GROUP_ROLE);
-        legacyGroupBinding.setTargetId(10L);
+    void directHoldingsShouldFeedEffectiveRolesAndRawHoldings() {
+        UserRole first = new UserRole();
+        first.setAbstractUserId(1L);
+        first.setTargetType(PermConstants.TargetType.ROLE);
+        first.setTargetId(30L);
+        UserRole second = new UserRole();
+        second.setAbstractUserId(1L);
+        second.setTargetType(PermConstants.TargetType.ROLE);
+        second.setTargetId(31L);
         when(userRoleMapper.selectValidByUserIdsWithValidity(eq(1L), eq(Set.of(1L)), any(LocalDateTime.class)))
-            .thenReturn(List.of(direct, legacyGroupBinding));
+            .thenReturn(List.of(first, second));
         when(userRoleMapper.selectValidByUserIdsUnexpired(eq(1L), eq(Set.of(1L)), any()))
-            .thenReturn(List.of(direct, legacyGroupBinding));
+            .thenReturn(List.of(first, second));
         when(abstractRoleMapper.selectEnabledIdsByIds(eq(1L), any()))
             .thenAnswer(inv -> List.copyOf(inv.<Set<Long>>getArgument(1)));
 
-        assertEquals(Set.of(30L), service.batchResolveEffectiveRoles(1L, Set.of(1L)).get(1L));
-        assertEquals(Set.of(new SubjectDomainService.RawHolding(30L, null, null)),
+        assertEquals(Set.of(30L, 31L), service.batchResolveEffectiveRoles(1L, Set.of(1L)).get(1L));
+        assertEquals(Set.of(new SubjectDomainService.RawHolding(30L, null, null),
+                new SubjectDomainService.RawHolding(31L, null, null)),
             service.batchResolveRawHoldings(1L, Set.of(1L)).get(1L));
-        // 角色表只在有效角色解析时读一次启用状态：原始持有候选装载不触碰角色表（无组树查询）
+        // 角色表只在有效角色解析时读一次启用状态：原始持有候选装载不触碰角色表
         verify(abstractRoleMapper).selectEnabledIdsByIds(eq(1L), any());
         org.mockito.Mockito.verifyNoMoreInteractions(abstractRoleMapper);
     }

@@ -71,7 +71,7 @@ class UserAppServiceMemberCandidatesGateTest {
             Mockito.mock(cn.ac.fage.accessmesh.access.tenant.service.TenantSessionCredentials.class));
     }
 
-    private SysOrg org(long id, String orgType) {
+    private SysOrg org(long id, Integer orgType) {
         SysOrg org = new SysOrg();
         org.setId(id);
         org.setOrgType(orgType);
@@ -92,13 +92,13 @@ class UserAppServiceMemberCandidatesGateTest {
     @Test
     @DisplayName("岗位目标门禁收 ASSIGN_POSITION_USER（旧实现固定 UPDATE 必红，T-ORG-003）")
     void positionTargetGatesByAssignPositionUser() {
-        when(orgDomainService.selectValidById(any(), eq(POSITION_ORG))).thenReturn(org(POSITION_ORG, "2"));
+        when(orgDomainService.selectValidById(any(), eq(POSITION_ORG))).thenReturn(org(POSITION_ORG, OrgOperationCodeMapper.POSITION));
 
         runCandidates(POSITION_ORG);
 
         verify(permissionValidator).checkInstanceLevel(
             eq(ResourceTypeCode.ORG), eq(String.valueOf(POSITION_ORG)),
-            eq(OrgOperationCodeMapper.resolveForUserOrg("2", OperationCode.UPDATE)));
+            eq(OrgOperationCodeMapper.resolveForUserOrg(OrgOperationCodeMapper.POSITION, OperationCode.UPDATE)));
         verify(permissionValidator).checkInstanceLevel(
             eq(ResourceTypeCode.ORG), eq(String.valueOf(POSITION_ORG)), eq(OperationCode.ASSIGN_POSITION_USER));
     }
@@ -106,7 +106,7 @@ class UserAppServiceMemberCandidatesGateTest {
     @Test
     @DisplayName("普通组织目标（orgType=1 与 null 缺省）门禁收 MANAGE_MEMBER（旧实现固定 UPDATE 必红）")
     void regularOrgTargetGatesByManageMember() {
-        when(orgDomainService.selectValidById(any(), eq(REGULAR_ORG))).thenReturn(org(REGULAR_ORG, "1"));
+        when(orgDomainService.selectValidById(any(), eq(REGULAR_ORG))).thenReturn(org(REGULAR_ORG, OrgOperationCodeMapper.ORG));
         runCandidates(REGULAR_ORG);
         verify(permissionValidator).checkInstanceLevel(
             eq(ResourceTypeCode.ORG), eq(String.valueOf(REGULAR_ORG)), eq(OperationCode.MANAGE_MEMBER));
@@ -120,7 +120,7 @@ class UserAppServiceMemberCandidatesGateTest {
     @Test
     @DisplayName("门禁不再收 ORG:UPDATE（候选与提交同权后 UPDATE 持有者单码不放行，旧实现必红）")
     void gateNeverResolvesToRawUpdate() {
-        when(orgDomainService.selectValidById(any(), eq(REGULAR_ORG))).thenReturn(org(REGULAR_ORG, "1"));
+        when(orgDomainService.selectValidById(any(), eq(REGULAR_ORG))).thenReturn(org(REGULAR_ORG, OrgOperationCodeMapper.ORG));
 
         runCandidates(REGULAR_ORG);
 

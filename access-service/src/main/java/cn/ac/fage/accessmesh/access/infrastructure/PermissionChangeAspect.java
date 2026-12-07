@@ -1,6 +1,7 @@
 package cn.ac.fage.accessmesh.access.infrastructure;
 
 import cn.ac.fage.accessmesh.common.cache.CacheService;
+import cn.dev33.satoken.stp.StpUtil;
 import cn.ac.fage.accessmesh.perm.common.event.PermInvalidateEvent;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
@@ -119,6 +120,17 @@ public class PermissionChangeAspect {
         Set<Long> conditionIds = acc.conditionIds();
         Set<Long> roleSnapshotIds = acc.roleSnapshotIds();
         Set<String> serviceCodes = acc.serviceCodes();
+
+        // 0. 原生会话吊销（T-ACCESS-170）：停用/删除用户的事务已提交，立即登出其全部会话。
+        //    与下方缓存失效互不阻断：单个用户登出失败只告警，继续处理其余用户与失效
+        for (Long loginId : acc.logoutUserIds()) {
+            try {
+                StpUtil.logout(loginId);
+            } catch (Exception e) {
+                log.error("Session logout failed after commit (tenantId={}, userId={}): {}",
+                    tenantId, loginId, e.getMessage(), e);
+            }
+        }
 
         try {
             // 1. 角色维度失效（反查受影响用户，失效 EFFECTIVE_ROLES）—— T-PERM-018 P2 批量化，消除按角色循环 N+1

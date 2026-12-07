@@ -79,13 +79,13 @@ class QueryMapperPgIT {
     @Test
     void batchCollectionsAndOrganizationQueriesRespectTenantAndDeletion() {
         jdbc.execute("""
-            INSERT INTO sys_org(id,tenant_id,parent_id,code,name,delete_flag) VALUES
-            (74301,743,0,'root','root',0),(74302,743,74301,'child','child',0),
-            (74303,749,74301,'foreign','foreign',0),(74304,743,74301,'deleted','deleted',1);
+            INSERT INTO sys_org(id,tenant_id,parent_id,org_type,code,name,delete_flag) VALUES
+            (74301,743,0,1,'root','root',0),(74302,743,74301,1,'child','child',0),
+            (74303,749,74301,1,'foreign','foreign',0),(74304,743,74301,1,'deleted','deleted',1);
             INSERT INTO sys_org_tree_config(tenant_id,root_org_id,tree_name,is_default,delete_flag) VALUES
             (743,74301,'default',true,0),(749,74303,'foreign',true,0),(743,74304,'deleted',true,1);
-            INSERT INTO sys_user_org(tenant_id,user_id,org_id,delete_flag) VALUES
-            (743,10,74301,0),(749,10,74303,0),(743,10,74304,1);
+            INSERT INTO sys_user_org(tenant_id,user_id,org_id,tree_config_id,delete_flag) VALUES
+            (743,10,74301,0,0),(749,10,74303,0,0),(743,10,74304,0,1);
             INSERT INTO sys_menu(tenant_id,display_name,menu_type,delete_flag) VALUES
             (743,'own','MENU',0),(749,'foreign','MENU',0),(743,'deleted','MENU',1);
             """);

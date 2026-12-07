@@ -40,9 +40,8 @@ import java.util.stream.Collectors;
  * <p>
  * 合并 AbstractUserDomainServiceImpl、AbstractRoleDomainServiceImpl、UserRoleDomainServiceImpl 三个旧实现。
  * 提供用户、角色、用户角色关系的基础数据访问和解析功能。
- * 用户角色解析经统一缓存（有效角色目录为 L2_ONLY Redis 缓存，授权读取不建本地 L1）。
- * GROUP_ROLE 运行时展开已退役（T-PERM-123）：user_role 中 target_type='GROUP_ROLE' 的存量绑定行被忽略，
- * 有效角色与原始持有候选只含直接持有。
+ * 用户角色解析经统一缓存（有效角色目录为 L2_ONLY Redis 缓存，授权读取不建本地 L1）；
+ * user_role 行均为直接持有（target_type 恒为 ROLE）。
  * </p>
  */
 @Service
@@ -332,6 +331,14 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
     }
 
     @Override
+    public void softDeleteUserRolesByTargetRoleIds(Long tenantId, Set<Long> roleIds, LocalDateTime deletedAt) {
+        if (roleIds == null || roleIds.isEmpty()) {
+            return;
+        }
+        userRoleMapper.softDeleteByTargetIdsAndType(tenantId, roleIds, PermConstants.TargetType.ROLE, deletedAt);
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void softDeleteRoleBatch(Long tenantId, Set<Long> roleIds) {
         if (roleIds == null || roleIds.isEmpty()) {
@@ -394,7 +401,7 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
      * 实现真正的批量查询逻辑：
      * 1. 先通过 CacheService 检查 L2 缓存
      * 2. 批量查询未命中用户的UserRole记录
-     * 3. 按用户分组直接持有的角色（存量 GROUP_ROLE 绑定行跳过）
+     * 3. 按用户分组直接持有的角色
      * 4. 批量过滤角色状态
      * 5. 写入缓存并返回结果
      * </p>
@@ -431,14 +438,10 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
         LocalDateTime now = LocalDateTime.now();
         List<UserRole> allUserRoles = userRoleMapper.selectValidByUserIdsWithValidity(tenantId, uncachedUserIds, now);
 
-        // 3. 按userId分组直接持有的角色。T-PERM-123：GROUP_ROLE 运行时展开已退役，
-        //    存量 target_type='GROUP_ROLE' 绑定行被忽略，不产生任何持有
+        // 3. 按userId分组直接持有的角色
         Map<Long, Set<Long>> userToRoleIds = new HashMap<>();
         Set<Long> allCandidateRoleIds = new HashSet<>();
         for (UserRole ur : allUserRoles) {
-            if (PermConstants.TargetType.GROUP_ROLE.equals(ur.getTargetType())) {
-                continue;
-            }
             userToRoleIds.computeIfAbsent(ur.getAbstractUserId(), k -> new HashSet<>())
                 .add(ur.getTargetId());
             allCandidateRoleIds.add(ur.getTargetId());
@@ -501,8 +504,7 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
      * 保留有效期窗口供互斥「区间交」判定——两个互斥角色的持有窗口真正不相交时放行。
      * 与 {@link #resolveEffectiveRolesBatch} 共享数据装载形态（未过期谓词差一个 valid_from 条件）
      * 但刻意不走缓存、不做启用/禁用/互斥过滤——写时守卫看原始候选，DB 新鲜读。
-     * 直接持有保留行窗口（每绑定一份，多重集不折叠同值窗口）；存量组绑定行被忽略
-     * （T-PERM-123：GROUP_ROLE 运行时展开已退役）。
+     * 直接持有保留行窗口（每绑定一份，多重集不折叠同值窗口）。
      * </p>
      */
     private Map<Long, List<SubjectDomainService.RawHolding>> buildRawHoldingsMultiset(
@@ -513,13 +515,9 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
         LocalDateTime now = LocalDateTime.now();
         List<UserRole> allUserRoles = userRoleMapper.selectValidByUserIdsUnexpired(tenantId, userIds, now);
 
-        // 直接持有保留行窗口。T-PERM-123：存量 target_type='GROUP_ROLE' 绑定行被忽略
-        //（运行时展开已退役），原始持有候选只含直接持有行
+        // 直接持有保留行窗口，原始持有候选只含直接持有行
         Map<Long, List<SubjectDomainService.RawHolding>> userToHoldings = new HashMap<>();
         for (UserRole ur : allUserRoles) {
-            if (PermConstants.TargetType.GROUP_ROLE.equals(ur.getTargetType())) {
-                continue;
-            }
             userToHoldings.computeIfAbsent(ur.getAbstractUserId(), k -> new ArrayList<>())
                 .add(new SubjectDomainService.RawHolding(
                     ur.getTargetId(), ur.getValidFrom(), ur.getValidTo()));
@@ -546,7 +544,7 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
     /**
      * 批量失效多个角色关联的所有用户缓存（T-PERM-018 P2：消除按角色循环 N+1）。
      * <p>
-     * 一次查询多角色的直接持有用户（存量组绑定行不参与反查，T-PERM-123），
+     * 一次查询多角色的直接持有用户，
      * 一次 evictBatch(EFFECTIVE_ROLES)。
      * </p>
      */

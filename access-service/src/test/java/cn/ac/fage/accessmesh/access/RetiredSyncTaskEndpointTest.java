@@ -33,8 +33,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <ul>
  *   <li>/sync-task/*：T-ACCESS-005 删除内部同步子系统（sys_sync_task + Controller）。</li>
  *   <li>/audit-log/page：T-ACCESS-007 确认前端与代码零引用后删除，查询统一 /api/access/log/*。</li>
- *   <li>/api/access/abstract-role/extra-roles/*：T-PERM-043 删除 GROUP_ROLE 专用写入口
- *       （add 写 abstract_user_id=null 死路径；list 恒空；读模型保留冻结）。</li>
+ *   <li>/api/access/abstract-role/extra-roles/*：T-PERM-043 删除的 extra-roles 专用入口
+ *       （add 写 abstract_user_id=null 死路径；list 恒空；对应角色类型已随 T-ACCESS-170 移除）。</li>
  * </ul>
  */
 @SpringBootTest(

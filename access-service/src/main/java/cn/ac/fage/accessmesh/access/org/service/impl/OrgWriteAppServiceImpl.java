@@ -18,6 +18,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
+import cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,23 +36,23 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
     private final OrgTreeConfigDomainService orgTreeConfigDomainService;
     private final AdminPermissionValidator permissionValidator;
     private final LocalProjectionDomainService localProjectionDomainService;
+    private final ProjectionCleanupDomainService projectionCleanupDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
-    private final cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
 
     public OrgWriteAppServiceImpl(OrgDomainService orgDomainService,
                                   UserOrgDomainService userOrgDomainService,
                                   OrgTreeConfigDomainService orgTreeConfigDomainService,
                                   AdminPermissionValidator permissionValidator,
                                   LocalProjectionDomainService localProjectionDomainService,
-                                  TreeWriteLockSupport treeWriteLockSupport,
-                                   cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService) {
+                                  ProjectionCleanupDomainService projectionCleanupDomainService,
+                                  TreeWriteLockSupport treeWriteLockSupport) {
         this.orgDomainService = orgDomainService;
         this.userOrgDomainService = userOrgDomainService;
         this.orgTreeConfigDomainService = orgTreeConfigDomainService;
         this.permissionValidator = permissionValidator;
         this.localProjectionDomainService = localProjectionDomainService;
+        this.projectionCleanupDomainService = projectionCleanupDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
-        this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
     }
 
     @Override
@@ -63,7 +64,7 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
             throw new BizException(AccessErrorCode.ADMIN_INVALID_PARAM.getCode(),
                 "orgType 必须为 1（组织）或 2（岗位）");
         }
-        String orgType = String.valueOf(req.orgType());
+        Integer orgType = req.orgType();
         Long tenantId = TenantContextHolder.getTenantId();
         // 三树写锁先于首次树读取（codex 五轮 P2-1 全量修）：组织写路径同事务写 sys_org 行与
         // abstract_role/resource_entity 投影（parent 镜像组织树），须与角色管理/角色同步/资源域
@@ -107,7 +108,7 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
         SysOrg org = new SysOrg();
         org.setTenantId(tenantId);
         org.setParentId(req.parentOrgId() != null ? req.parentOrgId() : 0L);
-        org.setOrgType(String.valueOf(req.orgType()));
+        org.setOrgType(req.orgType());
         org.setCode(req.code());
         org.setName(req.orgName());
         org.setStatus(req.status() != null ? req.status() : 1);
@@ -188,33 +189,25 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
     /**
      * 岗位拓扑校验（创建路径）：岗位（orgType=2）必须作为普通组织（orgType=1）的直接子节点，
      * 且岗位自身不能拥有下级节点。对齐契约：一体树中岗位作为所属组织的子节点挂入同一树，岗位无下级。
-     * 父节点必须是普通组织（orgType=1/ORG/存量 null），岗位与未知类型（如 orgType=3）均拒绝。
+     * 父节点必须是普通组织（orgType=1），岗位拒绝。
      */
-    private void validatePositionTopology(String orgType, Long parentOrgId, SysOrg parent) {
+    private void validatePositionTopology(Integer orgType, Long parentOrgId, SysOrg parent) {
         if (OrgOperationCodeMapper.isPositionOrg(orgType)) {
             if (parentOrgId == null || parentOrgId == 0L) {
                 throw new BizException(AccessErrorCode.ORG_POSITION_TOPOLOGY_INVALID.getCode(),
                     AccessErrorCode.ORG_POSITION_TOPOLOGY_INVALID.getMessage());
             }
         }
-        if (parent != null && !isRegularOrgType(parent.getOrgType())) {
+        if (parent != null && OrgOperationCodeMapper.isPositionOrg(parent.getOrgType())) {
             throw new BizException(AccessErrorCode.ORG_POSITION_TOPOLOGY_INVALID.getCode(),
                 AccessErrorCode.ORG_POSITION_TOPOLOGY_INVALID.getMessage());
         }
     }
 
-    /** 父节点必须是普通组织（orgType=1 或历史语义 ORG；岗位与未知类型均拒绝）。 */
-    private static boolean isRegularOrgType(String orgType) {
-        if (orgType == null || orgType.isBlank()) {
-            return true; // 存量 null 按普通组织
-        }
-        return "1".equals(orgType) || "ORG".equalsIgnoreCase(orgType);
-    }
-
     /**
      * 解析父节点实际 orgType（ORG 父 + POSITION 子时父角色类型正确投影）。
      */
-    private String resolveParentOrgType(Long tenantId, SysOrg org) {
+    private Integer resolveParentOrgType(Long tenantId, SysOrg org) {
         if (org.getParentId() == null || org.getParentId() == 0L) {
             return null;
         }
@@ -255,8 +248,8 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
             ResourceTypeCode.ORG, String.valueOf(newParentId),
             OrgOperationCodeMapper.resolve(newParent.getOrgType(), OperationCode.UPDATE));
         // 岗位拓扑约束：新父必须是普通组织（岗位自身无下级——岗位下挂节点拒绝；
-        // 未知类型（如 orgType=3）也不能作为父节点；岗位移动到组织下满足"岗位必须作为组织的直接子节点"）
-        if (!isRegularOrgType(newParent.getOrgType())) {
+        // 岗位移动到组织下满足"岗位必须作为组织的直接子节点"；类型值域由 sys_org.org_type CHECK 封死）
+        if (OrgOperationCodeMapper.isPositionOrg(newParent.getOrgType())) {
             throw new BizException(AccessErrorCode.ORG_POSITION_TOPOLOGY_INVALID.getCode(),
                 AccessErrorCode.ORG_POSITION_TOPOLOGY_INVALID.getMessage());
         }
@@ -327,9 +320,11 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
             throw new BizException(AccessErrorCode.ORG_DEFAULT_ROOT_DELETE_FORBIDDEN.getCode(),
                 AccessErrorCode.ORG_DEFAULT_ROOT_DELETE_FORBIDDEN.getMessage());
         }
-        java.util.Set<Long> defaultTreeOrgIds =
-            new java.util.HashSet<>(orgTreeConfigDomainService.resolveDefaultTreeOrgIds(tenantId));
-        if (defaultTreeOrgIds.contains(id)) {
+        // 默认树归属按组织所属树配置与默认配置比对（T-ACCESS-170）；仅默认树内节点才展开默认树
+        // 做最后归属判定
+        if (orgTreeConfigDomainService.isDefaultTreeOrg(tenantId, id)) {
+            java.util.Set<Long> defaultTreeOrgIds =
+                new java.util.HashSet<>(orgTreeConfigDomainService.resolveDefaultTreeOrgIds(tenantId));
             java.util.Set<Long> retainedOrgIds = new java.util.HashSet<>(defaultTreeOrgIds);
             retainedOrgIds.remove(id);
             java.util.Set<Long> losingUserIds = orgTreeConfigDomainService
@@ -363,21 +358,14 @@ public class OrgWriteAppServiceImpl implements OrgWriteAppService {
             PermissionChangeContext.markUsers(tenantId, abstractUserIds);
         }
         orgDomainService.softDeleteBatch(tenantId, List.of(id));
-        Long roleId = localProjectionDomainService.findAdminOrgRoleId(tenantId, id, org.getOrgType());
-        localProjectionDomainService.deleteAdminOrg(tenantId, id, org.getOrgType());
-        // §7 触发面（T-PERM-072 外评 P2）：容器角色（ORG/POSITION）随组织删除——授权行同事务
-        // 级联回收（拍板 A 同款），否则已删角色的种子行被物化器永久纳入、20069 守卫被死角色
-        // 引用锁死；本入口已持 SYS_ORG→ABSTRACT_ROLE→RESOURCE_ENTITY 全序三树锁
-        if (roleId != null) {
-            autoGrantMaterializationDomainService.recycleRoleGrants(tenantId, java.util.Set.of(roleId));
-        }
-        if (roleId != null) {
-            PermissionChangeContext.markRoles(tenantId, roleId);
-            PermissionChangeContext.markRoleSnapshots(tenantId, Set.of(roleId));
-        }
+        // T-ACCESS-170：容器角色（ORG/POSITION）随组织删除——持有的授权、指向 ORG 投影行的目标侧
+        // 授权、角色行与投影行的级联清理及失效登记统一由 ProjectionCleanupDomainService 承接
+        //（T-PERM-072 拍板 A：授权行不同事务回收，已删角色会被物化器永久纳入、20069 守卫被死角色
+        // 引用锁死）。本入口已持 SYS_ORG→ABSTRACT_ROLE→RESOURCE_ENTITY 全序三树锁
+        projectionCleanupDomainService.cleanupOrgProjection(tenantId, id, org.getOrgType());
     }
 
-    private void projectOrg(Long tenantId, SysOrg org, String parentOrgType) {
+    private void projectOrg(Long tenantId, SysOrg org, Integer parentOrgType) {
         Long roleId = localProjectionDomainService.upsertAdminOrg(
             tenantId, org.getId(), org.getOrgType(), org.getName(), org.getParentId(),
             parentOrgType, org.getStatus());

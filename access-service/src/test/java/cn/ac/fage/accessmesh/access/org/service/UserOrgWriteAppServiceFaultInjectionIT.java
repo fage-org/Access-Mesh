@@ -106,15 +106,23 @@ class UserOrgWriteAppServiceFaultInjectionIT {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void memberWriteMustUsePositionParentCommittedBeforeItsLock(boolean assign) {
-        long user = 30101L, oldOrg = 30201L, newOrg = 30202L, position = 30203L;
+        long user = 30101L, treeRoot = 30200L, oldOrg = 30201L, newOrg = 30202L, position = 30203L;
+        // 三组织同属一棵已配置的非默认树：assign 按组织所属树配置写 tree_config_id（T-ACCESS-170），
+        // 游离组织整批拒绝；岗位并发迁移到 newOrg 后仍须落在同一棵树内
+        insertOrg(treeRoot, "tree-root");
         insertOrg(oldOrg, "old-org");
         insertOrg(newOrg, "new-org");
         insertOrg(position, "position");
-        jdbcTemplate.update("UPDATE sys_org SET org_type='2', parent_id=? WHERE id=?", oldOrg, position);
+        jdbcTemplate.update("UPDATE sys_org SET parent_id=? WHERE id IN (?, ?)", treeRoot, oldOrg, newOrg);
+        jdbcTemplate.update(
+            "INSERT INTO sys_org_tree_config (tenant_id, root_org_id, tree_name, tree_type, is_default, single_assoc, delete_flag)"
+                + " VALUES (?, ?, '成员树', 'BUSINESS', false, false, 0)", TENANT, treeRoot);
+        jdbcTemplate.update("UPDATE sys_org SET org_type=2, parent_id=? WHERE id=?", oldOrg, position);
         long subject = localProjectionDomainService.upsertAdminUser(TENANT, user, "member", true);
-        localProjectionDomainService.upsertAdminOrg(TENANT, oldOrg, "1", "old", null, null, 1);
-        localProjectionDomainService.upsertAdminOrg(TENANT, newOrg, "1", "new", null, null, 1);
-        localProjectionDomainService.upsertAdminOrg(TENANT, position, "2", "position", oldOrg, "1", 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, treeRoot, 1, "tree-root", null, null, 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, oldOrg, 1, "old", treeRoot, 1, 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, newOrg, 1, "new", treeRoot, 1, 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, position, 2, "position", oldOrg, 1, 1);
         if (!assign) {
             insertUserOrg(user, position);
             localProjectionDomainService.bindUserOrg(TENANT, user, position, "POSITION", oldOrg);
@@ -169,6 +177,7 @@ class UserOrgWriteAppServiceFaultInjectionIT {
             "DELETE FROM abstract_role WHERE tenant_id = " + TENANT + " AND owner_service_code = 'access-service'");
         jdbcTemplate.execute("DELETE FROM sys_user_org WHERE tenant_id = " + TENANT);
         jdbcTemplate.execute("DELETE FROM sys_org WHERE tenant_id = " + TENANT);
+        jdbcTemplate.execute("DELETE FROM sys_org_tree_config WHERE tenant_id = " + TENANT);
     }
 
     @AfterEach
@@ -236,7 +245,7 @@ class UserOrgWriteAppServiceFaultInjectionIT {
         insertUserOrg(userId, orgId);
         // 准备完整投影（spy 默认走真实实现）：用户/组织角色投影齐全，解绑不会 fail-closed
         localProjectionDomainService.upsertAdminUser(TENANT, userId, "解绑用户", true);
-        localProjectionDomainService.upsertAdminOrg(TENANT, orgId, "1", "解绑组织", null, null, 1);
+        localProjectionDomainService.upsertAdminOrg(TENANT, orgId, 1, "解绑组织", null, null, 1);
         // 容器行/用户投影死字段停写（T-ACCESS-035）：sort_order/extra 落显式 NULL
         // （flex 全列插入，非列默认）——真实 PG 断言锁住「投影不再写死字段」
         orgProjectionDeadFieldAssertions(String.valueOf(orgId));
@@ -272,20 +281,36 @@ class UserOrgWriteAppServiceFaultInjectionIT {
         assertThat(userRow.get("extra")).isNull();
     }
 
-    /** 构造管理事实：sys_org 行（普通组织 orgType=1，非默认树）。 */
+    /** 构造管理事实：sys_org 行（普通组织 orgType=1，顶级，游离——不属于任何已配置树）。 */
     private void insertOrg(long orgId, String code) {
         jdbcTemplate.update(
             "INSERT INTO sys_org (id, tenant_id, parent_id, org_type, code, name, level, sort_order, status, delete_flag)"
-                + " VALUES (?, ?, NULL, '1', ?, ?, 1, 0, 1, 0)",
+                + " VALUES (?, ?, NULL, 1, ?, ?, 1, 0, 1, 0)",
             orgId, TENANT, code, code + "-name");
     }
 
-    /** 构造管理事实：sys_user_org 成员关系行。 */
+    /** 构造管理事实：sys_user_org 成员关系行；tree_config_id 沿父链取最近的已配置树根，游离组织落 0。 */
     private void insertUserOrg(long userId, long orgId) {
         jdbcTemplate.update(
-            "INSERT INTO sys_user_org (tenant_id, user_id, org_id, is_primary, delete_flag)"
-                + " VALUES (?, ?, ?, false, 0)",
-            TENANT, userId, orgId);
+            "INSERT INTO sys_user_org (tenant_id, user_id, org_id, tree_config_id, is_primary, delete_flag)"
+                + " VALUES (?, ?, ?, ?, false, 0)",
+            TENANT, userId, orgId, treeConfigIdOf(orgId));
+    }
+
+    private long treeConfigIdOf(long orgId) {
+        return jdbcTemplate.query("""
+                SELECT c.id FROM sys_org_tree_config c
+                WHERE c.tenant_id = ? AND c.delete_flag = 0
+                  AND c.root_org_id IN (
+                      WITH RECURSIVE chain AS (
+                          SELECT id, parent_id FROM sys_org WHERE tenant_id = ? AND id = ?
+                          UNION ALL
+                          SELECT o.id, o.parent_id FROM sys_org o
+                          JOIN chain ON o.id = chain.parent_id WHERE o.tenant_id = ?)
+                      SELECT id FROM chain)
+                ORDER BY c.id LIMIT 1
+                """, (rs, i) -> rs.getLong(1), TENANT, TENANT, orgId, TENANT)
+            .stream().findFirst().orElse(0L);
     }
 
     private long countRows(String table) {

@@ -7,7 +7,6 @@ import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import cn.ac.fage.accessmesh.perm.common.dto.req.RoleCreateReq;
@@ -22,6 +21,7 @@ import cn.ac.fage.accessmesh.access.role.service.RoleManageAppService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
+import cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
@@ -51,8 +51,8 @@ import java.util.stream.Collectors;
  * <p>
  * 提供角色的CRUD操作、树结构查询、角色移动等功能。
  * 角色是权限系统的核心概念，用于组织用户并配置权限。
- * T-PERM-043：create/update 显式拒绝 GROUP_ROLE（分组角色已冻结，运行时展开亦已退役，T-PERM-123），
- * delete/move 保持可用作为存量 GROUP_ROLE 行的清理通道。各角色类型在各入口的支持面见契约总册 §10.6。
+ * PERSONAL 手工创建入口冻结（T-ACCESS-170）：create 显式拒绝（20022）。
+ * 各角色类型在各入口的支持面见契约总册 §10.6。
  * 所有操作均进行权限校验，确保操作者有相应权限。
  * </p>
  */
@@ -69,7 +69,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
     private final DomainClassifyService domainClassifyService;
     private final LocalProjectionGuard localProjectionGuard;
     private final LocalProjectionDomainService localProjectionDomainService;
-    private final cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
+    private final ProjectionCleanupDomainService projectionCleanupDomainService;
     private final cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService;
     private final QueryGate queryGate;
     private final TreeWriteLockSupport treeWriteLockSupport;
@@ -77,12 +77,13 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
     /**
      * 构造函数注入依赖
      *
-     * @param abstractRoleMapper           抽象角色数据访问层
-     * @param subjectDomainService         主体领域服务
-     * @param typeResolutionService        类型解析服务
-     * @param domainClassifyService        域分类服务
-     * @param localProjectionDomainService 本地投影领域服务（ROLE 资源投影，T-ACCESS-019）
-     * @param engine                       权限查询引擎
+     * @param abstractRoleMapper              抽象角色数据访问层
+     * @param subjectDomainService            主体领域服务
+     * @param typeResolutionService           类型解析服务
+     * @param domainClassifyService           域分类服务
+     * @param localProjectionGuard            本地投影保护（本地投影角色拒绝经通用入口改删）
+     * @param localProjectionDomainService    本地投影领域服务（ROLE 资源投影，T-ACCESS-019）
+     * @param projectionCleanupDomainService  角色删除的投影与授权级联清理（T-ACCESS-170）
      */
     public RoleManageAppServiceImpl(AbstractRoleMapper abstractRoleMapper,
                                  SubjectDomainService subjectDomainService,
@@ -90,7 +91,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
                                  DomainClassifyService domainClassifyService,
                                  LocalProjectionGuard localProjectionGuard,
                                  LocalProjectionDomainService localProjectionDomainService,
-            cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService,
+            ProjectionCleanupDomainService projectionCleanupDomainService,
                                  cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService,
                                  QueryGate queryGate,
                                  TreeWriteLockSupport treeWriteLockSupport,
@@ -102,7 +103,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         this.domainClassifyService = domainClassifyService;
         this.localProjectionGuard = localProjectionGuard;
         this.localProjectionDomainService = localProjectionDomainService;
-        this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
+        this.projectionCleanupDomainService = projectionCleanupDomainService;
         this.grantOriginDomainService = grantOriginDomainService;
         this.queryGate = queryGate;
         this.treeWriteLockSupport = treeWriteLockSupport;
@@ -111,10 +112,9 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
     /**
      * 创建角色
      * <p>
-     * 创建新的角色实体。T-PERM-043 后 ORG/POSITION 被 rejectReservedRoleType 拒（20045）、
-     * GROUP_ROLE 显式拒（20022）；BASIC_ROLE 与 PERSONAL 走通用创建路径（PERSONAL 类型保留但无
-     * 生命周期机制——创建 abstract_user 时不自动创建个人角色，通用 API 面可用；
-     * 2026-10-06 口径修正，旧「由用户同步连带生成」叙事废止）。
+     * 创建新的角色实体。ORG/POSITION 被 rejectReservedRoleType 拒（20045）；PERSONAL 手工创建
+     * 显式拒（20022，T-ACCESS-170：个人角色生命周期机制未实现——创建 abstract_user 时不自动
+     * 创建个人角色，待另行立项）；BASIC_ROLE 走通用创建路径。
      * 可指定父角色实现角色的层级关系。需要ROLE_CREATE权限。
      * </p>
      *
@@ -137,23 +137,21 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
             throw new SecurityException("无创建角色的权限");
         }
         localProjectionGuard.rejectReservedRoleType(req.roleTypeCode());
-
-        // T-PERM-043：GROUP_ROLE 写入口收口——create 显式拒绝（20022 类型不匹配语义）；
-        // delete/move 保持可用，作为存量 GROUP_ROLE 行的清理通道
-        if (PermConstants.TargetType.GROUP_ROLE.equals(req.roleTypeCode())) {
+        // PERSONAL 手工创建冻结（T-ACCESS-170）：创建入口不开放；字符串层判定先于类型解析 fail-fast
+        if (RoleType.PERSONAL.name().equals(req.roleTypeCode())) {
             throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "GROUP_ROLE 分组角色已冻结，不支持创建");
+                "PERSONAL 个人角色未开放手工创建");
         }
 
         Integer roleType = typeResolutionService.resolveTypeValue(tenantId, "role_type", req.roleTypeCode());
         if (roleType == null) {
             throw new BizException(AccessErrorCode.TYPE_CODE_NOT_FOUND.getCode(), "未知的roleTypeCode: " + req.roleTypeCode());
         }
-        // 按值双保险：与 updateRole 同基准封死「自定义别名 type_code 映射 role_type=5」的
-        // 理论绕过面（现实被 type_definition 唯一约束封死，此处防御纵深）
-        if (roleType == RoleType.GROUP_ROLE.getValue()) {
+        // 按值双保险：封死「自定义别名 type_code 映射 role_type=3」的绕过面
+        // （现实被 type_definition 唯一约束封死，此处防御纵深）
+        if (roleType == RoleType.PERSONAL.getValue()) {
             throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "GROUP_ROLE 分组角色已冻结，不支持创建");
+                "PERSONAL 个人角色未开放手工创建");
         }
         Long roleId = subjectDomainService.createRole(
             tenantId, req.parentId(), roleType,
@@ -207,13 +205,6 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
             throw new BizException(AccessErrorCode.ROLE_NOT_FOUND.getCode(), "角色不存在: " + roleId);
         }
         localProjectionGuard.rejectIfLocalRole(role);
-
-        // T-PERM-043：GROUP_ROLE 写入口收口——update 显式拒绝（20022 类型不匹配语义，
-        // 请求体无 roleTypeCode，按目标角色现行类型判定）
-        if (role.getRoleType() != null && role.getRoleType() == RoleType.GROUP_ROLE.getValue()) {
-            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "GROUP_ROLE 分组角色已冻结，不支持更新（存量行可经删除清理）");
-        }
 
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE)) {
             throw new SecurityException("Permission denied: MANAGE on ROLE:" + roleId);
@@ -376,16 +367,21 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
             throw new SecurityException("无权删除请求中的角色");
         }
 
+        // §8 入口矩阵（T-PERM-072）与 T-ACCESS-170 锁序修正：RESOURCE_ENTITY 锁紧随 ABSTRACT_ROLE
+        // 锁与主体事务锁之后、先于一切 resource_entity 写（投影软删）与授权引用读取（recycleRoleGrants）
+        // ——与 deleteTypesByIds 混合批删同款全序（ABSTRACT_ROLE → RESOURCE_ENTITY）。锁置于门禁之后：
+        // 门禁读非推导输入，未授权请求不得持有租户级写锁
+        treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+
         Set<Long> allIdsToDelete = new LinkedHashSet<>(permittedIds);
 
-        // 级联删除根：容器类型（GROUP_ROLE/ORG）与 BASIC_ROLE——同类型嵌套合法（T-PERM-022
+        // 级联删除根：容器类型（ORG）与 BASIC_ROLE——同类型嵌套合法（T-PERM-022
         // 评审收口），删除有 BASIC 子级的 BASIC 角色若不级联会留悬挂子树（树上不可见无法再管理）
         Set<Long> cascadeRootIds = permittedIds.stream()
             .filter(id -> {
                 AbstractRole role = existingRoles.get(id);
                 return role != null && role.getRoleType() != null
-                    && (role.getRoleType() == RoleType.GROUP_ROLE.getValue()
-                        || role.getRoleType() == RoleType.ORG.getValue()
+                    && (role.getRoleType() == RoleType.ORG.getValue()
                         || role.getRoleType() == RoleType.BASIC_ROLE.getValue());
             })
             .collect(Collectors.toSet());
@@ -406,22 +402,10 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         //（判定集=含级联子孙的最终删除集，级联路径同样回收 AUTHORITY_ROOT 种子），命中整批回滚
         rejectIfGrantOriginOwner(tenantId, allIdsToDelete);
 
-        // 受影响用户按直接绑定反查（存量组绑定行不参与反查）；放在软删前，失效不依赖提交后的角色行
-        Set<Long> affectedUserIds = subjectDomainService.findUserIdsByEffectiveRoles(tenantId, allIdsToDelete);
         subjectDomainService.softDeleteRoleBatch(tenantId, new java.util.HashSet<>(allIdsToDelete));
-        // T-ACCESS-019：ROLE 资源投影同事务软删（含级联子孙角色），实例授权目标随之不可解析（fail-closed）
-        localProjectionDomainService.softDeleteRoleResources(tenantId, allIdsToDelete);
-        // §8 入口矩阵（T-PERM-072）：读取授权引用（recycleRoleGrants）前取得 RESOURCE_ENTITY，
-        // 与 deleteTypesByIds 混合批删同款全序（ABSTRACT_ROLE → RESOURCE_ENTITY）；锁置于门禁
-        // 之后——门禁读非推导输入，未授权请求不得持有租户级写锁
-        treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
-        // §7 触发面（T-PERM-072，2026-09-21 拍板 A）：角色删除同事务回收全部有效授权行
-        //（MANUAL+AUTO_DEP+AUTHORITY_ROOT——授权根随角色消亡，registry 边界修订）并按引用归零
-        // 回收 INLINE 条件；被删角色不做 AUTO_DEP 重算，其余角色不受影响（图与角色无关）
-        autoGrantMaterializationDomainService.recycleRoleGrants(tenantId, allIdsToDelete);
-        // 受影响用户按事务内预计算集合显式失效，角色权限快照直清照旧（铁律 P1-B）
-        PermissionChangeContext.markUsers(tenantId, affectedUserIds);
-        PermissionChangeContext.markRoleSnapshots(tenantId, allIdsToDelete);
+        // T-ACCESS-019/T-ACCESS-170：ROLE 投影行、指向被删角色的 user_role 绑定、角色持有的授权与
+        // 目标侧授权的级联清理及失效登记，统一由 ProjectionCleanupDomainService 在同一事务承接
+        projectionCleanupDomainService.cleanupRoleProjections(tenantId, allIdsToDelete);
         tenantAdminContinuity.finish(adminBefore);
         return new BatchDeleteResp<>(
             validRoleIds.stream().filter(allIdsToDelete::contains).toList(),

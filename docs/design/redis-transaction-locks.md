@@ -3,7 +3,7 @@ doc_type: design
 title: 公共 Redis 事务锁与后端并发接入规范
 status: adopted
 domain: common
-last_reviewed: 2026-12-06
+last_reviewed: 2026-12-07（T-ACCESS-170：SYS_MENU 退出联合锁序；deleteRoles 的 RESOURCE_ENTITY 锁先于一切 resource_entity 写）；此前 2026-12-06
 ---
 
 # 公共 Redis 事务锁与后端并发接入规范
@@ -58,7 +58,7 @@ public static boolean tryLock(RedissonClient client, String key);
 
 更新只写本次请求触达的字段；需要检查多字段组合或维护关联投影时，还须在共同串行边界内读取最新组合。不要用锁掩盖全实体旧值回写。
 
-多锁遵循现有业务顺序：SYS_ORG → ABSTRACT_ROLE → SYS_MENU → RESOURCE_ENTITY。该顺序不是枚举数字或 key 字符串排序。新增 Redis 与 PG 锁的组合必须画出竞争路径，不能在先持 PG 锁后等 Redis 的入口与反向入口之间形成环。
+多锁遵循现有业务顺序：SYS_ORG → ABSTRACT_ROLE → RESOURCE_ENTITY。SYS_MENU 树写锁只保护菜单树自身：菜单不做资源投影（T-ACCESS-170），菜单写事务只持这一把锁、不与其他树锁同事务，因此不在该顺序内。该顺序不是枚举数字或 key 字符串排序。新增 Redis 与 PG 锁的组合必须画出竞争路径，不能在先持 PG 锁后等 Redis 的入口与反向入口之间形成环。
 
 批量操作不得逐项无限扩展锁数量；先论证聚合边界，再决定是否需要单聚合锁。缓存失效继续 afterCommit；公共锁不替代缓存一致性协议。
 
@@ -136,7 +136,7 @@ OAuth2 客户端、条件、互斥规则、域配置以及类型编辑，在更�
 
 2026-11-30 用户确认维持租户级主体锁（T-PERM-117）：主体、角色、成员三个通道的全量同步是低频的对账与初始化动作，真实对接出现排队问题再立项细化，不以现有串行直接认定为吞吐缺陷。执行期间的排队表现与单次条目数上限见[运维手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)。
 
-联合锁序为 **SYS_ORG → ABSTRACT_ROLE → SYS_MENU → 主体事务锁 → RESOURCE_ENTITY**，只获取入口需要的部分。已有角色删除/sync 的角色树→主体事务锁→资源树顺序保持。原生创建带组织时先取 SYS_ORG，再取得主体锁，不得先写主体再等待组织锁；已持有 RESOURCE_ENTITY 的新入口不得首次反向请求主体锁。
+联合锁序为 **SYS_ORG → ABSTRACT_ROLE → 主体事务锁 → RESOURCE_ENTITY**，只获取入口需要的部分（SYS_MENU 只保护菜单树自身，不在联合锁序内，T-ACCESS-170）。已有角色删除/sync 的角色树→主体事务锁→资源树顺序保持；角色批量删除（`RoleManageAppServiceImpl.deleteRoles`）的 RESOURCE_ENTITY 锁先于一切 resource_entity 写与授权引用读取，紧随 ABSTRACT_ROLE 锁与主体事务锁之后（T-ACCESS-170 修正）。原生创建带组织时先取 SYS_ORG，再取得主体锁，不得先写主体再等待组织锁；已持有 RESOURCE_ENTITY 的新入口不得首次反向请求主体锁。
 
 ### 字典父子生命周期
 

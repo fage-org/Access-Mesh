@@ -24,7 +24,7 @@ import java.util.stream.Collectors;
  * 菜单管理服务实现类
  * <p>
  * 提供菜单的CRUD操作、树形查询功能。
- * 写操作委托 {@code MenuWriteAppService} 同一事务维护 MENU 权限投影。
+ * 写操作委托 {@code MenuWriteAppService}（类型级 MENU 门禁 + 菜单树维护，不做资源投影）。
  * 支持菜单层级深度限制（最多5级）、路由路径与资源关联唯一性校验（v3.5 终态）。
  * 使用MenuDomainService处理菜单数据查询。
  * </p>
@@ -43,7 +43,7 @@ public class MenuAppServiceImpl implements MenuAppService {
      *
      * @param menuMapper 菜单数据访问Mapper
      * @param menuDomainService 菜单领域服务，处理菜单数据查询
-     * @param menuWriteAppService 菜单写编排，同一事务维护 MENU 投影
+     * @param menuWriteAppService 菜单写编排（类型级 MENU 门禁，不维护资源投影）
      */
     public MenuAppServiceImpl(SysMenuMapper menuMapper,
                            MenuDomainService menuDomainService,
@@ -57,7 +57,7 @@ public class MenuAppServiceImpl implements MenuAppService {
      * 创建菜单
      * <p>
      * 创建新菜单，校验路由路径/资源关联唯一性和菜单层级深度（不超过5级）。
-     * MENU 投影由 {@code MenuWriteAppService} 同一事务维护。
+     * 菜单不做 resource_entity 投影，访问控制统一走类型级 {@code MENU:*} 门禁（T-ACCESS-170）。
      * </p>
      *
      * @param req 菜单创建请求，包含菜单类型、显示名、路径、资源关联等

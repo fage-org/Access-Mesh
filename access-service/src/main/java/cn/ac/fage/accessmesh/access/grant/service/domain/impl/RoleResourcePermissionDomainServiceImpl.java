@@ -50,6 +50,17 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
     }
 
     @Override
+    public List<Long> selectValidChildPermIdsByDependOnIds(Long tenantId, List<Long> parentIds) {
+        if (parentIds == null || parentIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Long> childIds = new java.util.ArrayList<>();
+        SqlBatches.forEach(parentIds, batch -> childIds.addAll(
+            roleResourcePermissionMapper.selectValidChildPermIdsByDependOnIds(tenantId, batch)));
+        return childIds;
+    }
+
+    @Override
     public Set<Long> selectRoleIdsByResourceIds(Long tenantId, List<Long> resourceIds) {
         if (resourceIds == null || resourceIds.isEmpty()) {
             return Collections.emptySet();

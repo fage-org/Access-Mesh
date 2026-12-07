@@ -17,6 +17,7 @@ import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 import cn.ac.fage.accessmesh.access.type.mapper.TypeDefinitionMapper;
 import cn.ac.fage.accessmesh.access.role.mapper.UserRoleMapper;
 import cn.ac.fage.accessmesh.access.engine.constant.OrgOperationCodeMapper;
+import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
@@ -149,50 +150,8 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
     }
 
     @Override
-    public void disableAdminUser(Long tenantId, Long sysUserId) {
-        Integer userType = requireType(tenantId, "user_type", LocalProjectionOwner.SUBJECT_LOCAL_USER);
-        Integer resourceType = requireType(tenantId, "resource_type", ResourceTypeCode.USER);
-        String externalId = String.valueOf(sysUserId);
-        LocalDateTime now = LocalDateTime.now();
-
-        AbstractUser user = abstractUserMapper.selectByTypeAndExternalId(tenantId, userType, externalId);
-        if (user != null) {
-            user.setEnabled(Boolean.FALSE);
-            user.setUpdatedAt(now);
-            abstractUserMapper.update(user);
-        }
-        ResourceEntity resource = resourceEntityMapper.selectByTypeCodeAndCodeType(
-            tenantId, resourceType, externalId, CODE_TYPE_DEFAULT);
-        // T-PERM-052：USER 类型种子声明 SYNC+access-service 后行内只可能是本投影的行，
-        // 原 isOwnResource 外部行过滤已无必要（类型门禁挡住外部写入）
-        if (resource != null) {
-            resource.setStatus(STATUS_DISABLED);
-            resource.setUpdatedAt(now);
-            resourceEntityMapper.update(resource);
-        }
-    }
-
-    @Override
-    public void deleteAdminUser(Long tenantId, Long sysUserId) {
-        Integer userType = requireType(tenantId, "user_type", LocalProjectionOwner.SUBJECT_LOCAL_USER);
-        Integer resourceType = requireType(tenantId, "resource_type", ResourceTypeCode.USER);
-        String externalId = String.valueOf(sysUserId);
-        LocalDateTime now = LocalDateTime.now();
-
-        AbstractUser user = abstractUserMapper.selectByTypeAndExternalId(tenantId, userType, externalId);
-        if (user != null) {
-            abstractUserMapper.softDeleteBatch(tenantId, List.of(user.getId()), now);
-        }
-        ResourceEntity resource = resourceEntityMapper.selectByTypeCodeAndCodeType(
-            tenantId, resourceType, externalId, CODE_TYPE_DEFAULT);
-        if (resource != null) {
-            resourceEntityMapper.softDeleteBatch(tenantId, List.of(resource.getId()), now);
-        }
-    }
-
-    @Override
-    public Long upsertAdminOrg(Long tenantId, Long sysOrgId, String orgType, String name,
-                               Long parentOrgId, String parentOrgType, Integer status) {
+    public Long upsertAdminOrg(Long tenantId, Long sysOrgId, Integer orgType, String name,
+                               Long parentOrgId, Integer parentOrgType, Integer status) {
         String roleTypeCode = resolveOrgRoleType(orgType);
         Integer roleType = requireType(tenantId, "role_type", roleTypeCode);
         Integer resourceType = requireType(tenantId, "resource_type", ResourceTypeCode.ORG);
@@ -232,7 +191,7 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
     }
 
     @Override
-    public void deleteAdminOrg(Long tenantId, Long sysOrgId, String orgType) {
+    public void deleteAdminOrg(Long tenantId, Long sysOrgId, Integer orgType) {
         String roleTypeCode = resolveOrgRoleType(orgType);
         Integer roleType = requireType(tenantId, "role_type", roleTypeCode);
         Integer resourceType = requireType(tenantId, "resource_type", ResourceTypeCode.ORG);
@@ -247,28 +206,6 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
             tenantId, resourceType, externalId, CODE_TYPE_DEFAULT);
         if (resource != null) {
             resourceEntityMapper.softDeleteBatch(tenantId, List.of(resource.getId()), now);
-        }
-    }
-
-    @Override
-    public Long upsertAdminMenu(Long tenantId, Long sysMenuId, String name, Long parentMenuId,
-                                Integer status) {
-        Integer resourceType = requireType(tenantId, "resource_type", ResourceTypeCode.MENU);
-        String externalId = String.valueOf(sysMenuId);
-        LocalDateTime now = LocalDateTime.now();
-        int statusVal = status != null ? status : STATUS_ENABLED;
-        Long parentResourceId = resolveParentResourceId(tenantId, resourceType, parentMenuId);
-        return upsertResource(tenantId, resourceType, externalId, name, parentResourceId, statusVal, now);
-    }
-
-    @Override
-    public void deleteAdminMenu(Long tenantId, Long sysMenuId) {
-        Integer resourceType = requireType(tenantId, "resource_type", ResourceTypeCode.MENU);
-        String externalId = String.valueOf(sysMenuId);
-        ResourceEntity resource = resourceEntityMapper.selectByTypeCodeAndCodeType(
-            tenantId, resourceType, externalId, CODE_TYPE_DEFAULT);
-        if (resource != null) {
-            resourceEntityMapper.softDeleteBatch(tenantId, List.of(resource.getId()), LocalDateTime.now());
         }
     }
 
@@ -329,7 +266,7 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
     }
 
     @Override
-    public Long findAdminOrgRoleId(Long tenantId, Long sysOrgId, String orgType) {
+    public Long findAdminOrgRoleId(Long tenantId, Long sysOrgId, Integer orgType) {
         Integer roleType = requireType(tenantId, "role_type", resolveOrgRoleType(orgType));
         AbstractRole role = abstractRoleMapper.selectByTypeAndExternalId(
             tenantId, roleType, String.valueOf(sysOrgId));
@@ -354,6 +291,19 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
         Integer resourceType = requireType(tenantId, "resource_type", ResourceTypeCode.ROLE);
         softDeleteOwnResources(tenantId, resourceType, roleIds.stream()
             .map(String::valueOf).collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Override
+    public List<Long> findProjectionResourceIds(Long tenantId, String resourceTypeCode, Set<String> codes) {
+        if (codes == null || codes.isEmpty()) {
+            return List.of();
+        }
+        Integer resourceType = requireType(tenantId, "resource_type", resourceTypeCode);
+        List<ResourceEntity> rows = new ArrayList<>();
+        SqlBatches.forEach(
+            new ArrayList<>(codes), batch -> rows.addAll(resourceEntityMapper.selectByTypeAndCodesAndCodeTypes(
+                tenantId, resourceType, new java.util.LinkedHashSet<>(batch), Set.of(CODE_TYPE_DEFAULT))));
+        return rows.stream().map(ResourceEntity::getId).toList();
     }
 
     @Override
@@ -590,14 +540,14 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
     }
 
     private Long resolveParentRoleId(Long tenantId, Integer childRoleType, Long parentOrgId,
-                                     String parentOrgType) {
+                                     Integer parentOrgType) {
         if (parentOrgId == null || parentOrgId == 0L) {
             return null;
         }
         // 父角色类型按父节点实际 orgType 解析（ORG 父 + POSITION 子不再查不到）；
         // parentOrgType 缺失时回退用子节点 roleType，兼容未提供父类型的调用
         Integer parentRoleType = childRoleType;
-        if (parentOrgType != null && !parentOrgType.isBlank()) {
+        if (parentOrgType != null) {
             parentRoleType = requireType(tenantId, "role_type", resolveOrgRoleType(parentOrgType));
         }
         AbstractRole parent = abstractRoleMapper.selectByTypeAndExternalId(
@@ -633,8 +583,8 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
         return value;
     }
 
-    private static String resolveOrgRoleType(String orgType) {
-        if (OrgOperationCodeMapper.isPositionOrgType(orgType)) {
+    private static String resolveOrgRoleType(Integer orgType) {
+        if (OrgOperationCodeMapper.isPositionOrg(orgType)) {
             return LocalProjectionOwner.ROLE_POSITION;
         }
         return LocalProjectionOwner.ROLE_ORG;

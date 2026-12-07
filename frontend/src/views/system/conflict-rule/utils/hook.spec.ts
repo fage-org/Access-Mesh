@@ -83,7 +83,7 @@ describe("冲突规则页引用数据装载", () => {
     expect(roles).toHaveLength(201);
     expect(getRoleList).toHaveBeenCalledTimes(2);
     expect(getRoleList).toHaveBeenLastCalledWith({
-      roleTypeCodes: ["BASIC_ROLE", "GROUP_ROLE"],
+      roleTypeCodes: ["BASIC_ROLE"],
       pageNum: 2,
       pageSize: 200
     });

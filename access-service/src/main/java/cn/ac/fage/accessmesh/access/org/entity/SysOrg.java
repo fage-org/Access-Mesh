@@ -34,9 +34,9 @@ public class SysOrg {
     private Long parentId;
 
     /**
-     * 组织类型
+     * 组织类型：1=普通组织，2=岗位（列带 CHECK 约束，T-ACCESS-170）
      */
-    private String orgType;
+    private Integer orgType;
 
     /**
      * 组织编码
@@ -47,11 +47,6 @@ public class SysOrg {
      * 组织名称
      */
     private String name;
-
-    /**
-     * 组织路径（祖先ID链）
-     */
-    private String path;
 
     /**
      * 组织层级（深度）

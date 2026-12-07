@@ -40,10 +40,9 @@ export function createEmptyRoleForm(
 }
 
 /**
- * 角色管理页是否展示该类型节点（MANAGEABLE_ROLE_TYPES，T-PERM-043 后仅 BASIC_ROLE）；
+ * 角色管理页是否展示该类型节点（MANAGEABLE_ROLE_TYPES，仅 BASIC_ROLE）；
  * ORG/POSITION 由能力写编排层随组织事实同事务维护、PERSONAL 类型保留但无同步自动生命周期，不归角色
- * 管理（归权限授予/用户详情）；
- * GROUP_ROLE 后端写入口已删除，存量节点不展示。
+ * 管理（归权限授予/用户详情）。
  */
 export function isPageVisibleRoleType(roleTypeCode: string): boolean {
   return (MANAGEABLE_ROLE_TYPES as string[]).includes(roleTypeCode);

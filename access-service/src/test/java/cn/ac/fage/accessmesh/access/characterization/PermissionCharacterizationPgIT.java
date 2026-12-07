@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * </p>
  * <ol>
  *   <li><b>有效角色展开</b>：{@code resolveEffectiveRoles} 缓存 miss 回源回填、hit 复用、
- *       失效后回源可见 DB 变化；GROUP_ROLE 树展开 + 停用角色过滤。</li>
+ *       失效后回源可见 DB 变化；停用角色过滤。</li>
  *   <li><b>scopeAll 类型级放行</b>：{@code scope_all=true} 授权行放行该资源类型的
  *       任意实例（{@code hasPermissionByCode}/{@code getDeniedEntityIds}）。</li>
  * </ol>
@@ -59,9 +59,8 @@ class PermissionCharacterizationPgIT {
 
     private static final Long TENANT = 1L;
 
-    /** type_definition 种子：user_type / LOCAL_USER = 3；role_type / GROUP_ROLE = 5、BASIC_ROLE = 6 */
+    /** type_definition 种子：user_type / LOCAL_USER = 3；role_type / BASIC_ROLE = 6 */
     private static final int USER_TYPE_ADMIN = 3;
-    private static final int ROLE_TYPE_GROUP = 5;
     private static final int ROLE_TYPE_BASIC = 6;
     /** resource_type 种子：SERVICE = 8；operation 种子：SERVICE:VIEW binary_bit = 2 */
     private static final int RESOURCE_TYPE_SERVICE = 8;
@@ -108,27 +107,21 @@ class PermissionCharacterizationPgIT {
     }
 
     /**
-     * T-PERM-123：GROUP_ROLE 运行时展开退役——存量 {@code target_type='GROUP_ROLE'} 绑定行被忽略，
-     * 有效角色只含直接持有；直接持有的停用角色仍被过滤。旧实现把组内基础角色展开进有效角色（本用例在旧实现下失败）。
+     * 有效角色只含直接持有行，且直接持有的停用角色被过滤
+     * （T-ACCESS-170：分组角色及其存量行兼容分支已移除，user_role 行即直接持有）。
      */
     @Test
-    @DisplayName("有效角色：存量 GROUP_ROLE 绑定行被忽略，直接持有的停用角色被过滤")
-    void resolveEffectiveRolesShouldIgnoreLegacyGroupBindingAndFilterDisabled() {
-        Long user = insertAbstractUser("911002", "特征测试-组角色用户");
+    @DisplayName("有效角色：直接持有的停用角色被过滤")
+    void resolveEffectiveRolesShouldFilterDisabledDirectHolding() {
+        Long user = insertAbstractUser("911002", "特征测试-角色用户");
         Long directEnabled = insertAbstractRole(ROLE_TYPE_BASIC, "911201", "特征测试-启用基本角色", 1, null);
         Long directDisabled = insertAbstractRole(ROLE_TYPE_BASIC, "911202", "特征测试-停用基本角色", 0, null);
-        Long groupChild = insertAbstractRole(ROLE_TYPE_BASIC, "911204", "特征测试-组内基本角色", 1, null);
-        Long group = insertAbstractRole(ROLE_TYPE_GROUP, "911203", "特征测试-分组角色", 1, null);
-        // 存量组角色行的树形子节点承载基础角色（parent_id 挂载）；组角色与组绑定的写入口已全部拒绝，
-        // 这里经 JDBC 直插模拟历史数据
-        jdbc.update("UPDATE abstract_role SET parent_id = ? WHERE id = ?", group, groupChild);
         insertUserRole(user, "ROLE", directEnabled);
         insertUserRole(user, "ROLE", directDisabled);
-        insertUserRole(user, "GROUP_ROLE", group);
 
         assertThat(subjectDomainService.resolveEffectiveRoles(TENANT, user))
             .containsExactlyInAnyOrder(directEnabled)
-            .doesNotContain(directDisabled, groupChild);
+            .doesNotContain(directDisabled);
     }
 
     // ===== 链路 4：scopeAll 类型级放行 =====

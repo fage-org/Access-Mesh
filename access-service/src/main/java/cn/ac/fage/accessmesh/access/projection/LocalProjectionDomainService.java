@@ -8,8 +8,8 @@ import java.util.Set;
  * 管理事实对应的本地权限投影。
  * <p>
  * 只写权限计算表，不写 sync_metadata。owner_service_code 固定为 access-service。
- * 事务由调用方 AppService 声明（user/org/menu 写编排与
- * role/user 管理编排，T-ACCESS-019）。
+ * 事务由调用方 AppService 声明（user/org 写编排与 role/user 管理编排，T-ACCESS-019）。
+ * 菜单不做资源投影（T-ACCESS-170）：菜单访问控制走类型级 MENU:* 门禁。
  * </p>
  */
 public interface LocalProjectionDomainService {
@@ -39,16 +39,6 @@ public interface LocalProjectionDomainService {
     Long upsertAdminUser(Long tenantId, Long sysUserId, String name, boolean enabled);
 
     /**
-     * 停用 abstract_user 与 USER 资源。
-     */
-    void disableAdminUser(Long tenantId, Long sysUserId);
-
-    /**
-     * 软删除 abstract_user 与 USER 资源。
-     */
-    void deleteAdminUser(Long tenantId, Long sysUserId);
-
-    /**
      * UPSERT abstract_role(ORG|POSITION) + resource_entity(ORG)。
      *
      * @param parentOrgType 父节点实际 orgType（POSITION 子节点的父通常为 ORG， 修复：
@@ -56,27 +46,15 @@ public interface LocalProjectionDomainService {
      *                      null 时回退用子节点 roleType，兼容历史调用）
      * @return abstract_role.id
      */
-    Long upsertAdminOrg(Long tenantId, Long sysOrgId, String orgType, String name,
-                        Long parentOrgId, String parentOrgType, Integer status);
+    Long upsertAdminOrg(Long tenantId, Long sysOrgId, Integer orgType, String name,
+                        Long parentOrgId, Integer parentOrgType, Integer status);
 
     /**
      * 软删除组织角色与 ORG 资源。
+     * 删除入口的级联清理（容器角色持有授权、目标侧授权、缓存失效登记）由
+     * {@link ProjectionCleanupDomainService} 统一承接，本方法只删角色行与投影行。
      */
-    void deleteAdminOrg(Long tenantId, Long sysOrgId, String orgType);
-
-    /**
-     * UPSERT resource_entity(MENU)。DIR/MENU/EXTERNAL/IFRAME/HIDDEN 五值
-     * 全量维护（v3.5 无 BUTTON 短路，T-ACCESS-015）。
-     *
-     * @return resource_entity.id
-     */
-    Long upsertAdminMenu(Long tenantId, Long sysMenuId, String name, Long parentMenuId,
-                         Integer status);
-
-    /**
-     * 软删除 MENU 资源。
-     */
-    void deleteAdminMenu(Long tenantId, Long sysMenuId);
+    void deleteAdminOrg(Long tenantId, Long sysOrgId, Integer orgType);
 
     /**
      * BIND sys_user_org 对应的 user_role。
@@ -120,7 +98,8 @@ public interface LocalProjectionDomainService {
 
     /**
      * 批量软删 abstract_user 与 USER 资源（按 sys_user.id 定位）。
-     * 一次批量加载 + 一次批量软删，消除删除路径循环单条 deleteAdminUser 的 N+1。
+     * 一次批量加载 + 一次批量软删。删除入口的级联清理由
+     * {@link ProjectionCleanupDomainService} 统一承接，本方法只删主体、user_role 绑定与投影行。
      */
     void batchDeleteAdminUsers(Long tenantId, Set<Long> sysUserIds);
 
@@ -172,7 +151,7 @@ public interface LocalProjectionDomainService {
     /**
      * 按 sys_org.id 定位 abstract_role.id，供缓存失效使用。
      */
-    Long findAdminOrgRoleId(Long tenantId, Long sysOrgId, String orgType);
+    Long findAdminOrgRoleId(Long tenantId, Long sysOrgId, Integer orgType);
 
     /**
      * UPSERT resource_entity(ROLE)——permission 域功能角色管理写路径投影（T-ACCESS-019）。
@@ -186,9 +165,18 @@ public interface LocalProjectionDomainService {
 
     /**
      * 批量软删 resource_entity(ROLE)（按 roleId 定位；仅 owner=access-service 行，
-     * 外部行跳过不阻断——本地生命周期不触碰外部同步资源）。
+     * 外部行跳过不阻断）。只删投影行；级联清理由
+     * {@link ProjectionCleanupDomainService} 承接。
      */
     void softDeleteRoleResources(Long tenantId, Set<Long> roleIds);
+
+    /**
+     * 按业务码批量定位本地投影资源行 id（{@code code_type=default}，与各 upsert 定位对称）。
+     * 供删除入口在投影行软删前取得 id，用于回收指向这些行的目标侧授权。
+     *
+     * @return 投影行 id；无投影的 code 不在结果中
+     */
+    List<Long> findProjectionResourceIds(Long tenantId, String resourceTypeCode, Set<String> codes);
 
     /**
      * UPSERT resource_entity(USER)——permission 域主体管理写路径投影（T-ACCESS-019）。

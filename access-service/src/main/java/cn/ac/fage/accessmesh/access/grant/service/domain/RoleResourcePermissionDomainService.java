@@ -30,6 +30,16 @@ public interface RoleResourcePermissionDomainService {
     List<Long> selectValidPermIdsByResourceIds(Long tenantId, List<Long> resourceIds);
 
     /**
+     * 查询挂在指定主权限行下的有效子权限行 ID（depend_on 引用）。T-ACCESS-170 目标侧授权
+     * 级联软删的子权限展开：主权限行被删后子权限行失去依附，须同批软删。
+     *
+     * @param tenantId  租户ID
+     * @param parentIds 主权限行ID列表
+     * @return 子权限行ID列表（不含入参自身）
+     */
+    List<Long> selectValidChildPermIdsByDependOnIds(Long tenantId, List<Long> parentIds);
+
+    /**
      * 查询指定资源类型下被有效 MANUAL/AUTO_DEP/BOOTSTRAP_SEED 授权行直接引用的操作位集合
      * （T-PERM-072 操作生命周期守卫；AUTHORITY_ROOT 基座行不算用户引用）。
      *

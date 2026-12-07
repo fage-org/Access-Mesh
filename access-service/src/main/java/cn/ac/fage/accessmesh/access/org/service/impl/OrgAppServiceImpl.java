@@ -133,7 +133,7 @@ public class OrgAppServiceImpl implements OrgAppService {
         if (req.orgType() == null) {
             throw new BizException(AccessErrorCode.ORG_TYPE_REQUIRED.getCode(), AccessErrorCode.ORG_TYPE_REQUIRED.getMessage());
         }
-        String orgType = String.valueOf(req.orgType());
+        Integer orgType = req.orgType();
 
         // T-ACCESS-052 组织分页实例准入（orgType=1 组织轨；orgType=2 岗位分页维持类型级
         // 门禁——Q-034 边界同树口径）：类型级 VIEW 通过全量，否则按可见组织交集过滤下推
@@ -231,7 +231,7 @@ public class OrgAppServiceImpl implements OrgAppService {
                     AccessErrorCode.ORG_TYPE_REQUIRED.getMessage());
             }
             // orgType 值域白名单（1=组织/2=岗位，契约字段定义）：非法值 fail-closed，
-            // 防止经 normalize 回退基础操作码后以空集悄悄绕过（枚举缝隙先例）
+            // 防止回退基础操作码后以空集悄悄绕过（枚举缝隙先例）
             if (q.orgType() != 1 && q.orgType() != 2) {
                 throw new BizException(AccessErrorCode.ADMIN_INVALID_PARAM.getCode(),
                     "orgType 仅支持 1（普通组织）/ 2（岗位），实际: " + q.orgType());
@@ -243,7 +243,7 @@ public class OrgAppServiceImpl implements OrgAppService {
             } else {
                 permissionValidator.checkTypeLevel(
                     ResourceTypeCode.ORG,
-                    OrgOperationCodeMapper.resolve(String.valueOf(q.orgType()), operationCode)
+                    OrgOperationCodeMapper.resolve(q.orgType(), operationCode)
                 );
             }
         }
@@ -274,14 +274,13 @@ public class OrgAppServiceImpl implements OrgAppService {
         // 岗位裁剪先于名称/orgType/status 过滤：仅 ORG:VIEW 的调用者不返回任何岗位节点（前端隐藏不是安全边界）
         if (mixed && !includePositionNodes) {
             scoped = scoped.stream()
-                .filter(o -> !isPositionOrg(o.getOrgType()))
+                .filter(o -> !OrgOperationCodeMapper.isPositionOrg(o.getOrgType()))
                 .collect(Collectors.toList());
         }
         // 单类型语义：orgType 过滤在内存执行（orgType=2 时根组织被剔除，无 parentOrgId 即空树——已知边界）
         if (!mixed) {
-            String targetType = String.valueOf(q.orgType());
             scoped = scoped.stream()
-                .filter(o -> targetType.equals(o.getOrgType()))
+                .filter(o -> q.orgType().equals(o.getOrgType()))
                 .collect(Collectors.toList());
         }
         if (q.status() != null) {
@@ -452,7 +451,7 @@ public class OrgAppServiceImpl implements OrgAppService {
 
     private OrgResp toResp(SysOrg org, List<OrgResp> children, Map<Long, String> parentNames) {
         return new OrgResp(
-            org.getId(), OrgOperationCodeMapper.parseWireOrgType(org.getOrgType()), org.getName(),
+            org.getId(), org.getOrgType(), org.getName(),
             org.getParentId(), org.getParentId() == null ? null : parentNames.get(org.getParentId()), org.getCode(),
             org.getStatus(), org.getSortOrder(), org.getCreatedAt(), org.getUpdatedAt(), children
         );
@@ -550,13 +549,4 @@ public class OrgAppServiceImpl implements OrgAppService {
             .collect(Collectors.toList());
     }
 
-    /**
-     * 判断 sys_org.orgType 是否为岗位类型。
-     * <p>
-     * 委托 {@link OrgOperationCodeMapper#isPositionOrg}。
-     * </p>
-     */
-    private static boolean isPositionOrg(String orgType) {
-        return OrgOperationCodeMapper.isPositionOrg(orgType);
-    }
 }

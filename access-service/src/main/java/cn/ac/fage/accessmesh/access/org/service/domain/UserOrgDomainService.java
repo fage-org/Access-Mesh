@@ -74,19 +74,29 @@ public interface UserOrgDomainService {
     void insertBatch(List<SysUserOrg> userOrgs);
 
     /**
-     * 设置用户的主组织
+     * 将用户在指定组织树内的 {@code (userId, orgId)} 关系设为主组织，同树其他关系置为非主；
+     * 其他组织树的 {@code is_primary} 不受影响（T-ACCESS-170：按 {@code tree_config_id} 维度维护）。
      * <p>
-     * 将指定组织设为用户的主组织，同时将其他组织设为非主组织。
-     * 主组织用于默认数据范围和权限继承计算。
+     * 先清同树旧主再置新主；目标关系不存在（置新主更新 0 行）时抛
+     * {@code BizException(USER_ORG_RELATION_NOT_FOUND)}，避免只清不置造成主归属静默丢失。
      * </p>
      *
-     * @param tenantId 租户ID，用于多租户隔离
-     * @param userId   用户ID
-     * @param orgId    主组织ID
+     * @param tenantId     租户ID，用于多租户隔离
+     * @param userId       用户ID
+     * @param orgId        主组织ID
+     * @param treeConfigId orgId 所属组织树配置ID（{@code sys_user_org.tree_config_id}）
      */
-    void setPrimaryOrg(Long tenantId, Long userId, Long orgId);
+    void setPrimaryOrgInTree(Long tenantId, Long userId, Long orgId, Long treeConfigId);
 
-    void setPrimaryOrgInScope(Long tenantId, Long userId, Long orgId, List<Long> scopeOrgIds);
+    /**
+     * 清除用户在指定组织树内的主标记（其他树不受影响）；无主标记时为空操作。
+     * 新增主归属关系行之前调用，避免与默认树主组织唯一部分索引冲突。
+     *
+     * @param tenantId     租户ID
+     * @param userId       用户ID
+     * @param treeConfigId 组织树配置ID
+     */
+    void clearPrimaryInTree(Long tenantId, Long userId, Long treeConfigId);
 
     /**
      * 获取用户的组织简要信息列表

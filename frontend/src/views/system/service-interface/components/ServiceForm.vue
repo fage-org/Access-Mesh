@@ -260,8 +260,9 @@ defineExpose({ validate, getFormData });
           </el-select>
         </div>
         <div class="form-help">
-          未声明的分类，该服务的对应同步全部被拒绝。角色同步只接受自定义角色类型，GROUP_ROLE
-          声明不生效；成员关系同步声明 BASIC_ROLE 后可绑定。
+          未声明的分类，该服务的对应同步全部被拒绝。角色同步只接受自定义角色类型，预置角色类型
+          （BASIC_ROLE/PERSONAL）声明不生效；成员关系同步声明 BASIC_ROLE
+          后可绑定。
         </div>
         <div v-if="typeCandidatesError" class="form-help">
           类型候选加载失败，可直接输入类型编码；保存时仍由服务端核验

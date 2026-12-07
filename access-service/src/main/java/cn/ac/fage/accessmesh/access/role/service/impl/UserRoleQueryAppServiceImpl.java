@@ -38,7 +38,6 @@ public class UserRoleQueryAppServiceImpl implements UserRoleQueryAppService {
     private static final String ROLE_TYPE_KEY = "role_type";
     private static final Map<String, String> ROLE_TYPE_LABELS = Map.of(
         "BASIC_ROLE", "基础角色",
-        "GROUP_ROLE", "分组角色",
         "PERSONAL", "个人角色",
         "ORG", "组织角色",
         "POSITION", "岗位角色"
@@ -81,7 +80,7 @@ public class UserRoleQueryAppServiceImpl implements UserRoleQueryAppService {
             ? Map.of()
             : typeResolutionService.batchResolveTypeCodes(tenantId, ROLE_TYPE_KEY, roleTypeValues);
         // POSITION 所属组织名批量补查（relationExternalId 即 sys_org.id 的字符串形式）。
-        // 判定以 target 角色的解析类型码为准（user_role.target_type 恒为 ROLE/GROUP_ROLE，不承载岗位语义）
+        // 判定以 target 角色的解析类型码为准（user_role.target_type 恒为 ROLE，不承载岗位语义）
         Set<Long> orgIds = projections.stream()
             .filter(p -> p.targetRoleType() != null
                 && LocalProjectionOwner.ROLE_POSITION.equals(codeByValue.get(p.targetRoleType()))

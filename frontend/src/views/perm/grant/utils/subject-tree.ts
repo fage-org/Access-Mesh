@@ -12,12 +12,9 @@ import type { SubjectTreeNode } from "./types";
 import { roleSubjectKey } from "./grant-keys";
 
 /**
- * 角色树过滤：T-PERM-043 后仅保留 BASIC_ROLE（GROUP_ROLE 写入口已删除，主体树不展示，
- * 存量节点整棵裁掉；ORG/POSITION/PERSONAL 不属角色入口，§1.1）。
+ * 角色树过滤：仅保留 BASIC_ROLE（ORG/POSITION/PERSONAL 不属角色入口，§1.1）。
  * 递归保留真实 children（评审问题 5）。
  * ROOT 为分组根容器，透明下钻不入结果。
- * GROUP_ROLE 展开虚拟容器（buildExtraContainer）已随 2026-09-14 轻量清扫批次删除
- * （role_inclusion 立项时从 git 历史恢复）。
  */
 export function filterVisibleTree(nodes: RoleTreeNode[]): SubjectTreeNode[] {
   const result: SubjectTreeNode[] = [];

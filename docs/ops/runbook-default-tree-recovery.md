@@ -2,7 +2,7 @@
 
 > 适用场景：默认组织树被破坏后的**只读诊断**与**人工定点恢复**。T-ORG-002 落地后，
 > 正常管理面入口（`org/delete`、`org-tree-config/delete|update|set-default`、`user-org/remove`）
-> 已有守卫拦截（11013/11017/11018），本 runbook 面向守卫上线**前**的历史存量事故
+> 已有守卫拦截（11013/11017/11018/11019），本 runbook 面向守卫上线**前**的历史存量事故
 > （如 F001 隔离库证据形态：默认根被软删、成员失去最后归属）与绕过管理面的直改库事故。
 >
 > 原则（与 [iam-task-closure §2.1](../design/iam-task-closure.md#directory) 一致）：
@@ -149,6 +149,8 @@ T-ORG-002 落地后以下入口已受守卫拦截，正常操作不会再产生�
 | `POST /api/access/org-tree-config/set-default` | 旧默认树存在用户归属时拒绝；空租户可切 | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
 | `POST /api/access/org-tree-config/update`（默认配置改根） | 将使用户失去归属则拒绝（安全扩围放行） | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
 | `POST /api/access/org-tree-config/delete` | 默认配置行无条件拒绝 | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
+| `POST /api/access/org-tree-config/update`（非默认配置改根） | 被移出树的组织范围上存在成员关系则拒绝（提示人数；安全扩围放行） | 11019 `ORG_TREE_MEMBERS_EXIST` |
+| `POST /api/access/org-tree-config/delete`（非默认配置） | 树下存在成员关系则拒绝（提示先移除成员关系） | 11019 `ORG_TREE_MEMBERS_EXIST` |
 
 设计依据：[default-org-tree-user-lifecycle §7](../design/default-org-tree-user-lifecycle.md)、
 [iam-task-closure §2.1](../design/iam-task-closure.md#directory)（U001 拍板：拒绝并提示人数，

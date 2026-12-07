@@ -58,6 +58,20 @@ public interface RoleResourcePermissionMapper extends BaseMapper<RoleResourcePer
                                                @Param("resourceIds") List<Long> resourceIds);
 
     /**
+     * 查询挂在指定主权限行下的有效子权限行 ID（depend_on 引用）。
+     * <p>
+     * T-ACCESS-170：目标侧授权级联软删时，主权限行被删后其 depend_on 子权限行失去依附，
+     * 须同批软删；子权限可能跨资源类型，不能按 resource_entity_id 直接查到。
+     * </p>
+     *
+     * @param tenantId  租户ID
+     * @param parentIds 主权限行ID列表
+     * @return 子权限行ID列表（不含入参自身）
+     */
+    List<Long> selectValidChildPermIdsByDependOnIds(@Param("tenantId") Long tenantId,
+                                                    @Param("parentIds") List<Long> parentIds);
+
+    /**
      * 查询指定资源ID集合涉及的受影响角色ID集合（资源软删场景登记 ROLE_PERM_SNAPSHOT 失效）。
      * <p>
      * T-PERM-018：deleteResources 软删 role_resource_permission 前，查出受影响 roleIds 并 markRoles，

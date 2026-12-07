@@ -21,8 +21,7 @@ import java.util.List;
  * @param subjectTypeCode    用户类型编码，必填
  * @param domainCode         业务域编码：功能角色（BASIC_ROLE/PERSONAL）允许 null
  *                           表示全局域；ORG/POSITION 必填（由 UserManageAppServiceImpl 入口
- *                           跨字段业务校验保证）；GROUP_ROLE 为拒绝类型（T-PERM-097
- *                           绑定面收紧，20022）。空串不合法（须传 null，T-API-004 先例）
+ *                           跨字段业务校验保证）。空串不合法（须传 null，T-API-004 先例）
  * @param roleTypeCode       角色类型编码，必填
  * @param roleExternalId     角色外部标识，必填
  * @param relationId         关系ID，可选，用于指定关联记录；须为正整数（0 拒绝——

@@ -111,10 +111,10 @@ class UserCreateWithOrgPgIT {
     @Test
     @DisplayName("createUser(orgId)：同事务插 abstract_user 后经真实 TypeResolutionService 读回并产出 user_role 绑定（R6 红线锁）")
     void createUserWithOrgShouldReadBackSubjectAndBindUserRoleInSameTransaction() {
-        // 组织事实 + 默认树配置（createUser 的 validateOrgInDefaultTree 消费）
+        // 组织事实 + 默认树配置（createUser 据此解析 orgId 的默认树归属并落 sys_user_org.tree_config_id）
         jdbc.update(
             "INSERT INTO sys_org (id, tenant_id, parent_id, org_type, code, name, level, sort_order, status, delete_flag)"
-                + " VALUES (?, ?, NULL, '1', 'r06-org', 'R06组织', 1, 0, 1, 0)",
+                + " VALUES (?, ?, NULL, 1, 'r06-org', 'R06组织', 1, 0, 1, 0)",
             ORG_ID, TENANT);
         jdbc.update(
             "INSERT INTO sys_org_tree_config (id, tenant_id, root_org_id, tree_name, tree_type, is_default)"
@@ -122,7 +122,7 @@ class UserCreateWithOrgPgIT {
             TREE_CFG_ID, TENANT, ORG_ID);
         // 组织角色投影（bindUserOrg 的 target/relation 解析依赖；返回 ORG 角色 id）
         Long orgRoleId = localProjectionDomainService.upsertAdminOrg(
-            TENANT, ORG_ID, "1", "R06组织", null, null, 1);
+            TENANT, ORG_ID, 1, "R06组织", null, null, 1);
         assertThat(orgRoleId).isNotNull();
 
         // 生产入口：同事务 createLocalUserSubject（插 abstract_user）→ bindUserOrg
@@ -144,12 +144,14 @@ class UserCreateWithOrgPgIT {
             "SELECT COUNT(*) FROM abstract_user WHERE tenant_id = ? AND external_id = ? AND enabled = true",
             Long.class, TENANT, String.valueOf(subjectId))).isEqualTo(1L);
 
-        // 组织归属事实（orgId 分支产物；primaryOrg 缺省 true）
+        // 组织归属事实（orgId 分支产物；primaryOrg 缺省 true）；tree_config_id 为关系写入时
+        // 解析出的组织所属树配置（T-ACCESS-170，列非空且无默认值）
         Map<String, Object> userOrg = jdbc.queryForMap(
-            "SELECT org_id, is_primary FROM sys_user_org WHERE tenant_id = ? AND user_id = ?",
+            "SELECT org_id, is_primary, tree_config_id FROM sys_user_org WHERE tenant_id = ? AND user_id = ?",
             TENANT, subjectId);
         assertThat(((Number) userOrg.get("org_id")).longValue()).isEqualTo(ORG_ID);
         assertThat((Boolean) userOrg.get("is_primary")).isTrue();
+        assertThat(((Number) userOrg.get("tree_config_id")).longValue()).isEqualTo(TREE_CFG_ID);
 
         // R6 红线核心断言：user_role 绑定行存在且 target/relation 均指向组织角色——
         // 证明 bindUserOrg 在同一事务内读回了刚插入的 abstract_user（读回失败=20046 整体回滚，

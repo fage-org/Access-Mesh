@@ -35,7 +35,7 @@ public interface SysOrgMapper extends BaseMapper<SysOrg> {
     // T-FE-015 联调发现——与 SysUserMapper 同款修法）
     List<SysOrg> selectOrgsByCondition(@Param("tenantId") Long tenantId,
                                        @Param("orgName") String orgName,
-                                       @Param("orgType") String orgType,
+                                       @Param("orgType") Integer orgType,
                                        @Param("status") Integer status,
                                        @Param("orgIds") Set<Long> orgIds,
                                        @Param("offset") int offset,
@@ -58,7 +58,7 @@ public interface SysOrgMapper extends BaseMapper<SysOrg> {
      */
     long countOrgsByCondition(@Param("tenantId") Long tenantId,
                               @Param("orgName") String orgName,
-                              @Param("orgType") String orgType,
+                              @Param("orgType") Integer orgType,
                               @Param("status") Integer status,
                               @Param("orgIds") Set<Long> orgIds);
 
@@ -71,7 +71,7 @@ public interface SysOrgMapper extends BaseMapper<SysOrg> {
      * @return 组织列表
      */
     List<SysOrg> selectOrgsForTree(@Param("tenantId") Long tenantId,
-                                   @Param("orgType") String orgType,
+                                   @Param("orgType") Integer orgType,
                                    @Param("status") Integer status);
 
     /**

@@ -50,7 +50,7 @@ class RoleManageAppServiceImplTest {
     @Mock private LocalProjectionDomainService localProjectionDomainService;
     @Mock private QueryGate engine;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
-    @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
+    @Mock private cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService projectionCleanupDomainService;
     @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService;
 
     private RoleManageAppServiceImpl service;
@@ -64,7 +64,7 @@ class RoleManageAppServiceImplTest {
             domainClassifyService,
             new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(),
             localProjectionDomainService,
-            autoGrantMaterializationDomainService,
+            projectionCleanupDomainService,
             grantOriginDomainService,
             engine,
             treeWriteLockSupport
@@ -310,7 +310,7 @@ class RoleManageAppServiceImplTest {
     }
 
     /** T-PERM-022 评审收口：删除有 BASIC 子级的 BASIC 角色级联软删子孙（悬挂子树防护）。
-     * 旧实现级联根仅 GROUP_ROLE/ORG，本用例为回归锁。 */
+     * 级联根为 ORG 容器与 BASIC_ROLE，本用例为回归锁。 */
     @Test
     void shouldCascadeBasicDescendantsOnDelete() {
         AbstractRole root = new AbstractRole();
@@ -325,8 +325,6 @@ class RoleManageAppServiceImplTest {
             eq(java.util.Set.of("123")), eq(OperationCode.MANAGE))).thenReturn(java.util.Set.of());
         when(subjectDomainService.resolveDescendantRoleIdsBatch(1L, java.util.Set.of(123L)))
             .thenReturn(List.of(456L));
-        when(subjectDomainService.findUserIdsByEffectiveRoles(1L, java.util.Set.of(123L, 456L)))
-            .thenReturn(java.util.Set.of());
 
         try (MockedStatic<OperatorContext> operatorContext = mockStatic(OperatorContext.class)) {
             operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
@@ -335,7 +333,7 @@ class RoleManageAppServiceImplTest {
         }
 
         verify(subjectDomainService).softDeleteRoleBatch(1L, java.util.Set.of(123L, 456L));
-        verify(localProjectionDomainService).softDeleteRoleResources(1L, java.util.Set.of(123L, 456L));
+        verify(projectionCleanupDomainService).cleanupRoleProjections(1L, java.util.Set.of(123L, 456L));
         // 项目规则「父有权子有权」（设计定案）：仅根做一次 MANAGE 检查，子孙不做独立权限过滤
         // （旧实现对子孙集合二次检查，本断言为回归锁）
         verify(engine, org.mockito.Mockito.times(1)).getDeniedResourceCodes(
@@ -369,10 +367,12 @@ class RoleManageAppServiceImplTest {
         verify(localProjectionDomainService).upsertRoleResource(1L, 123L, "运维角色", 1, null);
     }
 
-    /** T-PERM-043：createRole 显式拒绝 GROUP_ROLE（ROLE_TYPE_MISMATCH 20022），不触类型解析与投影。 */
+    /** T-ACCESS-170：createRole 拒绝 PERSONAL 手工创建（ROLE_TYPE_MISMATCH 20022），
+     * 字符串层判定先于类型解析 fail-fast，不触类型解析、角色写入与投影。旧实现（PERSONAL 走通用创建路径）
+     * 下类型解析被触达且错误码不同，本用例必红。 */
     @Test
-    void shouldRejectCreateGroupRoleWithTypeMismatch() {
-        RoleCreateReq req = new RoleCreateReq(null, "GROUP_ROLE", "ext-group", "分组角色", null, null);
+    void shouldRejectCreatePersonalRoleBeforeTypeResolution() {
+        RoleCreateReq req = new RoleCreateReq(null, "PERSONAL", "personal-1", "个人角色", null, null);
         when(engine.hasPermissionByCode(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE),
             isNull(), eq(OperationCode.CREATE))).thenReturn(true);
 
@@ -389,28 +389,26 @@ class RoleManageAppServiceImplTest {
         verifyNoInteractions(localProjectionDomainService);
     }
 
-    /** T-PERM-043：updateRole 显式拒绝 GROUP_ROLE 目标（按现行类型判定，ROLE_TYPE_MISMATCH 20022）。 */
+    /** T-ACCESS-170：按值双保险——自定义别名 type_code 解析到 role_type=3（PERSONAL）同样拒绝 20022，
+     * 不落角色行与投影。现实被 uk_type_definition_value 封死，此处锁防御纵深。 */
     @Test
-    void shouldRejectUpdateGroupRoleWithTypeMismatch() {
-        AbstractRole groupRole = new AbstractRole();
-        groupRole.setId(123L);
-        groupRole.setTenantId(1L);
-        groupRole.setRoleType(5);
-        groupRole.setName("分组角色");
-        groupRole.setStatus(1);
-        when(subjectDomainService.selectValidRoleById(1L, 123L)).thenReturn(groupRole);
-        // 生产代码 GROUP_ROLE 判定先于 MANAGE 门禁（与 rejectIfLocalRole 同为权限前前置检查）；
-        // lenient 使本用例对未来门禁前移也保持通过（此时 stub 才被消费）
-        lenient().when(engine.hasPermissionByCode(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE),
-            eq("123"), eq(OperationCode.MANAGE))).thenReturn(true);
+    void shouldRejectCreatePersonalRoleAliasByTypeValue() {
+        RoleCreateReq req = new RoleCreateReq(null, "PERSONAL_ALIAS", "personal-alias", "个人角色别名", null, null);
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE),
+            isNull(), eq(OperationCode.CREATE))).thenReturn(true);
+        when(typeResolutionService.resolveTypeValue(1L, "role_type", "PERSONAL_ALIAS"))
+            .thenReturn(cn.ac.fage.accessmesh.access.type.enums.RoleType.PERSONAL.getValue());
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(
-                () -> service.updateRole(1L, 123L, "新名", 0, null, null, null, 100L))
-            .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
-            .extracting(ex -> ((cn.ac.fage.accessmesh.common.exception.BizException) ex).getErrorCode())
-            .isEqualTo(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
+        try (MockedStatic<OperatorContext> operatorContext = mockStatic(OperatorContext.class)) {
+            operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.createRole(1L, req, 100L))
+                .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
+                .extracting(ex -> ((cn.ac.fage.accessmesh.common.exception.BizException) ex).getErrorCode())
+                .isEqualTo(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
+        }
+        verifyNoInteractions(subjectDomainService);
         verifyNoInteractions(localProjectionDomainService);
-        verifyNoInteractions(abstractRoleMapper);
     }
 
     /** T-FE-016：extraClear=true 强制清空 extra——update(entity) 默认忽略 null 列，须 UpdateEntity 显式写。 */
@@ -521,8 +519,8 @@ class RoleManageAppServiceImplTest {
         // 整批拒绝：同批普通角色也未被软删（对齐 20056/20051 引用面守卫先例）
         org.mockito.Mockito.verify(subjectDomainService, org.mockito.Mockito.never())
             .softDeleteRoleBatch(anyLong(), any());
-        org.mockito.Mockito.verify(localProjectionDomainService, org.mockito.Mockito.never())
-            .softDeleteRoleResources(anyLong(), any());
+        org.mockito.Mockito.verify(projectionCleanupDomainService, org.mockito.Mockito.never())
+            .cleanupRoleProjections(anyLong(), any());
     }
 
     /** T-PERM-099：判定集=含级联子孙的最终删除集——直接目标无引用但级联子孙是所有者时同样整批拒绝。 */
@@ -556,9 +554,9 @@ class RoleManageAppServiceImplTest {
             .softDeleteRoleBatch(anyLong(), any());
     }
 
-    /** T-ACCESS-019：deleteRoles 同事务批量软删 ROLE 投影（含级联子孙角色）并按预计算用户失效。 */
+    /** T-ACCESS-019/T-ACCESS-170：deleteRoles 同事务把投影与授权级联清理交给统一清理服务（含级联子孙角色）。 */
     @Test
-    void shouldSoftDeleteRoleResourcesOnRemove() {
+    void shouldCleanupRoleProjectionsOnRemove() {
         AbstractRole role = new AbstractRole();
         role.setId(123L);
         role.setTenantId(1L);
@@ -567,8 +565,6 @@ class RoleManageAppServiceImplTest {
         when(subjectDomainService.selectValidRolesByIds(eq(1L), eq(java.util.Set.of(123L)))).thenReturn(List.of(role));
         when(engine.getDeniedResourceCodes(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE),
             eq(java.util.Set.of("123")), eq(OperationCode.MANAGE))).thenReturn(java.util.Set.of());
-        when(subjectDomainService.findUserIdsByEffectiveRoles(1L, java.util.Set.of(123L)))
-            .thenReturn(java.util.Set.of(55L));
 
         try (MockedStatic<OperatorContext> operatorContext = mockStatic(OperatorContext.class)) {
             operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
@@ -576,7 +572,55 @@ class RoleManageAppServiceImplTest {
             service.deleteRoles(1L, List.of(123L), 100L);
         }
 
-        verify(localProjectionDomainService).softDeleteRoleResources(1L, java.util.Set.of(123L));
+        verify(projectionCleanupDomainService).cleanupRoleProjections(1L, java.util.Set.of(123L));
+    }
+
+    /**
+     * T-ACCESS-170 锁序修正（重构方案 §4.3）：RESOURCE_ENTITY 锁先于一切 resource_entity 写与
+     * 授权引用读取——即先于投影与授权的统一级联清理。旧实现先软删投影再取锁，写落在锁外，
+     * 与按全序「先取 RESOURCE_ENTITY 再读写 resource_entity」的入口互斥失效；本断言为回归锁。
+     */
+    @Test
+    void shouldAcquireResourceEntityLockBeforeProjectionAndGrantCleanupOnDelete() {
+        AbstractRole role = new AbstractRole();
+        role.setId(123L);
+        role.setTenantId(1L);
+        role.setRoleType(6);
+        role.setName("运维角色");
+        when(subjectDomainService.selectValidRolesByIds(eq(1L), eq(java.util.Set.of(123L)))).thenReturn(List.of(role));
+        when(engine.getDeniedResourceCodes(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE),
+            eq(java.util.Set.of("123")), eq(OperationCode.MANAGE))).thenReturn(java.util.Set.of());
+
+        try (MockedStatic<OperatorContext> operatorContext = mockStatic(OperatorContext.class)) {
+            operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
+
+            service.deleteRoles(1L, List.of(123L), 100L);
+        }
+
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(
+            treeWriteLockSupport, projectionCleanupDomainService);
+        inOrder.verify(treeWriteLockSupport).lockTreeWrites(1L,
+            TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
+        inOrder.verify(treeWriteLockSupport).lockTreeWrites(1L,
+            TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        inOrder.verify(projectionCleanupDomainService).cleanupRoleProjections(1L, java.util.Set.of(123L));
+    }
+
+    /** 门禁全拒的请求不持有 RESOURCE_ENTITY 锁：取锁位置在门禁之后（T-PERM-072 既有口径）。 */
+    @Test
+    void shouldNotAcquireResourceEntityLockWhenAllExistingRolesDenied() {
+        AbstractRole role = new AbstractRole();
+        role.setId(123L);
+        role.setTenantId(1L);
+        role.setRoleType(6);
+        when(subjectDomainService.selectValidRolesByIds(1L, java.util.Set.of(123L))).thenReturn(List.of(role));
+        when(engine.getDeniedResourceCodes(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE), any(), eq(OperationCode.MANAGE)))
+            .thenReturn(java.util.Set.of("123"));
+
+        assertThrows(SecurityException.class, () -> service.deleteRoles(1L, List.of(123L), 100L));
+
+        verify(treeWriteLockSupport, org.mockito.Mockito.never()).lockTreeWrites(
+            any(), eq(TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY));
     }
 
     @Test
@@ -686,7 +730,7 @@ class RoleManageAppServiceImplTest {
         AbstractRole parent = new AbstractRole();
         parent.setId(200L);
         parent.setTenantId(1L);
-        parent.setRoleType(cn.ac.fage.accessmesh.access.type.enums.RoleType.GROUP_ROLE.getValue());
+        parent.setRoleType(cn.ac.fage.accessmesh.access.type.enums.RoleType.ORG.getValue());
         when(subjectDomainService.selectValidRoleById(1L, 123L)).thenReturn(role);
         when(subjectDomainService.selectValidRoleById(1L, 200L)).thenReturn(parent);
         when(engine.hasPermissionByCode(eq(1L), eq(100L), eq(ResourceTypeCode.ROLE),

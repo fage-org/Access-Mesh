@@ -4,7 +4,7 @@ title: 权限依赖声明与自动授权（简化方案）
 status: adopted
 domain: access-service
 supersedes: docs/archive/2026-09-20/dependency-auto-grant-path-design.md
-last_reviewed: 2026-12-06（§13 对账任务随任务设施移除）；此前 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
+last_reviewed: 2026-12-07（T-ACCESS-170：SYS_MENU 退出树锁全序）；此前 2026-12-06（§13 对账任务随任务设施移除）；此前 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
 ---
 
 # 权限依赖声明与自动授权（简化方案）
@@ -265,7 +265,7 @@ binaryBit 变更/操作删除存在有效 MANUAL/AUTO_DEP 授权引用时拒绝�
 
 MANUAL diff、编译影响、AUTO_DEP diff、INLINE 回收与变更标记在对应写事务内完成，中断整体回滚。缓存走既有 afterCommit，刷新窗口沿入口现契约，不宣称提交等于所有快照立即刷新。
 
-共享串行边界复用租户 RESOURCE_ENTITY 树写锁，资源发布、manifest 编译、MANUAL 授权变化及全部会收缩自动授权的写入口均在读取推导输入之前取得此锁，持有到 afterCompletion。不另设编译锁、逐角色锁或持久推导版本。目标树锁族全序固定为 SYS_ORG → ABSTRACT_ROLE → SYS_MENU → RESOURCE_ENTITY，需要更早树锁的入口先取得它们；持有 RESOURCE_ENTITY 后不得再请求前面的树锁。角色重算按 ID 升序批量处理以固定写入顺序，正确性由共同租户锁保障。
+共享串行边界复用租户 RESOURCE_ENTITY 树写锁，资源发布、manifest 编译、MANUAL 授权变化及全部会收缩自动授权的写入口均在读取推导输入之前取得此锁，持有到 afterCompletion。不另设编译锁、逐角色锁或持久推导版本。目标树锁族全序固定为 SYS_ORG → ABSTRACT_ROLE → RESOURCE_ENTITY，需要更早树锁的入口先取得它们（SYS_MENU 只保护菜单树自身，菜单写事务不读取授权推导输入，自 T-ACCESS-170 起不在全序内）；持有 RESOURCE_ENTITY 后不得再请求前面的树锁。角色重算按 ID 升序批量处理以固定写入顺序，正确性由共同租户锁保障。
 
 **M4 的必要反例**：授权读旧图 A→B，新种子未提交；编译删边时查不到该角色，不取其角色锁；授权随后提交旧图派生 B。只说“编译锁→已发现角色锁、授权仅角色锁”不能证明撤权一致性。
 
@@ -278,7 +278,7 @@ TypeDefinitionAppServiceImpl.deleteTypesByIds 的混合 resource_type/role_type 
 | apply-grant-plan / 系统种子及显式授权清理 | 读取被改授权与推导输入之前；已有高序树锁按全序先取 | MANUAL 改动、AUTO_DEP diff、条件孤儿回收与 afterCommit 标记 |
 | manifest FULL / 资源 sync、FULL、资源移除 | 代次/所有权复核与声明、资源、图装载之前 | 版本状态、编译聚合、受影响角色完整重算 |
 | 资源类型/操作/所有权变更 | 锁内重绑类型身份，读取依赖/授权引用之前 | 引用拒绝或重编译与重算；类型授权根按既有生命周期处理 |
-| 角色/主体/组织/菜单删除及本地投影级联 | 先取得入口需要的 SYS_ORG/ABSTRACT_ROLE/SYS_MENU，再取得 RESOURCE_ENTITY；随后读取授权和依赖引用 | 被删角色不重建自动行，其余受影响角色完整重算 |
+| 角色/主体/组织删除及本地投影级联 | 先取得入口需要的 SYS_ORG/ABSTRACT_ROLE，再取得 RESOURCE_ENTITY；随后读取授权和依赖引用（菜单删除不投影资源行，只持 SYS_MENU 单锁，不进入本边界） | 被删角色不重建自动行，其余受影响角色完整重算 |
 | 条件编辑/删除与 INLINE 属主回收 | 读取授权引用/准备删除条件之前 | 保持条件身份直传，最后按真实剩余引用回收 |
 
 锁内全图一致视图批量装载是当前采用形态，不拆成可能陈旧或彼此分离的快照来绕过锁；性能优化须维持同一事务事实视图。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 153 行）。

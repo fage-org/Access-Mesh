@@ -67,9 +67,9 @@ class OrgAppServiceImplDelegatedDirectoryTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void parentNameUsesBatchDataAndDoesNotExposeInvisibleParent(boolean parentVisible) {
-        SysOrg parent = org(1L, "1", 0L);
+        SysOrg parent = org(1L, 1, 0L);
         parent.setName("上级部门");
-        SysOrg child = org(2L, "1", 1L);
+        SysOrg child = org(2L, 1, 1L);
         when(orgDomainService.selectValidById(TENANT, 2L)).thenReturn(child);
         when(orgDomainService.batchSelectValidByIdsMap(TENANT, Set.of(1L)))
             .thenReturn(java.util.Map.of(1L, parent));
@@ -90,7 +90,7 @@ class OrgAppServiceImplDelegatedDirectoryTest {
             userDomainService, orgVisibilityQueryService);
     }
 
-    private SysOrg org(Long id, String orgType, Long parentId) {
+    private SysOrg org(Long id, Integer orgType, Long parentId) {
         SysOrg o = new SysOrg();
         o.setId(id);
         o.setTenantId(TENANT);
@@ -115,10 +115,10 @@ class OrgAppServiceImplDelegatedDirectoryTest {
     @DisplayName("T-ACCESS-052 组织树实例准入：类型级拒但可见子树非空 → 树=可见节点∪祖先链")
     void treeOrgs_instanceGrantee_seesVisibleSubtreeWithAncestors() {
         // 树形：root(1) > dept(2) > sub(3)；另一支 root(1) > other(4)
-        SysOrg root = org(1L, "1", 0L);
-        SysOrg dept = org(2L, "1", 1L);
-        SysOrg sub = org(3L, "1", 2L);
-        SysOrg other = org(4L, "1", 1L);
+        SysOrg root = org(1L, 1, 0L);
+        SysOrg dept = org(2L, 1, 1L);
+        SysOrg sub = org(3L, 1, 2L);
+        SysOrg other = org(4L, 1, 1L);
         mockDefaultTree(1L);
         when(orgMapper.selectValidOrgIds(TENANT)).thenReturn(List.of(1L, 2L, 3L, 4L));
         when(orgMapper.selectOrgsForTree(eq(TENANT), any(), any()))
@@ -170,7 +170,7 @@ class OrgAppServiceImplDelegatedDirectoryTest {
         when(orgMapper.selectValidOrgIds(TENANT)).thenReturn(List.of(1L, 2L, 3L, 4L));
         when(orgVisibilityQueryService.filterVisibleOrgIds(eq(TENANT), eq(100L), anyCollection()))
             .thenReturn(Set.of(2L, 3L));
-        when(orgMapper.countOrgsByCondition(eq(TENANT), any(), eq("1"), any(), eq(Set.of(2L, 3L))))
+        when(orgMapper.countOrgsByCondition(eq(TENANT), any(), eq(1), any(), eq(Set.of(2L, 3L))))
             .thenReturn(2L);
 
         try (MockedStatic<TenantContextHolder> tenant = mockStatic(TenantContextHolder.class);
@@ -182,7 +182,7 @@ class OrgAppServiceImplDelegatedDirectoryTest {
 
             assertEquals(2L, page.total());
         }
-        verify(orgMapper).countOrgsByCondition(eq(TENANT), any(), eq("1"), any(), eq(Set.of(2L, 3L)));
+        verify(orgMapper).countOrgsByCondition(eq(TENANT), any(), eq(1), any(), eq(Set.of(2L, 3L)));
     }
 
     @Test

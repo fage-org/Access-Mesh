@@ -15,7 +15,7 @@ const props = defineProps<{
   mode: "create" | "edit";
   /** 编辑时的完整规则数据 */
   initialData?: ConflictRuleResp | null;
-  /** 角色选项（BASIC_ROLE + GROUP_ROLE） */
+  /** 角色选项（BASIC_ROLE） */
   roleOptions: Array<{
     id: number;
     name: string;

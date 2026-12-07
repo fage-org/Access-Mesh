@@ -169,6 +169,11 @@ public interface SubjectDomainService {
     void softDeleteUserRolesByAbstractUserIds(Long tenantId, Set<Long> userIds, java.time.LocalDateTime deletedAt);
 
     /**
+     * 按目标角色集合批量软删关系行（投影轨删除角色级联，T-ACCESS-170）。
+     */
+    void softDeleteUserRolesByTargetRoleIds(Long tenantId, Set<Long> roleIds, java.time.LocalDateTime deletedAt);
+
+    /**
      * 批量软删除角色
      *
      * @param tenantId 租户ID
@@ -227,8 +232,6 @@ public interface SubjectDomainService {
      * <ul>
      *   <li>有效期：仅 valid_to 未过期（含尚未生效的未来 valid_from 窗口）；
      *       已过期行永不生效（改期通道在改写时重查），不计入；</li>
-     *   <li>存量组绑定行：{@code target_type='GROUP_ROLE'} 的历史绑定行被忽略，不产生持有
-     *       （GROUP_ROLE 运行时展开已退役，T-PERM-123）；</li>
      *   <li>不做角色启用过滤、不做用户禁用置空、不做互斥过滤——
      *       写时冲突守卫必须看原始候选，不能先过滤再断言无冲突。</li>
      * </ul>
@@ -281,7 +284,7 @@ public interface SubjectDomainService {
      * 批量失效多个角色关联的所有用户缓存（T-PERM-018 P2：消除按角色循环 N+1）。
      * <p>
      * 按直接持有一次查询多个角色的关联用户，固定 1 次 SQL + 1 次 evictBatch，
-     * 避免 afterCommit 阶段 O(R) SQL（资源批量删除等场景）。存量组绑定行不参与反查（T-PERM-123）。
+     * 避免 afterCommit 阶段 O(R) SQL（资源批量删除等场景）。
      * </p>
      *
      * @param tenantId 租户ID
@@ -290,7 +293,7 @@ public interface SubjectDomainService {
     void invalidateRoleCacheByRoles(Long tenantId, Set<Long> roleIds);
 
     /**
-     * 反查直接持有任一给定角色的用户 ID（存量组绑定行不参与反查，T-PERM-123）。
+     * 反查直接持有任一给定角色的用户 ID。
      * <p>
      * 只按 {@code user_role} 的直接绑定查询，不依赖角色树，角色移动不改变查询结果。
      * 受影响用户由调用方在事务内登记（markUsers/markRoles），afterCommit 按显式用户 ID 失效。

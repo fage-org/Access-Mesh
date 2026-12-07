@@ -44,7 +44,12 @@ public class SysUserOrg {
     private Long orgId;
 
     /**
-     * 是否主要组织（首期限默认树，见类 @see 第 6 节）
+     * 所属组织树配置ID（sys_org_tree_config.id，关系写入时解析；single_assoc 与 is_primary 按它分树校验）
+     */
+    private Long treeConfigId;
+
+    /**
+     * 是否主要组织（仅默认组织树可写 true，见类 @see 第 7 节）
      */
     private Boolean isPrimary;
 

@@ -321,7 +321,7 @@ public class UserAppServiceImpl implements UserAppService {
                         return new UserPageItemResp.OrgBrief(
                             uo.getOrgId(),
                             org != null ? org.getName() : null,
-                            org != null ? OrgOperationCodeMapper.parseWireOrgType(org.getOrgType()) : null,
+                            org != null ? org.getOrgType() : null,
                             Boolean.TRUE.equals(uo.getIsPrimary())
                         );
                     })
@@ -586,13 +586,11 @@ public class UserAppServiceImpl implements UserAppService {
     /**
      * 校验组织是否属于默认组织树。不属于时抛 {@code BizException(ORG_NOT_IN_DEFAULT_TREE)}。
      * <p>
-     * 默认树范围解析走领域共享入口（claude 外评 P3 类推收敛——与 UserWriteAppServiceImpl
-     * 的逐字副本同源，Q-025 同款收敛；无默认配置/根失联时共享入口返回空列表，
-     * 统一折算 ORG_NOT_IN_DEFAULT_TREE，与旧实现的空配置分支等价）。
+     * 按组织所属树配置与默认配置比对（T-ACCESS-170，不展开默认树）；无默认配置、根失联、
+     * 组织游离或属于其他树时统一折算 ORG_NOT_IN_DEFAULT_TREE。
      */
     private void validateOrgInDefaultTree(Long tenantId, Long orgId) {
-        List<Long> subtreeIds = orgTreeConfigDomainService.resolveDefaultTreeOrgIds(tenantId);
-        if (!subtreeIds.contains(orgId)) {
+        if (!orgTreeConfigDomainService.isDefaultTreeOrg(tenantId, orgId)) {
             throw new BizException(AccessErrorCode.ORG_NOT_IN_DEFAULT_TREE.getCode(),
                 AccessErrorCode.ORG_NOT_IN_DEFAULT_TREE.getMessage());
         }
@@ -604,8 +602,7 @@ public class UserAppServiceImpl implements UserAppService {
      */
     private String resolveOrgRoleTypeCode(SysOrg org) {
         if (org == null) return "ORG";
-        String orgType = org.getOrgType();
-        if (OrgOperationCodeMapper.isPositionOrgType(orgType)) return "POSITION";
+        if (OrgOperationCodeMapper.isPositionOrg(org.getOrgType())) return "POSITION";
         return "ORG";
     }
 

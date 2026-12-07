@@ -3,7 +3,7 @@ doc_type: design
 title: 默认组织树与用户生命周期设计
 status: adopted
 domain: org-user
-last_reviewed: 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-30
+last_reviewed: 2026-12-07（T-ACCESS-170：sys_user_org.tree_config_id 落地、org_type 整数两值、single_assoc 按树计数、主组织默认树口径、成员归属快照守卫与菜单去投影；Q-066 随列类型收敛）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-30
 ---
 
 # 默认组织树与用户生命周期设计
@@ -69,7 +69,7 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 
 ### 3.3 功能角色权限
 
-用户详情中分配 BASIC_ROLE、PERSONAL 等功能角色，仍使用 `ROLE:MANAGE`。这类操作不归 `ORG` 或 `USER` 资源类型；`GROUP_ROLE` 为绑定拒绝类型，存量绑定行只可撤销（[契约总册 §10.5](access-service-api-contract.md#contract-section-10-5)）。
+用户详情中分配 BASIC_ROLE、PERSONAL 等功能角色，仍使用 `ROLE:MANAGE`。这类操作不归 `ORG` 或 `USER` 资源类型；各角色类型在各入口的支持面见[契约总册 §10.6](access-service-api-contract.md#contract-section-10-6)。
 
 ---
 
@@ -84,15 +84,14 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 | `sys_org_tree_config` | 组织树配置。`is_default=true` 的树承担身份目录语义。 |
 | `sys_user_org` | 用户与组织节点关系。默认树关系表达用户目录归属；非默认树关系表达业务组织成员关系。 |
 
-`sys_user_org` 当前未保存 `tree_config_id`，树归属由 `org_id` 落在哪棵 `sys_org_tree_config.root_org_id` 子树下推导。实现时必须保证组织树根不重叠，否则成员关系的树归属会产生歧义。若后续需要数据库级约束或大规模查询优化，可在独立迁移中增加 `tree_config_id`。
+`sys_user_org.tree_config_id`（T-ACCESS-170，`BIGINT NOT NULL`、无默认值）在关系写入时由 `OrgTreeConfigDomainService.resolveTreeConfigs` 解析为 `org_id` 所属的树配置；游离组织（不存在或不落在任何已配置树下）在解析阶段整批拒绝 `ORG_TREE_ROOT_NOT_RESOLVED`，不写任何默认值。`single_assoc` 与 `is_primary` 按 `(tenant_id, user_id, tree_config_id)` 维度校验（§6、§7），不再展开默认树反查。树根仍须互不重叠（§7.1）。快照与组织实际所属树的一致性由写入口守卫保证（§7.0）：组织不可跨树移动、树根不可重叠、默认树改根受身份目录归属损失判定约束；非默认树改根后被移出范围内存在成员关系、或树配置树下存在成员关系时拒绝（成员归属快照守卫，11019）。
 
-`sys_org.org_type` 的口径（2026-11-30 用户确认，T-PERM-117）：接口线格式为 Integer 1/2（T-API-011）。库内只写 `"1"`（组织）与 `"2"`（岗位），写入点只有开通初始化的根组织与管理接口，编辑不能改类型。读取侧不新增兼容形态，其他取值只可能来自直接改库；兼容规则按用途分列，彼此不等价，不能合并成一个判定：
+`sys_org.org_type`（T-ACCESS-170）：列为 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`，`1` 为组织、`2` 为岗位；实体与接口线格式同为 Integer（T-API-011），写入点只有开通初始化的根组织与管理接口，编辑不能改类型。原按用途分列的字符串兼容规则（标签 `ORG`/`POSITION` 归一、读面降级为无类型、父节点准入白名单，Q-066）随列类型收敛一并删除：
 
-- 岗位判定（`OrgOperationCodeMapper.isPositionOrg`，决定操作码分派与角色投影类型）：`"2"` 与 `"POSITION"`（不分大小写）是岗位，其余取值一律不是岗位。
-- 线格式解析（`OrgOperationCodeMapper.parseWireOrgType`，用于响应组装）：`"ORG"`、`"POSITION"` 归一为 1、2；其他数值串原样解析；`null`、空白与不可识别的标签返回 null，读面降级为无类型，不中断读取（Q-066）。
-- 父节点准入（`OrgWriteAppServiceImpl.isRegularOrgType`）：`null`、空白、`"1"`、`"ORG"` 可以作父节点，其余取值拒绝。
-- 开通校验：默认树根组织必须是 `"1"`，其他取值（含 `"ORG"` 与 null）报固定图冲突。
-- 按类型筛选：组织树与分页用请求值与库内值做字符串精确匹配。
+- 岗位判定唯一入口 `OrgOperationCodeMapper.isPositionOrg`（决定操作码分派、角色投影类型与父节点准入）：`2` 为岗位，其余取值不是岗位；岗位下挂节点、以岗位为父节点拒绝。
+- 开通校验：默认树根组织必须为 `1`。
+- 按类型筛选：组织树与分页按整数精确匹配。
+- 死列 `sys_org.path` 与索引 `idx_org_path` 已删除。
 
 当前实现的列存储类型仍为 `VARCHAR(32)`；原仅订正注释的 [T-PERM-128](../archive/2026-12-04/tasks/T-PERM-128.md) 已取消归档，按已采纳的[重构方案 §4.2](iam-architecture-refactoring-design.md#module-3-subject-org-role)将于阶段二里程碑 2A 收紧为 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`。
 
@@ -167,14 +166,13 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 
 ### 5.4 同事务本地投影
 
-`sys_user`、`sys_org`、`sys_user_org`、`sys_menu` 的写入与对应权限投影在同一 PostgreSQL 事务内完成，不再写 `sys_sync_task`，也不再 Feign 自调用。见 [`access-service-architecture.md`](access-service-architecture.md) §4。
+`sys_user`、`sys_org`、`sys_user_org` 的写入与对应权限投影在同一 PostgreSQL 事务内完成，不再写 `sys_sync_task`，也不再 Feign 自调用；`sys_menu` 不做资源投影（T-ACCESS-170）。见 [`access-service-architecture.md`](access-service-architecture.md) §4。
 
 | 管理事实 | 投影动作 |
 |----------|----------|
-| `sys_user` | `upsertAdminUser` / `disableAdminUser` / `deleteAdminUser` |
-| `sys_org` | `upsertAdminOrg` / `deleteAdminOrg` |
-| `sys_user_org` | `bindUserOrg` / `unbindUserOrg` |
-| `sys_menu`（非按钮） | `upsertAdminMenu` / `deleteAdminMenu` |
+| `sys_user` | `upsertAdminUser` 及批量形态；删除时经 `ProjectionCleanupDomainService.cleanupUserProjections` 级联清理主体、绑定、USER 投影行与目标侧授权 |
+| `sys_org` | `upsertAdminOrg`；删除时经 `ProjectionCleanupDomainService.cleanupOrgProjection` 级联清理容器角色、ORG 投影行与授权 |
+| `sys_user_org` | `bindUserOrg` / `unbindUserOrg`（含批量形态） |
 
 本地投影 `owner_service_code=access-service`，不写 `sync_metadata`。外部业务服务仍使用 `/api/access/**/sync` 与 `sync_metadata`。`role_resource_permission` 属于权限面授权事实，不由管理事实投影产生。
 
@@ -222,7 +220,7 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 | 创建用户 | 只能创建到默认组织树；`orgId` 必须属于默认组织树。 |
 | 非默认树添加成员 | 只能建立用户与目标组织关系，不得删除该用户其他树关系。 |
 | 非默认树移除成员 | 只能删除目标关系，不得删除用户身份。 |
-| 设置主组织 | 首期只允许在默认组织树内操作；如果未来需要每棵树一个主节点，必须显式增加树维度。 |
+| 设置主组织 | 仅默认组织树内生效：`user-org/set-primary` 的目标组织不属于默认树时拒绝（11014 `PRIMARY_MUST_BE_IN_DEFAULT_TREE`）；`user-org/assign` 携带 `primaryOrgId` 时仅当其所属树为默认树才写主标记，非默认树关系行 `is_primary` 恒为 false（按 `tree_config_id` 判定，T-ACCESS-170）。 |
 
 `/api/access/user-org/assign` 不得再采用“先删除用户所有组织关系再插入新关系”的全局替换语义。允许的实现方式只有两类：
 
@@ -241,7 +239,7 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 - 默认组织树根节点不能与其他组织树根节点形成祖先/后代重叠。
 - 已存在用户时，切换默认组织树属于高危迁移动作，不应作为普通配置开关。
 - 删除默认组织树或默认树节点时，必须先处理其下用户身份归属，不允许造成有效用户无默认树归属。
-- `single_assoc=true` 在默认组织树中表示用户在身份目录内只有一个主归属；岗位树等非默认树可允许多归属。
+- `single_assoc=true` 的树内，用户的「已有组织归属数 + 本次新增数」不得超过 1，超出整批拒绝（10106 `ORG_SINGLE_ASSOC_VIOLATION`）；按 `sys_user_org.tree_config_id` 分树计数，岗位关系不计入，岗位树可多归属（T-ACCESS-170）。
 
 ### 7.0 写入口守卫落地（T-ORG-002，2026-09-21；U001 拍板=拒绝并提示人数）
 
@@ -255,8 +253,12 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 | `org-tree-config/set-default` | 旧默认树存在任一用户归属时拒绝；空租户（无归属）可切换 | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
 | `org-tree-config/update`（默认配置改 rootOrgId） | 复用同款归属判定，将使任一用户失去归属则拒绝；安全扩围（新根子树 ⊇ 旧子树）放行 | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
 | `org-tree-config/delete` | 默认配置行无条件拒绝（身份目录结构性存在；无默认配置的租户放行） | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
+| `org-tree-config/update`（非默认配置改 rootOrgId） | 成员归属快照守卫：被移出树的组织范围（旧根子树 − 新根子树）上存在任一成员关系则拒绝，message 含受影响人数；成员全部留在保留范围与安全扩围放行 | 11019 `ORG_TREE_MEMBERS_EXIST` |
+| `org-tree-config/delete`（非默认配置） | 成员归属快照守卫：树范围（根 + 全部后代）上存在任一成员关系则拒绝，提示先移除成员关系 | 11019 `ORG_TREE_MEMBERS_EXIST` |
 
 共享判定收敛于 `OrgTreeConfigDomainService.findUsersLosingDefaultHome(old, new)`（批量两查、无逐用户 SQL）；锁覆盖=守卫族全部参与方：`org/delete` 守卫在三树锁内、树配置三守卫入口挂 SYS_ORG 树锁（锁内重读配置，防并发写窗口快照过期）、成员关系两写入口（`user-org/assign`/`remove`）在门禁后挂 SYS_ORG 树锁（claude 外评 P2：成员写不持锁时，并发 deleteOrg/setDefault 的守卫读与成员写交错可双放行致归属归 0——同锁串行后窗口闭合）。tenant 1 固定图根业务键漂移由 bootstrap 重启检测兜底（与菜单根 code 漂移同口径），写入口不重复拦截。树根重叠由 §7.1 的创建/改根共享守卫独立检查（T-ORG-004）；创建配置同样持 SYS_ORG 锁，默认身份目录守卫保持原范围。事故态（守卫上线前的存量/直改库）诊断与定点恢复见 [runbook-default-tree-recovery](../ops/runbook-default-tree-recovery.md)。
+
+成员归属快照守卫（T-ACCESS-170）针对 `sys_user_org.tree_config_id` 的另一类失配：组织移出树后，留在原处的关系行仍指向原树。判定收敛于 `OrgTreeConfigDomainService.findUsersInRemovedRange(roots, retained)`（树范围一次批量 CTE，成员关系分批加载），只看被移出范围上是否存在关系行，不看用户是否在保留范围内另有归属。改根收窄后留有关系行时，用户再被追加到该树新根下的组织会被单关联校验按快照误拒；树配置删除后同一批组织另建新树时，旧关系行不计入新树，单关联被绕过。上述入口与默认树守卫同持 SYS_ORG 树锁。默认树改根不走本守卫，仍按上表的归属损失判定：`single_assoc=false` 的默认树收窄时，同时挂在保留范围与移出范围上的用户不失去归属，会在被移出范围的组织上留下指向默认树的关系行（[Q-094](../pending-problems.md#q-094)）。
 
 `set-primary` 与 assign/remove 共用默认树解析和同一树写锁；目标不存在与无权分别按 10101/403 返回，不为隐藏存在性改写已采纳顺序。set-default 在有成员归属时拒绝，update 的安全扩围按本节既有规则放行；默认归属约束采用宁严勿松的取舍。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 161 行）及[历史决定](../archive/2026-09-26/decision-registry-history.md)（原第 36 行）。
 
@@ -270,9 +272,10 @@ user-org / user_role 同步链路上的 `treeRootExternalId` 必须由统一 res
   - 该 org 自身 `id ∈ rootOrgId 集合`；或
   - 该 org 的某个祖先 `id ∈ rootOrgId 集合`。
 - 不能反查命中的 org 视为**游离 org**，禁止参与 user-org / user_role 同步，必须以业务异常 `ORG_TREE_ROOT_NOT_RESOLVED` 中断。
-- 增量（`UserOrgWriteAppServiceImpl.assignUserToOrgs` / `removeUserFromOrg`）与外部业务服务的全量同步必须使用同一 resolver 入口：
-  - 增量：`OrgTreeConfigDomainService.resolveTreeRootExternalId(tenantId, orgId)` —— 单条解析；
-  - 全量：`OrgTreeConfigDomainService.resolveTreeRootExternalIds(tenantId, orgIds)` —— **批量解析**：一次加载租户全部 `SysOrgTreeConfig` 与全部相关 `SysOrg` 路径，内存内交集匹配，避免循环单条调用导致的 N+1。
+- 增量（`UserOrgWriteAppServiceImpl.assignUserToOrgs`）与外部业务服务的全量同步必须使用同一套解析入口：
+  - 增量（成员关系写入，T-ACCESS-170）：`OrgTreeConfigDomainService.resolveTreeConfigs(tenantId, orgIds)` —— **批量解析**，返回 orgId → 树配置，同时是 `sys_user_org.tree_config_id` 的唯一来源；
+  - 组织移动的跨树校验：`OrgTreeConfigDomainService.resolveTreeRootExternalId(tenantId, orgId)` —— 单条解析；
+  - 全量：`OrgTreeConfigDomainService.resolveTreeRootExternalIds(tenantId, orgIds)` —— **批量解析**：一次加载租户全部 `SysOrgTreeConfig` 与全部相关 `SysOrg` 祖先链，内存内匹配，避免循环单条调用导致的 N+1。
 - **批量 resolver 语义**：任一 `orgId` 不命中（org 不存在、游离、或租户无任何 tree config）即抛 `BizException(ORG_TREE_ROOT_NOT_RESOLVED)`，message 含全部缺失项以便排障；**禁止部分返回**，**禁止 fallback `"1"`**。空入参 → 返回空 Map，不调任何 mapper。
 - 全量校准要求租户至少存在一棵默认组织树（`SysOrgTreeConfig.is_default=true` 且 `rootOrgId` 非空）；缺失即抛 `FULL_SYNC_NO_DEFAULT_TREE`，禁止 fallback。
 - 全量同步的 `ORG_ROLE` / `USER_ROLE` 阶段按 **`(treeRootExternalId, roleTypeCode)` 二维分桶**发 envelope：`treeRoot` 由批量 resolver 解析每个 binding/org 的实际归属得出，**不再**依赖 `trees.get(0).getRootOrgId()` 隐式单树假设。

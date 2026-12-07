@@ -24,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -90,30 +92,55 @@ public class UserOrgWriteAppServiceImpl implements UserOrgWriteAppService {
         if (!positionCodes.isEmpty()) {
             permissionValidator.checkBatchInstanceLevel(
                 ResourceTypeCode.ORG, positionCodes,
-                OrgOperationCodeMapper.resolveForUserOrg("2", OperationCode.UPDATE));
+                OrgOperationCodeMapper.resolveForUserOrg(OrgOperationCodeMapper.POSITION, OperationCode.UPDATE));
         }
-        // 结构读取、归属守卫和投影写入均在同一 SYS_ORG 锁内。
-        List<SysOrgTreeConfig> defaultConfigs = orgTreeConfigDomainService.findDefaultConfigs(tenantId);
-        for (SysOrgTreeConfig config : defaultConfigs) {
-            if (Boolean.TRUE.equals(config.getSingleAssoc()) && requestedOrgIds.size() > 1) {
-                throw new BizException(AccessErrorCode.ORG_SINGLE_ASSOC_VIOLATION.getCode(),
-                    AccessErrorCode.ORG_SINGLE_ASSOC_VIOLATION.getMessage());
-            }
-        }
-        Set<Long> existingOrgIds = userOrgDomainService.findByUserId(tenantId, req.userId()).stream()
+        // 树归属、归属守卫和投影写入均在同一 SYS_ORG 锁内：tree_config_id 取自组织所属树配置，
+        // 游离组织在解析阶段整批拒绝（T-ACCESS-170）
+        Map<Long, SysOrgTreeConfig> treeByOrgId =
+            orgTreeConfigDomainService.resolveTreeConfigs(tenantId, requestedOrgIds);
+        List<SysUserOrg> existingRelations = userOrgDomainService.findByUserId(tenantId, req.userId());
+        Set<Long> existingOrgIds = existingRelations.stream()
             .map(SysUserOrg::getOrgId)
             .collect(Collectors.toSet());
+        List<Long> newOrgIds = requestedOrgIds.stream()
+            .filter(orgId -> !existingOrgIds.contains(orgId))
+            .toList();
+        guardSingleAssoc(tenantId, requestedOrgIds, newOrgIds, orgMap, treeByOrgId, existingRelations);
+
+        // 主组织仅默认组织树生效（非默认树关系一律 is_primary=false）；primaryOrgId 须落在
+        // orgIds 内或用户已有关系内，否则拒绝——旧实现对「不在两者之内但在默认树内」的
+        // primaryOrgId 会清掉旧主又置不上新主，主归属静默丢失
+        Long primaryOrgId = req.primaryOrgId();
+        boolean primaryInDefaultTree = false;
+        Long primaryTreeConfigId = null;
+        if (primaryOrgId != null) {
+            SysOrgTreeConfig requestedTree = treeByOrgId.get(primaryOrgId);
+            primaryTreeConfigId = requestedTree != null ? requestedTree.getId()
+                : existingRelations.stream()
+                    .filter(relation -> primaryOrgId.equals(relation.getOrgId()))
+                    .map(SysUserOrg::getTreeConfigId)
+                    .findFirst().orElse(null);
+            if (primaryTreeConfigId == null) {
+                throw new BizException(AccessErrorCode.USER_ORG_RELATION_NOT_FOUND.getCode(),
+                    "primaryOrgId must be in orgIds or an existing relation of the user, primaryOrgId="
+                        + primaryOrgId);
+            }
+            SysOrgTreeConfig defaultTree = orgTreeConfigDomainService.findDefaultTreeConfig(tenantId);
+            primaryInDefaultTree = defaultTree != null && defaultTree.getId().equals(primaryTreeConfigId);
+        }
+        if (primaryInDefaultTree) {
+            // 先清同树旧主再写新主关系行：默认树 is_primary=true 唯一部分索引不允许两行并存
+            userOrgDomainService.clearPrimaryInTree(tenantId, req.userId(), primaryTreeConfigId);
+        }
         LocalDateTime now = LocalDateTime.now();
         List<SysUserOrg> toInsert = new ArrayList<>();
-        for (Long orgId : requestedOrgIds) {
-            if (existingOrgIds.contains(orgId)) {
-                continue;
-            }
+        for (Long orgId : newOrgIds) {
             SysUserOrg assoc = new SysUserOrg();
             assoc.setTenantId(tenantId);
             assoc.setUserId(req.userId());
             assoc.setOrgId(orgId);
-            assoc.setIsPrimary(orgId.equals(req.primaryOrgId()));
+            assoc.setTreeConfigId(treeByOrgId.get(orgId).getId());
+            assoc.setIsPrimary(primaryInDefaultTree && orgId.equals(primaryOrgId));
             assoc.setCreatedAt(now);
             assoc.setUpdatedAt(now);
             assoc.setDeleteFlag(0L);
@@ -136,13 +163,56 @@ public class UserOrgWriteAppServiceImpl implements UserOrgWriteAppService {
                 PermissionChangeContext.markUsers(tenantId, Set.of(abstractUserId));
             }
         }
-        if (req.primaryOrgId() != null
-            && toInsert.stream().noneMatch(a -> a.getOrgId().equals(req.primaryOrgId()))) {
-            List<Long> defaultOrgIds = orgTreeConfigDomainService.resolveDefaultTreeOrgIds(tenantId);
-            if (defaultOrgIds.contains(req.primaryOrgId())) {
-                userOrgDomainService.setPrimaryOrgInScope(
-                    tenantId, req.userId(), req.primaryOrgId(), defaultOrgIds);
+        if (primaryInDefaultTree && !newOrgIds.contains(primaryOrgId)) {
+            // primaryOrgId 指向已有关系：仅在默认树内切换主标记，不影响其他组织树的 is_primary
+            userOrgDomainService.setPrimaryOrgInTree(
+                tenantId, req.userId(), primaryOrgId, primaryTreeConfigId);
+        }
+    }
+
+    /**
+     * single_assoc 按树真正限制（T-ACCESS-170）：请求命中的每棵 {@code single_assoc=true} 的树内，
+     * 用户「已有组织归属数 + 本次新增组织归属数」不得超过 1，否则整批拒绝；
+     * 岗位关系不计入归属数，也不触发校验（岗位树可多归属）。
+     * 已有关系所属树直接读 {@code sys_user_org.tree_config_id}；仅命中单关联树时才回查已有组织的类型。
+     */
+    private void guardSingleAssoc(Long tenantId, List<Long> requestedOrgIds, List<Long> newOrgIds,
+                                  Map<Long, SysOrg> orgMap, Map<Long, SysOrgTreeConfig> treeByOrgId,
+                                  List<SysUserOrg> existingRelations) {
+        Set<Long> singleAssocTreeIds = new HashSet<>();
+        for (Long orgId : requestedOrgIds) {
+            SysOrgTreeConfig tree = treeByOrgId.get(orgId);
+            if (Boolean.TRUE.equals(tree.getSingleAssoc())
+                && !OrgOperationCodeMapper.isPositionOrg(orgMap.get(orgId).getOrgType())) {
+                singleAssocTreeIds.add(tree.getId());
             }
+        }
+        if (singleAssocTreeIds.isEmpty()) {
+            return;
+        }
+        Set<Long> existingOrgIds = existingRelations.stream()
+            .map(SysUserOrg::getOrgId)
+            .collect(Collectors.toSet());
+        Map<Long, SysOrg> existingOrgMap = existingOrgIds.isEmpty() ? Map.of()
+            : orgDomainService.batchSelectValidByIdsMap(tenantId, existingOrgIds);
+        Map<Long, Long> countByTreeId = new HashMap<>();
+        for (SysUserOrg relation : existingRelations) {
+            SysOrg relationOrg = existingOrgMap.get(relation.getOrgId());
+            if (singleAssocTreeIds.contains(relation.getTreeConfigId())
+                && !OrgOperationCodeMapper.isPositionOrg(relationOrg != null ? relationOrg.getOrgType() : null)) {
+                countByTreeId.merge(relation.getTreeConfigId(), 1L, Long::sum);
+            }
+        }
+        for (Long orgId : newOrgIds) {
+            SysOrgTreeConfig tree = treeByOrgId.get(orgId);
+            if (singleAssocTreeIds.contains(tree.getId())
+                && !OrgOperationCodeMapper.isPositionOrg(orgMap.get(orgId).getOrgType())) {
+                countByTreeId.merge(tree.getId(), 1L, Long::sum);
+            }
+        }
+        if (countByTreeId.values().stream().anyMatch(count -> count > 1)) {
+            throw new BizException(AccessErrorCode.ORG_SINGLE_ASSOC_VIOLATION.getCode(),
+                AccessErrorCode.ORG_SINGLE_ASSOC_VIOLATION.getMessage());
         }
     }
 
@@ -159,19 +229,20 @@ public class UserOrgWriteAppServiceImpl implements UserOrgWriteAppService {
                 "user-org unbind: org not found, orgId=" + orgId);
         }
         // parent 将用于精确解绑，必须来自锁内读取。
-        List<Long> defaultTreeOrgIds = orgTreeConfigDomainService.resolveDefaultTreeOrgIds(tenantId);
-        boolean isDefaultTreeOrg = defaultTreeOrgIds.contains(orgId);
-        if (isDefaultTreeOrg) {
+        // 默认树归属按组织所属树配置与默认配置比对，不展开默认树（T-ACCESS-170）
+        if (orgTreeConfigDomainService.isDefaultTreeOrg(tenantId, orgId)) {
             permissionValidator.checkInstanceLevel(
                 ResourceTypeCode.USER, String.valueOf(userId), OperationCode.UPDATE);
             // 最后归属保护换绑共享守卫（T-ORG-002）：与组织删除级联、树配置切根同一判定语义，
             // 避免 AppService 内联过滤与共享守卫语义漂移。成员场景与原内联实现等价；
             // 非成员请求（用户本不属于该 org）由原实现的误拒 11013 修正为幂等放行
             // （候选集=该 org 现成员，非成员不在候选集，删除 0 行）
+            Set<Long> defaultTreeOrgIds =
+                new java.util.HashSet<>(orgTreeConfigDomainService.resolveDefaultTreeOrgIds(tenantId));
             Set<Long> retainedOrgIds = new java.util.HashSet<>(defaultTreeOrgIds);
             retainedOrgIds.remove(orgId);
             Set<Long> losingUserIds = orgTreeConfigDomainService.findUsersLosingDefaultHome(
-                tenantId, new java.util.HashSet<>(defaultTreeOrgIds), retainedOrgIds);
+                tenantId, defaultTreeOrgIds, retainedOrgIds);
             if (losingUserIds.contains(userId)) {
                 throw new BizException(AccessErrorCode.USER_LOSE_DEFAULT_TREE_HOME.getCode(),
                     AccessErrorCode.USER_LOSE_DEFAULT_TREE_HOME.getMessage());

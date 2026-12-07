@@ -3,7 +3,7 @@ doc_type: design
 title: AccessMesh 通用 IAM 架构重构方案
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
+last_reviewed: 2026-12-07（§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
 ---
 
 # AccessMesh 通用 IAM 架构重构方案
@@ -141,30 +141,36 @@ last_reviewed: 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不�
 
 ### 4.1 本地投影减法与统一级联清理
 
-1. **取消 `resource_entity(MENU)` 逐行投影**：菜单管理与访问控制统一走类型级 `MENU:*` 门禁，不再在 `resource_entity` 表维护菜单树镜像。
+1. **取消 `resource_entity(MENU)` 逐行投影**：菜单管理与访问控制统一走类型级 `MENU:*` 门禁（`menu/create|update|delete` 门禁由实例级改为类型级），不再在 `resource_entity` 表维护菜单树镜像。菜单写接口保留 `SYS_MENU` 树写锁，该锁只保护菜单树自身、不与其他树锁同事务出现，因此退出跨库锁序（[§4.3](#s4-3-lock-order)）。
 2. **统一投影清理领域服务 `ProjectionCleanupDomainService`**：凡软删 `USER`、`ORG`、`ROLE` 本地投影实体，同事务统一执行：
    - 软删对应 `resource_entity` 投影行；
-   - 软删指向该 `resource_entity_id` 的目标侧授权行及其 `depend_on` 子权限，递增受影响角色 `role_grant_version`；
+   - 软删指向该 `resource_entity_id` 的目标侧授权行及其 `depend_on` 子权限，按引用归零回收行上内联条件，递增受影响角色 `role_grant_version`（增量随 [T-ACCESS-171](../tasks/T-ACCESS-171.md) 建表后接入同一事务）；
    - 删角色时同事务软删 `user_role` 绑定行与该角色持有的全部 `role_resource_permission` 行；
    - 登记受影响角色、用户与服务的缓存失效。
 3. **停用/删除租户用户同步吊销原生会话**：`UserWriteAppServiceImpl` 停用与删除事务提交后立即执行 `StpUtil.logout(userId)`，防止已登录会话在 TTL 内继续访问白名单/自服务接口。
 
+落地口径（T-ACCESS-170）：
+
+- 清理入口为 `ProjectionCleanupDomainService` 的 `cleanupUserProjections` / `cleanupOrgProjection` / `cleanupRoleProjections`，调用方分别为 `UserWriteAppServiceImpl.deleteUser`、`OrgWriteAppServiceImpl.deleteOrg`、`RoleManageAppServiceImpl.deleteRoles`（最终级联删除集），事务与锁由调用方声明。目标侧回收按固定顺序执行：按投影行 id 盘点受影响角色、服务与授权行 → 回收被删角色（组织为容器角色）持有的授权行 → 软删指向投影行的授权行及其 `depend_on` 子权限（子权限只能挂在顶层主权限下，展开一层即完整）→ 按引用归零回收行上内联条件 → 软删投影行 → 删角色时同事务软删指向它的 `user_role` 绑定行；盘点与软删行数不一致抛 `PERMISSION_NOT_FOUND` 整体回滚。缓存失效经 `PermissionChangeContext` 登记，由 `@PermissionChange` 切面在提交后执行。外部同步通道不产生本地投影行，不经该服务。
+- 会话吊销经 `PermissionChangeContext.markLogoutUsers` 登记，`@PermissionChange` 切面在事务提交后逐个调用 `StpUtil.logout`；事务回滚不登出，单个用户登出失败只告警、不阻断其余用户登出与缓存失效。经 `updateUser` 资料编辑入口把状态改为停用同样登记。
+
 ### 4.2 组织与角色模型规范化
 
 1. **`sys_user_org` 增加 `tree_config_id BIGINT NOT NULL`**：
-   - `single_assoc` 与 `is_primary` 直接在 `(tenant_id, user_id, tree_config_id)` 维度校验与约束（默认树 `is_primary = true` 唯一部分索引兜底，非默认树禁止写入 `is_primary = true`），不再靠展开整棵默认树反查。
+   - `single_assoc` 与 `is_primary` 直接在 `(tenant_id, user_id, tree_config_id)` 维度校验与约束（默认树 `is_primary = true` 唯一部分索引 `uk_user_org_primary (tenant_id, user_id) WHERE is_primary = true AND delete_flag = 0` 兜底，非默认树不写 `is_primary = true`），不再靠展开整棵默认树反查。
+   - 落地口径：`tree_config_id` 在关系写入时由 `OrgTreeConfigDomainService.resolveTreeConfigs` 解析为组织所属树配置，列非空且无默认值，游离组织整批拒绝 `ORG_TREE_ROOT_NOT_RESOLVED`；`single_assoc` 按树计数——用户在该树「已有组织归属数 + 本次新增数」超过 1 整批拒绝 `ORG_SINGLE_ASSOC_VIOLATION`，岗位关系不计入；非默认树关系行 `is_primary` 恒为 false，`user-org/set-primary` 的目标组织不属于默认树拒绝 `PRIMARY_MUST_BE_IN_DEFAULT_TREE`；`user-org/assign` 的 `primaryOrgId` 既不在 `orgIds` 也非用户已有关系时拒绝 `USER_ORG_RELATION_NOT_FOUND`。快照一致性由写入口守卫保证：组织不可跨树移动、树根不可重叠、默认树改根受身份目录归属损失判定约束；非默认树改根后被移出范围内存在成员关系、或树配置树下存在成员关系时拒绝 `ORG_TREE_MEMBERS_EXIST`（成员归属快照守卫，[Q-093](../pending-problems.md#q-093) 收敛；默认树多关联收窄的残留见 [Q-094](../pending-problems.md#q-094)）。
 2. **收紧 `sys_org` 表结构**：
    - `sys_org.org_type` 改为强约束 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`（`1=组织/部门`，`2=岗位`），淘汰混用 `"1"/"2"/"ORG"/"POSITION"` 的等价判定逻辑。
    - 删除全仓零写入的死列 `sys_org.path` 及无效索引 `idx_org_path`。
 3. **清理遗留角色类型**：
    - 彻底移除已退役的 `GROUP_ROLE` 枚举、种子、分支与旧行兼容逻辑。
-   - 冻结未定稿的 `PERSONAL` 手工创建入口（待未来明确定义生命周期时再另行立项）。
+   - 冻结未定稿的 `PERSONAL` 手工创建入口（待未来明确定义生命周期时再另行立项）：`abstract-role/create` 拒绝 `ROLE_TYPE_MISMATCH(20022)`，类型码与类型值两层判定；更新、移动、删除与分配不受影响。
 
 ### 4.3 跨存储锁序（沿用现行权威规范）
 
 <a id="s4-3-lock-order"></a>
 
-严格沿用 [redis-transaction-locks.md](redis-transaction-locks.md#subject-lifecycle-lock) 已采纳的业务锁序（因取消菜单投影移除 `SYS_MENU`），**不另起新锁序**：
+严格沿用 [redis-transaction-locks.md](redis-transaction-locks.md#subject-lifecycle-lock) 已采纳的业务锁序（`SYS_MENU` 树写锁保留为只保护菜单树自身的单表锁，不再与 `resource_entity` 写同事务，退出该序），**不另起新锁序**：
 
 ```text
 SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENTITY

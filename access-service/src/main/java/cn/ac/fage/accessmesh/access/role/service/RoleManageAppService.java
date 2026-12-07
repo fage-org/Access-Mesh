@@ -12,7 +12,7 @@ import java.util.List;
  * 角色管理服务接口
  * <p>
  * 提供角色的CRUD操作、树结构管理、启用/禁用等功能。
- * 角色是权限分配的主体，可以是基础角色或分组角色。
+ * 角色是权限分配的主体，可以是基础角色或自定义类型角色。
  * </p>
  */
 public interface RoleManageAppService {

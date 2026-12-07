@@ -18,14 +18,13 @@ import { PERMISSION_CODE } from "@/constants/access";
  * `ROLE:DELETE` 与后端不一致（评审 P2），现统一为 `ROLE:MANAGE`（B1）。
  *
  * **T-PERM-043**：后端 extra-roles/add|remove（原 ASSIGN/REVOKE 门禁入口）已删除，
- * GROUP_ROLE 面板与 `ROLE:ASSIGN`/`ROLE:REVOKE` perm 键已随 2026-09-14 轻量清扫批次
+ * 额外角色面板与 `ROLE:ASSIGN`/`ROLE:REVOKE` perm 键已随 2026-09-14 轻量清扫批次
  * 删除（git 历史可恢复）；未来 role_inclusion 单事实源立项时随面板恢复接线。
  *
  * ## 范围限定
- * 本页仅消费功能角色（T-PERM-043 后仅 BASIC_ROLE）；
+ * 本页仅消费功能角色（仅 BASIC_ROLE）；
  * ORG / POSITION 由能力写编排层随组织事实同事务维护、PERSONAL 类型保留但无同步自动生命周期，
- * 本页不展示、不可手工 CRUD；
- * GROUP_ROLE 写入口已删除、选项隐藏。
+ * 本页不展示、不可手工 CRUD。
  *
  * 详见 `docs/design/frontend/role-manage.md` §权限接线。
  */

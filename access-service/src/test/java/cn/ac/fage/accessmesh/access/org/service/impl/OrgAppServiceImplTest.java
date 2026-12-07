@@ -24,12 +24,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 /**
- * Q-066：组织读面 orgType 线格式组装对脏数据（null 列 / 历史标签）的降级锁。
+ * 组织读面 orgType 线格式。
  * <p>
- * 旧实现 toResp 内 {@code Integer.parseInt(org.getOrgType())} 无防御——org_type 为 NULL
- * 或历史标签（"ORG"/"POSITION"）时 NumberFormatException，组织 getOrg/分页/树整读挂。
- * 修复后经 {@code OrgOperationCodeMapper.parseWireOrgType} 单源解析（null/垃圾→null，
- * 标签归一 1/2）；两用例在旧实现下均抛 NumberFormatException 失败。
+ * {@code sys_org.org_type} 已收紧为 {@code SMALLINT NOT NULL CHECK (org_type IN (1, 2))}（T-ACCESS-170），
+ * 读面直接透出列值，不再有字符串解析与历史标签归一——Q-066 登记的「null 列 / 历史标签致
+ * NumberFormatException」脏数据面随列类型收敛消失。
+ * </p>
  */
 @ExtendWith(MockitoExtension.class)
 class OrgAppServiceImplTest {
@@ -62,7 +62,7 @@ class OrgAppServiceImplTest {
         TenantContextHolder.clear();
     }
 
-    private SysOrg org(String orgType) {
+    private SysOrg org(Integer orgType) {
         SysOrg org = new SysOrg();
         org.setId(ORG_ID);
         org.setOrgType(orgType);
@@ -72,22 +72,22 @@ class OrgAppServiceImplTest {
     }
 
     @Test
-    @DisplayName("org_type 为 NULL（如岗位行被直改库置空）→ orgType 组装为 null，读取不中断")
+    @DisplayName("orgType 列值直接透出线格式（Integer，不经字符串解析）")
+    void getOrg_passesOrgTypeThrough() {
+        when(orgDomainService.selectValidById(TENANT, ORG_ID)).thenReturn(org(2));
+
+        OrgResp resp = service.getOrg(ORG_ID);
+
+        assertThat(resp.orgType()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("实体字段缺省（null）→ orgType 组装为 null，读取不中断")
     void getOrg_nullOrgType_degradesToNull() {
         when(orgDomainService.selectValidById(TENANT, ORG_ID)).thenReturn(org(null));
 
         OrgResp resp = service.getOrg(ORG_ID);
 
         assertThat(resp.orgType()).isNull();
-    }
-
-    @Test
-    @DisplayName("org_type 历史标签 \"POSITION\" → 线格式归一为 2（与 normalize 同源）")
-    void getOrg_positionLabel_normalizesToTwo() {
-        when(orgDomainService.selectValidById(TENANT, ORG_ID)).thenReturn(org("POSITION"));
-
-        OrgResp resp = service.getOrg(ORG_ID);
-
-        assertThat(resp.orgType()).isEqualTo(2);
     }
 }

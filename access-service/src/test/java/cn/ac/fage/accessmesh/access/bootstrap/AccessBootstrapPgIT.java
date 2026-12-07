@@ -134,7 +134,7 @@ class AccessBootstrapPgIT {
     @Order(0)
     @DisplayName("事务性：创建链末段（默认树 user_role 投影 bindUserOrg）注入故障 → 单事务整体回滚，全部固定图表无残留")
     void tailCreationFailureRollsBackEntireGraph() {
-        // 尾链注入：bindUserOrg 前已写入菜单/MENU 投影/根组织/ORG 投影/树配置/admin 直绑行——
+        // 尾链注入：bindUserOrg 前已写入菜单/根组织/ORG 投影/树配置/admin 直绑行——
         // 证明末段与 insertGrants 前段同处一个事务（尾段脱离事务时本用例才可能失败）
         doThrow(new IllegalStateException("injected: bindUserOrg failure"))
             .when(localProjectionDomainService).bindUserOrg(anyLong(), anyLong(), anyLong(), anyString(), any());
@@ -304,7 +304,7 @@ class AccessBootstrapPgIT {
             "SELECT count(*) FROM sys_user WHERE tenant_id = ? AND username = ? AND delete_flag = 0",
             Long.class, TENANT, BootstrapGraphDefinition.ADMIN_USERNAME)).isEqualTo(1L);
 
-        // 菜单、资源挂接和 MENU 投影保持同步；下面的断言锁定当前固定图。
+        // 菜单与资源挂接；下面的断言锁定当前固定图。
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM sys_menu WHERE tenant_id = ? AND delete_flag = 0",
             Long.class, TENANT)).isEqualTo(13L);
@@ -323,11 +323,13 @@ class AccessBootstrapPgIT {
                 + "AND parent_id = (SELECT id FROM sys_menu WHERE tenant_id = ? AND path = '/system' "
                 + "AND delete_flag = 0)",
             Long.class, TENANT, TENANT)).isEqualTo(11L);
+        // 菜单不做 resource_entity 投影（T-ACCESS-170）：访问控制统一走类型级 MENU:* 门禁，
+        // 固定图自举后不得残留任何 MENU 资源行（含软删行）
         assertThat(jdbc.queryForObject(
-            "SELECT count(*) FROM resource_entity WHERE tenant_id = ? AND delete_flag = 0 "
+            "SELECT count(*) FROM resource_entity WHERE tenant_id = ? "
                 + "AND resource_type = (SELECT type_value FROM type_definition "
                 + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'MENU')",
-            Long.class, TENANT)).isEqualTo(13L);
+            Long.class, TENANT)).isZero();
 
         // 默认组织树种子（T-FE-015）：根组织（稳定业务键 root）+ 默认树配置 + admin 直绑根组织
         // （isPrimary）+ ORG 投影 + user_role 投影——/user/page 与 member-candidates 为默认树

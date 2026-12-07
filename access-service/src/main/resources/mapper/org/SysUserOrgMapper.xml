@@ -46,26 +46,15 @@
         WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND org_id = #{orgId} AND delete_flag = 0
     </update>
 
-    <!--
-        多组织树警告：当前会把该用户所有其他组织关系设为非主。
-        目标语义是主组织只作用于默认组织树，或未来显式按树维度处理。
-    -->
-    <update id="updateNonPrimaryByUserIdExclOrgId">
+    <!-- 主组织按树维度维护（T-ACCESS-170）：只清同树旧主，其他组织树的 is_primary 不受影响 -->
+    <update id="clearPrimaryByUserIdAndTreeConfigId">
         UPDATE sys_user_org
-        SET is_primary = #{isPrimary}, updated_at = #{updatedAt}
-        WHERE tenant_id = #{tenantId} AND user_id = #{userId} AND org_id != #{orgId} AND delete_flag = 0
-    </update>
-
-    <update id="updatePrimaryByUserIdAndOrgIds">
-        UPDATE sys_user_org
-        SET is_primary = #{isPrimary}, updated_at = #{updatedAt}
+        SET is_primary = false, updated_at = #{updatedAt}
         WHERE tenant_id = #{tenantId}
           AND user_id = #{userId}
+          AND tree_config_id = #{treeConfigId}
           AND delete_flag = 0
-          AND org_id IN
-        <foreach collection="orgIds" item="orgId" open="(" separator="," close=")">
-            #{orgId}
-        </foreach>
+          AND is_primary = true
     </update>
 
     <select id="selectByUserIdsSet" resultType="cn.ac.fage.accessmesh.access.org.entity.SysUserOrg">

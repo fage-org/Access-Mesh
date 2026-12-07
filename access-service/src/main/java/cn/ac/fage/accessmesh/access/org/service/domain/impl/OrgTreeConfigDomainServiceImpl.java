@@ -4,6 +4,7 @@ import cn.ac.fage.accessmesh.access.org.entity.SysOrg;
 import cn.ac.fage.accessmesh.access.org.entity.SysOrgTreeConfig;
 import cn.ac.fage.accessmesh.access.org.entity.SysUserOrg;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
+import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.org.mapper.SysOrgTreeConfigMapper;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgTreeConfigDomainService;
@@ -11,6 +12,7 @@ import cn.ac.fage.accessmesh.access.org.service.domain.UserOrgDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -152,6 +154,27 @@ public class OrgTreeConfigDomainServiceImpl implements OrgTreeConfigDomainServic
     }
 
     @Override
+    public Set<Long> findUsersInRemovedRange(Long tenantId, Collection<Long> rootOrgIds, Set<Long> retainedOrgIds) {
+        if (tenantId == null || rootOrgIds == null || rootOrgIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> removedOrgIds = new LinkedHashSet<>();
+        orgDomainService.batchGetDescendantIds(tenantId, new LinkedHashSet<>(rootOrgIds))
+            .values().forEach(removedOrgIds::addAll);
+        if (retainedOrgIds != null) {
+            removedOrgIds.removeAll(retainedOrgIds);
+        }
+        if (removedOrgIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> userIds = new HashSet<>();
+        SqlBatches.forEach(new ArrayList<>(removedOrgIds), batch ->
+            userOrgDomainService.findByOrgIds(tenantId, batch)
+                .forEach(relation -> userIds.add(relation.getUserId())));
+        return userIds;
+    }
+
+    @Override
     public String resolveTreeRootExternalId(Long tenantId, Long orgId) {
         if (tenantId == null || orgId == null) {
             throw new BizException(AccessErrorCode.ADMIN_INVALID_PARAM.getCode(),
@@ -201,12 +224,71 @@ public class OrgTreeConfigDomainServiceImpl implements OrgTreeConfigDomainServic
             throw new BizException(AccessErrorCode.ADMIN_INVALID_PARAM.getCode(),
                 "tenantId required for batch tree root resolution");
         }
-        if (orgIds == null || orgIds.isEmpty()) {
-            return Collections.emptyMap();
+        Map<Long, SysOrgTreeConfig> resolved = findTreeConfigs(tenantId, orgIds);
+        // org 不存在 / 游离 / 未配置树均视为 miss：禁止 fallback "1"，禁止部分返回
+        assertAllResolved(tenantId, orgIds, resolved, "missing tree root for orgIds=");
+        Map<Long, String> result = new LinkedHashMap<>();
+        resolved.forEach((orgId, config) -> result.put(orgId, String.valueOf(config.getRootOrgId())));
+        return result;
+    }
+
+    @Override
+    public Map<Long, SysOrgTreeConfig> resolveTreeConfigs(Long tenantId, Collection<Long> orgIds) {
+        Map<Long, SysOrgTreeConfig> resolved = findTreeConfigs(tenantId, orgIds);
+        // 游离组织禁止参与 user-org 关系，禁止部分返回
+        assertAllResolved(tenantId, orgIds, resolved, "missing tree config for orgIds=");
+        return resolved;
+    }
+
+    @Override
+    public SysOrgTreeConfig findDefaultTreeConfig(Long tenantId) {
+        List<SysOrgTreeConfig> defaultConfigs = findDefaultConfigs(tenantId);
+        if (defaultConfigs.isEmpty() || defaultConfigs.get(0).getRootOrgId() == null) {
+            return null;
         }
-        // 1. 去重并过滤 null
+        SysOrgTreeConfig defaultConfig = defaultConfigs.get(0);
+        // 根组织失联（配置在而根已软删）视为无默认树语义，与展开默认树返回空同口径
+        return orgDomainService.selectValidById(tenantId, defaultConfig.getRootOrgId()) == null
+            ? null : defaultConfig;
+    }
+
+    @Override
+    public SysOrgTreeConfig findDefaultTreeConfigOfOrg(Long tenantId, Long orgId) {
+        SysOrgTreeConfig defaultConfig = orgId == null ? null : findDefaultTreeConfig(tenantId);
+        if (defaultConfig == null) {
+            return null;
+        }
+        SysOrgTreeConfig orgTree = findTreeConfigs(tenantId, List.of(orgId)).get(orgId);
+        return orgTree != null && defaultConfig.getId().equals(orgTree.getId()) ? defaultConfig : null;
+    }
+
+    @Override
+    public boolean isDefaultTreeOrg(Long tenantId, Long orgId) {
+        return findDefaultTreeConfigOfOrg(tenantId, orgId) != null;
+    }
+
+    /** 未解析的 orgId（含 null 以外的缺失项）整批拒绝，message 含全部缺失项便于排障。 */
+    private static void assertAllResolved(Long tenantId, Collection<Long> orgIds,
+                                          Map<Long, SysOrgTreeConfig> resolved, String detail) {
+        Set<Long> missing = new LinkedHashSet<>();
+        for (Long orgId : orgIds == null ? Collections.<Long>emptySet() : orgIds) {
+            if (orgId != null && !resolved.containsKey(orgId)) {
+                missing.add(orgId);
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new BizException(AccessErrorCode.ORG_TREE_ROOT_NOT_RESOLVED.getCode(),
+                "ORG_TREE_ROOT_NOT_RESOLVED: " + detail + missing + " (tenantId=" + tenantId + ")");
+        }
+    }
+
+    /**
+     * 批量解析组织所属的树配置（orgId → 配置）；游离组织（不存在 / 不落在任何已配置树）不在结果中。
+     * 一次加载租户全部树配置 + 一次批量祖先链，内存内按「自身或祖先命中配置根」匹配。
+     */
+    private Map<Long, SysOrgTreeConfig> findTreeConfigs(Long tenantId, Collection<Long> orgIds) {
         Set<Long> distinctOrgIds = new LinkedHashSet<>();
-        for (Long id : orgIds) {
+        for (Long id : orgIds == null ? Collections.<Long>emptySet() : orgIds) {
             if (id != null) {
                 distinctOrgIds.add(id);
             }
@@ -214,65 +296,41 @@ public class OrgTreeConfigDomainServiceImpl implements OrgTreeConfigDomainServic
         if (distinctOrgIds.isEmpty()) {
             return Collections.emptyMap();
         }
-
-        // 2. 一次性加载租户全部 SysOrgTreeConfig，构建 rootOrgId 集合
+        Map<Long, SysOrgTreeConfig> configByRootOrgId = new LinkedHashMap<>();
         List<SysOrgTreeConfig> configs = orgTreeConfigMapper.selectAllValid(tenantId);
-        Set<Long> rootOrgIdSet = new HashSet<>();
         if (configs != null) {
             for (SysOrgTreeConfig cfg : configs) {
                 if (cfg.getRootOrgId() != null) {
-                    rootOrgIdSet.add(cfg.getRootOrgId());
+                    configByRootOrgId.putIfAbsent(cfg.getRootOrgId(), cfg);
                 }
             }
         }
-
-        // 3. 一次性批量加载 orgId 自身校验存在性（任一不存在 → miss 集合）
+        Map<Long, SysOrgTreeConfig> result = new LinkedHashMap<>();
+        if (configByRootOrgId.isEmpty()) {
+            return result;
+        }
         Map<Long, SysOrg> orgMap = orgDomainService.batchSelectValidByIdsMap(tenantId, distinctOrgIds);
-
-        // 4. 一次性批量加载祖先链
         Map<Long, List<Long>> ancestorMap = orgDomainService.batchGetAncestorIds(tenantId, distinctOrgIds);
-
-        Map<Long, String> result = new LinkedHashMap<>();
-        Set<Long> missing = new LinkedHashSet<>();
         for (Long orgId : distinctOrgIds) {
-            // org 不存在视为 miss
+            // org 不存在视为未解析
             if (orgMap == null || !orgMap.containsKey(orgId)) {
-                missing.add(orgId);
                 continue;
             }
-            // 无任何 tree config → 全部 miss
-            if (rootOrgIdSet.isEmpty()) {
-                missing.add(orgId);
-                continue;
-            }
-            // org 自身命中
-            if (rootOrgIdSet.contains(orgId)) {
-                result.put(orgId, String.valueOf(orgId));
-                continue;
-            }
-            // 祖先链命中
-            List<Long> ancestors = ancestorMap == null ? null : ancestorMap.get(orgId);
-            Long hit = null;
-            if (ancestors != null) {
-                for (Long a : ancestors) {
-                    if (a != null && rootOrgIdSet.contains(a)) {
-                        hit = a;
-                        break;
+            SysOrgTreeConfig hit = configByRootOrgId.get(orgId);
+            if (hit == null) {
+                List<Long> ancestors = ancestorMap == null ? null : ancestorMap.get(orgId);
+                if (ancestors != null) {
+                    for (Long ancestorId : ancestors) {
+                        hit = ancestorId == null ? null : configByRootOrgId.get(ancestorId);
+                        if (hit != null) {
+                            break;
+                        }
                     }
                 }
             }
             if (hit != null) {
-                result.put(orgId, String.valueOf(hit));
-            } else {
-                missing.add(orgId);
+                result.put(orgId, hit);
             }
-        }
-
-        if (!missing.isEmpty()) {
-            // 禁止 fallback "1"，禁止部分返回；message 含全部缺失项
-            throw new BizException(AccessErrorCode.ORG_TREE_ROOT_NOT_RESOLVED.getCode(),
-                "ORG_TREE_ROOT_NOT_RESOLVED: missing tree root for orgIds=" + missing
-                    + " (tenantId=" + tenantId + ")");
         }
         return result;
     }

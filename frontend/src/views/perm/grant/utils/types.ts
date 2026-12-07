@@ -30,8 +30,7 @@ export type GrantContext = {
 };
 
 /**
- * 左栏主体树节点（角色入口：T-PERM-043 后主体树仅 BASIC_ROLE；GROUP_ROLE 展开虚拟
- * 子节点机制已随 2026-09-14 轻量清扫批次删除。组织入口 T-FE-037：ORG/POSITION）
+ * 左栏主体树节点（角色入口：主体树仅 BASIC_ROLE。组织入口 T-FE-037：ORG/POSITION）
  */
 export type SubjectTreeNode = {
   /** el-tree node-key（角色经 grant-keys roleSubjectKey：externalId/id 分命名空间；组织入口 `org:{id}`） */

@@ -46,13 +46,12 @@ type TagType = "primary" | "success" | "warning" | "danger" | "info";
 /**
  * 角色类型 → 标签色
  *
- * 注：本面板只展示「功能角色」（BASIC_ROLE / GROUP_ROLE / PERSONAL），
+ * 注：本面板只展示「功能角色」（BASIC_ROLE / PERSONAL），
  * ORG 与 POSITION 已迁移为组织模型（org-user-permission-contract.md v1.2），
  * 它们在 otherRoles 中被过滤掉，对应分类的 tag 颜色仅作向后兼容保留。
  */
 const roleTagTypeMap: Record<string, TagType> = {
   PERSONAL: "warning",
-  GROUP_ROLE: "info",
   BASIC_ROLE: "info"
 };
 
@@ -130,7 +129,7 @@ const selectedRoleOption = reactive(new Map<string, RoleOption>());
 /**
  * 功能角色候选远程分页装载（T-FE-058，U005=迁移）：/abstract-role/list 按
  * ASSIGNABLE_ROLE_TYPE_CODES 装载（T-PERM-097 外评处置后=BASIC_ROLE/PERSONAL，
- * 排除 ORG/POSITION 容器行与 GROUP_ROLE 绑定拒绝类型），keyword 远程搜索 + 分页
+ * 排除 ORG/POSITION 容器行），keyword 远程搜索 + 分页
  * ——第 201 个功能角色不再被 LIMIT 200 静默截断。
  * 门禁随端点对齐角色管理页实例准入口径（类型级 VIEW 全量，否则可见子集）；
  * 分配动作仍受 USER_ROLE_ASSIGN 门禁（本面板 canAssignFunctionalRole）。

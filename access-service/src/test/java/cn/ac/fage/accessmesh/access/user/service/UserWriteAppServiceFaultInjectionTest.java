@@ -66,6 +66,7 @@ class UserWriteAppServiceFaultInjectionTest {
             permissionValidator,
             orgVisibilityQueryService,
             localProjectionDomainService,
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService.class),
             treeWriteLockSupport
         , org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class));
         TenantContextHolder.setTenantId(TENANT);

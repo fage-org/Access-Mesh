@@ -5,7 +5,6 @@ import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.common.exception.SystemException;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.SyncResultResp;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.perm.common.dto.req.SyncVersionRef;
 import cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleFullSyncReq;
 import cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncItem;
@@ -188,7 +187,7 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         }
 
         // T-PERM-099（2026-10-03 拍板扩面）：类型所有者引用守卫——DELETE 目标被 resource_type
-        // 所有权指针引用时拒绝（20073，对齐 GROUP_ROLE 20022 throw 先例）：删除会随 recycleRoleGrants
+        // 所有权指针引用时拒绝（20073；与预置角色类型拒绝同为 throw 形态）：删除会随 recycleRoleGrants
         // 回收 AUTHORITY_ROOT 种子，类型保留即首授/转授资格锁死；先于 applyVersion——拒绝路径
         // 不推进同步版本（对齐环路判定先例），上游迁移所有者（type-definition/update）后新版本重试
         if (OP_DELETE.equals(op) && selfExisting != null) {
@@ -557,8 +556,8 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
     /**
      * 角色同步的目标类型校验（先于服务-类型白名单，白名单声明亦不生效）。
      * <p>
-     * T-PERM-043：GROUP_ROLE 生命周期冻结。T-PERM-124：其余预置角色类型（BASIC_ROLE、PERSONAL）
-     * 同样拒绝——管理台维护的功能角色与个人角色不开放给外部同步写入，外部同步不再能按业务键
+     * T-PERM-124：预置角色类型（BASIC_ROLE、PERSONAL）拒绝——管理台维护的功能角色与个人角色
+     * 不开放给外部同步写入，外部同步不再能按业务键
      * 改写同名已有角色行。保留类型 ORG、POSITION 由 {@link LocalProjectionGuard#rejectReservedRoleType}
      * 在此前拒绝（20045）。
      * </p>
@@ -567,10 +566,6 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
      * @throws BizException 目标类型为预置角色类型（20022）
      */
     private void rejectNonOwnRoleType(String roleTypeCode) {
-        if (PermConstants.TargetType.GROUP_ROLE.equals(roleTypeCode)) {
-            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "GROUP_ROLE 分组角色已冻结，不支持同步");
-        }
         if (RoleType.isPresetCode(roleTypeCode)) {
             throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
                 "角色同步只接受自定义角色类型，不支持预置类型: " + roleTypeCode);

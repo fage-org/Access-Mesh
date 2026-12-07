@@ -146,7 +146,7 @@ class KeywordLikeSearchPgIT {
     @Test
     @DisplayName("sys-org keyword：org name LIKE 命中")
     void shouldSearchSysOrgByKeyword() {
-        jdbc.update("INSERT INTO sys_org (tenant_id, code, name) VALUES (1, 'KWTEST_ORG', 'keyword 回归组织')");
+        jdbc.update("INSERT INTO sys_org (tenant_id, code, name, org_type) VALUES (1, 'KWTEST_ORG', 'keyword 回归组织', 1)");
         assertThat(sysOrgMapper.selectOrgsByCondition(TENANT, "keyword 回归组织", null, null, null, 0, 10))
             .extracting(cn.ac.fage.accessmesh.access.org.entity.SysOrg::getName)
             .contains("keyword 回归组织");

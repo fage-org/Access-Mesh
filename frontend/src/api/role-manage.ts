@@ -16,18 +16,16 @@ import { type R, unwrap } from "./_envelope";
 // ========== 角色类型常量 ==========
 
 /**
- * 5 种抽象角色类型编码（对齐 access-service overview §角色模型）。
+ * 4 种预置抽象角色类型编码（对齐 access-service overview §角色模型）。
  * - ORG / POSITION：由组织与岗位投影维护，不在角色管理页手工维护。
- * - PERSONAL：后端创建与授权 API、用户详情分配入口可用；角色管理页暂不提供维护入口。
  * - BASIC_ROLE：角色管理页提供 CRUD。
- * - GROUP_ROLE：T-PERM-043 后端写入口已删除，本页隐藏（读模型类型码保留，
- *   供权限授予等读场景识别）。
+ * - PERSONAL：手工创建入口冻结（T-ACCESS-170，后端 create 拒绝 20022）；
+ *   用户详情分配入口仍可分配存量个人角色，角色管理页不提供维护入口。
  */
 export const ROLE_TYPE_CODE = {
   ORG: "ORG",
   POSITION: "POSITION",
   BASIC_ROLE: "BASIC_ROLE",
-  GROUP_ROLE: "GROUP_ROLE",
   PERSONAL: "PERSONAL"
 } as const;
 
@@ -38,17 +36,13 @@ export const ROLE_TYPE_LABEL: Record<string, string> = {
   ORG: "组织角色",
   POSITION: "岗位角色",
   BASIC_ROLE: "基础角色",
-  GROUP_ROLE: "分组角色",
   PERSONAL: "个人角色"
 };
 
 /**
  * 角色管理页可手工 CRUD 的功能角色类型。
- * 本页仅 BASIC_ROLE；GROUP_ROLE 后端写入口已删除
- * （extra-roles/* 退役、create/update 拒绝 20022），选项从本页隐藏。
- * GROUP_ROLE 读模型类型码保留（ROLE_TYPE_CODE/LABEL，读场景识别）；额外角色面板
- * 与 extra-roles API 封装已随 2026-09-14 轻量清扫批次删除（git 历史可恢复）。
- * ORG/POSITION 由投影维护；PERSONAL 的 API 与分配入口可用，本页暂不维护。
+ * 本页仅 BASIC_ROLE。ORG/POSITION 由投影维护；PERSONAL 手工创建冻结
+ * （T-ACCESS-170），本页不维护。
  */
 export const MANAGEABLE_ROLE_TYPES: RoleTypeCode[] = [
   ROLE_TYPE_CODE.BASIC_ROLE

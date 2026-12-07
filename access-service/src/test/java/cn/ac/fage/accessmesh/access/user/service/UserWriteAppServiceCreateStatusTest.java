@@ -5,6 +5,8 @@ import cn.ac.fage.accessmesh.access.user.dto.resp.UserCreateResp;
 import cn.ac.fage.accessmesh.access.user.entity.SysUser;
 import cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator;
 import cn.ac.fage.accessmesh.access.org.entity.SysOrg;
+import cn.ac.fage.accessmesh.access.org.entity.SysOrgTreeConfig;
+import cn.ac.fage.accessmesh.access.org.entity.SysUserOrg;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgTreeConfigDomainService;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
@@ -73,6 +75,7 @@ class UserWriteAppServiceCreateStatusTest {
             permissionValidator,
             orgVisibilityQueryService,
             localProjectionDomainService,
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService.class),
             treeWriteLockSupport
         , org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class));
         // 绑定带操作者的用户上下文：operatorId 非 null 时 currentOperatorId 跳过 StpUtil 兜底（纯单测无 Sa-Token 上下文）
@@ -85,19 +88,28 @@ class UserWriteAppServiceCreateStatusTest {
         TenantContextHolder.clear();
     }
 
+    private static SysOrgTreeConfig defaultTree() {
+        SysOrgTreeConfig tree = new SysOrgTreeConfig();
+        tree.setId(900L);
+        tree.setTenantId(TENANT);
+        tree.setRootOrgId(1L);
+        tree.setIsDefault(true);
+        return tree;
+    }
+
     private UserCreateReq req(Integer status) {
         return new UserCreateReq("carol", "评审测试用户", null, null, status, null, null);
     }
 
     @ParameterizedTest
     @CsvSource({"1,MANAGE_MEMBER", "2,ASSIGN_POSITION_USER"})
-    void creatingUserWithMembershipDoesNotRequireEditingOrganization(String orgType, String memberOperation) {
+    void creatingUserWithMembershipDoesNotRequireEditingOrganization(Integer orgType, String memberOperation) {
         SysOrg targetOrg = new SysOrg();
         targetOrg.setId(50L);
         targetOrg.setOrgType(orgType);
         when(localProjectionDomainService.createLocalUserSubject(anyLong(), anyString(), anyBoolean()))
             .thenReturn(601L);
-        when(orgTreeConfigDomainService.resolveDefaultTreeOrgIds(TENANT)).thenReturn(List.of(50L));
+        when(orgTreeConfigDomainService.findDefaultTreeConfigOfOrg(TENANT, 50L)).thenReturn(defaultTree());
         when(orgDomainService.selectValidById(TENANT, 50L)).thenReturn(targetOrg);
         org.mockito.Mockito.doAnswer(invocation -> {
             if (!memberOperation.equals(invocation.getArgument(2))) {
@@ -153,12 +165,19 @@ class UserWriteAppServiceCreateStatusTest {
         when(userDomainService.existsByUsername(TENANT, "carol")).thenReturn(false);
         when(localProjectionDomainService.createLocalUserSubject(
             anyLong(), anyString(), anyBoolean())).thenReturn(601L);
-        when(orgTreeConfigDomainService.resolveDefaultTreeOrgIds(TENANT)).thenReturn(List.of(50L));
+        when(orgTreeConfigDomainService.findDefaultTreeConfigOfOrg(TENANT, 50L)).thenReturn(defaultTree());
         when(orgDomainService.selectValidById(TENANT, 50L)).thenReturn(new SysOrg());
 
         service.createUser(new UserCreateReq("carol", "评审测试用户", null, null, 1, 50L, null));
 
-        // 默认树范围读取（validateOrgInDefaultTree→resolveDefaultTreeOrgIds）必须在 SYS_ORG
+        // 成员关系行落组织所属树配置（T-ACCESS-170：sys_user_org.tree_config_id 唯一来源）
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<SysUserOrg>> relations = ArgumentCaptor.forClass(List.class);
+        verify(userOrgDomainService).insertBatch(relations.capture());
+        assertThat(relations.getValue()).singleElement()
+            .extracting(SysUserOrg::getOrgId, SysUserOrg::getTreeConfigId, SysUserOrg::getIsPrimary)
+            .containsExactly(50L, 900L, true);
+        // 默认树归属解析（requireDefaultTreeConfigOfOrg→findDefaultTreeConfigOfOrg）必须在 SYS_ORG
         // 树锁之后：否则与并发 setDefault 的归属守卫交错（守卫看不到未提交的新成员关系），
         // 切树放行后新用户只落在旧树——创建成功却不在默认身份目录
         InOrder inOrder = inOrder(treeWriteLockSupport, localProjectionDomainService, orgTreeConfigDomainService);
@@ -166,7 +185,7 @@ class UserWriteAppServiceCreateStatusTest {
             .lockTreeWrites(TENANT, TreeWriteLockSupport.TreeLockTarget.SYS_ORG);
         inOrder.verify(localProjectionDomainService).lockUserWrites(TENANT);
         inOrder.verify(localProjectionDomainService).createLocalUserSubject(TENANT, "评审测试用户", true);
-        inOrder.verify(orgTreeConfigDomainService).resolveDefaultTreeOrgIds(TENANT);
+        inOrder.verify(orgTreeConfigDomainService).findDefaultTreeConfigOfOrg(TENANT, 50L);
     }
 
     @Test

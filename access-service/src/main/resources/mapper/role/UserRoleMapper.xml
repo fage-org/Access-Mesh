@@ -182,6 +182,19 @@
           AND delete_flag = 0
     </update>
 
+    <!-- 批量软删指向指定角色集合的有效 user_role 绑定行（删除角色级联路径） -->
+    <update id="softDeleteByTargetIdsAndType">
+        UPDATE user_role
+        SET delete_flag = id, deleted_at = #{deletedAt}
+        WHERE tenant_id = #{tenantId}
+          AND target_type = #{targetType}
+          AND target_id IN
+        <foreach collection="targetIds" item="tid" open="(" separator="," close=")">
+            #{tid}
+        </foreach>
+          AND delete_flag = 0
+    </update>
+
     <!-- 批量刷新已存在绑定行的 owner/updatedAt（batchBind 已有行路径，单条 SQL 替代循环 update） -->
     <update id="batchRefreshOwner">
         UPDATE user_role

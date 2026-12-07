@@ -28,6 +28,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
+import cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.dev33.satoken.secure.BCrypt;
@@ -62,6 +63,7 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
     private final AdminPermissionValidator permissionValidator;
     private final OrgVisibilityQueryAppService orgVisibilityQueryService;
     private final LocalProjectionDomainService localProjectionDomainService;
+    private final ProjectionCleanupDomainService projectionCleanupDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
 
     public UserWriteAppServiceImpl(UserDomainService userDomainService,
@@ -71,6 +73,7 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
                                    AdminPermissionValidator permissionValidator,
                                    OrgVisibilityQueryAppService orgVisibilityQueryService,
                                    LocalProjectionDomainService localProjectionDomainService,
+                                   ProjectionCleanupDomainService projectionCleanupDomainService,
                                    TreeWriteLockSupport treeWriteLockSupport,
                                  TenantAdminContinuityDomainService tenantAdminContinuity) {
         this.tenantAdminContinuity = tenantAdminContinuity;
@@ -81,6 +84,7 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
         this.permissionValidator = permissionValidator;
         this.orgVisibilityQueryService = orgVisibilityQueryService;
         this.localProjectionDomainService = localProjectionDomainService;
+        this.projectionCleanupDomainService = projectionCleanupDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
     }
 
@@ -150,13 +154,15 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
             // 串行——否则并发 setDefault 的归属守卫看不到本事务未提交的新成员关系而放行切树，
             // 新用户只落在旧树（创建成功却不在默认身份目录，用户列表不可见）。锁先于默认树
             // 范围首读；目标类型与成员动作码在同一锁内解析，避免结构变化穿过检查。
-            validateOrgInDefaultTree(tenantId, req.orgId());
+            SysOrgTreeConfig defaultTree = requireDefaultTreeConfigOfOrg(tenantId, req.orgId());
 
             SysUserOrg userOrg = new SysUserOrg();
             userOrg.setTenantId(tenantId);
             userOrg.setUserId(user.getId());
             userOrg.setOrgId(req.orgId());
+            // 新用户的默认树首条关系：主标记不受同树旧主与唯一索引影响
             userOrg.setIsPrimary(req.primaryOrg() != null ? req.primaryOrg() : true);
+            userOrg.setTreeConfigId(defaultTree.getId());
             userOrg.setCreatedAt(LocalDateTime.now());
             userOrg.setUpdatedAt(LocalDateTime.now());
             userOrg.setDeleteFlag(0L);
@@ -262,6 +268,10 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
         Long abstractUserId = localProjectionDomainService.upsertAdminUser(
             tenantId, user.getId(), user.getName(), isEnabled(user.getStatus()));
         PermissionChangeContext.markUsers(tenantId, Set.of(abstractUserId));
+        if (req.status() != null && req.status() == 0) {
+            // 经资料编辑入口停用同样吊销会话（与 /user/enable 停用同一结果，T-ACCESS-170）
+            PermissionChangeContext.markLogoutUsers(tenantId, Set.of(user.getId()));
+        }
         tenantAdminContinuity.finish(adminBefore);
 
     }
@@ -312,10 +322,11 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
         userOrgDomainService.deleteByUserIds(tenantId, userIdSet);
         userDomainService.softDeleteBatch(tenantId, req.ids());
 
-        // 批量解析 abstract_user.id + 批量软删投影（替代循环 deleteAdminUser）
+        // 批量解析 abstract_user.id + 统一级联清理投影（主体、user_role 绑定、USER 投影行与
+        // 指向它的目标侧授权，T-ACCESS-170）
         java.util.LinkedHashSet<Long> abstractUserIds = new java.util.LinkedHashSet<>();
         Map<Long, Long> abstractIdBySysId = localProjectionDomainService.batchFindAdminUserIds(tenantId, userIdSet);
-        localProjectionDomainService.batchDeleteAdminUsers(tenantId, userIdSet);
+        projectionCleanupDomainService.cleanupUserProjections(tenantId, userIdSet);
         for (SysUser user : users) {
             Long abstractUserId = abstractIdBySysId.get(user.getId());
             if (abstractUserId != null) {
@@ -325,6 +336,8 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
         if (!abstractUserIds.isEmpty()) {
             PermissionChangeContext.markUsers(tenantId, abstractUserIds);
         }
+        // 已登录会话不随软删自动失效：事务提交后吊销，防旧会话在 TTL 内继续访问（T-ACCESS-170）
+        PermissionChangeContext.markLogoutUsers(tenantId, userIdSet);
         tenantAdminContinuity.finish(adminBefore);
         log.info("IAM_AUDIT tenantId={} operatorId={} action=USER_DELETE targetIds={}",
             tenantId, currentUserId, userIdSet);
@@ -362,7 +375,7 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
         }
         userDomainService.batchUpdateStatus(tenantId, List.copyOf(validIds), req.status());
         boolean enabled = req.status() == 1;
-        // 批量投影 upsert/disable（单条 SQL 级），替代循环单条 upsertAdminUser/disableAdminUser
+        // 批量投影 upsert/disable（单条 SQL 级），替代循环单条 upsertAdminUser
         Map<Long, Long> abstractIdBySysId;
         if (enabled) {
             List<LocalProjectionDomainService.UpsertUserKey> upsertKeys = existingUsers.stream()
@@ -380,20 +393,25 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
                 PermissionChangeContext.markUsers(tenantId, Set.of(abstractUserId));
             }
         }
+        if (!enabled) {
+            // 停用后已登录会话在 TTL 内仍有效：事务提交后吊销（T-ACCESS-170）
+            PermissionChangeContext.markLogoutUsers(tenantId, validIds);
+        }
         tenantAdminContinuity.finish(adminBefore);
         log.info("IAM_AUDIT tenantId={} operatorId={} action=USER_STATUS_UPDATE targetIds={} status={}",
             tenantId, AccessRequestContext.getOperatorId(), validIds, req.status());
     }
 
-    // 默认树范围解析走领域共享入口（claude 外评 P3 类推收敛——与 UserAppServiceImpl 的
-    // 逐字副本同源，Q-025 同款收敛；无默认配置/根失联时共享入口返回空列表，
-    // 统一折算 ORG_NOT_IN_DEFAULT_TREE，与旧实现的空配置分支等价）
-    private void validateOrgInDefaultTree(Long tenantId, Long orgId) {
-        List<Long> subtreeIds = orgTreeConfigDomainService.resolveDefaultTreeOrgIds(tenantId);
-        if (!subtreeIds.contains(orgId)) {
+    // 默认树归属按组织所属树配置与默认配置比对（T-ACCESS-170，不展开默认树）；无默认配置、
+    // 根失联、组织游离或属于其他树时统一折算 ORG_NOT_IN_DEFAULT_TREE
+    private SysOrgTreeConfig requireDefaultTreeConfigOfOrg(Long tenantId, Long orgId) {
+        SysOrgTreeConfig defaultTree =
+            orgTreeConfigDomainService.findDefaultTreeConfigOfOrg(tenantId, orgId);
+        if (defaultTree == null) {
             throw new BizException(AccessErrorCode.ORG_NOT_IN_DEFAULT_TREE.getCode(),
                 AccessErrorCode.ORG_NOT_IN_DEFAULT_TREE.getMessage());
         }
+        return defaultTree;
     }
 
     private void validateUsersInDefaultTreeScope(Long tenantId, Set<Long> userIds) {
@@ -424,8 +442,7 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
         if (org == null) {
             return "ORG";
         }
-        String orgType = org.getOrgType();
-        if (OrgOperationCodeMapper.isPositionOrgType(orgType)) {
+        if (OrgOperationCodeMapper.isPositionOrg(org.getOrgType())) {
             return "POSITION";
         }
         return "ORG";

@@ -26,14 +26,6 @@ public final class PermConstants {
      */
     public interface TargetType {
         /**
-         * 分组角色类型
-         * <p>
-         * 表示角色分配的目标是分组角色。
-         * </p>
-         */
-        String GROUP_ROLE = "GROUP_ROLE";
-
-        /**
          * 基础角色类型
          * <p>
          * 表示角色分配的目标是基础角色。

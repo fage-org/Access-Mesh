@@ -10,13 +10,13 @@ import java.time.LocalDateTime;
  * 服务层据此补充岗位所属组织名称等 admin 域展示字段。
  * target 角色投影缺失时 roleExternalId/roleName/targetRoleType 为 null（保留关系行，与
  * permission 域 getUserRoles 语义一致）。
- * 注意：user_role.target_type 为写路径固定的 ROLE/GROUP_ROLE（岗位/组织成员绑定同样写
+ * 注意：user_role.target_type 为写路径固定的 ROLE（岗位/组织成员绑定同样写
  * ROLE），岗位语义由 target 角色类型（abstract_role.role_type）承载——POSITION 判定
  * 必须基于 targetRoleType 解析后的类型码，而非 targetType 原始值。
  * </p>
  *
  * @param relationId          关系标识；POSITION 时对应所属组织 abstract_role.id，功能角色也可有非空关联关系
- * @param targetType          关联角色类型原始值（写路径固定 ROLE/GROUP_ROLE，不承载岗位语义）
+ * @param targetType          关联角色类型原始值（写路径固定 ROLE，不承载岗位语义）
  * @param targetRoleType      target 角色类型值（abstract_role.role_type，服务层解析为 roleTypeCode，岗位判定依据）
  * @param roleExternalId      target 角色外部标识
  * @param roleName            target 角色名

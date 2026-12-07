@@ -47,7 +47,8 @@ import static org.mockito.Mockito.doReturn;
  * component / visible 列），验证：
  * </p>
  * <ul>
- *   <li>create/update/delete 全链路落库（sys_menu 新列 + MENU 投影）</li>
+ *   <li>create/update/delete 全链路落库（sys_menu 新列）；菜单不做 resource_entity 投影，
+ *       访问控制统一走类型级 MENU:* 门禁（T-ACCESS-170）</li>
  *   <li>uk_sys_menu_tenant_path / uk_sys_menu_tenant_resource 唯一索引冲突路径
  *       （预查报错 + 并发窗口兜底按约束名映射 10205/10206）</li>
  *   <li>写链路落的行可被读链路（UserMenuQueryMapper.selectMenus）正确消费</li>
@@ -115,8 +116,8 @@ class MenuWritePostgresIT {
     }
 
     @Test
-    @DisplayName("创建：新列落库（display_name/menu_type/resource link/source_service）+ MENU 投影")
-    void createPersistsTerminalColumnsAndProjection() {
+    @DisplayName("创建：新列落库（display_name/menu_type/resource link/source_service）；不产生 MENU 资源投影")
+    void createPersistsTerminalColumnsWithoutMenuProjection() {
         Long id = menuWriteAppService.createMenu(new MenuCreateReq(
             "MENU", "用户管理", 0L, "/system/user", "user-icon", 5, 1,
             "USER", "5", null));
@@ -134,23 +135,18 @@ class MenuWritePostgresIT {
         assertThat(row.get("source_service")).isEqualTo("access-service"); // 缺省值
         assertThat(((Number) row.get("delete_flag")).longValue()).isZero();
 
-        // MENU 投影（resource_type=1，external_id=sys_menu.id）
-        Integer projections = jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM resource_entity WHERE tenant_id = ? AND resource_type = 1"
-                + " AND code = ? AND delete_flag = 0", Integer.class, TENANT, String.valueOf(id));
-        assertThat(projections).isEqualTo(1);
+        assertNoMenuResourceRows();
     }
 
     @Test
-    @DisplayName("创建：HIDDEN 类型同样维护投影（五值枚举无 BUTTON 短路）")
-    void createHiddenMenuAlsoProjects() {
+    @DisplayName("创建：HIDDEN 类型同样落库且不产生投影（五值枚举无按类型短路）")
+    void createHiddenMenuPersistsWithoutMenuProjection() {
         Long id = menuWriteAppService.createMenu(new MenuCreateReq(
             "HIDDEN", "隐藏路由", null, "/hidden/detail", null, null, null, null, null, null));
 
-        Integer projections = jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM resource_entity WHERE tenant_id = ? AND resource_type = 1"
-                + " AND code = ? AND delete_flag = 0", Integer.class, TENANT, String.valueOf(id));
-        assertThat(projections).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+            "SELECT menu_type FROM sys_menu WHERE id = ?", String.class, id)).isEqualTo("HIDDEN");
+        assertNoMenuResourceRows();
     }
 
     @Test
@@ -224,8 +220,8 @@ class MenuWritePostgresIT {
     }
 
     @Test
-    @DisplayName("更新：部分字段更新落库 + 投影同步刷新（display_name/status）")
-    void updatePersistsAndSyncsProjection() {
+    @DisplayName("更新：部分字段更新落库（display_name/status）；更新不产生 MENU 资源投影")
+    void updatePersistsWithoutMenuProjection() {
         Long id = menuWriteAppService.createMenu(new MenuCreateReq(
             "MENU", "旧名称", null, "/upd", null, 3, 1, null, null, null));
 
@@ -239,16 +235,11 @@ class MenuWritePostgresIT {
         assertThat(((Number) row.get("status")).intValue()).isZero(); // DISABLED
         assertThat(row.get("path")).isEqualTo("/upd"); // 未提供 → 保留
 
-        // 投影同步：name 刷新、status 置 DISABLED
-        var projection = jdbcTemplate.queryForMap(
-            "SELECT name, status FROM resource_entity WHERE tenant_id = ? AND resource_type = 1"
-                + " AND code = ? AND delete_flag = 0", TENANT, String.valueOf(id));
-        assertThat(projection.get("name")).isEqualTo("新名称");
-        assertThat(((Number) projection.get("status")).intValue()).isZero();
+        assertNoMenuResourceRows();
     }
 
     @Test
-    @DisplayName("删除：sys_menu 软删（delete_flag=id）+ 投影软删 + 软删后 path 唯一性释放")
+    @DisplayName("删除：sys_menu 软删（delete_flag=id）+ 软删后 path 唯一性释放")
     void deleteSoftDeletesAndReleasesUniqueness() {
         Long id = menuWriteAppService.createMenu(new MenuCreateReq(
             "EXTERNAL", "外链菜单", null, "/del/path", null, null, null, null, null, null));
@@ -259,10 +250,6 @@ class MenuWritePostgresIT {
             "SELECT delete_flag, deleted_at FROM sys_menu WHERE id = ?", id);
         assertThat(((Number) row.get("delete_flag")).longValue()).isEqualTo(id);
         assertThat(row.get("deleted_at")).isNotNull();
-        Integer activeProjections = jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM resource_entity WHERE tenant_id = ? AND resource_type = 1"
-                + " AND code = ? AND delete_flag = 0", Integer.class, TENANT, String.valueOf(id));
-        assertThat(activeProjections).isZero();
 
         // 部分唯一索引（WHERE delete_flag = 0）：软删后同 path 可重新创建
         Long recreated = menuWriteAppService.createMenu(new MenuCreateReq(
@@ -293,6 +280,17 @@ class MenuWritePostgresIT {
         assertThat(biz.resourceType()).isEqualTo("USER");
         assertThat(biz.resourceCode()).isEqualTo("5");
         assertThat(((Number) biz.status()).intValue()).isEqualTo(1);
+    }
+
+    /**
+     * 菜单写链路不产生 resource_entity(MENU) 行（T-ACCESS-170）：setUp 已清空本租户 MENU 资源行，
+     * 这里按类型值整租户断言且不区分 delete_flag——旧实现按 sys_menu.id 逐行投影，本断言必红。
+     */
+    private void assertNoMenuResourceRows() {
+        Integer menuResources = jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM resource_entity WHERE tenant_id = ? AND resource_type = 1",
+            Integer.class, TENANT);
+        assertThat(menuResources).as("菜单不得逐行投影为 MENU 资源").isZero();
     }
 
     @Test

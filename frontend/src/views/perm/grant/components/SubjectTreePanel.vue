@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
  * 左栏主体树（§1.1 两入口共用一套组件）。
- * - 角色入口：abstract-role/tree（权限中心）；T-PERM-043 后主体树仅展示 BASIC_ROLE
- *   （GROUP_ROLE 写入口已删除、节点整棵裁掉；extra-roles 展开机制与 requestSelectGroup
- *   随 2026-09-14 轻量清扫批次删除，role_inclusion 立项时从 git 历史恢复）。
+ * - 角色入口：abstract-role/tree（权限中心）；主体树仅展示 BASIC_ROLE
+ *   （extra-roles 展开机制与 requestSelectGroup 随 2026-09-14 轻量清扫批次删除，
+ *   role_inclusion 立项时从 git 历史恢复）。
  * - 组织入口（T-FE-037）：admin-service org-tree（includePositions=true，岗位为所属组织
  *   子节点，T-ADMIN-021）；status=1 仅启用（2026-09-04 用户决策，对齐角色入口 enabledOnly
  *   先例）；ORG:VIEW 缺失时左栏占位（§10 轨道 1 数据源门禁），岗位由后端按

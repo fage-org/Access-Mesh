@@ -9,6 +9,7 @@ import cn.ac.fage.accessmesh.access.org.entity.SysOrg;
 import cn.ac.fage.accessmesh.access.org.entity.SysOrgTreeConfig;
 import cn.ac.fage.accessmesh.access.user.entity.SysUser;
 import cn.ac.fage.accessmesh.access.org.entity.SysUserOrg;
+import cn.ac.fage.accessmesh.access.engine.constant.OrgOperationCodeMapper;
 import cn.ac.fage.accessmesh.access.menu.service.domain.MenuDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.OrgTreeConfigDomainService;
@@ -446,7 +447,7 @@ public class AccessBootstrapInitializer {
         //    为默认树身份目录视图，无默认树配置则用户列表恒空。检测键：默认配置 → 根组织 code
         //    稳定业务键 + 结构键（status/orgType/parent）+ 树配置 treeType/singleAssoc + admin
         //    直绑根组织；根组织名称容忍改名。ORG 资源投影、组织角色投影与组织型 user_role
-        //    不参与检测——upsert 语义、管理端改动时自然补齐（与菜单投影豁免同口径） ——
+        //    不参与检测——upsert 语义、管理端改动时自然补齐 ——
         boolean defaultTreePresent = false;
         List<SysOrgTreeConfig> defaultConfigs = orgTreeConfigDomainService.findDefaultConfigs(tenantId);
         if (!defaultConfigs.isEmpty()) {
@@ -476,7 +477,8 @@ public class AccessBootstrapInitializer {
                 if (rootOrg.getStatus() == null || rootOrg.getStatus() != 1) {
                     conflicts.add("默认组织树根组织已停用 (status=" + rootOrg.getStatus() + ")");
                 }
-                if (!"1".equals(rootOrg.getOrgType())) {
+                if (rootOrg.getOrgType() == null
+                    || rootOrg.getOrgType() != OrgOperationCodeMapper.ORG) {
                     conflicts.add("默认组织树根组织 orgType=" + rootOrg.getOrgType()
                         + " 与固定图期望 1 不符（组织型；漂移使 bindUserOrg 投影轨道错位）");
                 }
@@ -622,10 +624,9 @@ public class AccessBootstrapInitializer {
             tenantId, roleId, resourceTypes, operationBits);
         seedWriter.insertGrants(tenantId, roleId, grants);
 
-        // 菜单种子 + MENU 投影（T-FE-015；逐行 insert 回填主键，种子清单「先父后子」排序保证
-        // parentPath 解析时父行已建。投影对齐 MenuWriteAppService「全类型全量维护」终态——
-        // 种子行 resource_code 恒 null，可见性派生只走 scopeAll 授权不经投影，投影使菜单实例
-        // 在授权页资源树可见。检测分支不校验/不修复投影：upsert 语义、管理页改动时自然补齐）
+        // 菜单种子（T-FE-015；逐行 insert 回填主键，种子清单「先父后子」排序保证 parentPath
+        // 解析时父行已建）。菜单不做资源投影（T-ACCESS-170）：种子行 resource_code 恒 null，
+        // 可见性派生只走 scopeAll 授权，不经投影
         LocalDateTime now = LocalDateTime.now();
         List<SysMenu> seedMenus = new ArrayList<>();
         Map<String, Long> seedMenuIds = new LinkedHashMap<>();
@@ -653,10 +654,6 @@ public class AccessBootstrapInitializer {
             seedMenuIds.put(seed.path(), menu.getId());
             seedMenus.add(menu);
         }
-        for (SysMenu menu : seedMenus) {
-            localProjectionDomainService.upsertAdminMenu(tenantId, menu.getId(),
-                menu.getDisplayName(), menu.getParentId(), menu.getStatus());
-        }
 
         // 默认组织树（T-FE-015 设计定案）：根组织 + 默认树配置 + 首管理员挂根组织（镜像
         // OrgWriteAppServiceImpl / UserWriteAppServiceImpl 生产链的领域服务写入——bootstrap
@@ -665,7 +662,7 @@ public class AccessBootstrapInitializer {
         SysOrg rootOrg = new SysOrg();
         rootOrg.setTenantId(tenantId);
         rootOrg.setParentId(0L);
-        rootOrg.setOrgType("1");
+        rootOrg.setOrgType(OrgOperationCodeMapper.ORG);
         rootOrg.setCode(BootstrapGraphDefinition.DEFAULT_TREE_ROOT_ORG_CODE);
         rootOrg.setName(BootstrapGraphDefinition.DEFAULT_TREE_ROOT_ORG_NAME);
         rootOrg.setStatus(1);
@@ -696,6 +693,7 @@ public class AccessBootstrapInitializer {
         adminOrg.setTenantId(tenantId);
         adminOrg.setUserId(subjectId);
         adminOrg.setOrgId(rootOrg.getId());
+        adminOrg.setTreeConfigId(treeConfig.getId());
         adminOrg.setIsPrimary(true);
         adminOrg.setCreatedAt(now);
         adminOrg.setUpdatedAt(now);

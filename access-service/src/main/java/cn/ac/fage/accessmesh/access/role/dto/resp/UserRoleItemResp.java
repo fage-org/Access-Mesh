@@ -5,13 +5,13 @@ import java.time.LocalDateTime;
 /**
  * 用户角色列表项响应（admin 代理查询 access-service 后拼装）。
  * <p>
- * 包含全类型角色（ORG/POSITION/BASIC_ROLE/GROUP_ROLE/PERSONAL），
+ * 包含全类型角色（ORG/POSITION/BASIC_ROLE/PERSONAL），
  * 前端按 roleTypeCode 区分展示区域。
  * 使用业务键（roleTypeCode + roleExternalId）标识角色，不暴露内部 ID。
  * <p>
  * 契约依据：{@code docs/design/access-service-api-contract.md} §10.1
  *
- * @param roleTypeCode    角色类型码（ORG/POSITION/PERSONAL/GROUP_ROLE/BASIC_ROLE）
+ * @param roleTypeCode    角色类型码（ORG/POSITION/PERSONAL/BASIC_ROLE）
  * @param roleExternalId  角色外部标识（access-service 业务键）
  * @param roleName        角色名
  * @param roleTypeLabel   角色类型显示名

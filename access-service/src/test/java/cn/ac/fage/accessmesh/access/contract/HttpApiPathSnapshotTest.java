@@ -449,7 +449,7 @@ class HttpApiPathSnapshotTest {
         "/api/access/job/toggle",
         "/api/access/job/trigger",
         "/api/access/job/update",
-        // T-PERM-043：GROUP_ROLE 写入口删除（含读接口 list，唯一生产者 add 从未成功写入）
+        // T-PERM-043：extra-roles 专用入口删除（含读接口 list，唯一生产者 add 从未成功写入）
         "/api/access/abstract-role/extra-roles/add",
         "/api/access/abstract-role/extra-roles/list",
         "/api/access/abstract-role/extra-roles/remove",

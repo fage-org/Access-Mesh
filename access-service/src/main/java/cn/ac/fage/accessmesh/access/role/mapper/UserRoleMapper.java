@@ -199,6 +199,23 @@ public interface UserRoleMapper extends BaseMapper<UserRole> {
                                     @Param("deletedAt") LocalDateTime deletedAt);
 
     /**
+     * 批量软删指向指定角色集合的有效 user_role 绑定行（删除角色级联路径）。
+     * <p>
+     * T-ACCESS-170：角色删除时同一事务内清理指向它的绑定行，不再留悬空的有效行。
+     * </p>
+     *
+     * @param tenantId   租户ID
+     * @param targetIds  目标角色ID集合
+     * @param targetType 目标类型（写路径固定 ROLE）
+     * @param deletedAt  删除时间戳
+     * @return 更新的行数
+     */
+    int softDeleteByTargetIdsAndType(@Param("tenantId") Long tenantId,
+                                     @Param("targetIds") Set<Long> targetIds,
+                                     @Param("targetType") String targetType,
+                                     @Param("deletedAt") LocalDateTime deletedAt);
+
+    /**
      * 批量刷新已有绑定行的 owner/updatedAt（batchBind 已有行路径，单条 SQL 替代循环 update）。
      *
      * @param tenantId  租户ID

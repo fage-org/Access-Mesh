@@ -78,6 +78,15 @@
 - **角色同步只接受自定义角色类型（T-PERM-124，破坏性收紧）**：`abstract-role/sync`/`full-sync` 的 `roleTypeCode` 为预置类型（`BASIC_ROLE`、`PERSONAL`；`GROUP_ROLE`、`ORG`、`POSITION` 此前已拒绝）时在入口拒绝（`ROLE_TYPE_MISMATCH(20022)`），先于服务-类型白名单——`syncTypes.roleTypeCodes` 里声明预置类型不再生效，外部服务因此不能按业务键改写同名已有角色行（含管理台创建的功能角色）。成员关系同步（`user-role/sync`/`full-sync`）对 `BASIC_ROLE` 目标维持「白名单声明后可绑定」，对 `PERSONAL` 目标拒绝（20022）。接入方同步角色须使用自有 role_type；各类型支持面见契约总册 §10.6。
 - **角色同步父边收紧为同类型（T-PERM-124，破坏性收紧）**：`abstract-role/sync`/`full-sync` 显式异类型 `parentRoleTypeCode` 由放行改为 `NON_RETRYABLE`/`PARENT_TYPE_MISMATCH`（逐条为请求级结果、full-sync 该项记 `failed`），位于只读版本预判之后、不推进同步版本，与资源同步 T-PERM-068 同款；外部角色不再能挂到管理台功能角色或其他类型的节点之下，管理面删除父角色不会级联到外部角色。同批补齐：`user-role/full-sync` 的 scope 角色类型为保留键（`ORG`、`POSITION`）时在 scope 层拒绝（20045，与逐条同步同口径，空清单同样拦住）。
 - **租户门禁云原生化与原生会话凭据代次（T-ACCESS-167，破坏性）**：租户门禁协议移除 `INFO`/`run_id` 进程绑定与多 Key `READ_BATCH` Lua，改为每租户单键 `access:tenant-gate:{tenantId}`（值 `{status}|{session_epoch}|{gate_revision}`，带短过期时间）：读路径为普通单键 `GET`，记录缺失、无法识别或处于预阻断时回源数据库（access-service 进程内；Gateway 经内部端点 `POST /internal/tenant-gate/resolve` 回源，超时默认 500ms，失败返回 503/11113；Gateway 读到类型不符的键按读取故障处理，同样返回 503/11113），写路径按 `gate_revision` 严格大于的条件发布，巡检只修复存在但落后于数据库的记录。原生 Sa-Token 会话新增凭据代次校验：自助改密、管理员重置与平台重置首管理员密码递增 `sys_user.credential_version`，签发在先的令牌失效（401）；自助改密保留当前设备会话，该账号其它设备上的会话失效。会话与门禁不再绑定 Redis 进程，Redis 重启不再使原生会话整体失效；部署侧须禁止承载门禁与会话的 Redis 自动加载旧快照后对外服务（[部署说明](docs/ops/deployment.md)）。升级须按权威 DDL 备份/重建（新增 `sys_tenant.gate_revision`、`sys_user.credential_version`），已有租户原生会话须重新登录。
+- **停用与删除用户即时吊销会话（T-ACCESS-170）**：`POST /api/access/user/enable`（status=0）、`POST /api/access/user/delete`，以及经 `POST /api/access/user/update` 把状态改为停用，在事务提交后立即登出该用户的全部原生 Sa-Token 会话（此前已登录会话在 TTL 内继续有效）。事务回滚不登出；单个用户登出失败只记日志，不影响其余用户登出与缓存失效。
+
+- **成员关系按组织树维度校验（T-ACCESS-170，破坏性）**：`sys_user_org` 新增非空列 `tree_config_id`（关系写入时解析组织所属树配置；游离组织拒绝 11002 `ORG_TREE_ROOT_NOT_RESOLVED`）。`user-org/assign` 在请求命中的 `single_assoc=true` 的树内按「已有组织归属数 + 本次新增数 > 1」整批拒绝 10106 `ORG_SINGLE_ASSOC_VIOLATION`（岗位关系不计入）。主组织仅默认组织树生效：`assign` 的 `primaryOrgId` 既不在 `orgIds` 也非用户已有关系时拒绝 11015，非默认树关系不写主标记；`user-org/set-primary` 无默认树时返回 11001、目标组织不在默认树返回 11014。升级须按权威 DDL 重建数据库。
+
+- **组织树成员归属快照守卫（T-ACCESS-170，破坏性）**：`POST /api/access/org-tree-config/update` 修改非默认配置的根、使组织移出该树（旧根子树 − 新根子树），且被移出范围上存在成员关系时返回 11019 `ORG_TREE_MEMBERS_EXIST`（安全扩围不受影响）；`POST /api/access/org-tree-config/delete` 删除树下存在成员关系的非默认配置同样返回 11019。此前这些操作会留下指向原树的成员关系行：改根后该树内再追加成员被单关联校验误拒；删除配置后同一批组织另建新树时，旧关系行不计入新树，单关联可被绕过。
+
+- **菜单管理门禁改为类型级（T-ACCESS-170，破坏性）**：`menu/update`、`menu/delete` 的门禁由实例级 `MENU:UPDATE/DELETE`（按 `sys_menu.id`）改为类型级——菜单不再投影 `resource_entity(MENU)`，不存在可授权的菜单实例；仅持有实例级菜单授权的调用方改为 403，须改授类型级 `MENU:*`。菜单写接口保留 `SYS_MENU` 树写锁，只保护菜单树自身。
+
+- **PERSONAL 手工创建冻结（T-ACCESS-170，破坏性）**：`abstract-role/create` 的 `roleTypeCode=PERSONAL` 返回 `ROLE_TYPE_MISMATCH(20022)`（此前可创建）；更新、移动、删除与分配不变。
 
 ### Removed
 
@@ -89,6 +98,7 @@
 - **网关白名单死路由清理（T-GW-011，2026-10-06 补记）**：移除指向已删除端点的两条免鉴权白名单路径与 superseded 册死配置键描述；Nacos 远端 `gateway.yml` 携带同键列表会整体替换本地白名单（Spring 列表语义），自建远端配置须与本地清单同步维护——已补运维提示，与 CORS/管理端口「远端优先」口径对齐。
 - **租户旧审计整体移除（T-ACCESS-164，破坏性）**：移除租户操作日志、权限变更日志、登录日志三张表及其查询/导出端点、CSV 导出、审计保留清理任务（部署方管理任务只读守卫 `10603`、导出超限 `11201` 两个错误码退役且码值不复用）与网关拒绝审计端点；管理台三个日志页面下线，权限码 `OPERATION_LOG:VIEW`、`PERMISSION_CHANGE_LOG:VIEW` 退役。登录失败、OAuth2 令牌兑换/刷新失败、引擎互斥命中与网关准入 403 拒绝改为各服务本地结构化 WARN 日志（`LOGIN_FAILED`/`OAUTH2_FAILED`/`CONFLICT_DETECTED`/`GATEWAY_DENY`），不提供查询界面，留存依赖日志采集；平台审计不受影响。升级须按权威 DDL 备份/重建（[部署说明](docs/ops/deployment.md)），旧审计表数据不迁移。
 - **非 IAM 平台杂项整体移除（T-ACCESS-165，破坏性）**：移除字典（`/api/access/dict/*`）、通知公告（`/api/access/notice/*`）、文件管理（`/api/access/file/*`）与定时任务（`/api/access/job/*`）四类后台模板能力——含 `sys_dict_type`、`sys_dict_data`、`sys_notice`、`sys_user_notice`、`sys_file`、`sys_job`、`sys_job_log`、`sys_task_execution` 八张表，资源类型 `ADMIN_DICT`/`ADMIN_DICT_DATA`/`ADMIN_NOTICE`/`ADMIN_FILE`/`ADMIN_JOB`，操作码 `PUBLISH`/`TRIGGER`，bootstrap 固定图对应的路由、菜单与默认授权，以及文件、字典、公告、任务四段的 14 个错误码（码值不复用）。管理面新建资源类型时，自动分配跳过退役 type_value（30、31 不再分给新类型，全新租户第一个新建类型为 32）。管理台文件管理页下线，Gateway 匿名白名单撤销公告自服务两端点；自动授权对账任务连同任务设施一并删除（来源解释与声明诊断保留）。系统参数配置（`system_config`）与纯 `@Scheduled` 的租户门禁修复扫描不受影响。部署侧须清理 `FILE_STORAGE_PATH`、`spring.servlet.multipart.*`、`access.task.executor.*` 等退役配置键，Compose 不再挂载文件卷；升级须按权威 DDL 备份/重建（[部署说明](docs/ops/deployment.md)），被移除表的数据与本地盘文件不迁移。
+- **菜单资源投影与分组角色类型整体移除（T-ACCESS-170，破坏性）**：菜单写入与 bootstrap 固定图不再产生 `resource_entity(MENU)` 行（`MENU` 资源类型保留，仅承载类型级门禁与授权）；`GROUP_ROLE` 的 `RoleType` 枚举、`role_type` 种子（值 5 不复用）与各入口的拒绝/兼容分支全部删除，传入该类型码按未知类型码处理（`abstract-role/create` 返回 `TYPE_CODE_NOT_FOUND(20021)`，同步通道按白名单与类型解析拒绝）；`sys_org.path` 死列与 `idx_org_path` 索引删除；`sys_org.org_type` 收紧为 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`，`"ORG"`/`"POSITION"` 标签形态的兼容解析随之删除。升级须按权威 DDL 重建数据库。
 
 ### Security
 

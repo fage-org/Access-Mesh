@@ -58,7 +58,8 @@
 --     所有权保护（外部 sync UPSERT/DISABLE/DELETE 任一 mutation 分支前置 owner=access-service 即 20045，
 --     新建撞 code 由 uk 兜底），
 --     管理入口类型保留清单换值 {USER, ORG, MENU}）
---   role_type（不变）：ORG=1 / POSITION=2 / PERSONAL=3 / GROUP_ROLE=5 / BASIC_ROLE=6
+--   role_type：ORG=1 / POSITION=2 / PERSONAL=3 / BASIC_ROLE=6（4 留空；5=原分组角色，
+--     已退役不复用，T-ACCESS-170）
 --     （role_type.ORG=1 与 resource_type.ORG=29 属不同 type_key，不冲突）
 --   resource_type（终态）：MENU=1 / BUTTON=2 / API=3 / DATA=4 / ROLE=5 / USER=6 /
 --     RESOURCE=7 / SERVICE=8 / DOMAIN=9 / TYPE_DEFINITION=10 / SYSTEM_CONFIG=11 /
@@ -167,16 +168,15 @@ COMMENT ON COLUMN sys_user.credential_version IS '凭据代次；自助改密与
 COMMENT ON COLUMN sys_user.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
 -- -----------------------------------------------------------------------------
--- 4. sys_org - 统一组织表（部门/岗位/团队同表，org_type 仅标签）
+-- 4. sys_org - 统一组织表（部门/岗位/团队同表，org_type 强约束两值：1=组织 2=岗位）
 -- -----------------------------------------------------------------------------
 CREATE TABLE sys_org (
     id           BIGSERIAL PRIMARY KEY,
     tenant_id    BIGINT NOT NULL,
     parent_id    BIGINT,
-    org_type     VARCHAR(32),
+    org_type     SMALLINT NOT NULL CHECK (org_type IN (1, 2)),
     code         VARCHAR(64) NOT NULL,
     name         VARCHAR(128) NOT NULL,
-    path         VARCHAR(512),
     level        INT NOT NULL DEFAULT 1,
     sort_order   INT NOT NULL DEFAULT 0,
     leader_id    BIGINT,
@@ -192,13 +192,11 @@ CREATE TABLE sys_org (
 
 CREATE UNIQUE INDEX uk_org_code ON sys_org (tenant_id, code) WHERE delete_flag = 0;
 CREATE INDEX idx_org_parent ON sys_org (tenant_id, parent_id) WHERE delete_flag = 0;
-CREATE INDEX idx_org_path ON sys_org (tenant_id, path) WHERE delete_flag = 0;
 
 COMMENT ON TABLE sys_org IS '统一组织表：部门/岗位/团队同表；默认组织树承担用户目录语义，非默认树只管理成员关系；组织/岗位同步为 ORG resource_entity（管理权限，T-ACCESS-018 收敛，原 ADMIN_ORG 并入）和 ORG/POSITION abstract_role（角色容器），均使用业务键定位，不存权限面内部 ID';
 COMMENT ON COLUMN sys_org.parent_id IS '父节点ID，管理面创建与初始化以0表示根节点';
-COMMENT ON COLUMN sys_org.org_type IS '组织类型标签，仅分类用';
+COMMENT ON COLUMN sys_org.org_type IS '组织类型：1=组织/部门，2=岗位（CHECK 强约束两值）';
 COMMENT ON COLUMN sys_org.code IS '组织编码，租户内唯一';
-COMMENT ON COLUMN sys_org.path IS '物化路径（如 /1/3/7/），加速树查询';
 COMMENT ON COLUMN sys_org.level IS '层级深度（根节点=1），最大 10 层';
 COMMENT ON COLUMN sys_org.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
@@ -236,26 +234,31 @@ COMMENT ON COLUMN sys_org_tree_config.delete_flag IS '逻辑删除：0=未删除
 -- 6. sys_user_org - 用户-组织关联（多对多）
 -- -----------------------------------------------------------------------------
 CREATE TABLE sys_user_org (
-    id         BIGSERIAL PRIMARY KEY,
-    tenant_id  BIGINT NOT NULL,
-    user_id    BIGINT NOT NULL,
-    org_id     BIGINT NOT NULL,
-    is_primary BOOLEAN NOT NULL DEFAULT false,
-    created_by BIGINT,
-    updated_by BIGINT,
-    deleted_by BIGINT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at TIMESTAMPTZ,
-    delete_flag BIGINT NOT NULL DEFAULT 0
+    id             BIGSERIAL PRIMARY KEY,
+    tenant_id      BIGINT NOT NULL,
+    user_id        BIGINT NOT NULL,
+    org_id         BIGINT NOT NULL,
+    tree_config_id BIGINT NOT NULL,
+    is_primary     BOOLEAN NOT NULL DEFAULT false,
+    created_by     BIGINT,
+    updated_by     BIGINT,
+    deleted_by     BIGINT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_at     TIMESTAMPTZ,
+    delete_flag    BIGINT NOT NULL DEFAULT 0
 );
 
 CREATE UNIQUE INDEX uk_user_org ON sys_user_org (tenant_id, user_id, org_id) WHERE delete_flag = 0;
+-- 默认树主组织唯一：非默认树禁止写入 is_primary = true，故 is_primary = true 的有效行全部位于默认树，
+-- (tenant_id, user_id) 唯一即「每个用户在默认树内至多一个主归属」
+CREATE UNIQUE INDEX uk_user_org_primary ON sys_user_org (tenant_id, user_id) WHERE is_primary = true AND delete_flag = 0;
 CREATE INDEX idx_user_org_user ON sys_user_org (tenant_id, user_id) WHERE delete_flag = 0;
 CREATE INDEX idx_user_org_org ON sys_user_org (tenant_id, org_id) WHERE delete_flag = 0;
 
-COMMENT ON TABLE sys_user_org IS '用户-组织关联：多对多；默认树关系表示用户目录归属，非默认树关系表示业务组织成员关系；当前未持久化 tree_config_id，树归属由 org_id 落在哪棵 sys_org_tree_config.root_org_id 子树下推导（组织树根不得重叠，否则树归属歧义）';
-COMMENT ON COLUMN sys_user_org.is_primary IS '是否主组织；首期仅表示用户在默认组织树下的主归属';
+COMMENT ON TABLE sys_user_org IS '用户-组织关联：多对多；默认树关系表示用户目录归属，非默认树关系表示业务组织成员关系；tree_config_id 为关系写入时 org_id 所属的组织树配置（sys_org_tree_config.id），single_assoc 与 is_primary 按该列在 (tenant_id, user_id, tree_config_id) 维度校验，不再展开默认树反查';
+COMMENT ON COLUMN sys_user_org.tree_config_id IS '所属组织树配置ID（sys_org_tree_config.id，逻辑引用、无物理外键）';
+COMMENT ON COLUMN sys_user_org.is_primary IS '是否主组织；仅默认组织树可写 true（非默认树禁止），首期表示用户在默认组织树下的主归属';
 COMMENT ON COLUMN sys_user_org.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
 -- -----------------------------------------------------------------------------
@@ -300,7 +303,7 @@ COMMENT ON COLUMN sys_menu.delete_flag IS '逻辑删除：0=未删除，删除�
 -- -----------------------------------------------------------------------------
 -- 17. type_definition - 类型定义表（预置 + 租户可扩展，is_system 区分）
 --     本表种子为权威数值：user_type USER=1/SERVICE=2；role_type ORG=1/POSITION=2/
---     PERSONAL=3/GROUP_ROLE=5/BASIC_ROLE=6；resource_type MENU=1/BUTTON=2/API=3/DATA=4
+--     PERSONAL=3/BASIC_ROLE=6；resource_type MENU=1/BUTTON=2/API=3/DATA=4
 --     （均与 RoleType/ResourceType 枚举一致），其余按声明顺序从 5 起分配。
 -- -----------------------------------------------------------------------------
 CREATE TABLE type_definition (
@@ -500,8 +503,8 @@ COMMENT ON COLUMN abstract_user.delete_flag IS '逻辑删除：0=未删除，删
 --     角色类型说明：
 --       ORG(1) 组织：树形，随 sys_org 同事务维护
 --       POSITION(2) 职位：平铺（不可有子级），分配给用户时 user_role.relation_id 记录所属组织 abstract_role.id
---       PERSONAL(3) 个人：平铺，独立；随用户创建的生命周期机制未实现
---       GROUP_ROLE(5) 分组角色：已冻结——写入入口全部拒绝，运行时不展开存量组绑定（T-PERM-043、T-PERM-123），仅保留存量行的读取与清理
+--       PERSONAL(3) 个人：平铺，独立；随用户创建的生命周期机制未实现，手工创建入口冻结
+--                         （abstract-role/create 拒绝 20022，T-ACCESS-170）
 --       BASIC_ROLE(6) 基本角色：支持同类型嵌套（删除级联子孙），承载实际权限配置；
 --                            自定义 role_type 的角色行只能经角色同步创建（abstract-role/create 只接受预置类型值）
 --     owner_service_code 语义同 abstract_user
@@ -532,14 +535,14 @@ CREATE INDEX idx_abstract_role_parent ON abstract_role (parent_id) WHERE delete_
 CREATE UNIQUE INDEX uk_abstract_role_external ON abstract_role (tenant_id, role_type, external_id)
     WHERE external_id IS NOT NULL AND delete_flag = 0;
 
-COMMENT ON TABLE abstract_role IS '抽象角色，树形结构（parent_id）；GROUP_ROLE 和 BASIC_ROLE 通过 type_definition 区分。ORG/POSITION 由能力写编排层随组织事实同事务维护为角色容器（本地投影），外部同步拒绝。删除级联：user_role + role_resource_permission';
+COMMENT ON TABLE abstract_role IS '抽象角色，树形结构（parent_id）；角色类型经 type_definition 区分。ORG/POSITION 由能力写编排层随组织事实同事务维护为角色容器（本地投影），外部同步拒绝。删除级联：user_role + role_resource_permission';
 COMMENT ON COLUMN abstract_role.parent_id IS '父角色ID，用于树形层级；父子角色类型一致（create/move 应用层校验，同类型内嵌套合法）';
-COMMENT ON COLUMN abstract_role.role_type IS '角色类型枚举：ORG(1)组织/POSITION(2)职位/PERSONAL(3)个人/GROUP_ROLE(5)分组角色/BASIC_ROLE(6)基本角色，来自 type_definition';
+COMMENT ON COLUMN abstract_role.role_type IS '角色类型枚举：ORG(1)组织/POSITION(2)职位/PERSONAL(3)个人/BASIC_ROLE(6)基本角色，来自 type_definition（值 5 已退役不复用）';
 COMMENT ON COLUMN abstract_role.external_id IS '外部业务标识；对外接口按 tenant_id + role_type + external_id 定位角色；本地投影使用 external_id = sys_org.id 等管理事实 ID';
 COMMENT ON COLUMN abstract_role.name IS '名称';
 COMMENT ON COLUMN abstract_role.status IS '状态：0=停用 1=启用，预留扩展空间';
 COMMENT ON COLUMN abstract_role.sort_order IS '排序序号，功能角色管理面使用；ORG/POSITION 容器行投影停写（零读取方，T-ACCESS-035），列本体保留';
-COMMENT ON COLUMN abstract_role.extra IS '扩展属性(JSON)；容器行 orgType 键已消亡（语义由 role_type 承载，T-ACCESS-035）；历史 GROUP_ROLE 的 basicRoleIds 键已无写入方与读取方（运行时展开退役，T-PERM-123）';
+COMMENT ON COLUMN abstract_role.extra IS '扩展属性(JSON)；容器行 orgType 键已消亡（语义由 role_type 承载，T-ACCESS-035）';
 COMMENT ON COLUMN abstract_role.owner_service_code IS '所有权标识：access-service=管理事实派生的本地投影（禁止权限管理 API 直接修改）；NULL=人工维护或外部同步';
 COMMENT ON COLUMN abstract_role.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
@@ -804,7 +807,7 @@ CREATE INDEX idx_user_role_user ON user_role (tenant_id, abstract_user_id) WHERE
 CREATE INDEX idx_user_role_target ON user_role (tenant_id, target_type, target_id) WHERE delete_flag = 0;
 
 COMMENT ON TABLE user_role IS '用户关联表：target=abstract_role.id；POSITION 类型时 relation_id 记录所属组织 abstract_role.id，决定数据权限范围。外部系统的组织-用户关系变更须稳定映射为本表事实';
-COMMENT ON COLUMN user_role.target_type IS '关联角色类型：写路径固定为 ROLE（组织/岗位成员绑定同样写 ROLE，目标角色的类型以 abstract_role.role_type 为准）；GROUP_ROLE 仅为历史组绑定行，运行时忽略、不产生持有（T-PERM-123）';
+COMMENT ON COLUMN user_role.target_type IS '关联角色类型：写路径固定为 ROLE（组织/岗位成员绑定同样写 ROLE，目标角色的类型以 abstract_role.role_type 为准）';
 COMMENT ON COLUMN user_role.target_id IS '关联角色ID（abstract_role.id）';
 COMMENT ON COLUMN user_role.relation_id IS '关联ID，POSITION 类型时记录所属组织 abstract_role.id（由 relationKey=ORG:{orgExternalId} 解析，决定数据权限范围），其他类型时为 NULL';
 COMMENT ON COLUMN user_role.valid_from IS '生效开始时间，NULL 不限制';
@@ -1225,11 +1228,10 @@ INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, i
     (p_tenant_id, 'user_type', 'USER',        1, '人员', true, 1, 0, now(), now()),
     (p_tenant_id, 'user_type', 'SERVICE',     2, '服务', true, 2, 0, now(), now()),
     (p_tenant_id, 'user_type', 'LOCAL_USER',  3, '本地用户', true, 3, 0, now(), now()),
-    -- role_type（RoleType 枚举权威值：4 留空不可用）
+    -- role_type（RoleType 枚举权威值：4 留空不可用；5=原分组角色已退役不复用，T-ACCESS-170）
     (p_tenant_id, 'role_type', 'ORG',        1, '组织',     true, 1, 0, now(), now()),
     (p_tenant_id, 'role_type', 'POSITION',   2, '职位',     true, 2, 0, now(), now()),
     (p_tenant_id, 'role_type', 'PERSONAL',   3, '个人',     true, 3, 0, now(), now()),
-    (p_tenant_id, 'role_type', 'GROUP_ROLE', 5, '分组角色', true, 5, 0, now(), now()),
     (p_tenant_id, 'role_type', 'BASIC_ROLE', 6, '基本角色', true, 6, 0, now(), now()),
     -- resource_type（T-ACCESS-016 §13.1 终态：五组管理类型已并入 USER/ROLE/MENU/
     --   SYSTEM_CONFIG/ORG，ADMIN_SYNC_TASK 删除；
@@ -1289,7 +1291,7 @@ INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_b
 ON CONFLICT (tenant_id, resource_type, code) WHERE resource_type IS NOT NULL AND delete_flag = 0 DO NOTHING;
 
 INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, created_by, updated_by, delete_flag) VALUES
-    -- ROLE(5)：分组角色分配/撤销（MANAGE 已占 16）
+    -- ROLE(5)：角色分配/撤销（MANAGE 已占 16）
     (p_tenant_id, 5,  'ASSIGN',             '分配角色',         32, 2, 0, 0, 0),
     (p_tenant_id, 5,  'REVOKE',             '撤销角色',         64, 2, 0, 0, 0),
     -- RESOURCE(7)：更新/删除资源实体门禁

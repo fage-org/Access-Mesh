@@ -7,7 +7,7 @@
 ## 特性
 
 - **多租户数据隔离**：tenant_id 行级隔离（可信上下文 + Flex 生成 SQL 自动条件 + 自定义 SQL 显式租户约束）；支持独立平台运营账号开通、停用与恢复租户，租户用户以 tenantCode 登录
-- **树形角色模型**：ORG/POSITION/PERSONAL/GROUP_ROLE/BASIC_ROLE 五种角色类型已建模；角色管理页维护 BASIC_ROLE，PERSONAL 支持 API 与分配，GROUP_ROLE 写入冻结
+- **树形角色模型**：ORG/POSITION/PERSONAL/BASIC_ROLE 四种预置角色类型已建模；角色管理页维护 BASIC_ROLE，PERSONAL 保留类型与分配、手工创建冻结
 - **RBAC 权限引擎**：资源-操作-角色三位一体，支持条件权限和范围权限
 - **网关级鉴权**：Spring Cloud Gateway + Sa-Token，接口级白名单模式（快照本地匹配 + 30 秒撤权边界）
 - **持久化权限演示**：独立 example_db、CSV 导入、显式 SQL 行列过滤、本人快照与内部定时任务；提供[接入指南](example-service/examples/permission-demo.md)和[联合场景包](example-service/examples/permission-demo-scenarios.md)
@@ -43,7 +43,7 @@ Gateway (8080)
 
 **v0.1.0 预览版**——核心产品链路（空库 bootstrap → 登录 → 建角色授权 → 网关级鉴权生效 → 撤权 30 秒内回收）已由跨服务 E2E 测试钉死并通过；全部管理页面已切换真实接口。版本变更与已知限制见 [CHANGELOG](CHANGELOG.md)；开发历史与任务口径见 [docs/README.md](docs/README.md)。
 
-**已知限制（预览版边界）**：旧 tenantId 登录已退役，租户登录使用 tenantCode；角色管理页仅维护 BASIC_ROLE（PERSONAL 支持 API 与分配，GROUP_ROLE 写入冻结）；通用 SQL 自动改写未交付（依赖自动授权与报表范围查询已可用）；DDL 由 Flyway 管理（应用启动自动迁移；首个正式版本前重写 V1 后已有库须销毁重建）；bootstrap 单实例。
+**已知限制（预览版边界）**：旧 tenantId 登录已退役，租户登录使用 tenantCode；角色管理页仅维护 BASIC_ROLE（PERSONAL 可分配，手工创建冻结）；通用 SQL 自动改写未交付（依赖自动授权与报表范围查询已可用）；DDL 由 Flyway 管理（应用启动自动迁移；首个正式版本前重写 V1 后已有库须销毁重建）；bootstrap 单实例。
 
 ## 文档
 
@@ -76,7 +76,7 @@ docker compose --profile app up -d --build frontend gateway access-service
 
 MIT License — 详见 [LICENSE](LICENSE)（前端派生自 pure-admin-thin，上游声明保留于 [frontend/LICENSE](frontend/LICENSE)）
 
-PERSONAL（个人角色）的后端创建、授权 API 与用户详情分配入口可用；角色管理页目前只维护 BASIC_ROLE，暂不提供 PERSONAL 维护页面。GROUP_ROLE 创建与绑定仍按契约冻结。
+PERSONAL（个人角色）的授权 API 与用户详情分配入口可用，手工创建入口已冻结（生命周期待定义）；角色管理页目前只维护 BASIC_ROLE，暂不提供 PERSONAL 维护页面。
 
 局部构建推荐 `pwsh -File tools/build.ps1 access-service`，它固定执行上游一起 install 的 reactor 构建；Linux/macOS 可用 `mvn install -pl access-service -am -DskipTests`。时长、分层守护与工作区规约见 [工程验证基线](docs/ops/engineering-baseline.md)。
 

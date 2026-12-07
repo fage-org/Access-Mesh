@@ -1,8 +1,8 @@
 ---
 doc_type: problems
 title: 待解决问题清单
-counter: Q-092           # 已分配最大问题号；分配后冻结，不复用不重排
-last_updated: 2026-12-06
+counter: Q-094           # 已分配最大问题号；分配后冻结，不复用不重排
+last_updated: 2026-12-07
 ---
 
 # 待解决问题清单（pending problems）
@@ -126,12 +126,27 @@ last_updated: 2026-12-06
 
 **设想方向（未定案）**：在网关为会话存储不可用单独定义映射（503 加固定业务码），与门禁未就绪区分；或维持现状、只靠文档说明。是否统一须单独决策。
 
+<a id="q-094"></a>
+## Q-094 默认组织树多关联收窄改根后，被移出范围留有指向默认树的关系行
+
+- **状态**：open（待拍板：是否为默认树改根追加成员归属快照守卫）
+- **登记**：2026-12-07
+- **来源**：T-ACCESS-170 修复 [Q-093](#q-093) 时核出的同类残留（默认树改根路径未改）
+- **关联**：[T-ACCESS-170](tasks/T-ACCESS-170.md)；[默认组织树与用户生命周期设计](design/default-org-tree-user-lifecycle.md) §7.0
+
+**现象与证据**：默认树改根只走身份目录归属损失判定（`guardDefaultTreeRescope`，T-ORG-002 拍板）。例：`single_assoc=false` 的默认树根为 999（子组织 250、500），用户 5100 同时挂在 250 与 500 上；把默认配置的根改为 250 后，500 移出默认树。5100 在 250 仍有归属，不失去默认树归属，守卫放行。放行后 5100 在 500 上的关系行仍是 `tree_config_id=<默认配置>`，而组织 500 已不属于任何树。非默认树的同类场景由 11019 守卫拒绝（`DefaultTreeDirectoryGuardPgIT`）；默认树的这一场景已用容器探针实证（2026-12-07，临时用例未入库）：收窄放行后，500 上的关系行 `tree_config_id` 仍等于默认配置 id，而组织 500 已解析不到任何树。
+
+**影响**：① `user-org/assign` 的 `primaryOrgId` 指向这条已有关系时，所属树取自关系行快照，被判定属于默认树，主组织被置到组织 500 上，即主组织落在默认树之外（同一探针实证：`assign` 以该关系为 `primaryOrgId` 后，该行 `is_primary` 被置为 true）。② `single_assoc=true` 的默认树在单关联约束成立时不出现这种用户（每人在该树至多一条关系行），归属损失判定已覆盖。触发需同时满足：默认树多关联、收窄改根、用户同时挂在保留范围与被移出范围、之后把主组织指到被移出范围的组织。
+
+**设想方向（未定案）**：默认树改根在归属损失判定之后追加成员归属快照守卫（被移出范围上存在任一关系行即拒绝，11019）——会在多关联默认树下多拒一种现在放行的情况，收紧 T-ORG-002 拍板的「最小面」口径，须用户拍板；或维持现状，让 `user-org/assign` 对已有关系上的 `primaryOrgId` 改按组织实际所属树判定。
+
 ## 已收敛（含合并索引；详情在关联问题/任务或历史来源）
 
 > closed（合并）只关闭旧登记编号，实际问题由关联 open 条目继续承载；修复、重复与合并分别注明，不回收编号。合并依据为 2026-09-30 本次“重复或类似问题精练合并”要求，原证据见 [合并前快照](archive/2026-09-30/pending-problems-before-consolidation.md)。
 
 | Q-ID | 标题 | 收敛形态 | 关联 | 收敛日期 |
 |---|---|---|---|---|
+| <a id="q-093"></a>Q-093 | 非默认组织树改根后 sys_user_org.tree_config_id 快照失配 | 已修复（2026-12-07 随 T-ACCESS-170 实施，任务待评审确认；用户拍板按「拒绝」修）：非默认树改根后被移出范围上存在成员关系则拒绝，同类的「删除树下有成员的非默认树配置」一并拦截，共用 11019；默认树多关联收窄的同类残留转 [Q-094](#q-094) | [T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |
 | <a id="q-083"></a>Q-083 | 旧实体回写覆盖凭据、状态及删除 | 已修复：行锁/主体事务锁与请求触达列更新 | [T-ACCESS-123](archive/2026-10-18/tasks/T-ACCESS-123.md) | 2026-10-18 |
 | <a id="q-084"></a>Q-084 | 类型锁后旧缓存 | 已修复：Mapper新鲜读取与类型/操作/同步写入数据库身份 | [T-ACCESS-124](archive/2026-10-18/tasks/T-ACCESS-124.md)、[T-ACCESS-129](archive/2026-10-18/tasks/T-ACCESS-129.md) | 2026-10-18 |
 | <a id="q-085"></a>Q-085 | 岗位成员使用锁前parent | 已修复：SYS_ORG锁内结构读取与投影写入 | [T-ACCESS-125](archive/2026-10-18/tasks/T-ACCESS-125.md) | 2026-10-18 |
@@ -159,7 +174,7 @@ last_updated: 2026-12-06
 | <a id="q-059"></a>Q-059 | 管理员治理：能力守卫与最后管理员保护 | 已收敛：保底成员连续性与成员审计已实施；成员管理保留既有门禁，规则见租户生命周期 | [T-ACCESS-106](archive/2026-10-17/tasks/T-ACCESS-106.md) | 2026-10-17 |
 | <a id="q-064"></a>Q-064 | 不存在的 MVC 资源被兜底映射为 HTTP 500 | 已修复（2026-10-07 轻量清扫批）：common `GlobalExceptionHandler` 补 `NoResourceFoundException` 映射——HTTP 404 + 信封 code=404（与 SecurityException→403 映射形态一致），不再落 `Exception` 兜底 500；`ExampleServiceApplicationTest` 恢复业务端口未知路径断言（404+code=404 实跑绿；旧实现 500 已有 2026-10-06 实跑记录实证）。边界核对随批闭合：`NoHandlerFoundException` 需 `throwExceptionIfNoHandlerFound` 显式开启（默认关）本栈不可达不处理；`HttpRequestMethodNotSupportedException`（405 族）仍走兜底 500，非本条登记面不扩。架构册 `/actuator/**` 行同批订正 | —（2026-10-07 轻量清扫批，无任务卡载体） | 2026-10-07 |
 | <a id="q-058"></a>Q-058 | MenuDomainService 两个零调用树写方法（deleteWithChildren/insertBatch） | 已删除（2026-10-07 轻量清扫批）：接口+实现整体删除，全仓零调用复核（含测试）；消除无锁树批量软删 API 未来误用绕过菜单树写互斥的通道（Q-048 同型；Q-010 死方法清理先例）；menu 定向测试 28 项绿 | [T-ADMIN-031](archive/2026-10-04/tasks/T-ADMIN-031.md)（发现载体） | 2026-10-07 |
-| <a id="q-066"></a>Q-066 | sys_org.org_type 标签语义与数字解析的潜在错配 | 已修复（2026-10-07 轻量清扫批短期防御）：三处读面组装（OrgAppServiceImpl.toResp / UserAppServiceImpl 用户页 OrgBrief / UserOrgDomainServiceImpl.getUserOrgBriefs）收敛至 `OrgOperationCodeMapper.parseWireOrgType` 单源——null/空白/不可识别标签→null 降级不中断读取、历史标签 ORG/POSITION 归一 1/2、数值原样解析；红跑实证旧实现两炸法（null 与 POSITION 均 NumberFormatException，2 红）。**登记口径修正**：旧实现失败形态是信封 400「参数错误」（NumberFormatException 经 IllegalArgumentException 处理器），非登记的 500。独立边界保持：org_type schema 口径（SMALLINT+CHECK 或标签语义）未拍板未实施，脏数据现降级为 null 展示 | [T-API-011](archive/2026-10-06/tasks/T-API-011.md) | 2026-10-07 |
+| <a id="q-066"></a>Q-066 | sys_org.org_type 标签语义与数字解析的潜在错配 | 已修复（2026-10-07 轻量清扫批短期防御）：三处读面组装（OrgAppServiceImpl.toResp / UserAppServiceImpl 用户页 OrgBrief / UserOrgDomainServiceImpl.getUserOrgBriefs）收敛至 `OrgOperationCodeMapper.parseWireOrgType` 单源——null/空白/不可识别标签→null 降级不中断读取、历史标签 ORG/POSITION 归一 1/2、数值原样解析；红跑实证旧实现两炸法（null 与 POSITION 均 NumberFormatException，2 红）。**登记口径修正**：旧实现失败形态是信封 400「参数错误」（NumberFormatException 经 IllegalArgumentException 处理器），非登记的 500。独立边界随 T-ACCESS-170 收敛（2026-12-07）：`org_type` 列定为 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`，读面兼容解析 `parseWireOrgType` 随列类型收敛删除 | [T-API-011](archive/2026-10-06/tasks/T-API-011.md)、[T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |
 | <a id="q-032"></a>Q-032 | 创建挂载成员动作码与岗位裁剪边界 | closed（关联任务已验收，已确认的独立边界保持） | [T-ORG-005](archive/2026-10-04/tasks/T-ORG-005.md) | 2026-10-04 |
 | <a id="q-038"></a>Q-038 | 树过滤展示根、资源状态与父组织名称 | closed（关联任务已验收，已确认的独立边界保持） | [T-ACCESS-065](archive/2026-10-04/tasks/T-ACCESS-065.md) | 2026-10-04 |
 | <a id="q-015"></a>Q-015 | 设计、契约与代码注释漂移 | closed（文档/注释主题核对与原样 schema 验证完成；无本卡运行时行为变更） | [T-ACCESS-066](archive/2026-10-04/tasks/T-ACCESS-066.md) | 2026-10-04 |

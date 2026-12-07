@@ -131,9 +131,9 @@ class AdminXmlPaginationPgIT {
         jdbc.update("INSERT INTO sys_user (id, tenant_id, username, password, name) VALUES "
             + "(426111, " + tenant + ", 'tadmin026_su1', 'x', 'T026 系统用户一'), "
             + "(426112, " + tenant + ", 'tadmin026_su2', 'x', 'T026 系统用户二')");
-        jdbc.update("INSERT INTO sys_org (tenant_id, code, name) VALUES "
-            + "(" + tenant + ", 'TADMIN026_ORG', 'T026 组织'), "
-            + "(" + tenant + ", 'OTHER_ORG', '无关组织')");
+        jdbc.update("INSERT INTO sys_org (tenant_id, code, name, org_type) VALUES "
+            + "(" + tenant + ", 'TADMIN026_ORG', 'T026 组织', 1), "
+            + "(" + tenant + ", 'OTHER_ORG', '无关组织', 1)");
 
         // role：keyword 命中 1，count == paged 全量条数
         assertThat(abstractRoleMapper.selectRoleListCount(tenant, null, "tadmin026-role", false, null)).isEqualTo(1L);

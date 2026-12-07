@@ -303,7 +303,7 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
     /**
      * 存量双持查询（T-PERM-063 规则写路径守卫；T-PERM-075 口径扩展）。
      * <p>
-     * 候选超集按角色直接绑定反查用户（存量组绑定行不参与反查，T-PERM-123），
+     * 候选超集按角色直接绑定反查用户，
      * 收敛到原始持有窗口做区间交判定（未过期含未来窗口、含禁用持有）——与全部
      * 用户-角色写守卫同口径（U002 写时堵死），消除「绑定时拒、立规时放」双通道不一致；
      * 窗口真正不相交的双持不计。

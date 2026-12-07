@@ -3,7 +3,7 @@ doc_type: design
 title: 4.1 权限授予 前端设计（v3）
 status: adopted # v3.1 已实现；角色/组织两入口均已完成真实接口联调（T-FE-018 2026-09-02 / T-FE-037 2026-09-04）
 domain: frontend
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-07（T-ACCESS-170：分组角色类型整体退役，前端表述同步）；此前 2026-11-28
 ---
 
 # 4.1 权限授予 前端设计（v3）
@@ -32,8 +32,8 @@ last_reviewed: 2026-11-28
 9. **变更预览**：矩阵就地标记（绿=有效/新增、黄=待更新、红=待撤销，三态复用同一形态，**不使用删除线**，§3.3/§6.2）+ **右栏变更清单**（定位 / 逐条撤销）+ 底部"保存全部 / 放弃全部"。
 10. **继承默认**：默认**开**（显示含继承，页头标注"模拟 CHILD 展开视图，非运行时默认"）；**直接授权与继承用颜色区分**（直接=实色/深色，继承=淡色，来源类型用图标区分）；开关用于"只看直接授权"的干净视图（与运行时默认一致）。
 11. **条件模型（v3.1 记录级聚焦编辑）**：同一角色在同一资源/范围 + 操作 + 父权限下最多一条 MANUAL 直接授权；弹窗内**单条件**（无条件或一个条件）与 canGrant 是**聚焦授权记录**的可编辑属性。资源树复选框只控制授权的新增/保留/撤销，点击资源行聚焦后，设置区只读取和修改该聚焦记录；新勾选资源使用固定默认值（无条件、不可再授予、无子权限），不继承设置区当前值；修改任一记录不产生其他记录的变更；不做隐式覆盖——批量效率由**显式复制**（源=聚焦记录，确认覆盖）承担（§4）。
-12. **主体入口**：**两入口共用一套组件**（路由/参数区分主体类型）：角色（T-PERM-043 后仅 BASIC_ROLE，GROUP_ROLE 已隐藏）/ 组织（ORG + POSITION）；**PERSONAL 预留**（首期移除：原[个人角色计划](../../archive/2026-12-04/personal-role-lifecycle-plan.md)已取消归档，按[重构方案 §4.2](../iam-architecture-refactoring-design.md#module-3-subject-org-role)冻结手工创建入口，见 §1.1/§12 注）。原因：有角色权限的主体不一定有组织/用户权限，两类授权是独立领域能力。
-13. **分组角色（T-PERM-043 已隐藏）**：GROUP_ROLE 主体树节点不再展示（写入口已删除、extra-roles/list 已退役）；原「只读展开为基础角色」交互代码已随 2026-09-14 轻量清扫批次删除（role_inclusion 单事实源立项时从 git 历史恢复）。
+12. **主体入口**：**两入口共用一套组件**（路由/参数区分主体类型）：角色（仅 BASIC_ROLE）/ 组织（ORG + POSITION）；**PERSONAL 预留**（首期移除：原[个人角色计划](../../archive/2026-12-04/personal-role-lifecycle-plan.md)已取消归档，按[重构方案 §4.2](../iam-architecture-refactoring-design.md#module-3-subject-org-role)冻结手工创建入口，见 §1.1/§12 注）。原因：有角色权限的主体不一定有组织/用户权限，两类授权是独立领域能力。
+13. **分组角色（已退役）**：分组角色类型 `GROUP_ROLE` 已整体退役（后端 T-ACCESS-170），主体树不展示该类型（extra-roles/list 已退役）；原「只读展开为基础角色」交互代码已随 2026-09-14 轻量清扫批次删除（role_inclusion 单事实源立项时从 git 历史恢复）。
 14. **来源链计算**：**前端自算**（资源树 + `inheritMask` + list 主权限，纯函数对齐引擎语义）；list 主权限 = baseline（`includeChildren=true` 一次取全量，§6.1 加载口径）结果中过滤 `dependOn==null` 的记录——**不再单独以 `includeChildren=false` 拉取来源链输入**；仅"已有权限类型"辅助查询（T-FE-038 注记）单独使用 `includeChildren=false`；T-PERM-034 另补小字段（§12）。
 15. **页面密度与图例**：移除独立页面标题卡片，主体选择状态由左栏承担；矩阵工具栏图例拆分为“形态”和“颜色”两组：形态覆盖直接/资源继承/操作继承/组合继承/条件/可转授，颜色说明有效/新增、待更新、待撤销；子权限使用独立蓝色数量标识。
 16. **验收**：场景清单驱动（§11）。
@@ -46,13 +46,13 @@ last_reviewed: 2026-11-28
 
 | 入口 | 挂载位置                        | 主体类型                          | 左栏主体数据源                                                | 编辑能力                                                             |
 | ---- | ------------------------------- | --------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------- |
-| 角色 | 角色管理页（2.2）「权限授予/查看权限」入口按钮（文案二分 T-FE-055） | `ROLE`（T-PERM-043 后仅 BASIC_ROLE） | `abstract-role/tree`（权限中心）                              | BASIC_ROLE 可编辑（GROUP_ROLE 节点不展示，写入口已删除） |
+| 角色 | 角色管理页（2.2）「权限授予/查看权限」入口按钮（文案二分 T-FE-055） | `ROLE`（仅 BASIC_ROLE） | `abstract-role/tree`（权限中心）                              | BASIC_ROLE 可编辑 |
 | 组织 | 组织与用户页（2.1）入口：组织信息卡片「权限授予/查看权限」按钮（文案二分 T-FE-055）+ 岗位管理 Tab 岗位行操作（2026-09-04 定案） | `ORG`（ORG + POSITION）           | admin-service `org-tree`（`includePositions=true`，岗位为组织子节点，T-ADMIN-021 §4.2.1） | 可编辑（**已联调，T-FE-037，2026-09-04**）                          |
 | 个人 | 用户管理/详情页（2.1）入口      | `PERSONAL`                        | 用户列表（admin-service）                                     | **首期移除**（见下注）                                               |
 
 - 路由约定：`/perm/grant?subjectType=ROLE|ORG`（前端同一页面组件，`subjectType` 驱动主体数据源与左栏文案；`PERSONAL` 预留，首期不挂路由）。**多标签直切边界（2026-09-04 定案登记）**：multiTags 按 path+query 去重，两入口形成并存标签；直接点击切换时组件实例复用（不触发 onActivated/onMounted/query-watch），左栏树立即切换但矩阵维持旧入口主体——可见不一致态，点任意主体节点即自愈（不补 subjectType watch，避免三路刷新触发点并发的新竞态面；详见任务卡已知边界）。
 - 主体切换：左栏树选中即切换查看目标；**未保存变更在切换主体/离开时拦截**（§6.4）。
-- **GROUP_ROLE 展开（T-PERM-043 隐藏）**：主体树过滤仅保留 BASIC_ROLE，GROUP_ROLE 节点整棵裁掉（`extra-roles/list` 已退役；展开虚拟容器机制随 2026-09-14 轻量清扫批次删除）。
+- **主体树过滤**：仅保留 BASIC_ROLE（分组角色类型已整体退役，后端 T-ACCESS-170；`extra-roles/list` 已退役，展开虚拟容器机制随 2026-09-14 轻量清扫批次删除）。
 - **树启用态过滤（T-PERM-022，设计定案）**：角色入口 `getRoleTree({domainCode: null, enabledOnly: true})`——树接口默认返回全部有效角色（角色管理页需见禁用、可再启用），授权页主体树仅取启用（前端入参后端 SQL 过滤，api-contract §6.10.3）；T-FE-036 既有的节点禁用标记渲染保留为防御展示（正常链路禁用节点不达前端）。**组织入口同口径**（2026-09-04 定案）：`getOrgTree({includePositions: true, status: 1})` 仅启用组织/岗位可作授权目标（对齐角色入口先例；接受节点级过滤副作用——停用父组织下启用子树在本页不可见，用户管理页组织树不受影响）；`ORG:VIEW` 缺失时左栏占位不发请求（§10 轨道 1），岗位按调用者 `ORG:VIEW_POSITION` 后端裁剪（前端不探查）。
 - **组织入口 GrantContext 派生（T-FE-037 已实现）**：组织节点（orgType=1）→ `roleTypeCode: "ORG"`、岗位节点（orgType=2）→ `"POSITION"`；`roleExternalId = String(sys_org.id)`（对齐 abstract_role 投影 external_id，`LocalProjectionDomainServiceImpl.upsertAdminOrg`）；两入口 list/apply-grant-plan 请求结构一致（`domainCode` 恒 null）。
 - 权限接线：各入口按 `subjectType` 映射能力门控（§10）。
@@ -99,7 +99,6 @@ GrantContext = { domainCode, roleTypeCode, roleExternalId }
 | 入口 | 选中节点                     | roleTypeCode | roleExternalId                                                                            | domainCode          |
 | ---- | ---------------------------- | ------------ | ----------------------------------------------------------------------------------------- | ------------------- |
 | ROLE | BASIC_ROLE 角色              | `BASIC_ROLE` | 角色 `externalId`（角色树接口返回）                                                       | **恒 null**（P1-1） |
-| ROLE | ~~GROUP_ROLE 展开子节点~~（T-PERM-043 后不可达，展开机制 2026-09-14 已删） | `BASIC_ROLE` | 子节点（基础角色）`externalId` | 同上 |
 | ORG  | 组织节点（orgType=ORG）      | `ORG`        | `String(节点 id)`（即 `sys_org.id`，对齐 api-contract L656 示例 `roleExternalId:"2001"`） | **恒 null**（P1-1） |
 | ORG  | 岗位节点（orgType=POSITION） | `POSITION`   | `String(节点 id)`                                                                         | 同上                |
 
@@ -375,9 +374,9 @@ interface MatrixContext {
 ### 6.5 提交状态机（工程加固简化，2026-08-02 确认）
 
 - **Pinia store `grant-store.ts`**（T-FE-036 内新建，不复用现有全局 store）：提交状态用 **discriminated union** 表达，保持 `idle` / `dirty` / `saving` / `saveFailed` 四态；内部管理页低频，超时由“提示刷新确认”覆盖，不做自动恢复 machinery。
-- **页面 capability 与状态正交**：顶层 `capability: 'edit' | 'view'` **仅由门禁派生**（ROLE:VIEW -> view；ROLE:MANAGE -> edit；GROUP_ROLE 主体 -> view 一支随 T-PERM-043 主体树隐藏而不可达）——**实现口径（T-FE-055 外评处置，2026-09-20）**：hook 以 `canManage` 响应式派生（`computed`），权限热刷新（T-FE-048 refreshSessionCapability）后即时重算（升权即时可授权/降权即时只读），未选主体不再是 view 态；旧「主体加载成功时 `setCapability` 快照」退役（快照在热刷新/未选主体形态下与门禁真相失真——codex 外评 P2，快照字段与 action 已从 grant-store 删除）；**不再由 AUTO_DEP 派生**。AUTO_DEP 降为**记录级** `readonlyReason: 'AUTO_DEP' | null`：AUTO_DEP 记录禁编辑/删除 + 悬浮标注（**不禁用整个单元格**，并存 MANUAL 记录仍可编辑/添加），与页面状态机互不干扰（同一页 MANUAL 可编辑 + AUTO_DEP 记录只读共存）。**降权边界（T-FE-055 处置，2026-09-20 用户拍板登记不修）**：降权瞬间已打开的授权弹窗仍可确认进草稿（`handleDialogConfirm` 不做能力校验），footer 保存入口随降权隐藏形成「有草稿、无保存入口」暂态——fail-safe（后端 `applyGrantPlan` 有 `ROLE:MANAGE` 门禁兜底、草稿仅存本地无副作用，可放弃或待权限恢复后保存），且该态不可从正常入口进入（view 用户无法打开弹窗）。
+- **页面 capability 与状态正交**：顶层 `capability: 'edit' | 'view'` **仅由门禁派生**（ROLE:VIEW -> view；ROLE:MANAGE -> edit）——**实现口径（T-FE-055 外评处置，2026-09-20）**：hook 以 `canManage` 响应式派生（`computed`），权限热刷新（T-FE-048 refreshSessionCapability）后即时重算（升权即时可授权/降权即时只读），未选主体不再是 view 态；旧「主体加载成功时 `setCapability` 快照」退役（快照在热刷新/未选主体形态下与门禁真相失真——codex 外评 P2，快照字段与 action 已从 grant-store 删除）；**不再由 AUTO_DEP 派生**。AUTO_DEP 降为**记录级** `readonlyReason: 'AUTO_DEP' | null`：AUTO_DEP 记录禁编辑/删除 + 悬浮标注（**不禁用整个单元格**，并存 MANUAL 记录仍可编辑/添加），与页面状态机互不干扰（同一页 MANUAL 可编辑 + AUTO_DEP 记录只读共存）。**降权边界（T-FE-055 处置，2026-09-20 用户拍板登记不修）**：降权瞬间已打开的授权弹窗仍可确认进草稿（`handleDialogConfirm` 不做能力校验），footer 保存入口随降权隐藏形成「有草稿、无保存入口」暂态——fail-safe（后端 `applyGrantPlan` 有 `ROLE:MANAGE` 门禁兜底、草稿仅存本地无副作用，可放弃或待权限恢复后保存），且该态不可从正常入口进入（view 用户无法打开弹窗）。
 - **baseline 迁移规则**：`baseline` 只在 `apply-grant-plan` **明确成功**后切换（响应返回新权限结果）；失败 -> 条目保留标红，提示“保存失败，请重试”（整体重试，前端 saving 期间按钮 disabled 防重复提交）；**超时/网络未知** -> 提示“网络异常，请刷新页面确认当前状态”，管理员刷新 list 自行判断（不做自动 list 对比 + 重放）。
-- **readonly 派生**：页面 capability 由门禁（ROLE:VIEW/MANAGE）派生（GROUP_ROLE 主体派生支随 T-PERM-043 不可达）；记录级 readonlyReason 由 AUTO_DEP 派生，两者正交。
+- **readonly 派生**：页面 capability 由门禁（ROLE:VIEW/MANAGE）派生；记录级 readonlyReason 由 AUTO_DEP 派生，两者正交。
 - 状态机为 T-FE-036 实现要点（DoD：S5 相关场景必须走状态机路径验证）。
 - **baseline 迁移（请求粒度）**：请求成功后才整体移入新 baseline（草稿只保留未成功请求的条目）；再次进入页面以最新 baseline 为准。
 - 离开保护：存在未保存变更时，路由切换/刷新/切换主体 -> 确认提示（ElMessageBox）。
@@ -470,7 +469,7 @@ interface MatrixContext {
 
 ## 11. 验收场景清单（T-FE-036/T-FE-038/T-FE-039/**T-FE-040（v3.1 记录级聚焦编辑，2026-08-08 登记）** 拆分子任务依据；S1~S11 全套）
 
-- **S1 两入口**：角色/组织入口分别进入，左栏主体树正确（T-PERM-043 后角色入口仅 BASIC_ROLE；GROUP_ROLE 只读/展开交互已不可达，历史验收步骤随读模型恢复立项时回归）。（个人入口首期移除，P1-4）
+- **S1 两入口**：角色/组织入口分别进入，左栏主体树正确（角色入口仅 BASIC_ROLE）。（个人入口首期移除，P1-4）
 - **S2 查看矩阵**：继承默认开；来源形态正确区分直接/资源继承/操作继承/双重继承（实色/淡色 + 上/右/组合箭头；**AUTO_DEP 无独立来源图标，来源属性在悬浮详情标注**）；两开关可独立关闭；操作列可配置（增删列，刷新后保留）；树形行展开/折叠/搜索；**ALL 虚拟行**（含范围标识、与实例行互斥）；悬浮详情正确（来源链/条件/范围/canGrant/createdAt/childCount，**条件/范围/可授予并入详情不占格**）；多来源并存正确展示；**AUTO_DEP 只读**（不可编辑/删除，**只读落实到记录/详情项、不禁用整个单元格**，并存 MANUAL 仍可编辑）；**多来源聚合归并正确**（含 AUTO_DEP 参与聚合；直接+继承并存取实色、两段继承并存组合箭头、任一 canGrant=true 粗黑边框、全部有条件条纹、任一无条件来源时普通填充且其他条件来源仅在详情中展示）；绿/黄/红三态各最多一个聚合图标；子权限用独立蓝色数量标识且继承格不复制。**（✅ T-FE-039 已实现，2026-08-08）**
 - **S3 授权弹窗（v3.1 记录级聚焦编辑）**：打开即见资源树；未选操作时只读，选择操作后已有 INSTANCE 授权正确勾选；**矩阵无权限单元格打开时自动聚焦 initial 资源**（未授权也聚焦，设置区只读展示默认值）；**复选框切换勾选**（取消已有节点生成 remove、新勾选生成 add 且属性=新增默认值），**点击行其余区域聚焦该记录**；**焦点为空时首次勾选自动聚焦，焦点非空时批量勾选不抢焦点**；未授权资源可聚焦（设置区只读，勾选后启用）；聚焦记录的条件/canGrant 修改只生成该记录自己的 update，不产生其他记录变更；**取消勾选焦点记录时焦点清空**；聚焦记录带条件且当前角色已加载来源中存在其他无条件来源时展示有效来源提示（限定当前角色，不声称用户级最终权限）；**显式复制**：源=聚焦记录的条件+再授予，目标=已勾选 MANUAL 记录多选+确认覆盖，不复制子权限，条件非空时目标 canGrant=false；右上角“全量”可新增/保留/撤销当前类型 ALL（ALL 焦点=ALL 虚拟记录，可独立配置条件/再授予/子权限）；子权限入口在设置区、挂载到聚焦记录（单父记录上下文），资源类型选择按 SUB_PERM 允许集过滤（ALLOW_ALL/ALLOW_LIST/ALLOW_NONE），**启用条件=焦点为有效 MANUAL 或待新增 add 草稿**（未授权/仅 AUTO_DEP 槽位时禁用）；**焦点=MANUAL 编辑槽位**（仅 AUTO_DEP 来源的资源行也可聚焦，勾选创建并存 MANUAL，AUTO_DEP 只在详情只读）；**取消勾选焦点记录：焦点清空+草稿 suspended**（同弹窗重新勾选恢复；提交时 baseline 记录生成 remove、待新增 add 草稿取消整个变更组、取消弹窗恢复进入前页面草稿）；**选择 ALL 聚焦 ALL 槽位，取消 ALL 回 INSTANCE 清空焦点**；**条件选择/复制条件无 CONDITION:VIEW 门禁**（产品确认条件规则全租户开放）；**停用条件**：新选仅启用（停用灰显）、存量停用绑定回显标注"条件已停用"且未改 conditionCode 时保存保留、**源条件停用时复制入口禁用**（提示"请先选择启用条件或清除条件后再复制"，避免隐式清空目标条件导致权限扩大）；**显式复制启用条件=焦点为有效 MANUAL 或待新增草稿**，目标排除源、跳过同值、add 就地改属性、update 合并单条、禁止同一 id 追加多条 update、**合并后 after==before 归一化删除**；**已勾选/待撤销 MANUAL 节点行内显示紧凑摘要**（条件/再授予/子权限数/草稿状态，remove 显示红色待撤销）；取消弹窗不泄漏草稿，确认后主子权限一起进入变更清单；无步骤编号和独立现状表；确定后矩阵实时 diff；**确定语义只匹配 MANUAL**（AUTO_DEP 不进比对）。
 - **S4 权限详情**：授权记录、来源、条件、子权限、草稿状态均可查看；不显示添加、编辑、删除入口，点击详情不产生授权变更。
@@ -519,7 +518,7 @@ interface MatrixContext {
 - **引擎双写消除（方案三）**：后端 `GoldenFixturePgIT` 使用同一 fixtures 用例集输出权威结果；前端读同一 fixtures 逐例比对（CI 失败）；用例集现为 5 例（组合位/ALL/资源继承/操作继承/两段组合来源——`global-fallback` 用例随全局操作概念退役移除，2026-08-30）；配置读模型（后端视图聚合接口）记为**演进方向**，当前不实现。**fixtures 载体（T-FE-036 落地注记，2026-08-02）**：立项时后端 GoldenFixtureTest 尚未启动，用例集（原 6 例，现 5 例——global-fallback 随全局操作概念退役移除）由 T-FE-036 按 §3.5 语义先行定义于 **`frontend/src/views/perm/grant/utils/source-chain.fixtures.json`**（权威用例源，含语义说明与期望输出全字段），前端 `source-chain.spec.ts` 逐例全字段断言；**后端已随 T-PERM-034 落地（2026-08-30）**：`GoldenFixturePgIT`（真库容器）把用例集种入 PostgreSQL 后用运行时引擎逐（资源×操作）评估、与 expected.cells 等价比对（nodeClosure 语义映射为 {资源}∪祖先链逐点判定取或——引擎实例判定按查询实体精确加载、继承展开为展示性克隆，见 core-flows §资源继承展开）。比对过程曾抓出并修复一处引擎缺口：全局操作位此前不参与掩码计算（后随全局操作概念退役整体移除，2026-08-30 T-PERM-049）。
 - **端点契约（方案四）**：`docs/contracts/perm-grant.schema.json` 已删除，不做说明性机器校验；报文契约回归 `api-contract.md §6.4/§6.5/§6.5.1/§6.5.2` 单一来源，补结构约束（统一响应壳/跨字段 INSTANCE-ALL 约束/local-date-time/grantedBits 十进制字符串/错误码枚举（含 20041/20042/20043）/plan 结构/无 clientRequestId）；结构校验由后端 `prevalidateGrantPlan` 运行时执行；Java DTO 手工对齐 api-contract。
 
-> 注（P1-4）：个人入口（PERSONAL）首期移除；原[个人角色计划](../../archive/2026-12-04/personal-role-lifecycle-plan.md)（T-ACCESS-162）已取消归档，按[重构方案 §4.2](../iam-architecture-refactoring-design.md#module-3-subject-org-role)冻结 `PERSONAL` 手工创建入口，待未来明确定义生命周期时另行立项。
+> 注（P1-4）：个人入口（PERSONAL）首期移除；原[个人角色计划](../../archive/2026-12-04/personal-role-lifecycle-plan.md)（T-ACCESS-162）已取消归档，按[重构方案 §4.2](../iam-architecture-refactoring-design.md#module-3-subject-org-role)冻结 `PERSONAL` 手工创建入口（T-ACCESS-170 已落地：`abstract-role/create` 拒绝 20022），待未来明确定义生命周期时另行立项。
 
 本页只依赖 list + apply-grant-plan + 资源树/操作/条件等只读接口（T-PERM-043 后不再依赖 extra-roles/list，该接口已退役）；**已删除的 save/revoke/children/add-child/remove-child（无映射 404）不得由本页调用（亦无从调用）**。
 

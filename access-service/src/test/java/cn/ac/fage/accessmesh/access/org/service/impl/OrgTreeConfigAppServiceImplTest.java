@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -46,6 +47,8 @@ import static org.mockito.Mockito.when;
  * ② 默认树身份目录守卫（T-ORG-002，拍板最小面）：切默认/改默认配置根将使用户失去
  * 身份目录归属时整体拒绝（ORG_TREE_CONFIG_DEFAULT_PROTECTED，提示受影响人数）、
  * 删除默认配置行无条件拒绝、空租户与安全扩围放行。
+ * ③ 非默认树成员归属快照守卫（T-ACCESS-170）：sys_user_org.tree_config_id 是关系写入时的快照，
+ * 非默认树改根后被移出范围内存在成员、或删除树下存在成员的非默认树配置时整体拒绝（11019）。
  * </p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -154,7 +157,7 @@ class OrgTreeConfigAppServiceImplTest {
         private SysOrg org(Long id) {
             SysOrg org = new SysOrg();
             org.setId(id);
-            org.setOrgType("1");
+            org.setOrgType(1);
             return org;
         }
 
@@ -307,6 +310,125 @@ class OrgTreeConfigAppServiceImplTest {
     }
 
     @Nested
+    @DisplayName("非默认树成员归属快照守卫（T-ACCESS-170）")
+    class NonDefaultTreeMemberGuard {
+
+        private SysOrgTreeConfig config(Long id, Long rootOrgId) {
+            SysOrgTreeConfig config = new SysOrgTreeConfig();
+            config.setId(id);
+            config.setTenantId(TENANT_ID);
+            config.setRootOrgId(rootOrgId);
+            config.setTreeName("树");
+            config.setTreeType("CUSTOM");
+            config.setIsDefault(false);
+            return config;
+        }
+
+        private OrgTreeConfigUpdateReq rescope(Long configId, Long newRootOrgId) {
+            return new OrgTreeConfigUpdateReq(configId, newRootOrgId, null, null, null);
+        }
+
+        @Test
+        @DisplayName("update：改根后被移出范围存在成员 → 拒绝（11019 提示人数；旧实现必红）")
+        void updateWithMembersInRemovedRangeRejected() {
+            SysOrgTreeConfig existing = config(7L, 10L);
+            when(orgTreeConfigMapper.selectByIdSafe(TENANT_ID, 7L)).thenReturn(existing);
+            when(orgDomainService.getDescendantIdsIncludingSelf(TENANT_ID, 50L)).thenReturn(List.of(50L));
+            when(orgTreeConfigDomainService.findUsersInRemovedRange(TENANT_ID, List.of(10L), Set.of(50L)))
+                .thenReturn(Set.of(100L));
+
+            BizException error = catchThrowableOfType(
+                () -> service.updateOrgTreeConfig(rescope(7L, 50L)), BizException.class);
+
+            assertThat(error).isNotNull();
+            assertThat(error).extracting("errorCode").isEqualTo(11019);
+            assertThat(error.getMessage())
+                .contains("将移出组织树的组织下存在 1 名用户归属")
+                .contains("请先移除相关成员关系");
+            verify(orgTreeConfigMapper, never()).update(any(SysOrgTreeConfig.class));
+        }
+
+        @Test
+        @DisplayName("update：改根后被移出范围无成员 → 放行；保留范围取新根子树")
+        void updateWithoutMembersInRemovedRangeAllowed() {
+            SysOrgTreeConfig existing = config(7L, 11L);
+            when(orgTreeConfigMapper.selectByIdSafe(TENANT_ID, 7L)).thenReturn(existing);
+            when(orgDomainService.getDescendantIdsIncludingSelf(TENANT_ID, 10L)).thenReturn(List.of(10L, 11L));
+
+            service.updateOrgTreeConfig(rescope(7L, 10L));
+
+            verify(orgTreeConfigDomainService)
+                .findUsersInRemovedRange(TENANT_ID, List.of(11L), Set.of(10L, 11L));
+            verify(orgTreeConfigMapper).update(existing);
+        }
+
+        @Test
+        @DisplayName("update：默认配置改根不走快照守卫（默认树语义由身份目录守卫承载）")
+        void defaultConfigRescopeDoesNotUseSnapshotGuard() {
+            SysOrgTreeConfig existing = config(1L, 11L);
+            existing.setIsDefault(true);
+            when(orgTreeConfigMapper.selectByIdSafe(TENANT_ID, 1L)).thenReturn(existing);
+            when(orgDomainService.selectValidById(TENANT_ID, 10L)).thenReturn(new SysOrg());
+            when(orgTreeConfigDomainService.findDefaultConfigs(TENANT_ID)).thenReturn(List.of(existing));
+            when(orgDomainService.getDescendantIdsIncludingSelf(TENANT_ID, 11L)).thenReturn(List.of(11L));
+            when(orgDomainService.getDescendantIdsIncludingSelf(TENANT_ID, 10L)).thenReturn(List.of(10L, 11L));
+
+            service.updateOrgTreeConfig(rescope(1L, 10L));
+
+            verify(orgTreeConfigDomainService)
+                .findUsersLosingDefaultHome(TENANT_ID, Set.of(11L), Set.of(10L, 11L));
+            verify(orgTreeConfigDomainService, never()).findUsersInRemovedRange(anyLong(), any(), any());
+            verify(orgTreeConfigMapper).update(any(SysOrgTreeConfig.class));
+        }
+
+        @Test
+        @DisplayName("update：非默认配置原根为空（树从未有范围）→ 无成员可失配，不查成员直接放行")
+        void updateConfigWithoutPreviousRootSkipsSnapshotGuard() {
+            SysOrgTreeConfig existing = config(7L, null);
+            when(orgTreeConfigMapper.selectByIdSafe(TENANT_ID, 7L)).thenReturn(existing);
+
+            service.updateOrgTreeConfig(rescope(7L, 50L));
+
+            verify(orgTreeConfigDomainService, never()).findUsersInRemovedRange(anyLong(), any(), any());
+            verify(orgTreeConfigMapper).update(any(SysOrgTreeConfig.class));
+        }
+
+        @Test
+        @DisplayName("delete：非默认配置树下存在成员 → 整批拒绝（11019 提示人数），不执行软删（旧实现必红）")
+        void deleteNonDefaultConfigWithMembersRejected() {
+            SysOrgTreeConfig defaultConfig = config(1L, 10L);
+            defaultConfig.setIsDefault(true);
+            when(orgTreeConfigDomainService.findDefaultConfigs(TENANT_ID)).thenReturn(List.of(defaultConfig));
+            when(orgTreeConfigMapper.selectAllValid(TENANT_ID))
+                .thenReturn(List.of(defaultConfig, config(7L, 70L)));
+            when(orgTreeConfigDomainService.findUsersInRemovedRange(TENANT_ID, List.of(70L), Set.of()))
+                .thenReturn(Set.of(100L, 101L));
+
+            BizException error = catchThrowableOfType(
+                () -> service.deleteOrgTreeConfigs(new IdsReq(List.of(7L))), BizException.class);
+
+            assertThat(error).isNotNull();
+            assertThat(error).extracting("errorCode").isEqualTo(11019);
+            assertThat(error.getMessage())
+                .contains("组织树下存在 2 名用户归属")
+                .contains("请先移除相关成员关系");
+            verify(orgTreeConfigMapper, never()).softDeleteBatch(anyLong(), any(), any());
+        }
+
+        @Test
+        @DisplayName("delete：非默认配置树下无成员 → 放行软删")
+        void deleteNonDefaultConfigWithoutMembersAllowed() {
+            when(orgTreeConfigDomainService.findDefaultConfigs(TENANT_ID)).thenReturn(List.of());
+            when(orgTreeConfigMapper.selectAllValid(TENANT_ID)).thenReturn(List.of(config(7L, 70L)));
+
+            service.deleteOrgTreeConfigs(new IdsReq(List.of(7L)));
+
+            verify(orgTreeConfigDomainService).findUsersInRemovedRange(TENANT_ID, List.of(70L), Set.of());
+            verify(orgTreeConfigMapper).softDeleteBatch(eq(TENANT_ID), eq(List.of(7L)), any());
+        }
+    }
+
+    @Nested
     @DisplayName("权威读取入锁（外评 R3：锁内同语句重读命中 MyBatis 会话级一级缓存）")
     class AuthoritativeReadInsideLock {
 
@@ -324,7 +446,7 @@ class OrgTreeConfigAppServiceImplTest {
         private SysOrg org(Long id) {
             SysOrg org = new SysOrg();
             org.setId(id);
-            org.setOrgType("1");
+            org.setOrgType(1);
             return org;
         }
 

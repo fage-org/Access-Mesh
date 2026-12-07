@@ -71,11 +71,10 @@ class UserRoleWriteProjectionPgIT {
 
     private static final Long TENANT = 1L;
 
-    /** type_definition 种子：user_type/LOCAL_USER=3、USER=1；role_type/BASIC_ROLE=6、GROUP_ROLE=5 */
+    /** type_definition 种子：user_type/LOCAL_USER=3、USER=1；role_type/BASIC_ROLE=6 */
     private static final int USER_TYPE_LOCAL = 3;
     private static final int USER_TYPE_EXTERNAL = 1;
     private static final int ROLE_TYPE_BASIC = 6;
-    private static final int ROLE_TYPE_GROUP = 5;
     /** resource_type 种子：USER=6、ROLE=5；CRUD 预置 CREATE=1/UPDATE=4/DELETE=8，ROLE:MANAGE=16（USER:MANAGE 已随 T-ACCESS-034 退役） */
     private static final int RESOURCE_TYPE_USER = 6;
     private static final int RESOURCE_TYPE_ROLE = 5;
@@ -365,105 +364,27 @@ class UserRoleWriteProjectionPgIT {
         assertThat(disabledRow.get("name")).isEqualTo("t019-ext-disabled");
     }
 
-    /**
-     * T-PERM-123：GROUP_ROLE 运行时展开退役——存量组绑定行不产生权限，组内基础角色上的授权不随组绑定生效；
-     * 删除组角色保持可用并级联子孙（存量行的清理通道）。旧实现经组展开让组成员获得组内基础角色的权限
-     * （本用例在旧实现下失败）。
-     */
     @Test
-    @DisplayName("存量组绑定不产生权限；删除组角色保持可用并级联子孙")
-    void legacyGroupBindingShouldNotGrantWhileGroupDeleteStaysAvailable() {
-        Long creator = insertSubject("t019-op-group", "组角色操作者");
-        Long creatorRole = insertBasicRole("t019-holder-group", "组角色操作者角色");
+    @DisplayName("T-ACCESS-170：通用 create 入口拒绝 PERSONAL 手工创建(20022)；BASIC_ROLE 创建不受影响")
+    void personalRoleCreateShouldBeRejectedWithTypeMismatch() {
+        Long creator = insertSubject("t170-op-reject-personal", "个人角色拒绝操作者");
+        Long creatorRole = insertBasicRole("t170-holder-reject-personal", "个人角色拒绝操作者角色");
         insertUserRole(creator, creatorRole);
         insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
         bindOperator(creator);
 
-        // 存量组角色行与组绑定行经 JDBC 直插模拟历史数据（写入口已全部拒绝）；
-        // 基础角色仍经生产写路径创建
-        Long groupId = insertGroupRole("t019-ext-group", "组角色");
-        RoleResp basic = roleManageAppService.createRole(
-            TENANT, new RoleCreateReq(null, "BASIC_ROLE", "t019-ext-group-basic", "组内基础角色", null, null), creator);
-        attachGroupChild(basic.id(), groupId, "组内基础角色");
-
-        Long member = insertSubject("t019-member", "组成员");
-        insertGroupBinding(member, groupId);
-        insertScopeAllRolePerm(basic.id(), RESOURCE_TYPE_ROLE, CREATE_BIT);
-
-        // 组绑定被忽略：组内基础角色上的授权不产生权限
-        assertThat(queryGate.hasPermissionByCode(
-            TENANT, member, "ROLE", null, "CREATE")).isFalse();
-
-        // 删除组角色（delete 保持可用，级联子孙基础角色）：角色事实与两投影
-        // （组=装配补建、BASIC=生产产出）均软删
-        roleManageAppService.deleteRoles(TENANT, List.of(groupId), creator);
-        assertThat(((Number) jdbc.queryForMap(
-            "SELECT delete_flag FROM abstract_role WHERE id = ?", groupId)
-            .get("delete_flag")).longValue()).isNotZero();
-        assertThat(((Number) resourceRow(RESOURCE_TYPE_ROLE, String.valueOf(groupId))
-            .get("delete_flag")).longValue()).isNotZero();
-        assertThat(((Number) resourceRow(RESOURCE_TYPE_ROLE, String.valueOf(basic.id()))
-            .get("delete_flag")).longValue()).isNotZero();
-    }
-
-    @Test
-    @DisplayName("T-PERM-043：通用 create/update 入口拒绝 GROUP_ROLE(20022)；BASIC_ROLE 创建不受影响")
-    void groupRoleWriteEntriesShouldBeRejectedWithTypeMismatch() {
-        Long creator = insertSubject("t019-op-reject-group", "组角色拒绝操作者");
-        Long creatorRole = insertBasicRole("t019-holder-reject-group", "组角色拒绝操作者角色");
-        insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
-        bindOperator(creator);
-
-        // createRole 显式拒绝 GROUP_ROLE，复用 ROLE_TYPE_MISMATCH(20022)
+        // createRole 显式拒绝 PERSONAL，复用 ROLE_TYPE_MISMATCH(20022)；不落角色事实
         assertThatThrownBy(() -> roleManageAppService.createRole(
-                TENANT, new RoleCreateReq(null, "GROUP_ROLE", "t019-ext-reject-group", "被拒组角色", null, null), creator))
+                TENANT, new RoleCreateReq(null, "PERSONAL", "t170-ext-reject-personal", "被拒个人角色", null, null), creator))
             .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
             .extracting(ex -> ((cn.ac.fage.accessmesh.common.exception.BizException) ex).getErrorCode())
             .isEqualTo(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
-        assertThat(countRoleByExternalId("t019-ext-reject-group")).isZero();
+        assertThat(countRoleByExternalId("t170-ext-reject-personal")).isZero();
 
-        // updateRole 按目标现行类型拒绝（JDBC 直插的存量组角色行），事实未被触碰
-        Long groupId = insertGroupRole("t019-ext-legacy-group", "存量组角色");
-        assertThatThrownBy(() -> roleManageAppService.updateRole(
-                TENANT, groupId, "改名被拒", null, null, null, null, creator))
-            .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
-            .extracting(ex -> ((cn.ac.fage.accessmesh.common.exception.BizException) ex).getErrorCode())
-            .isEqualTo(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
-        assertThat(jdbc.queryForMap(
-            "SELECT name, status FROM abstract_role WHERE id = ?", groupId))
-            .containsEntry("name", "存量组角色")
-            .containsEntry("status", 1);
-
-        // BASIC_ROLE 创建不受影响（首期唯一功能角色）
+        // BASIC_ROLE 创建不受影响
         RoleResp basic = roleManageAppService.createRole(
-            TENANT, new RoleCreateReq(null, "BASIC_ROLE", "t019-ext-basic-ok", "基础角色不受影响", null, null), creator);
+            TENANT, new RoleCreateReq(null, "BASIC_ROLE", "t170-ext-basic-ok", "基础角色不受影响", null, null), creator);
         assertThat(basic.id()).isNotNull();
-    }
-
-    @Test
-    @DisplayName("T-PERM-097：绑定面拒绝 GROUP_ROLE 目标——assign 绑存量组角色 20022 且零副作用（旧实现绑上零权限假角色，本用例必红）")
-    void groupRoleBindingShouldBeRejectedOnAssign() {
-        Long operator = insertSubject("t097-op-bind-group", "组绑定拒绝操作者");
-        Long operatorRole = insertBasicRole("t097-op-role-bind-group", "组绑定拒绝操作者角色");
-        insertUserRole(operator, operatorRole);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
-        bindOperator(operator);
-        Long groupId = insertGroupRole("t097-group-target", "存量组角色");
-
-        UserAssignRoleReq req = new UserAssignRoleReq(List.of(
-            new UserAssignRoleReq.AssignItem(
-                "LOCAL_USER", "t097-op-bind-group", null, "GROUP_ROLE", "t097-group-target", null, null, null)
-        ));
-        assertThatThrownBy(() -> userManageAppService.assignRole(TENANT, req))
-            .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
-            .extracting(ex -> ((cn.ac.fage.accessmesh.common.exception.BizException) ex).getErrorCode())
-            .isEqualTo(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.ROLE_TYPE_MISMATCH.getCode());
-        assertThat(jdbc.queryForObject(
-            "SELECT count(*) FROM user_role WHERE tenant_id = ? AND target_id = ? AND delete_flag = 0",
-            Long.class, TENANT, groupId)).isZero();
     }
 
     // ===== 数据装配（jdbc 直插事实/授权，先于相关主体首次引擎调用） =====
@@ -487,41 +408,10 @@ class UserRoleWriteProjectionPgIT {
             Long.class, TENANT, ROLE_TYPE_BASIC, externalId, name);
     }
 
-    /**
-     * 存量组角色行经 JDBC 直插模拟历史数据（createRole 已拒绝 GROUP_ROLE，T-PERM-043）；
-     * 同步补建 ROLE 投影（对齐原 createRole 生产副作用），否则 moveRole 挂子角色时
-     * upsertRoleResource 因父投影缺失 fail-closed。
-     */
-    private Long insertGroupRole(String externalId, String name) {
-        Long id = jdbc.queryForObject(
-            "INSERT INTO abstract_role (tenant_id, role_type, external_id, name, status, parent_id, extra) "
-                + "VALUES (?, ?, ?, ?, 1, NULL, '{}') RETURNING id",
-            Long.class, TENANT, ROLE_TYPE_GROUP, externalId, name);
-        localProjectionDomainService.upsertRoleResource(TENANT, id, name, 1, null);
-        return id;
-    }
-
-    /**
-     * T-PERM-022：moveRole 已拒绝跨类型（BASIC 挂 GROUP），存量组树装配改 JDBC 直改
-     * parent_id + 投影镜像（与 moveRole 生产副作用等价的数据态；模拟历史数据的夹具，
-     * 装配先于任何引擎调用，无需缓存失效）。
-     */
-    private void attachGroupChild(Long roleId, Long parentId, String name) {
-        jdbc.update("UPDATE abstract_role SET parent_id = ? WHERE id = ? AND tenant_id = ?",
-            parentId, roleId, TENANT);
-        localProjectionDomainService.upsertRoleResource(TENANT, roleId, name, 1, parentId);
-    }
-
     private void insertUserRole(Long abstractUserId, Long targetRoleId) {
         jdbc.update(
             "INSERT INTO user_role (tenant_id, abstract_user_id, target_type, target_id) VALUES (?, ?, 'ROLE', ?)",
             TENANT, abstractUserId, targetRoleId);
-    }
-
-    private void insertGroupBinding(Long abstractUserId, Long groupRoleId) {
-        jdbc.update(
-            "INSERT INTO user_role (tenant_id, abstract_user_id, target_type, target_id) VALUES (?, ?, 'GROUP_ROLE', ?)",
-            TENANT, abstractUserId, groupRoleId);
     }
 
     private void insertScopeAllRolePerm(Long roleId, int resourceType, long grantedBits) {

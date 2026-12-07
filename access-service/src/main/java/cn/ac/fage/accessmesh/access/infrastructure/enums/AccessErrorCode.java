@@ -330,6 +330,12 @@ public enum AccessErrorCode {
      */
     ORG_TREE_CONFIG_DEFAULT_PROTECTED(11018, "默认组织树配置受保护，不允许该操作"),
 
+    /**
+     * 组织树下存在用户归属，不允许改根收窄或删除树配置（sys_user_org.tree_config_id 为关系写入时的
+     * 快照，组织移出树后关系行仍指向原树；T-ACCESS-170）
+     */
+    ORG_TREE_MEMBERS_EXIST(11019, "组织树下存在用户归属，不允许该操作"),
+
     // ===== 权限段 2xxxx（原 PermissionErrorCode 平移；三组碰撞常量带 PERM_ 前缀） =====
 
     /**

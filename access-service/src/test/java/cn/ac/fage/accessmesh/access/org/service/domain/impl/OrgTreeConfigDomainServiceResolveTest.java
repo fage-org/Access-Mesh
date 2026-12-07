@@ -8,6 +8,7 @@ import cn.ac.fage.accessmesh.access.org.service.domain.OrgDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -294,5 +295,134 @@ class OrgTreeConfigDomainServiceResolveTest {
         Map<Long, String> result = service.resolveTreeRootExternalIds(TENANT_ID, List.of(100L));
 
         assertThat(result).containsExactly(Map.entry(100L, "100"));
+    }
+
+    // ===== tree_config_id 解析（T-ACCESS-170）=====
+
+    @Nested
+    @DisplayName("resolveTreeConfigs — 组织所属树配置（sys_user_org.tree_config_id 的唯一来源）")
+    class ResolveTreeConfigs {
+
+        @Test
+        @DisplayName("自身命中配置根与祖先命中配置根均解析到对应配置；空入参不触任何 mapper")
+        void resolvesBySelfOrAncestor() {
+            SysOrgTreeConfig treeA = treeConfig(100L, true);
+            treeA.setId(11L);
+            SysOrgTreeConfig treeB = treeConfig(200L, false);
+            treeB.setId(22L);
+            when(orgTreeConfigMapper.selectAllValid(TENANT_ID)).thenReturn(List.of(treeA, treeB));
+            when(orgDomainService.batchSelectValidByIdsMap(eq(TENANT_ID), any()))
+                .thenReturn(Map.of(100L, org(100L), 150L, org(150L), 250L, org(250L)));
+            when(orgDomainService.batchGetAncestorIds(eq(TENANT_ID), any()))
+                .thenReturn(Map.of(150L, List.of(100L), 250L, List.of(200L)));
+
+            Map<Long, SysOrgTreeConfig> resolved =
+                service.resolveTreeConfigs(TENANT_ID, List.of(100L, 150L, 250L, 150L));
+
+            assertThat(resolved).containsOnlyKeys(100L, 150L, 250L);
+            assertThat(resolved.get(100L)).isSameAs(treeA);
+            assertThat(resolved.get(150L)).isSameAs(treeA);
+            assertThat(resolved.get(250L)).isSameAs(treeB);
+            verify(orgTreeConfigMapper, times(1)).selectAllValid(eq(TENANT_ID));
+            verify(orgDomainService, times(1)).batchSelectValidByIdsMap(eq(TENANT_ID), any());
+            verify(orgDomainService, times(1)).batchGetAncestorIds(eq(TENANT_ID), any());
+        }
+
+        @Test
+        @DisplayName("游离组织与不存在的组织均整批拒绝（不返回部分结果），message 含全部缺失 orgId")
+        void rejectsDetachedAndMissingWithoutPartialResult() {
+            when(orgTreeConfigMapper.selectAllValid(TENANT_ID)).thenReturn(List.of(treeConfig(100L, true)));
+            when(orgDomainService.batchSelectValidByIdsMap(eq(TENANT_ID), any()))
+                .thenReturn(Map.of(150L, org(150L), 300L, org(300L)));
+            when(orgDomainService.batchGetAncestorIds(eq(TENANT_ID), any()))
+                .thenReturn(Map.of(150L, List.of(100L), 300L, List.of()));
+
+            assertThatThrownBy(() -> service.resolveTreeConfigs(TENANT_ID, List.of(150L, 300L, 999L)))
+                .isInstanceOf(BizException.class)
+                .hasFieldOrPropertyWithValue("errorCode", AccessErrorCode.ORG_TREE_ROOT_NOT_RESOLVED.getCode())
+                .hasMessageContaining("300")
+                .hasMessageContaining("999")
+                .hasMessageNotContaining("150");
+        }
+
+        @Test
+        @DisplayName("空入参 → 空 Map，不调 mapper")
+        void emptyInputReturnsEmpty() {
+            assertThat(service.resolveTreeConfigs(TENANT_ID, List.of())).isEmpty();
+            assertThat(service.resolveTreeConfigs(TENANT_ID, null)).isEmpty();
+            verify(orgTreeConfigMapper, never()).selectAllValid(anyLong());
+        }
+    }
+
+    @Nested
+    @DisplayName("默认树归属（按 tree_config_id 比对，不展开默认树）")
+    class DefaultTreeMembership {
+
+        private SysOrgTreeConfig treeConfigWithId(long rootOrgId, boolean isDefault, long id) {
+            SysOrgTreeConfig tree = treeConfig(rootOrgId, isDefault);
+            tree.setId(id);
+            return tree;
+        }
+
+        @Test
+        @DisplayName("findDefaultTreeConfig：默认配置在且根有效 → 返回默认配置")
+        void findsDefaultTree() {
+            SysOrgTreeConfig defaultTree = treeConfigWithId(100L, true, 11L);
+            when(orgTreeConfigMapper.selectDefaultConfigs(TENANT_ID)).thenReturn(List.of(defaultTree));
+            when(orgDomainService.selectValidById(TENANT_ID, 100L)).thenReturn(org(100L));
+
+            assertThat(service.findDefaultTreeConfig(TENANT_ID)).isSameAs(defaultTree);
+        }
+
+        @Test
+        @DisplayName("findDefaultTreeConfig：默认树根组织失联（配置在而根已软删）→ null（无默认树语义）")
+        void defaultTreeWithLostRootIsNull() {
+            when(orgTreeConfigMapper.selectDefaultConfigs(TENANT_ID))
+                .thenReturn(List.of(treeConfigWithId(100L, true, 11L)));
+            when(orgDomainService.selectValidById(TENANT_ID, 100L)).thenReturn(null);
+
+            assertThat(service.findDefaultTreeConfig(TENANT_ID)).isNull();
+        }
+
+        @Test
+        @DisplayName("findDefaultTreeConfig：无默认配置 → null")
+        void noDefaultTreeIsNull() {
+            assertThat(service.findDefaultTreeConfig(TENANT_ID)).isNull();
+        }
+
+        @Test
+        @DisplayName("默认树内组织（经祖先链命中默认根）→ 属于默认树，且不展开默认树")
+        void orgUnderDefaultRootIsDefault() {
+            SysOrgTreeConfig defaultTree = treeConfigWithId(100L, true, 11L);
+            when(orgTreeConfigMapper.selectDefaultConfigs(TENANT_ID)).thenReturn(List.of(defaultTree));
+            when(orgTreeConfigMapper.selectAllValid(TENANT_ID)).thenReturn(List.of(defaultTree));
+            when(orgDomainService.selectValidById(TENANT_ID, 100L)).thenReturn(org(100L));
+            when(orgDomainService.batchSelectValidByIdsMap(eq(TENANT_ID), any()))
+                .thenReturn(Map.of(150L, org(150L)));
+            when(orgDomainService.batchGetAncestorIds(eq(TENANT_ID), any()))
+                .thenReturn(Map.of(150L, List.of(100L)));
+
+            assertThat(service.isDefaultTreeOrg(TENANT_ID, 150L)).isTrue();
+            assertThat(service.findDefaultTreeConfigOfOrg(TENANT_ID, 150L)).isSameAs(defaultTree);
+            verify(orgDomainService, never()).getDescendantIdsIncludingSelf(anyLong(), anyLong());
+        }
+
+        @Test
+        @DisplayName("其他树的组织与游离组织 → 不属于默认树")
+        void orgOutsideDefaultTreeIsNotDefault() {
+            when(orgTreeConfigMapper.selectDefaultConfigs(TENANT_ID))
+                .thenReturn(List.of(treeConfigWithId(100L, true, 11L)));
+            when(orgTreeConfigMapper.selectAllValid(TENANT_ID))
+                .thenReturn(List.of(treeConfigWithId(100L, true, 11L), treeConfigWithId(200L, false, 22L)));
+            when(orgDomainService.selectValidById(TENANT_ID, 100L)).thenReturn(org(100L));
+            when(orgDomainService.batchSelectValidByIdsMap(eq(TENANT_ID), any()))
+                .thenReturn(Map.of(250L, org(250L), 300L, org(300L)));
+            when(orgDomainService.batchGetAncestorIds(eq(TENANT_ID), any()))
+                .thenReturn(Map.of(250L, List.of(200L), 300L, List.of()));
+
+            assertThat(service.isDefaultTreeOrg(TENANT_ID, 250L)).isFalse();
+            assertThat(service.isDefaultTreeOrg(TENANT_ID, 300L)).isFalse();
+            assertThat(service.findDefaultTreeConfigOfOrg(TENANT_ID, 250L)).isNull();
+        }
     }
 }

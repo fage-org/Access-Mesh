@@ -92,17 +92,15 @@ class LocalProjectionDomainServiceImplTest {
     }
 
     @Test
-    @DisplayName("deleteAdminUser 软删除已有投影，缺失时不报错")
-    void deleteAdminUser_softDeletesWhenPresent() {
-        when(typeResolutionService.resolveTypeValue(TENANT, "user_type", "LOCAL_USER")).thenReturn(3);
+    @DisplayName("findProjectionResourceIds 按业务码定位 default 编码的投影行；无入参时不查库（T-ACCESS-170）")
+    void findProjectionResourceIds_resolvesDefaultCodeTypeRowsOnly() {
         when(typeResolutionService.resolveTypeValue(TENANT, "resource_type", "USER")).thenReturn(6);
-        when(abstractUserMapper.selectByTypeAndExternalId(TENANT, 3, "10")).thenReturn(null);
-        when(resourceEntityMapper.selectByTypeCodeAndCodeType(TENANT, 6, "10", "default")).thenReturn(null);
+        when(resourceEntityMapper.selectByTypeAndCodesAndCodeTypes(TENANT, 6, Set.of("123", "456"), Set.of("default")))
+            .thenReturn(List.of(foreignResource(900L, "123")));
 
-        service.deleteAdminUser(TENANT, 10L);
-
-        verify(abstractUserMapper, never()).softDeleteBatch(any(), any(), any());
-        verify(resourceEntityMapper, never()).softDeleteBatch(any(), any(), any());
+        assertThat(service.findProjectionResourceIds(TENANT, ResourceTypeCode.USER, Set.of("123", "456")))
+            .containsExactly(900L);
+        assertThat(service.findProjectionResourceIds(TENANT, ResourceTypeCode.USER, Set.of())).isEmpty();
     }
 
     // ===== 批量绑定 / POSITION relation / 依赖缺失 / 父角色类型 / 岗位迁移 =====
@@ -195,22 +193,6 @@ class LocalProjectionDomainServiceImplTest {
 
         verify(resourceEntityMapper).update(any(ResourceEntity.class));
         verify(resourceEntityMapper, never()).insert(any(ResourceEntity.class));
-    }
-
-    @Test
-    @DisplayName("deleteAdminUser 命中 USER 资源行：连同主体一并软删（投影是类型唯一 writer）")
-    void deleteAdminUser_softDeletesResourceRow() {
-        when(typeResolutionService.resolveTypeValue(TENANT, "user_type", "LOCAL_USER")).thenReturn(3);
-        when(typeResolutionService.resolveTypeValue(TENANT, "resource_type", "USER")).thenReturn(6);
-        when(abstractUserMapper.selectByTypeAndExternalId(TENANT, 3, "123"))
-            .thenReturn(user(100L, "123"));
-        when(resourceEntityMapper.selectByTypeCodeAndCodeType(TENANT, 6, "123", "default"))
-            .thenReturn(foreignResource(900L, "123"));
-
-        service.deleteAdminUser(TENANT, 123L);
-
-        verify(abstractUserMapper).softDeleteBatch(eq(TENANT), eq(List.of(100L)), any());
-        verify(resourceEntityMapper).softDeleteBatch(eq(TENANT), eq(List.of(900L)), any());
     }
 
     @Test
@@ -337,7 +319,7 @@ class LocalProjectionDomainServiceImplTest {
         });
         when(resourceEntityMapper.insert(any(ResourceEntity.class))).thenReturn(1);
 
-        Long id = service.upsertAdminOrg(TENANT, 200L, "2", "岗位", 100L, "1", 1);
+        Long id = service.upsertAdminOrg(TENANT, 200L, 2, "岗位", 100L, 1, 1);
 
         assertThat(id).isEqualTo(300L);
         ArgumentCaptor<AbstractRole> roleCap = ArgumentCaptor.forClass(AbstractRole.class);
@@ -355,7 +337,7 @@ class LocalProjectionDomainServiceImplTest {
         mockTypes();
         when(abstractRoleMapper.selectByTypeAndExternalId(TENANT, 10, "100")).thenReturn(null);
 
-        assertThatThrownBy(() -> service.upsertAdminOrg(TENANT, 200L, "2", "岗位", 100L, "1", 1))
+        assertThatThrownBy(() -> service.upsertAdminOrg(TENANT, 200L, 2, "岗位", 100L, 1, 1))
             .isInstanceOf(BizException.class)
             .hasMessageContaining("父组织角色投影缺失");
         verify(abstractRoleMapper, never()).insert(any(AbstractRole.class));
@@ -434,7 +416,7 @@ class LocalProjectionDomainServiceImplTest {
         // 父 ORG 资源投影缺失（父角色存在但资源缺失的异常状态）
         when(resourceEntityMapper.selectByTypeCodeAndCodeType(any(), any(), any(), any())).thenReturn(null);
 
-        assertThatThrownBy(() -> service.upsertAdminOrg(TENANT, 200L, "2", "岗位", 100L, "1", 1))
+        assertThatThrownBy(() -> service.upsertAdminOrg(TENANT, 200L, 2, "岗位", 100L, 1, 1))
             .isInstanceOf(BizException.class)
             .hasMessageContaining("父资源投影缺失");
         // 角色侧 insert 已发生、资源侧 fail-closed 抛错——整体回滚由 AppService 事务保证（强事务投影）

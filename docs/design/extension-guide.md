@@ -6,7 +6,7 @@ domain: common
 design_refs:
   - docs/design/architecture.md
   - docs/design/access-service-api-contract.md
-last_reviewed: 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
+last_reviewed: 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役）；此前 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
 ---
 
 # AccessMesh 扩展指南（接入与二次开发全景）
@@ -243,7 +243,7 @@ URL 指向服务根地址，不附加 /api/access（方法映射已包含完整�
 「接入方用户体系与标准设计不一致」的两条路：
 
 1. **本地主体**：平台自管用户（管理台组织与用户页创建，`LOCAL_USER`）；适合接入方把账号体系交给 AccessMesh。
-2. **自有主体类型 + 用户同步通道**：接入方在 `service_config.extra.syncTypes.subjectTypeCodes` 白名单声明自有 subject_type，经 `POST /api/access/abstract-user/sync` 同步主体（同 §2.2 服务身份）。角色同理：自有 role_type + `POST /api/access/abstract-role/sync`（`roleTypeCodes` 白名单）。角色同步只接受自有 role_type——预置角色类型（`BASIC_ROLE`、`PERSONAL`、`GROUP_ROLE`、`ORG`、`POSITION`）不能经同步写入角色，写进白名单也不生效（20022 / 20045）；管理台维护的功能角色与个人角色不开放给外部同步。成员关系同步（`user-role/sync`、`full-sync`）可把自有主体绑到 `BASIC_ROLE`（须在白名单声明），不能绑 `PERSONAL` 与 `GROUP_ROLE`。各类型支持面见[契约总册 §10.6](access-service-api-contract.md#contract-section-10-6)。
+2. **自有主体类型 + 用户同步通道**：接入方在 `service_config.extra.syncTypes.subjectTypeCodes` 白名单声明自有 subject_type，经 `POST /api/access/abstract-user/sync` 同步主体（同 §2.2 服务身份）。角色同理：自有 role_type + `POST /api/access/abstract-role/sync`（`roleTypeCodes` 白名单）。角色同步只接受自有 role_type——预置角色类型（`BASIC_ROLE`、`PERSONAL`、`ORG`、`POSITION`）不能经同步写入角色，写进白名单也不生效（20022 / 20045）；管理台维护的功能角色与个人角色不开放给外部同步。成员关系同步（`user-role/sync`、`full-sync`）可把自有主体绑到 `BASIC_ROLE`（须在白名单声明），不能绑 `PERSONAL`。各类型支持面见[契约总册 §10.6](access-service-api-contract.md#contract-section-10-6)。
 
 边界：内置事实链路类型（USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION 等）已声明为 access-service 内部 SYNC——**外部同步一律拒绝**，需要差异化建模时请声明自有类型（如 `BI_MENU`），不要试图写公共类型。
 

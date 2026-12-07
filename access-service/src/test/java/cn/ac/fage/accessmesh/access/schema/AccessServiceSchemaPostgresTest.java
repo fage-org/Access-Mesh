@@ -19,6 +19,7 @@ import java.sql.Statement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -169,7 +170,7 @@ class AccessServiceSchemaPostgresTest {
             statement.execute("SELECT initialize_tenant_baseline(27)");
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM type_definition WHERE tenant_id=27")) {
                 rows.next();
-                assertEquals(26, rows.getLong(1));
+                assertEquals(25, rows.getLong(1));
             }
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM operation_permission WHERE tenant_id=27")) {
                 rows.next();
@@ -177,7 +178,7 @@ class AccessServiceSchemaPostgresTest {
             }
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM type_definition WHERE tenant_id=1")) {
                 rows.next();
-                assertEquals(26, rows.getLong(1), "其他租户的种子不能受新租户初始化影响");
+                assertEquals(25, rows.getLong(1), "其他租户的种子不能受新租户初始化影响");
             }
             assertEquals(0, countRows("sys_oauth2_client"));
             Savepoint beforeDuplicate = conn.setSavepoint();
@@ -253,7 +254,8 @@ class AccessServiceSchemaPostgresTest {
     @Test
     @DisplayName("种子数据齐备")
     void shouldHaveAllSeedRows() throws SQLException {
-        assertEquals(26, countRows("type_definition"));
+        // GROUP_ROLE 种子随 T-ACCESS-170 移除（分组角色类型退役）
+        assertEquals(25, countRows("type_definition"));
         assertEquals(92, countRows("operation_permission")); // DEPENDENCY:SYNC 随 T-PERM-071 退役删除；
         // OPERATION_LOG/PERMISSION_CHANGE_LOG 两个资源类型随 T-ACCESS-164 移除（各 4 条 CRUD）；
         // ADMIN_DICT/ADMIN_DICT_DATA/ADMIN_NOTICE/ADMIN_FILE/ADMIN_JOB 五个资源类型及其 3 条扩展操作码
@@ -272,6 +274,8 @@ class AccessServiceSchemaPostgresTest {
             {"user_type", "ADMIN_USER"},
             // T-ACCESS-164：租户审计日志查询门禁类型随三张审计表移除
             {"resource_type", "OPERATION_LOG"}, {"resource_type", "PERMISSION_CHANGE_LOG"},
+            // T-ACCESS-170：分组角色类型整体移除（枚举、种子与兼容分支）
+            {"role_type", "GROUP_ROLE"},
         };
         StringBuilder leaked = new StringBuilder();
         for (String[] pair : retiredTypeCodes) {
@@ -298,6 +302,71 @@ class AccessServiceSchemaPostgresTest {
             }
         }
         assertTrue(leaked.isEmpty(), "退役 type_value 段不得被复用：" + leaked);
+        // role_type 值 4 留空、5（原分组角色）退役，均不得被任何类型码复用（T-ACCESS-170）
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT type_code FROM type_definition WHERE tenant_id = 1 AND type_key = 'role_type' AND type_value IN (4, 5)")) {
+            while (rs.next()) {
+                leaked.append("role_type:").append(rs.getString(1)).append(' ');
+            }
+        }
+        assertTrue(leaked.isEmpty(), "退役 role_type 值不得被复用：" + leaked);
+    }
+
+    @Test
+    @DisplayName("组织与成员关系结构规范化（T-ACCESS-170）：org_type 收紧两值、path 死列删除、"
+        + "sys_user_org.tree_config_id 非空与默认树主组织唯一部分索引")
+    void shouldNormalizeOrgAndUserOrgStructure() throws SQLException {
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT data_type, is_nullable FROM information_schema.columns "
+                     + "WHERE table_schema = 'public' AND table_name = 'sys_org' AND column_name = 'org_type'")) {
+            assertTrue(rs.next(), "sys_org.org_type 应存在");
+            assertEquals("smallint", rs.getString("data_type"), "org_type 类型");
+            assertEquals("NO", rs.getString("is_nullable"), "org_type 非空");
+        }
+        assertFalse(columnExists("sys_org", "path"), "死列 sys_org.path 不得再出现在最终 DDL");
+        assertFalse(indexExists("idx_org_path"), "无效索引 idx_org_path 不得再出现在最终 DDL");
+
+        try (Statement s = conn.createStatement()) {
+            s.execute("INSERT INTO sys_org (id, tenant_id, parent_id, org_type, code, name) "
+                + "VALUES (970001, 1, 0, 1, 'norm-org', '普通组织')");
+            s.execute("INSERT INTO sys_org (id, tenant_id, parent_id, org_type, code, name) "
+                + "VALUES (970002, 1, 970001, 2, 'norm-position', '岗位')");
+            s.execute("INSERT INTO sys_org (id, tenant_id, parent_id, org_type, code, name) "
+                + "VALUES (970004, 1, 970001, 1, 'norm-second', '同树第二个普通组织')");
+        }
+        assertConstraintViolation("23514", "sys_org_org_type_check",
+            "INSERT INTO sys_org (id, tenant_id, parent_id, org_type, code, name) "
+                + "VALUES (970003, 1, 0, 3, 'norm-unknown', '未知类型')");
+
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT data_type, is_nullable, column_default FROM information_schema.columns "
+                     + "WHERE table_schema = 'public' AND table_name = 'sys_user_org' AND column_name = 'tree_config_id'")) {
+            assertTrue(rs.next(), "sys_user_org.tree_config_id 应存在");
+            assertEquals("bigint", rs.getString("data_type"), "tree_config_id 类型");
+            assertEquals("NO", rs.getString("is_nullable"), "tree_config_id 非空（关系写入时必须解析树归属）");
+            assertNull(rs.getString("column_default"), "tree_config_id 无默认值（禁止静默兜底树）");
+        }
+        assertTrue(indexExists("uk_user_org_primary"), "默认树主组织唯一部分索引应存在");
+        // NOT NULL 违例不回传约束名（getConstraint() 为 null）：按 SQLState + 错误消息中的列名定位
+        assertNotNullViolation("tree_config_id",
+            "INSERT INTO sys_user_org (tenant_id, user_id, org_id) VALUES (1, 970201, 970001)");
+
+        try (Statement s = conn.createStatement()) {
+            s.execute("INSERT INTO sys_org_tree_config (id, tenant_id, root_org_id, tree_name, tree_type, is_default) "
+                + "VALUES (970101, 1, 970001, '规范化默认树', 'ORG', true)");
+            s.execute("INSERT INTO sys_user_org (tenant_id, user_id, org_id, tree_config_id, is_primary) "
+                + "VALUES (1, 970201, 970001, 970101, true)");
+            s.execute("INSERT INTO sys_user_org (tenant_id, user_id, org_id, tree_config_id, is_primary) "
+                + "VALUES (1, 970201, 970002, 970101, false)");
+        }
+        // 同一用户第二条主归属（落在同树另一组织上，避开 uk_user_org 同组织重复）被唯一部分索引
+        // 拒绝；非主归属不受影响（上方已插入成功）
+        assertConstraintViolation("23505", "uk_user_org_primary",
+            "INSERT INTO sys_user_org (tenant_id, user_id, org_id, tree_config_id, is_primary) "
+                + "VALUES (1, 970201, 970004, 970101, true)");
     }
 
     @Test
@@ -617,6 +686,20 @@ class AccessServiceSchemaPostgresTest {
             assertEquals(constraint, error.getServerErrorMessage().getConstraint());
         } finally {
             // PG 约束异常会中止当前事务；恢复到负例前，后续断言才能执行真实 SQL。
+            conn.rollback(savepoint);
+            conn.releaseSavepoint(savepoint);
+        }
+    }
+
+    /** NOT NULL 违例无约束名可比（SQLState 23502）：改以错误消息指向的目标列定位。 */
+    private static void assertNotNullViolation(String column, String sql) throws SQLException {
+        Savepoint savepoint = conn.setSavepoint();
+        try (Statement s = conn.createStatement()) {
+            PSQLException error = assertThrows(PSQLException.class, () -> s.execute(sql), column);
+            assertEquals("23502", error.getSQLState(), column);
+            assertTrue(error.getServerErrorMessage().getMessage().contains("\"" + column + "\""),
+                "错误消息应指向列 " + column + "：" + error.getServerErrorMessage());
+        } finally {
             conn.rollback(savepoint);
             conn.releaseSavepoint(savepoint);
         }

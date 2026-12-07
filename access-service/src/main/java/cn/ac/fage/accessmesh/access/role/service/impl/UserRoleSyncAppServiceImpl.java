@@ -13,7 +13,6 @@ import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.type.enums.RoleType;
 import cn.ac.fage.accessmesh.access.role.mapper.UserRoleMapper;
 import cn.ac.fage.accessmesh.access.role.service.UserRoleSyncAppService;
-import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard;
@@ -549,8 +548,8 @@ public class UserRoleSyncAppServiceImpl implements UserRoleSyncAppService {
     /**
      * 成员关系同步的目标角色类型校验（先于服务-类型白名单，白名单声明亦不生效）。
      * <p>
-     * T-PERM-097：GROUP_ROLE 已冻结，绑定只产生零权限假持有。T-PERM-124：PERSONAL 个人角色不开放给
-     * 外部同步绑定。BASIC_ROLE 是普通功能角色，服务声明后可绑定（契约 §10.6）。
+     * T-PERM-124：PERSONAL 个人角色不开放给外部同步绑定。BASIC_ROLE 是普通功能角色，
+     * 服务声明后可绑定（契约 §10.6）。
      * 保留类型 ORG、POSITION 由 {@link LocalProjectionGuard#rejectReservedRoleType} 在此前拒绝（20045）。
      * </p>
      *
@@ -558,10 +557,6 @@ public class UserRoleSyncAppServiceImpl implements UserRoleSyncAppService {
      * @throws BizException 目标角色类型不开放给成员关系同步（20022）
      */
     private void rejectNonSyncableRoleType(String roleTypeCode) {
-        if (PermConstants.TargetType.GROUP_ROLE.equals(roleTypeCode)) {
-            throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
-                "GROUP_ROLE 分组角色已冻结，不支持经成员关系同步绑定");
-        }
         if (RoleType.PERSONAL.name().equals(roleTypeCode)) {
             throw new BizException(AccessErrorCode.ROLE_TYPE_MISMATCH.getCode(),
                 "PERSONAL 个人角色不支持经成员关系同步绑定");

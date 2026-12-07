@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
+last_reviewed: 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -148,7 +148,7 @@ cn.ac.fage.accessmesh.permission
 
 合并了旧 `AbstractUserDomainService`、`AbstractRoleDomainService` 和 `UserRoleDomainService`。
 
-运行时不装载组角色（T-PERM-123，组展开已退役）：有效角色解析与原始持有候选只计直接持有行，存量 `target_type='GROUP_ROLE'` 绑定行被跳过；绑定有效期窗口仍由原始持有侧保留，缓存和基础角色有效性过滤保持原入口职责。
+有效角色解析与原始持有候选只计直接持有行（`user_role.target_type` 恒为 `ROLE`；分组角色运行时展开与存量组绑定行跳过逻辑已随 GROUP_ROLE 类型退役删除，T-ACCESS-170）；绑定有效期窗口仍由原始持有侧保留，缓存和基础角色有效性过滤保持原入口职责。
 
 ```java
 public interface SubjectDomainService {
@@ -220,7 +220,7 @@ public interface PermissionConflictDomainService {
 }
 ```
 
-角色互斥守卫与判定（T-PERM-063 2026-09-12 落地；T-PERM-064 补全 sync 通道；T-PERM-075 2026-09-22 候选口径统一）：①**授予守卫**——`user-role/assign`、`batch-assign` 与 `UserRoleSyncAppServiceImpl.applyItemSync` BIND 分支（sync/full-sync 共用单点）事务内校验，命中互斥对分别整批原子拒绝 **20062** / item 级 `NON_RETRYABLE` + `ROLE_MUTEX_CONFLICT`（full-sync 同批同用户多 BIND 经请求级批内累积判定）。候选口径（T-PERM-075 U002 两项拍板，[历史定案原文](../../archive/2026-09-26/decision-registry-before.md) 2026-09-22 行）：**未过期原始持有候选**（`batchResolveRawHoldings`：valid_to >= now OR null，未来 valid_from 窗口同入、闭区间口径 null=无限期、首尾相接同刻算重叠；不缓存 DB 新鲜读）∪ 本批未过期新增（含禁用目标）；已过期行永不生效不计；sync 改写后未过期即检查（旧「幂等改期不触发」随窗口重叠判定消解——纯幂等重放因持有侧无冲突天然通过）；full-sync 批内一次预载消 N+1（批内写入由 appliedThisBatch 补偿）。规则面 create/update 拒绝 ORG/POSITION 角色对（结构角色对由本地投影通道维护，规则面拒绝即闭合投影通道）；②**存量守卫**——`conflict-rule/create`、`update` 的 ROLE_MUTEX 分支写入前检查存量双持（原始持有候选口径，禁用/未来持有同计——消除「绑定时拒、立规时放」双通道不一致），非空拒绝 **20063**（message 含用户 id 清单截断 20），候选经 `findUserIdsByEffectiveRoles` 按直接绑定反查（存量组绑定行不参与反查，T-PERM-123），PERM_MUTEX 分支与 remove 不适用；③**运行时统一判定**——全部判定入口经 `resolveJudgementRoleIds` 消费互斥过滤后角色集（双删命中记 CONFLICT_DETECTED 日志；空规则集也回填缓存防判定路径打 DB）。并发双开两笔授予的窄竞态窗口与「禁用角色绑定 vs 启用」竞态窗口接受（运行时双删兜底 fail-closed，无安全回退；角色启用动作不查存量互斥——U002-2 拍板，启用保持全局性）。
+角色互斥守卫与判定（T-PERM-063 2026-09-12 落地；T-PERM-064 补全 sync 通道；T-PERM-075 2026-09-22 候选口径统一）：①**授予守卫**——`user-role/assign`、`batch-assign` 与 `UserRoleSyncAppServiceImpl.applyItemSync` BIND 分支（sync/full-sync 共用单点）事务内校验，命中互斥对分别整批原子拒绝 **20062** / item 级 `NON_RETRYABLE` + `ROLE_MUTEX_CONFLICT`（full-sync 同批同用户多 BIND 经请求级批内累积判定）。候选口径（T-PERM-075 U002 两项拍板，[历史定案原文](../../archive/2026-09-26/decision-registry-before.md) 2026-09-22 行）：**未过期原始持有候选**（`batchResolveRawHoldings`：valid_to >= now OR null，未来 valid_from 窗口同入、闭区间口径 null=无限期、首尾相接同刻算重叠；不缓存 DB 新鲜读）∪ 本批未过期新增（含禁用目标）；已过期行永不生效不计；sync 改写后未过期即检查（旧「幂等改期不触发」随窗口重叠判定消解——纯幂等重放因持有侧无冲突天然通过）；full-sync 批内一次预载消 N+1（批内写入由 appliedThisBatch 补偿）。规则面 create/update 拒绝 ORG/POSITION 角色对（结构角色对由本地投影通道维护，规则面拒绝即闭合投影通道）；②**存量守卫**——`conflict-rule/create`、`update` 的 ROLE_MUTEX 分支写入前检查存量双持（原始持有候选口径，禁用/未来持有同计——消除「绑定时拒、立规时放」双通道不一致），非空拒绝 **20063**（message 含用户 id 清单截断 20），候选经 `findUserIdsByEffectiveRoles` 按直接绑定反查，PERM_MUTEX 分支与 remove 不适用；③**运行时统一判定**——全部判定入口经 `resolveJudgementRoleIds` 消费互斥过滤后角色集（双删命中记 CONFLICT_DETECTED 日志；空规则集也回填缓存防判定路径打 DB）。并发双开两笔授予的窄竞态窗口与「禁用角色绑定 vs 启用」竞态窗口接受（运行时双删兜底 fail-closed，无安全回退；角色启用动作不查存量互斥——U002-2 拍板，启用保持全局性）。
 
 成员 sync/full-sync 在依赖与关系预加载前取得租户 ABSTRACT_ROLE 写锁，复用树锁的 afterCompletion 释放协议。版本只读预判、依赖/归属/互斥预检、原子版本比较和关系写入都处于该窗口；预期拒绝不写版本，版本后的技术失败通过入口事务回滚。full-sync 复用批量结果，已确认缺失的主体/角色/关系不回退逐项查询。该锁防止同步入口间旧预加载结果覆盖新事实，不改变管理面与同步面之间已接受的角色互斥竞态边界。
 
@@ -774,7 +774,7 @@ T-PERM-119 定向、2026-11-26 用户确认，[T-PERM-125](../../archive/2026-12
   → AppService AOP afterCommit 统一处理：
     → cacheService.evictBatch(ROLE_PERM_SNAPSHOT, tenantId, roleIds)
     → SubjectDomainService.invalidateRoleCacheByRoles(tenantId, roleIds)
-      （按直接绑定批量反查受影响用户，一次 evictBatch(EFFECTIVE_ROLES)；存量组绑定行不参与反查）
+      （按直接绑定批量反查受影响用户，一次 evictBatch(EFFECTIVE_ROLES)）
     → Redis pub/sub 广播 PermInvalidateEvent(tenantId, roleIds, userIds, serviceCodes)
   → 订阅方（Gateway）收到事件 evict 本地快照；快照自身 TTL（≤15s，串行授权安全总预算 30s）兜底
 
@@ -800,12 +800,11 @@ API 资源删除 / 资源软删导致角色权限事实变化
   → 递归失效关联所有用户的角色缓存
   → 相关接口快照失效
 
-存量 GROUP_ROLE 行的树结构变更（moveRole 调整 parent_id；create/update 已拒绝 GROUP_ROLE，move/remove 保留为清理通道）
-  → PermissionChangeContext.markRoles(groupRoleId)
-  → afterCommit 批量失效 ROLE_PERM_SNAPSHOT + 直接绑定该角色的用户 EFFECTIVE_ROLES + 广播
-  （T-PERM-123：GROUP_ROLE 运行时展开已退役——存量 target_type='GROUP_ROLE' 绑定行被忽略，
-  不产生持有，不参与互斥候选与缓存失效反查；extra.basicRoleIds 无写入方与读取方。
-  角色类型在各入口的支持面见[契约总册 §10.6](../access-service-api-contract.md#contract-section-10-6)）
+本地投影实体软删（USER/ORG/ROLE，T-ACCESS-170 ProjectionCleanupDomainService）
+  → 同事务回收被删角色持有授权与目标侧授权（含 depend_on 子权限、内联条件），软删 user_role 绑定与投影行
+  → PermissionChangeContext.markRoles/markRoleSnapshots/markUsers/markServiceCodes
+  → afterCommit 失效 ROLE_PERM_SNAPSHOT / EFFECTIVE_ROLES，并广播 serviceCodes 清 Gateway 本地快照
+  → 停用/删除用户：markLogoutUsers 登记的用户在提交后逐个 StpUtil.logout（单个失败只告警）
 
 条件规则变更（permission_condition）
   → PermissionChangeContext.markConditions(conditionIds)
