@@ -129,7 +129,7 @@ last_updated: 2026-12-07
 <a id="q-095"></a>
 ## Q-095 同步通道删除外部主体后，USER 投影行、角色绑定与目标侧授权行不随之清理
 
-- **状态**：open（是否接入统一投影清理待定；[T-ACCESS-171](tasks/T-ACCESS-171.md) 开工时决定是否并入——该卡会改动同一清理服务）
+- **状态**：converted（并入 [T-ACCESS-171](tasks/T-ACCESS-171.md)）
 - **登记**：2026-12-07
 - **来源**：[T-ACCESS-170](tasks/T-ACCESS-170.md) 遗留项（统一投影清理只接入管理入口）
 - **关联**：[T-ACCESS-170](tasks/T-ACCESS-170.md)；[T-ACCESS-171](tasks/T-ACCESS-171.md)
@@ -137,8 +137,6 @@ last_updated: 2026-12-07
 **现象与证据**：外部主体经同步通道删除时只软删 `abstract_user` 行：单条同步 `abstract-user/sync` 的 `operation=DELETE`（`AbstractUserSyncAppServiceImpl.applyToTargetWithExisting`）与全量同步 `abstract-user/full-sync` 的缺失差异校准（同类的差异校准段，批量软删）。管理入口删除外部主体经 `ProjectionCleanupDomainService.cleanupSubjectUserProjections` 回收目标侧授权并软删 USER 投影行；该方法当前只有 `UserManageAppServiceImpl.deleteUsers` 一个调用方。[重构方案 §4.1](design/iam-architecture-refactoring-design.md#module-3-subject-org-role) 列出的统一清理调用方不含同步通道，实现与设计一致。
 
 **影响**：例：HR 系统同步员工 E001（`abstract_user.id=5100`），管理员在界面上给该主体建过 USER 投影行（`resource_entity`，code=`5100`），把某资源授权给它（目标侧授权行指向该投影行），并绑定过角色。HR 发 DELETE 后主体行软删，投影行、`user_role` 绑定与指向该投影行的授权行原样保留。同一 `external_id` 再次同步会新建主体行并拿到新 id（`AbstractUserMapper.selectByTypeAndExternalId` 只查未删除行），旧授权不转移到新主体行——这一条由 SQL 定义推出，未经容器用例验证。
-
-**设想方向（未定案）**：同步删除主体时调用统一清理（需核对两条同步写入口的取锁——单条同步入口已持主体事务锁，全量同步入口的取锁情况未核）；或维持现状，同步通道只负责主体行。
 
 
 ## 已收敛（含合并索引；详情在关联问题/任务或历史来源）

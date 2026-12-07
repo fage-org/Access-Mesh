@@ -74,5 +74,5 @@ last_updated: 2026-12-07
 
 - 不在本卡引入声明式 `sys_menu.visibility_rules`（归阶段四 §9.1）。
 - 不在本卡新增 `role_grant_version` 表与 `ResourceDeletionDomainService`（归 [T-ACCESS-171](T-ACCESS-171.md)）。
-- 外部同步通道删除主体（`abstract-user/sync` 的 DELETE、`abstract-user/full-sync` 的缺失差异校准）只软删 `abstract_user` 行，不经统一清理：经管理入口建过 USER 投影行的主体被同步删除时，投影行、`user_role` 绑定与目标侧授权不随之回收（[Q-095](../pending-problems.md#q-095)）。
+- 外部同步通道删除主体（`abstract-user/sync` 的 DELETE、`abstract-user/full-sync` 的缺失差异校准）只软删 `abstract_user` 行，不经统一清理：经管理入口建过 USER 投影行的主体被同步删除时，投影行、`user_role` 绑定与目标侧授权不随之回收（[Q-095](../pending-problems.md#q-095)，已转 [T-ACCESS-171](T-ACCESS-171.md) 处理）。
 - 设计回写范围含不在本卡 `design_refs` 内的活文档（引擎三册、扩展指南、闭环方案、默认树恢复手册、全量同步手册、前端设计与根 README）：这些文档把已删除的 `GROUP_ROLE`、菜单逐行投影与 `SYS_MENU` 联合锁序当作现行机制描述，随本卡行为变更一并改写，不属于 [T-ACCESS-169](T-ACCESS-169.md) 遗留的存量漂移移交范围。
