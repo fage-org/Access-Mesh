@@ -3,7 +3,7 @@ doc_type: design
 title: 默认组织树与用户生命周期设计
 status: adopted
 domain: org-user
-last_reviewed: 2026-12-07（T-ACCESS-170：sys_user_org.tree_config_id 落地、org_type 整数两值、single_assoc 按树计数、主组织默认树口径、成员归属快照守卫与菜单去投影；Q-066 随列类型收敛）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-30
+last_reviewed: 2026-12-07（T-ACCESS-170：sys_user_org.tree_config_id 落地、org_type 整数两值、single_assoc 按树计数、主组织默认树口径、成员归属快照守卫（默认树与非默认树同款）与菜单去投影；Q-066 随列类型收敛）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-30
 ---
 
 # 默认组织树与用户生命周期设计
@@ -84,7 +84,7 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 | `sys_org_tree_config` | 组织树配置。`is_default=true` 的树承担身份目录语义。 |
 | `sys_user_org` | 用户与组织节点关系。默认树关系表达用户目录归属；非默认树关系表达业务组织成员关系。 |
 
-`sys_user_org.tree_config_id`（T-ACCESS-170，`BIGINT NOT NULL`、无默认值）在关系写入时由 `OrgTreeConfigDomainService.resolveTreeConfigs` 解析为 `org_id` 所属的树配置；游离组织（不存在或不落在任何已配置树下）在解析阶段整批拒绝 `ORG_TREE_ROOT_NOT_RESOLVED`，不写任何默认值。`single_assoc` 与 `is_primary` 按 `(tenant_id, user_id, tree_config_id)` 维度校验（§6、§7），不再展开默认树反查。树根仍须互不重叠（§7.1）。快照与组织实际所属树的一致性由写入口守卫保证（§7.0）：组织不可跨树移动、树根不可重叠、默认树改根受身份目录归属损失判定约束；非默认树改根后被移出范围内存在成员关系、或树配置树下存在成员关系时拒绝（成员归属快照守卫，11019）。
+`sys_user_org.tree_config_id`（T-ACCESS-170，`BIGINT NOT NULL`、无默认值）在关系写入时由 `OrgTreeConfigDomainService.resolveTreeConfigs` 解析为 `org_id` 所属的树配置；游离组织（不存在或不落在任何已配置树下）在解析阶段整批拒绝 `ORG_TREE_ROOT_NOT_RESOLVED`，不写任何默认值。`single_assoc` 与 `is_primary` 按 `(tenant_id, user_id, tree_config_id)` 维度校验（§6、§7），不再展开默认树反查。树根仍须互不重叠（§7.1）。快照与组织实际所属树的一致性由写入口守卫保证（§7.0）：组织不可跨树移动、树根不可重叠、默认树改根先受身份目录归属损失判定约束；改根后被移出范围内存在成员关系（默认树与非默认树同款）、或树配置树下存在成员关系时拒绝（成员归属快照守卫，11019）。
 
 `sys_org.org_type`（T-ACCESS-170）：列为 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`，`1` 为组织、`2` 为岗位；实体与接口线格式同为 Integer（T-API-011），写入点只有开通初始化的根组织与管理接口，编辑不能改类型。原按用途分列的字符串兼容规则（标签 `ORG`/`POSITION` 归一、读面降级为无类型、父节点准入白名单，Q-066）随列类型收敛一并删除：
 
@@ -240,6 +240,7 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 - 已存在用户时，切换默认组织树属于高危迁移动作，不应作为普通配置开关。
 - 删除默认组织树或默认树节点时，必须先处理其下用户身份归属，不允许造成有效用户无默认树归属。
 - `single_assoc=true` 的树内，用户的「已有组织归属数 + 本次新增数」不得超过 1，超出整批拒绝（10106 `ORG_SINGLE_ASSOC_VIOLATION`）；按 `sys_user_org.tree_config_id` 分树计数，岗位关系不计入，岗位树可多归属（T-ACCESS-170）。
+- 改根使组织移出树（默认树或非默认树）时，被移出范围上不得留有成员关系（§7.0 成员归属快照守卫）。
 
 ### 7.0 写入口守卫落地（T-ORG-002，2026-09-21；U001 拍板=拒绝并提示人数）
 
@@ -252,13 +253,14 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 | `user-org/remove`（默认树内） | 最后归属拒绝——与组织删除同码即同一业务结果（级联删除与直接移除一致） | 11013 `USER_LOSE_DEFAULT_TREE_HOME` |
 | `org-tree-config/set-default` | 旧默认树存在任一用户归属时拒绝；空租户（无归属）可切换 | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
 | `org-tree-config/update`（默认配置改 rootOrgId） | 复用同款归属判定，将使任一用户失去归属则拒绝；安全扩围（新根子树 ⊇ 旧子树）放行 | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
+| `org-tree-config/update`（默认配置改 rootOrgId） | 成员归属快照守卫：归属损失判定通过后，被移出默认树的组织范围（旧根子树 − 新根子树）上存在任一成员关系则同样拒绝，message 含受影响人数；安全扩围放行 | 11019 `ORG_TREE_MEMBERS_EXIST` |
 | `org-tree-config/delete` | 默认配置行无条件拒绝（身份目录结构性存在；无默认配置的租户放行） | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
 | `org-tree-config/update`（非默认配置改 rootOrgId） | 成员归属快照守卫：被移出树的组织范围（旧根子树 − 新根子树）上存在任一成员关系则拒绝，message 含受影响人数；成员全部留在保留范围与安全扩围放行 | 11019 `ORG_TREE_MEMBERS_EXIST` |
 | `org-tree-config/delete`（非默认配置） | 成员归属快照守卫：树范围（根 + 全部后代）上存在任一成员关系则拒绝，提示先移除成员关系 | 11019 `ORG_TREE_MEMBERS_EXIST` |
 
-共享判定收敛于 `OrgTreeConfigDomainService.findUsersLosingDefaultHome(old, new)`（批量两查、无逐用户 SQL）；锁覆盖=守卫族全部参与方：`org/delete` 守卫在三树锁内、树配置三守卫入口挂 SYS_ORG 树锁（锁内重读配置，防并发写窗口快照过期）、成员关系两写入口（`user-org/assign`/`remove`）在门禁后挂 SYS_ORG 树锁（claude 外评 P2：成员写不持锁时，并发 deleteOrg/setDefault 的守卫读与成员写交错可双放行致归属归 0——同锁串行后窗口闭合）。tenant 1 固定图根业务键漂移由 bootstrap 重启检测兜底（与菜单根 code 漂移同口径），写入口不重复拦截。树根重叠由 §7.1 的创建/改根共享守卫独立检查（T-ORG-004）；创建配置同样持 SYS_ORG 锁，默认身份目录守卫保持原范围。事故态（守卫上线前的存量/直改库）诊断与定点恢复见 [runbook-default-tree-recovery](../ops/runbook-default-tree-recovery.md)。
+共享判定收敛于 `OrgTreeConfigDomainService.findUsersLosingDefaultHome(old, new)`（批量两查、无逐用户 SQL）；锁覆盖=守卫族全部参与方：`org/delete` 守卫在三树锁内、树配置三守卫入口挂 SYS_ORG 树锁（锁内重读配置，防并发写窗口快照过期）、成员关系两写入口（`user-org/assign`/`remove`）在门禁后挂 SYS_ORG 树锁（成员写不持锁时，并发 deleteOrg/setDefault 的守卫读与成员写交错可双放行致归属归 0——同锁串行后窗口闭合）。tenant 1 固定图根业务键漂移由 bootstrap 重启检测兜底（与菜单根 code 漂移同口径），写入口不重复拦截。树根重叠由 §7.1 的创建/改根共享守卫独立检查（T-ORG-004）；创建配置同样持 SYS_ORG 锁，默认身份目录守卫保持原范围。事故态（守卫上线前的存量/直改库）诊断与定点恢复见 [runbook-default-tree-recovery](../ops/runbook-default-tree-recovery.md)。
 
-成员归属快照守卫（T-ACCESS-170）针对 `sys_user_org.tree_config_id` 的另一类失配：组织移出树后，留在原处的关系行仍指向原树。判定收敛于 `OrgTreeConfigDomainService.findUsersInRemovedRange(roots, retained)`（树范围一次批量 CTE，成员关系分批加载），只看被移出范围上是否存在关系行，不看用户是否在保留范围内另有归属。改根收窄后留有关系行时，用户再被追加到该树新根下的组织会被单关联校验按快照误拒；树配置删除后同一批组织另建新树时，旧关系行不计入新树，单关联被绕过。上述入口与默认树守卫同持 SYS_ORG 树锁。默认树改根不走本守卫，仍按上表的归属损失判定：`single_assoc=false` 的默认树收窄时，同时挂在保留范围与移出范围上的用户不失去归属，会在被移出范围的组织上留下指向默认树的关系行（[Q-094](../pending-problems.md#q-094)）。
+成员归属快照守卫（T-ACCESS-170）针对 `sys_user_org.tree_config_id` 的另一类失配：组织移出树后，留在原处的关系行仍指向原树。判定收敛于 `OrgTreeConfigDomainService.findUsersInRemovedRange(roots, retained)`（树范围一次批量 CTE，成员关系分批加载），只看被移出范围上是否存在关系行，不看用户是否在保留范围内另有归属。改根收窄后留有关系行时，用户再被追加到该树新根下的组织会被单关联校验按快照误拒；树配置删除后同一批组织另建新树时，旧关系行不计入新树，单关联被绕过。上述入口与归属损失判定同持 SYS_ORG 树锁。默认树改根在归属损失判定之后同受本守卫约束：`single_assoc=false` 的默认树收窄时，同时挂在保留范围与移出范围上的用户不失去归属，但移出范围上的关系行会留下指向默认树的快照，`user-org/assign` 会据此把主组织置到默认树之外，故同样拒绝（[Q-094](../pending-problems.md#q-094) 收敛）。
 
 `set-primary` 与 assign/remove 共用默认树解析和同一树写锁；目标不存在与无权分别按 10101/403 返回，不为隐藏存在性改写已采纳顺序。set-default 在有成员归属时拒绝，update 的安全扩围按本节既有规则放行；默认归属约束采用宁严勿松的取舍。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 161 行）及[历史决定](../archive/2026-09-26/decision-registry-history.md)（原第 36 行）。
 

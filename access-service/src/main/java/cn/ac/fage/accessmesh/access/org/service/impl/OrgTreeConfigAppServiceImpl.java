@@ -118,8 +118,8 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
      * 更新组织树配置的名称、规则定义等属性。
      * 执行实例级权限校验(UPDATE)。
      * 本入口不改默认标记——默认切换只能经 set-default（默认树归属守卫约束）。
-     * 改根：默认配置走身份目录归属损失判定；非默认配置走成员归属快照守卫——被移出树的组织范围
-     * （旧根子树 − 新根子树）内存在成员关系则拒绝（T-ACCESS-170）。
+     * 改根：默认配置先过身份目录归属损失判定，再与非默认配置同走成员归属快照守卫——被移出树的
+     * 组织范围（旧根子树 − 新根子树）内存在成员关系则拒绝（T-ACCESS-170）。
      * </p>
      *
      * @param config 组织树配置实体，包含配置ID和新属性值
@@ -152,14 +152,19 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
         }
         if (req.orgId() != null && !req.orgId().equals(existing.getRootOrgId())) {
             orgTreeConfigDomainService.guardNonOverlappingRoot(tenantId, req.orgId(), req.id());
-            if (Boolean.TRUE.equals(existing.getIsDefault())) {
-                guardDefaultTreeRescope(tenantId, req.orgId(), "修改默认组织树根", false);
-            } else if (existing.getRootOrgId() != null) {
-                // 非默认树：被移出范围（旧根子树 − 新根子树）内不得留有成员关系（快照守卫）
-                guardNoMembersLeavingTree(tenantId, List.of(existing.getRootOrgId()),
-                    new HashSet<>(orgDomainService.getDescendantIdsIncludingSelf(tenantId, req.orgId())),
-                    "修改组织树根", "将移出组织树的组织下");
+            boolean isDefault = Boolean.TRUE.equals(existing.getIsDefault());
+            Set<Long> newTreeOrgIds = new HashSet<>(
+                orgDomainService.getDescendantIdsIncludingSelf(tenantId, req.orgId()));
+            if (isDefault) {
+                guardDefaultTreeRescope(tenantId, req.orgId(), newTreeOrgIds, "修改默认组织树根", false);
             }
+            // 快照守卫，默认树与非默认树同款：默认树多关联收窄时，同时挂在保留范围与移出范围的用户
+            // 不失去归属，损失判定放行，但移出范围上的关系行会留下指向默认树的快照
+            Long previousRootOrgId = existing.getRootOrgId();
+            guardNoMembersLeavingTree(tenantId,
+                previousRootOrgId == null ? List.of() : List.of(previousRootOrgId), newTreeOrgIds,
+                isDefault ? "修改默认组织树根" : "修改组织树根",
+                isDefault ? "将移出默认组织树的组织下" : "将移出组织树的组织下");
         }
 
         String treeType = req.treeType() != null ? req.treeType() : existing.getTreeType();
@@ -261,7 +266,7 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
             throw new BizException(AccessErrorCode.ORG_TREE_CONFIG_NOT_FOUND.getCode(),
                 AccessErrorCode.ORG_TREE_CONFIG_NOT_FOUND.getMessage());
         }
-        guardDefaultTreeRescope(tenantId, config.getRootOrgId(), "切换默认组织树", true);
+        guardDefaultTreeRescope(tenantId, config.getRootOrgId(), Set.of(), "切换默认组织树", true);
         clearDefault();
         config.setIsDefault(true);
         config.setUpdatedAt(LocalDateTime.now());
@@ -327,9 +332,13 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
      * 为损失判定——范围收窄将使任一用户失去默认树最后归属则整体拒绝（共享守卫
      * {@link OrgTreeConfigDomainService#findUsersLosingDefaultHome}，与组织删除/成员移除
      * 同语义）；无旧默认配置或根未变化时放行（含改根场景的安全扩围：新子树 ⊇ 旧子树）。
+     * 改默认配置根通过本判定后，仍须过成员归属快照守卫 {@link #guardNoMembersLeavingTree}。
      * </p>
+     *
+     * @param newTreeOrgIds 改根后的默认树组织 ID 集合（新根子树）；切默认传空集
      */
-    private void guardDefaultTreeRescope(Long tenantId, Long newRootOrgId, String action, boolean strict) {
+    private void guardDefaultTreeRescope(Long tenantId, Long newRootOrgId, Set<Long> newTreeOrgIds,
+                                         String action, boolean strict) {
         SysOrg newRoot = orgDomainService.selectValidById(tenantId, newRootOrgId);
         if (newRoot == null) {
             throw new BizException(AccessErrorCode.ORG_NOT_FOUND.getCode(),
@@ -342,9 +351,6 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
         }
         Set<Long> oldTreeOrgIds = new HashSet<>(orgDomainService.getDescendantIdsIncludingSelf(
             tenantId, oldDefaults.get(0).getRootOrgId()));
-        Set<Long> newTreeOrgIds = strict
-            ? Set.of()
-            : new HashSet<>(orgDomainService.getDescendantIdsIncludingSelf(tenantId, newRootOrgId));
         Set<Long> losingUserIds = orgTreeConfigDomainService.findUsersLosingDefaultHome(
             tenantId, oldTreeOrgIds, newTreeOrgIds);
         if (!losingUserIds.isEmpty()) {
@@ -356,14 +362,15 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
     }
 
     /**
-     * 非默认树成员归属快照守卫（T-ACCESS-170；调用方须已持 SYS_ORG 树锁）。
+     * 成员归属快照守卫（T-ACCESS-170；调用方须已持 SYS_ORG 树锁）。
      * <p>
      * sys_user_org.tree_config_id 是关系写入时的快照：组织移出树后，留在原处的关系行仍指向原树。
      * 改根收窄后被移出范围（旧根子树 − 新根子树）内留有关系行时，用户再被追加到该树新根下的组织
-     * 会被单关联校验误拒；树配置删除后同一批组织另建新树时，旧关系行不计入新树，单关联被绕过。
-     * 故被移出范围内存在任一成员关系即整体拒绝并提示受影响人数；安全扩围（新根子树 ⊇ 旧根子树）
-     * 移出范围为空，放行。默认树不走本守卫：其改根由 {@link #guardDefaultTreeRescope} 按
-     * T-ORG-002 拍板的归属损失判定约束（多关联默认树收窄时的残留边界见 docs/pending-problems Q-094）。
+     * 会被单关联校验误拒；默认树的关系行还会被 user-org/assign 按快照当作仍在默认树内，主组织
+     * 可被置到默认树之外的组织上；树配置删除后同一批组织另建新树时，旧关系行不计入新树，
+     * 单关联被绕过。故被移出范围内存在任一成员关系即整体拒绝并提示受影响人数；安全扩围
+     * （新根子树 ⊇ 旧根子树）移出范围为空，放行。默认树改根先经 {@link #guardDefaultTreeRescope}
+     * 的归属损失判定，再进本守卫。
      * </p>
      */
     private void guardNoMembersLeavingTree(Long tenantId, Collection<Long> treeRootOrgIds,

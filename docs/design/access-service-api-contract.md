@@ -1158,7 +1158,7 @@ orgName 最长 128、code 最长 64；orgName=null 保持不更新，空串或�
 - 切换主组织先清同树旧主再置新主; 每个用户在默认树内至多一个主归属由部分唯一索引 `uk_user_org_primary` 兜底.
 
 
-> `/api/access/org-tree-config/*` 六端点（page/create/update/detail/delete/set-default）为组织树配置管理面，原两册未展开登记契约（登记项见附录 A 注记），以代码与 `HttpApiPathSnapshotTest` 快照为准。写入口守卫（T-ORG-002，2026-09-21）：`set-default` 旧默认树存在用户归属时拒绝、`update` 改默认配置 `rootOrgId` 将使用户失去身份目录归属时拒绝（安全扩围放行）、`delete` 默认配置行无条件拒绝——三入口共用 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` 11018（message 细分场景与人数；`update`/`set-default` 目标根不存在报 `ORG_NOT_FOUND`）；语义详见 default-org-tree-user-lifecycle §7.0。成员归属快照守卫（T-ACCESS-170）：`update` 改非默认配置 `rootOrgId` 使组织移出该树（旧根子树 − 新根子树）且被移出范围上存在成员关系时拒绝（安全扩围放行），`delete` 树下存在成员关系的非默认配置拒绝——共用 `ORG_TREE_MEMBERS_EXIST` 11019（message 含受影响人数）。
+> `/api/access/org-tree-config/*` 六端点（page/create/update/detail/delete/set-default）为组织树配置管理面，原两册未展开登记契约（登记项见附录 A 注记），以代码与 `HttpApiPathSnapshotTest` 快照为准。写入口守卫（T-ORG-002，2026-09-21）：`set-default` 旧默认树存在用户归属时拒绝、`update` 改默认配置 `rootOrgId` 将使用户失去身份目录归属时拒绝（安全扩围放行）、`delete` 默认配置行无条件拒绝——三入口共用 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` 11018（message 细分场景与人数；`update`/`set-default` 目标根不存在报 `ORG_NOT_FOUND`）；语义详见 default-org-tree-user-lifecycle §7.0。成员归属快照守卫（T-ACCESS-170）：`update` 改配置 `rootOrgId` 使组织移出该树（旧根子树 − 新根子树）且被移出范围上存在成员关系时拒绝（安全扩围放行；默认配置改根在 11018 归属损失判定通过之后判定），`delete` 树下存在成员关系的非默认配置拒绝——共用 `ORG_TREE_MEMBERS_EXIST` 11019（message 含受影响人数）。
 
 <a id="contract-section-9"></a>
 ## 9. menu 能力（菜单管理）

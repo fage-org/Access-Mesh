@@ -148,6 +148,7 @@ T-ORG-002 落地后以下入口已受守卫拦截，正常操作不会再产生�
 | `POST /api/access/user-org/remove`（默认树内） | 最后归属拒绝（与组织删除同码=同业务结果） | 11013 `USER_LOSE_DEFAULT_TREE_HOME` |
 | `POST /api/access/org-tree-config/set-default` | 旧默认树存在用户归属时拒绝；空租户可切 | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
 | `POST /api/access/org-tree-config/update`（默认配置改根） | 将使用户失去归属则拒绝（安全扩围放行） | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
+| `POST /api/access/org-tree-config/update`（默认配置改根） | 归属损失判定通过后，被移出默认树的组织范围上存在成员关系同样拒绝（提示人数） | 11019 `ORG_TREE_MEMBERS_EXIST` |
 | `POST /api/access/org-tree-config/delete` | 默认配置行无条件拒绝 | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
 | `POST /api/access/org-tree-config/update`（非默认配置改根） | 被移出树的组织范围上存在成员关系则拒绝（提示人数；安全扩围放行） | 11019 `ORG_TREE_MEMBERS_EXIST` |
 | `POST /api/access/org-tree-config/delete`（非默认配置） | 树下存在成员关系则拒绝（提示先移除成员关系） | 11019 `ORG_TREE_MEMBERS_EXIST` |

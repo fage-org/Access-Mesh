@@ -124,7 +124,7 @@ last_updated: 2026-12-07
 | [T-ACCESS-167](../tasks/T-ACCESS-167.md) | 租户门禁云原生化与原生会话 credential_version | ✅ | T-ACCESS-163、T-ACCESS-165 |
 | [T-ACCESS-168](../tasks/T-ACCESS-168.md) | 阶段一联合回归验收与基线文档回写 | ✅ | T-ACCESS-163、T-ACCESS-164、T-ACCESS-165、T-ACCESS-166、T-ACCESS-167 |
 | [T-ACCESS-169](../tasks/T-ACCESS-169.md) | 类型强约束列结构化、去物理外键、类型关系表与业务域简化（2A-1） | ✅ | T-ACCESS-168 |
-| [T-ACCESS-170](../tasks/T-ACCESS-170.md) | 主体/组织/角色规范化、取消菜单投影与统一投影清理（2A-2） | 👀 | T-ACCESS-168 |
+| [T-ACCESS-170](../tasks/T-ACCESS-170.md) | 主体/组织/角色规范化、取消菜单投影与统一投影清理（2A-2） | ✅ | T-ACCESS-168 |
 | [T-ACCESS-171](../tasks/T-ACCESS-171.md) | 统一资源删除、授权乐观锁独立版本表与授权管线拆解（2A-3，含 2A 端到端回归） | ⚙️ | T-ACCESS-169、T-ACCESS-170 |
 | [T-ACCESS-172](../tasks/T-ACCESS-172.md) | 操作模型去位掩码、操作蕴含 DAG 与依赖图操作 ID 化（2B-1） | ⚙️ | T-ACCESS-171 |
 | [T-ACCESS-173](../tasks/T-ACCESS-173.md) | 共享内核与三执行器权限查询引擎重写（2B-2） | ⚙️ | T-ACCESS-172 |
@@ -141,5 +141,5 @@ last_updated: 2026-12-07
 
 ## 当前进度
 
-- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二首卡 `T-ACCESS-169` 已完成并验收通过）。
-- **下一步**：评审确认 [T-ACCESS-170](../tasks/T-ACCESS-170.md)（已实现并完成本地回归），确认后推进 [T-ACCESS-171](../tasks/T-ACCESS-171.md)。
+- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169`、`T-ACCESS-170` 已完成并验收通过）。
+- **下一步**：推进 [T-ACCESS-171](../tasks/T-ACCESS-171.md)。

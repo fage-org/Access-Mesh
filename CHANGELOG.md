@@ -86,7 +86,7 @@
 
 - **成员关系按组织树维度校验（T-ACCESS-170，破坏性）**：`sys_user_org` 新增非空列 `tree_config_id`（关系写入时解析组织所属树配置；游离组织拒绝 11002 `ORG_TREE_ROOT_NOT_RESOLVED`）。`user-org/assign` 在请求命中的 `single_assoc=true` 的树内按「已有组织归属数 + 本次新增数 > 1」整批拒绝 10106 `ORG_SINGLE_ASSOC_VIOLATION`（岗位关系不计入）。主组织仅默认组织树生效：`assign` 的 `primaryOrgId` 既不在 `orgIds` 也非用户已有关系时拒绝 11015，非默认树关系不写主标记；`user-org/set-primary` 无默认树时返回 11001、目标组织不在默认树返回 11014。升级须按权威 DDL 重建数据库。
 
-- **组织树成员归属快照守卫（T-ACCESS-170，破坏性）**：`POST /api/access/org-tree-config/update` 修改非默认配置的根、使组织移出该树（旧根子树 − 新根子树），且被移出范围上存在成员关系时返回 11019 `ORG_TREE_MEMBERS_EXIST`（安全扩围不受影响）；`POST /api/access/org-tree-config/delete` 删除树下存在成员关系的非默认配置同样返回 11019。此前这些操作会留下指向原树的成员关系行：改根后该树内再追加成员被单关联校验误拒；删除配置后同一批组织另建新树时，旧关系行不计入新树，单关联可被绕过。
+- **组织树成员归属快照守卫（T-ACCESS-170，破坏性）**：`POST /api/access/org-tree-config/update` 修改配置的根、使组织移出该树（旧根子树 − 新根子树），且被移出范围上存在成员关系时返回 11019 `ORG_TREE_MEMBERS_EXIST`（安全扩围不受影响；默认配置改根先过 11018 归属损失判定）；`POST /api/access/org-tree-config/delete` 删除树下存在成员关系的非默认配置同样返回 11019。此前这些操作会留下指向原树的成员关系行：改根后该树内再追加成员被单关联校验误拒；默认树收窄后的残留行会让 `user-org/assign` 把主组织置到默认树之外；删除配置后同一批组织另建新树时，旧关系行不计入新树，单关联可被绕过。
 
 - **菜单管理门禁改为类型级（T-ACCESS-170，破坏性）**：`menu/update`、`menu/delete` 的门禁由实例级 `MENU:UPDATE/DELETE`（按 `sys_menu.id`）改为类型级——菜单不再投影 `resource_entity(MENU)`，不存在可授权的菜单实例；仅持有实例级菜单授权的调用方改为 403，须改授类型级 `MENU:*`。菜单写接口保留 `SYS_MENU` 树写锁，只保护菜单树自身。
 

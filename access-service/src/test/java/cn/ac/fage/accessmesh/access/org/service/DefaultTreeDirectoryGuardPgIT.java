@@ -55,9 +55,9 @@ import static org.mockito.Mockito.verify;
  * 门禁 mock 放行（守卫语义不依赖操作者权限数据，权限矩阵另由 SecurityMatrixIT 覆盖）。
  * </p>
  * <p>
- * 非默认树成员归属快照守卫（T-ACCESS-170）：sys_user_org.tree_config_id 是关系写入时的快照，
- * 非默认树改根后被移出范围内存在成员、或删除树下存在成员的树配置时拒绝（11019）；
- * 成员全部留在保留范围与安全扩围放行。
+ * 成员归属快照守卫（T-ACCESS-170）：sys_user_org.tree_config_id 是关系写入时的快照，
+ * 改根后被移出范围内存在成员关系时拒绝（11019）——默认树在归属损失判定之后受同一守卫约束，
+ * 非默认树直接受该守卫约束；删除树下存在成员的树配置同样拒绝。成员全部留在保留范围与安全扩围放行。
  * </p>
  */
 @Tag("testcontainers")
@@ -398,6 +398,40 @@ class DefaultTreeDirectoryGuardPgIT {
     private long rootOf(long configId) {
         return jdbcTemplate.queryForObject("SELECT root_org_id FROM sys_org_tree_config WHERE id = ?",
             Long.class, configId);
+    }
+
+    private long defaultConfigId() {
+        return jdbcTemplate.queryForObject(
+            "SELECT id FROM sys_org_tree_config WHERE tenant_id = 1 AND is_default = true AND delete_flag = 0",
+            Long.class);
+    }
+
+    @Test
+    @DisplayName("默认树收窄：成员同时挂在保留范围与移出范围（不失去归属）→ 拒绝（11019）；移除移出范围上的关系后放行")
+    void defaultTreeNarrowingRejectsMemberSpanningBothRanges() {
+        seedDefaultTree(999L, 250L, 500L);
+        long defaultTree = defaultConfigId();
+        // 多关联默认树：同一用户可同时挂在 250 与 500
+        orgTreeConfigAppService.updateOrgTreeConfig(new OrgTreeConfigUpdateReq(defaultTree, null, null, null, false));
+        insertUserOrg(5100L, 250L);
+        insertUserOrg(5100L, 500L);
+
+        BizException error = org.assertj.core.api.Assertions.catchThrowableOfType(
+            () -> orgTreeConfigAppService.updateOrgTreeConfig(
+                new OrgTreeConfigUpdateReq(defaultTree, 250L, null, null, null)), BizException.class);
+
+        assertThat(error).isNotNull();
+        assertThat(error).extracting("errorCode").isEqualTo(11019);
+        assertThat(error.getMessage()).contains("将移出默认组织树的组织下存在 1 名用户归属");
+        assertThat(rootOf(defaultTree)).isEqualTo(999L);
+        assertThat(treeConfigIdOf(500L)).isEqualTo(defaultTree);
+
+        // 移除被移出范围（500）上的关系后同一收窄放行；收窄后 500 游离，不再解析到任何树
+        jdbcTemplate.update("DELETE FROM sys_user_org WHERE tenant_id = 1 AND user_id = 5100 AND org_id = 500");
+        orgTreeConfigAppService.updateOrgTreeConfig(new OrgTreeConfigUpdateReq(defaultTree, 250L, null, null, null));
+
+        assertThat(rootOf(defaultTree)).isEqualTo(250L);
+        assertThat(treeConfigIdOf(500L)).isZero();
     }
 
     @Test

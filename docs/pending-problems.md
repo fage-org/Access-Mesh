@@ -1,7 +1,7 @@
 ---
 doc_type: problems
 title: 待解决问题清单
-counter: Q-094           # 已分配最大问题号；分配后冻结，不复用不重排
+counter: Q-096           # 已分配最大问题号；分配后冻结，不复用不重排
 last_updated: 2026-12-07
 ---
 
@@ -126,19 +126,20 @@ last_updated: 2026-12-07
 
 **设想方向（未定案）**：在网关为会话存储不可用单独定义映射（503 加固定业务码），与门禁未就绪区分；或维持现状、只靠文档说明。是否统一须单独决策。
 
-<a id="q-094"></a>
-## Q-094 默认组织树多关联收窄改根后，被移出范围留有指向默认树的关系行
+<a id="q-095"></a>
+## Q-095 同步通道删除外部主体后，USER 投影行、角色绑定与目标侧授权行不随之清理
 
-- **状态**：open（待拍板：是否为默认树改根追加成员归属快照守卫）
+- **状态**：open（是否接入统一投影清理待定；[T-ACCESS-171](tasks/T-ACCESS-171.md) 开工时决定是否并入——该卡会改动同一清理服务）
 - **登记**：2026-12-07
-- **来源**：T-ACCESS-170 修复 [Q-093](#q-093) 时核出的同类残留（默认树改根路径未改）
-- **关联**：[T-ACCESS-170](tasks/T-ACCESS-170.md)；[默认组织树与用户生命周期设计](design/default-org-tree-user-lifecycle.md) §7.0
+- **来源**：[T-ACCESS-170](tasks/T-ACCESS-170.md) 遗留项（统一投影清理只接入管理入口）
+- **关联**：[T-ACCESS-170](tasks/T-ACCESS-170.md)；[T-ACCESS-171](tasks/T-ACCESS-171.md)
 
-**现象与证据**：默认树改根只走身份目录归属损失判定（`guardDefaultTreeRescope`，T-ORG-002 拍板）。例：`single_assoc=false` 的默认树根为 999（子组织 250、500），用户 5100 同时挂在 250 与 500 上；把默认配置的根改为 250 后，500 移出默认树。5100 在 250 仍有归属，不失去默认树归属，守卫放行。放行后 5100 在 500 上的关系行仍是 `tree_config_id=<默认配置>`，而组织 500 已不属于任何树。非默认树的同类场景由 11019 守卫拒绝（`DefaultTreeDirectoryGuardPgIT`）；默认树的这一场景已用容器探针实证（2026-12-07，临时用例未入库）：收窄放行后，500 上的关系行 `tree_config_id` 仍等于默认配置 id，而组织 500 已解析不到任何树。
+**现象与证据**：外部主体经同步通道删除时只软删 `abstract_user` 行：单条同步 `abstract-user/sync` 的 `operation=DELETE`（`AbstractUserSyncAppServiceImpl.applyToTargetWithExisting`）与全量同步 `abstract-user/full-sync` 的缺失差异校准（同类的差异校准段，批量软删）。管理入口删除外部主体经 `ProjectionCleanupDomainService.cleanupSubjectUserProjections` 回收目标侧授权并软删 USER 投影行；该方法当前只有 `UserManageAppServiceImpl.deleteUsers` 一个调用方。[重构方案 §4.1](design/iam-architecture-refactoring-design.md#module-3-subject-org-role) 列出的统一清理调用方不含同步通道，实现与设计一致。
 
-**影响**：① `user-org/assign` 的 `primaryOrgId` 指向这条已有关系时，所属树取自关系行快照，被判定属于默认树，主组织被置到组织 500 上，即主组织落在默认树之外（同一探针实证：`assign` 以该关系为 `primaryOrgId` 后，该行 `is_primary` 被置为 true）。② `single_assoc=true` 的默认树在单关联约束成立时不出现这种用户（每人在该树至多一条关系行），归属损失判定已覆盖。触发需同时满足：默认树多关联、收窄改根、用户同时挂在保留范围与被移出范围、之后把主组织指到被移出范围的组织。
+**影响**：例：HR 系统同步员工 E001（`abstract_user.id=5100`），管理员在界面上给该主体建过 USER 投影行（`resource_entity`，code=`5100`），把某资源授权给它（目标侧授权行指向该投影行），并绑定过角色。HR 发 DELETE 后主体行软删，投影行、`user_role` 绑定与指向该投影行的授权行原样保留。同一 `external_id` 再次同步会新建主体行并拿到新 id（`AbstractUserMapper.selectByTypeAndExternalId` 只查未删除行），旧授权不转移到新主体行——这一条由 SQL 定义推出，未经容器用例验证。
 
-**设想方向（未定案）**：默认树改根在归属损失判定之后追加成员归属快照守卫（被移出范围上存在任一关系行即拒绝，11019）——会在多关联默认树下多拒一种现在放行的情况，收紧 T-ORG-002 拍板的「最小面」口径，须用户拍板；或维持现状，让 `user-org/assign` 对已有关系上的 `primaryOrgId` 改按组织实际所属树判定。
+**设想方向（未定案）**：同步删除主体时调用统一清理（需核对两条同步写入口的取锁——单条同步入口已持主体事务锁，全量同步入口的取锁情况未核）；或维持现状，同步通道只负责主体行。
+
 
 ## 已收敛（含合并索引；详情在关联问题/任务或历史来源）
 
@@ -146,7 +147,8 @@ last_updated: 2026-12-07
 
 | Q-ID | 标题 | 收敛形态 | 关联 | 收敛日期 |
 |---|---|---|---|---|
-| <a id="q-093"></a>Q-093 | 非默认组织树改根后 sys_user_org.tree_config_id 快照失配 | 已修复（2026-12-07 随 T-ACCESS-170 实施，任务待评审确认；用户拍板按「拒绝」修）：非默认树改根后被移出范围上存在成员关系则拒绝，同类的「删除树下有成员的非默认树配置」一并拦截，共用 11019；默认树多关联收窄的同类残留转 [Q-094](#q-094) | [T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |
+| <a id="q-094"></a>Q-094 | 默认组织树多关联收窄改根后，被移出范围留有指向默认树的关系行 | 已修复（2026-12-07 随 T-ACCESS-170 实施，拒绝并返回 11019）：默认配置改根在归属损失判定之后同受成员归属快照守卫约束，被移出范围上存在任一成员关系则拒绝 | [T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |
+| <a id="q-093"></a>Q-093 | 非默认组织树改根后 sys_user_org.tree_config_id 快照失配 | 已修复（2026-12-07 随 T-ACCESS-170 实施，拒绝并返回 11019）：非默认树改根后被移出范围上存在成员关系则拒绝，同类的「删除树下有成员的非默认树配置」一并拦截；默认树的同类场景见 [Q-094](#q-094) | [T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |
 | <a id="q-083"></a>Q-083 | 旧实体回写覆盖凭据、状态及删除 | 已修复：行锁/主体事务锁与请求触达列更新 | [T-ACCESS-123](archive/2026-10-18/tasks/T-ACCESS-123.md) | 2026-10-18 |
 | <a id="q-084"></a>Q-084 | 类型锁后旧缓存 | 已修复：Mapper新鲜读取与类型/操作/同步写入数据库身份 | [T-ACCESS-124](archive/2026-10-18/tasks/T-ACCESS-124.md)、[T-ACCESS-129](archive/2026-10-18/tasks/T-ACCESS-129.md) | 2026-10-18 |
 | <a id="q-085"></a>Q-085 | 岗位成员使用锁前parent | 已修复：SYS_ORG锁内结构读取与投影写入 | [T-ACCESS-125](archive/2026-10-18/tasks/T-ACCESS-125.md) | 2026-10-18 |

@@ -34,7 +34,7 @@ last_reviewed: 2026-12-07（T-ACCESS-170：存量组绑定行口径同步）；�
 
 **实施口径**：保留默认组织树作为身份池。默认根不允许经普通组织删除入口删除（`ORG_DEFAULT_ROOT_DELETE_FORBIDDEN` 11017，无子节点同样拒绝）；非根删除先批量计算受影响用户是否还具有有效的默认树归属，任一用户会失去最后归属则整体拒绝（`USER_LOSE_DEFAULT_TREE_HOME` 11013，message 含受影响人数），要求先迁移成员。共享判定收敛为 `OrgTreeConfigDomainService.findUsersLosingDefaultHome(old, new)`（两次批量查询），成员移除入口原内联保护换绑同源判定——直接移除与级联删除对同一业务结果一致（同码 11013）。
 
-树配置入口守卫（拍板最小面）：`set-default` 旧默认树上存在任一用户归属时拒绝（空租户可切）；`update` 改默认配置 `rootOrgId` 复用同款归属判定（安全扩围如根改到自己的祖先放行）；`delete` 默认配置行无条件拒绝——三入口共用 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` 11018（message 细分场景与人数）；非默认树改根收窄与删除树下有成员的非默认配置另由成员归属快照守卫拦截（11019 `ORG_TREE_MEMBERS_EXIST`，T-ACCESS-170）。两守卫入口挂 SYS_ORG 树锁；tenant 1 固定图根业务键漂移由 bootstrap 重启检测兜底（与菜单根 code 漂移同口径）。`create` 的「根与其他树祖先/后代重叠」校验不在本卡范围（不改变现有默认身份池，登记 pending-problems 留观）。
+树配置入口守卫（拍板最小面）：`set-default` 旧默认树上存在任一用户归属时拒绝（空租户可切）；`update` 改默认配置 `rootOrgId` 复用同款归属判定（安全扩围如根改到自己的祖先放行）；`delete` 默认配置行无条件拒绝——三入口共用 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` 11018（message 细分场景与人数）；改根收窄后被移出范围内存在成员关系（默认配置改根在归属损失判定之后判定，非默认配置改根直接判定）与删除树下有成员的非默认配置，另由成员归属快照守卫拦截（11019 `ORG_TREE_MEMBERS_EXIST`，T-ACCESS-170）。两守卫入口挂 SYS_ORG 树锁；tenant 1 固定图根业务键漂移由 bootstrap 重启检测兜底（与菜单根 code 漂移同口径）。`create` 的「根与其他树祖先/后代重叠」校验不在本卡范围（不改变现有默认身份池，登记 pending-problems 留观）。
 
 检查与修改沿现有树写锁／事务边界执行；批量加载组织、关系和用户，不新增每用户SQL。拒绝发生在解绑、投影删除前；成功后沿现有投影、日志和失效链提交。
 

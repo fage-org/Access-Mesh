@@ -47,8 +47,9 @@ import static org.mockito.Mockito.when;
  * ② 默认树身份目录守卫（T-ORG-002，拍板最小面）：切默认/改默认配置根将使用户失去
  * 身份目录归属时整体拒绝（ORG_TREE_CONFIG_DEFAULT_PROTECTED，提示受影响人数）、
  * 删除默认配置行无条件拒绝、空租户与安全扩围放行。
- * ③ 非默认树成员归属快照守卫（T-ACCESS-170）：sys_user_org.tree_config_id 是关系写入时的快照，
- * 非默认树改根后被移出范围内存在成员、或删除树下存在成员的非默认树配置时整体拒绝（11019）。
+ * ③ 成员归属快照守卫（T-ACCESS-170）：sys_user_org.tree_config_id 是关系写入时的快照，
+ * 改根后被移出范围内存在成员关系时整体拒绝（11019）——默认树在归属损失判定之后受同一守卫约束；
+ * 删除树下存在成员的非默认树配置同样拒绝。
  * </p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -310,8 +311,8 @@ class OrgTreeConfigAppServiceImplTest {
     }
 
     @Nested
-    @DisplayName("非默认树成员归属快照守卫（T-ACCESS-170）")
-    class NonDefaultTreeMemberGuard {
+    @DisplayName("成员归属快照守卫（T-ACCESS-170）")
+    class MemberSnapshotGuard {
 
         private SysOrgTreeConfig config(Long id, Long rootOrgId) {
             SysOrgTreeConfig config = new SysOrgTreeConfig();
@@ -362,23 +363,83 @@ class OrgTreeConfigAppServiceImplTest {
             verify(orgTreeConfigMapper).update(existing);
         }
 
-        @Test
-        @DisplayName("update：默认配置改根不走快照守卫（默认树语义由身份目录守卫承载）")
-        void defaultConfigRescopeDoesNotUseSnapshotGuard() {
-            SysOrgTreeConfig existing = config(1L, 11L);
-            existing.setIsDefault(true);
-            when(orgTreeConfigMapper.selectByIdSafe(TENANT_ID, 1L)).thenReturn(existing);
-            when(orgDomainService.selectValidById(TENANT_ID, 10L)).thenReturn(new SysOrg());
+        private SysOrgTreeConfig defaultConfig(Long id, Long rootOrgId) {
+            SysOrgTreeConfig config = config(id, rootOrgId);
+            config.setTreeType("DEFAULT");
+            config.setIsDefault(true);
+            return config;
+        }
+
+        /** 默认配置改根的依赖装配：身份目录守卫读取与新旧根子树；归属损失判定未打桩即放行。 */
+        private void stubDefaultRescope(SysOrgTreeConfig existing, Long newRootOrgId,
+                                        List<Long> oldTreeOrgIds, List<Long> newTreeOrgIds) {
+            when(orgTreeConfigMapper.selectByIdSafe(TENANT_ID, existing.getId())).thenReturn(existing);
+            when(orgDomainService.selectValidById(TENANT_ID, newRootOrgId)).thenReturn(new SysOrg());
             when(orgTreeConfigDomainService.findDefaultConfigs(TENANT_ID)).thenReturn(List.of(existing));
-            when(orgDomainService.getDescendantIdsIncludingSelf(TENANT_ID, 11L)).thenReturn(List.of(11L));
-            when(orgDomainService.getDescendantIdsIncludingSelf(TENANT_ID, 10L)).thenReturn(List.of(10L, 11L));
+            when(orgDomainService.getDescendantIdsIncludingSelf(TENANT_ID, existing.getRootOrgId()))
+                .thenReturn(oldTreeOrgIds);
+            when(orgDomainService.getDescendantIdsIncludingSelf(TENANT_ID, newRootOrgId)).thenReturn(newTreeOrgIds);
+        }
+
+        @Test
+        @DisplayName("update：默认配置收窄，成员同时挂在保留范围与移出范围（不失去归属）→ 拒绝（11019 提示人数；仅归属损失判定会放行）")
+        void defaultConfigRescopeWithMemberSpanningBothRangesRejected() {
+            SysOrgTreeConfig existing = defaultConfig(1L, 10L);
+            stubDefaultRescope(existing, 11L, List.of(10L, 11L, 12L), List.of(11L));
+            when(orgTreeConfigDomainService.findUsersInRemovedRange(TENANT_ID, List.of(10L), Set.of(11L)))
+                .thenReturn(Set.of(100L));
+
+            BizException error = catchThrowableOfType(
+                () -> service.updateOrgTreeConfig(rescope(1L, 11L)), BizException.class);
+
+            assertThat(error).isNotNull();
+            assertThat(error).extracting("errorCode").isEqualTo(11019);
+            assertThat(error.getMessage())
+                .contains("将移出默认组织树的组织下存在 1 名用户归属")
+                .contains("请先移除相关成员关系");
+            verify(orgTreeConfigMapper, never()).update(any(SysOrgTreeConfig.class));
+        }
+
+        @Test
+        @DisplayName("update：默认配置收窄，被移出范围无成员关系 → 放行；移出范围=旧根子树 − 新根子树")
+        void defaultConfigNarrowingWithoutMembersInRemovedRangeAllowed() {
+            SysOrgTreeConfig existing = defaultConfig(1L, 10L);
+            stubDefaultRescope(existing, 11L, List.of(10L, 11L, 12L), List.of(11L));
+
+            service.updateOrgTreeConfig(rescope(1L, 11L));
+
+            verify(orgTreeConfigDomainService)
+                .findUsersInRemovedRange(TENANT_ID, List.of(10L), Set.of(11L));
+            verify(orgTreeConfigMapper).update(existing);
+        }
+
+        @Test
+        @DisplayName("update：默认配置安全扩围（移出范围为空）→ 放行")
+        void defaultConfigWideningAllowed() {
+            SysOrgTreeConfig existing = defaultConfig(1L, 11L);
+            stubDefaultRescope(existing, 10L, List.of(11L), List.of(10L, 11L));
 
             service.updateOrgTreeConfig(rescope(1L, 10L));
 
             verify(orgTreeConfigDomainService)
-                .findUsersLosingDefaultHome(TENANT_ID, Set.of(11L), Set.of(10L, 11L));
+                .findUsersInRemovedRange(TENANT_ID, List.of(11L), Set.of(10L, 11L));
+            verify(orgTreeConfigMapper).update(existing);
+        }
+
+        @Test
+        @DisplayName("update：默认配置改根致用户失去归属 → 归属损失判定先拒绝（11018），不进入快照守卫")
+        void defaultConfigRescopeLosingUsersRejectedByLossGuardFirst() {
+            // 新根 50 与旧树不相交：被移出范围上同样有成员关系，两道守卫都会拒绝——锁先后顺序
+            SysOrgTreeConfig existing = defaultConfig(1L, 10L);
+            stubDefaultRescope(existing, 50L, List.of(10L, 11L), List.of(50L));
+            when(orgTreeConfigDomainService.findUsersLosingDefaultHome(eq(TENANT_ID), any(), any()))
+                .thenReturn(Set.of(100L));
+
+            assertThatThrownBy(() -> service.updateOrgTreeConfig(rescope(1L, 50L)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("修改默认组织树根将使 1 名用户失去默认组织树身份目录归属");
             verify(orgTreeConfigDomainService, never()).findUsersInRemovedRange(anyLong(), any(), any());
-            verify(orgTreeConfigMapper).update(any(SysOrgTreeConfig.class));
+            verify(orgTreeConfigMapper, never()).update(any(SysOrgTreeConfig.class));
         }
 
         @Test
