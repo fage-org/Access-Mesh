@@ -1,16 +1,19 @@
 package cn.ac.fage.accessmesh.access.domain.service.impl;
 
-import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.domain.dto.req.BizDomainCreateReq;
 import cn.ac.fage.accessmesh.access.domain.dto.req.BizDomainUpdateReq;
 import cn.ac.fage.accessmesh.access.domain.dto.resp.BizDomainResp;
 import cn.ac.fage.accessmesh.access.domain.entity.BizDomain;
-import cn.ac.fage.accessmesh.access.domain.entity.DomainConfig;
-import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
+import cn.ac.fage.accessmesh.access.domain.entity.BizDomainResourceType;
 import cn.ac.fage.accessmesh.access.domain.mapper.BizDomainMapper;
-import cn.ac.fage.accessmesh.access.domain.mapper.DomainConfigMapper;
+import cn.ac.fage.accessmesh.access.domain.mapper.BizDomainResourceTypeMapper;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
+import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
+import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
+import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
+import cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainService;
+import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,33 +32,40 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * T-PERM-026 收口回归：业务键 code 定位（detail/update）、list 服务端过滤分页、
- * Resp global 字段、create 编码查重（预查 + uk_biz_domain DIVE 兜底）、
- * remove 删除保护（全局域不可删 + 域配置引用检查拒删，20051）。
- * T-PERM-046 增量：create global 入口（默认 false；true 预查 + uk_biz_domain_global
- * DIVE 兜底 20057）、remove 校验改走 FOR UPDATE 行锁版本（selectValidByIdsForUpdate）。
+ * 业务域应用服务单测（T-ACCESS-169：以 {@code biz_domain.classification_declared} 与
+ * {@code biz_domain_resource_type} 取代原 {@code domain_config(CLASSIFY)}）。
  */
 @ExtendWith(MockitoExtension.class)
 class BizDomainAppServiceImplTest {
 
     @Mock private BizDomainMapper bizDomainMapper;
-    @Mock private DomainConfigMapper domainConfigMapper;
+    @Mock private BizDomainResourceTypeMapper bizDomainResourceTypeMapper;
+    @Mock private TypeDefinitionDomainService typeDefinitionDomainService;
+    @Mock private TreeWriteLockSupport treeWriteLockSupport;
     @Mock private QueryGate engine;
 
     private BizDomainAppServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        // 新鲜行锁读取复用此单测的实体夹具；真实事务互斥由 PgIT 验证。
-        org.mockito.Mockito.lenient().when(bizDomainMapper.selectByCodeForUpdate(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        lenient().when(bizDomainMapper.selectByCodeForUpdate(any(), any()))
             .thenAnswer(call -> bizDomainMapper.selectByCode(call.getArgument(0), call.getArgument(1)));
+        lenient().when(bizDomainResourceTypeMapper.selectByDomainIds(any(), anySet()))
+            .thenReturn(List.of());
 
-        service = new BizDomainAppServiceImpl(bizDomainMapper, domainConfigMapper, engine);
+        service = new BizDomainAppServiceImpl(
+            bizDomainMapper,
+            bizDomainResourceTypeMapper,
+            typeDefinitionDomainService,
+            treeWriteLockSupport,
+            engine
+        );
     }
 
     private BizDomain entity(Long id, String code, boolean global) {
@@ -65,7 +75,17 @@ class BizDomainAppServiceImplTest {
         domain.setCode(code);
         domain.setName(code + " 域");
         domain.setGlobal(global);
+        domain.setClassificationDeclared(false);
         return domain;
+    }
+
+    private TypeDefinition resourceType(Long id, String code) {
+        TypeDefinition td = new TypeDefinition();
+        td.setId(id);
+        td.setTenantId(1L);
+        td.setTypeKey("resource_type");
+        td.setTypeCode(code);
+        return td;
     }
 
     // ===== create =====
@@ -86,9 +106,53 @@ class BizDomainAppServiceImplTest {
         assertNotNull(result);
         assertEquals("HR", inserted.getCode());
         assertEquals("人力资源", inserted.getName());
-        // global=null 默认普通域（T-PERM-046：显式传 true 才创建全局域，另有用例覆盖）
         assertEquals(Boolean.FALSE, inserted.getGlobal());
+        assertEquals(Boolean.FALSE, inserted.getClassificationDeclared());
         assertEquals(Boolean.FALSE, result.global());
+        assertEquals(Boolean.FALSE, result.classificationDeclared());
+        assertEquals(List.of(), result.resourceTypeCodes());
+    }
+
+    @Test
+    void shouldCreateBizDomainWithClassifiedResourceTypesAndUppercaseNormalization() {
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), eq((String) null), any()))
+            .thenReturn(true);
+        when(bizDomainMapper.selectByCode(1L, "ORDER_DOMAIN")).thenReturn(null);
+        TypeDefinition order = resourceType(501L, "ORDER");
+        when(typeDefinitionDomainService.selectResourceTypesByCodes(1L, Set.of("ORDER")))
+            .thenReturn(List.of(order));
+        when(bizDomainMapper.insert(any(BizDomain.class))).thenAnswer(inv -> {
+            BizDomain d = inv.getArgument(0);
+            d.setId(10L);
+            return 1;
+        });
+        BizDomainResourceType mapping = new BizDomainResourceType();
+        mapping.setBizDomainId(10L);
+        mapping.setResourceTypeId(501L);
+        when(bizDomainResourceTypeMapper.selectByDomainIds(1L, Set.of(10L)))
+            .thenReturn(List.of(mapping));
+        when(typeDefinitionDomainService.selectValidByIds(1L, Set.of(501L)))
+            .thenReturn(List.of(order));
+
+        BizDomainCreateReq req = new BizDomainCreateReq(
+            "ORDER_DOMAIN", "订单域", null, false, true, List.of(" order "));
+        BizDomainResp result = service.createBizDomain(1L, req, 100L);
+
+        verify(treeWriteLockSupport).lockTreeWrites(1L, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        verify(bizDomainResourceTypeMapper).insertMappings(any());
+        assertTrue(result.classificationDeclared());
+        assertEquals(List.of("ORDER"), result.resourceTypeCodes());
+    }
+
+    @Test
+    void shouldRejectCreateWhenClassificationDeclaredFalseWithNonEmptyTypes() {
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), eq((String) null), any()))
+            .thenReturn(true);
+
+        BizDomainCreateReq req = new BizDomainCreateReq(
+            "GLOBAL", "全局域", null, true, false, List.of("ORDER"));
+        BizException ex = assertThrows(BizException.class, () -> service.createBizDomain(1L, req, 100L));
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
     }
 
     @Test
@@ -117,7 +181,6 @@ class BizDomainAppServiceImplTest {
         when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), eq((String) null), any()))
             .thenReturn(true);
         when(bizDomainMapper.selectByCode(1L, "HR")).thenReturn(null);
-        // check-then-insert 并发窗口：DB 唯一索引兜底（TypeDefinition/ConflictRule 同模式）
         when(bizDomainMapper.insert(any(BizDomain.class)))
             .thenThrow(new DataIntegrityViolationException(
                 "duplicate key value violates unique constraint \"uk_biz_domain\""));
@@ -174,8 +237,6 @@ class BizDomainAppServiceImplTest {
             .thenReturn(true);
         when(bizDomainMapper.selectByCode(1L, "GLOBAL")).thenReturn(null);
         when(bizDomainMapper.selectGlobalByTenant(1L)).thenReturn(null);
-        // global=true 并发创建窗口：两个请求同瞬通过预查，后落库者命中 uk_biz_domain_global
-        // 唯一索引兜底转 20057（DIVE 映射）
         when(bizDomainMapper.insert(any(BizDomain.class)))
             .thenThrow(new DataIntegrityViolationException(
                 "duplicate key value violates unique constraint \"uk_biz_domain_global\""));
@@ -183,12 +244,10 @@ class BizDomainAppServiceImplTest {
         BizException ex = assertThrows(BizException.class,
             () -> service.createBizDomain(1L, new BizDomainCreateReq("GLOBAL", "全局域", null, true), 100L));
         assertEquals(AccessErrorCode.DOMAIN_GLOBAL_EXISTS.getCode(), ex.getErrorCode());
-        // 约束名带引号精确匹配：uk_biz_domain_global 违例不得误映射为 20052「编码重复」
-        // （uk_biz_domain 是 uk_biz_domain_global 的前缀）
         assertNotEquals(AccessErrorCode.DOMAIN_CODE_DUPLICATE.getCode(), ex.getErrorCode());
     }
 
-    // ===== detail（业务键 code + 类型级 DOMAIN:VIEW 门禁）=====
+    // ===== detail =====
 
     @Test
     void shouldReturnDomainWithGlobalFlagOnDetail() {
@@ -211,7 +270,6 @@ class BizDomainAppServiceImplTest {
                 .thenReturn(true);
             when(bizDomainMapper.selectByCode(1L, "NOPE")).thenReturn(null);
 
-            // 未知编码与已删除域同口径 data=null 不抛错（role detail 先例）
             assertNull(service.getBizDomain(1L, "NOPE"));
         }
     }
@@ -223,12 +281,11 @@ class BizDomainAppServiceImplTest {
                 .thenReturn(false);
 
             assertThrows(SecurityException.class, () -> service.getBizDomain(1L, "HR"));
-            // 门禁先于查询：无权不触库，也不泄露编码存在性
             verify(bizDomainMapper, never()).selectByCode(anyLong(), anyString());
         }
     }
 
-    // ===== list/count（服务端 keyword 过滤 + 分页）=====
+    // ===== list/count =====
 
     @Test
     void shouldNormalizeKeywordAndPassPagingParamsOnListAndCount() {
@@ -240,7 +297,6 @@ class BizDomainAppServiceImplTest {
             when(bizDomainMapper.selectPageByCondition(eq(1L), eq("HR"), eq(15), eq(0)))
                 .thenReturn(List.of(entity(10L, "HR", false)));
 
-            // 空白 keyword 归一为 null（与 SQL <if> 判空语义一致）
             assertEquals(0L, service.countBizDomains(1L, "   "));
             verify(bizDomainMapper).countByCondition(1L, null);
             assertEquals(1L, service.countBizDomains(1L, " HR "));
@@ -262,7 +318,7 @@ class BizDomainAppServiceImplTest {
         }
     }
 
-    // ===== update（业务键 code 定位；name/description null=不更新、空串=清空）=====
+    // ===== update =====
 
     @Test
     void shouldUpdateDomainByCodeWithNullSkipAndEmptyClear() {
@@ -278,10 +334,25 @@ class BizDomainAppServiceImplTest {
 
         ArgumentCaptor<BizDomain> captor = ArgumentCaptor.forClass(BizDomain.class);
         verify(bizDomainMapper).update(captor.capture());
-        // name=null 不更新；description="" 显式清空
         assertFalse(com.mybatisflex.core.update.UpdateWrapper.of(captor.getValue()).getUpdates().containsKey("name"));
         assertEquals("", captor.getValue().getDescription());
         assertEquals("旧名", result.name());
+    }
+
+    @Test
+    void shouldUpdateClassificationDeclaredEmptySetForGlobalDomain() {
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), eq((String) null), any()))
+            .thenReturn(true);
+        BizDomain global = entity(99L, "GLOBAL", true);
+        when(bizDomainMapper.selectByCode(1L, "GLOBAL")).thenReturn(global);
+
+        BizDomainResp result = service.updateBizDomain(1L,
+            new BizDomainUpdateReq("GLOBAL", null, null, true, List.of()), 100L);
+
+        verify(treeWriteLockSupport).lockTreeWrites(1L, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        verify(bizDomainResourceTypeMapper).deleteByDomainId(1L, 99L);
+        assertTrue(result.classificationDeclared());
+        assertEquals(List.of(), result.resourceTypeCodes());
     }
 
     @Test
@@ -295,7 +366,59 @@ class BizDomainAppServiceImplTest {
         assertEquals(AccessErrorCode.DOMAIN_NOT_FOUND.getCode(), ex.getErrorCode());
     }
 
-    // ===== remove（删除保护：全局域不可删 + 域配置引用检查拒删，20051）=====
+    @Test
+    void shouldRejectUpdateWhenClassificationDeclaredTrueWithoutResourceTypeCodes() {
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), eq((String) null), any()))
+            .thenReturn(true);
+
+        BizException ex = assertThrows(BizException.class, () -> service.updateBizDomain(1L,
+            new BizDomainUpdateReq("FIN", "财务域", null, true, null), 100L));
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
+        verify(bizDomainResourceTypeMapper, never()).deleteByDomainId(anyLong(), anyLong());
+        verify(bizDomainMapper, never()).update(any(BizDomain.class));
+    }
+
+    @Test
+    void shouldAllowCreateWhenClassificationDeclaredTrueWithoutResourceTypeCodes() {
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), eq((String) null), any()))
+            .thenReturn(true);
+        when(bizDomainMapper.selectByCode(1L, "EMPTY_DECLARED")).thenReturn(null);
+
+        BizDomainResp resp = service.createBizDomain(1L,
+            new BizDomainCreateReq("EMPTY_DECLARED", "显式空声明域", null, false, true, null), 100L);
+        assertTrue(resp.classificationDeclared());
+        assertEquals(List.of(), resp.resourceTypeCodes());
+    }
+
+    @Test
+    void shouldValidateResourceTypeCodesLimitBlankPatternWildcardAndDuplicates() {
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), eq((String) null), any()))
+            .thenReturn(true);
+
+        List<String> overLimit = java.util.stream.IntStream.range(0, 201)
+            .mapToObj(i -> "TYPE_" + i).toList();
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(),
+            assertThrows(BizException.class, () -> service.createBizDomain(1L,
+                new BizDomainCreateReq("D1", "域1", null, false, true, overLimit), 100L)).getErrorCode());
+
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(),
+            assertThrows(BizException.class, () -> service.createBizDomain(1L,
+                new BizDomainCreateReq("D1", "域1", null, false, true, List.of("   ")), 100L)).getErrorCode());
+
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(),
+            assertThrows(BizException.class, () -> service.createBizDomain(1L,
+                new BizDomainCreateReq("D1", "域1", null, false, true, List.of("123_BAD")), 100L)).getErrorCode());
+
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(),
+            assertThrows(BizException.class, () -> service.createBizDomain(1L,
+                new BizDomainCreateReq("D1", "域1", null, false, true, List.of("*")), 100L)).getErrorCode());
+
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(),
+            assertThrows(BizException.class, () -> service.createBizDomain(1L,
+                new BizDomainCreateReq("D1", "域1", null, false, true, List.of("ORDER", "order")), 100L)).getErrorCode());
+    }
+
+    // ===== remove =====
 
     @Test
     void shouldRejectRemoveGlobalDomain() {
@@ -312,17 +435,17 @@ class BizDomainAppServiceImplTest {
     }
 
     @Test
-    void shouldRejectRemoveWhenDomainConfigsReferenced() {
+    void shouldRejectRemoveWhenClassifiedResourceTypesReferenced() {
         when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), eq((String) null), any()))
             .thenReturn(true);
         when(bizDomainMapper.selectValidByIdsForUpdate(eq(1L), anySet()))
             .thenReturn(List.of(entity(10L, "HR", false)));
-        DomainConfig config = new DomainConfig();
-        config.setId(99L);
-        config.setBizDomainId(10L);
-        config.setConfigType("CLASSIFY");
-        when(domainConfigMapper.selectValidByDomainIds(eq(1L), anySet()))
-            .thenReturn(List.of(config));
+        BizDomainResourceType mapping = new BizDomainResourceType();
+        mapping.setId(99L);
+        mapping.setBizDomainId(10L);
+        mapping.setResourceTypeId(501L);
+        when(bizDomainResourceTypeMapper.selectByDomainIds(eq(1L), anySet()))
+            .thenReturn(List.of(mapping));
 
         BizException ex = assertThrows(BizException.class,
             () -> service.deleteBizDomainsByIds(1L, List.of(10L), 100L));
@@ -336,7 +459,7 @@ class BizDomainAppServiceImplTest {
             .thenReturn(true);
         when(bizDomainMapper.selectValidByIdsForUpdate(eq(1L), anySet()))
             .thenReturn(List.of(entity(10L, "HR", false), entity(11L, "ORDER", false)));
-        when(domainConfigMapper.selectValidByDomainIds(eq(1L), anySet()))
+        when(bizDomainResourceTypeMapper.selectByDomainIds(eq(1L), anySet()))
             .thenReturn(List.of());
 
         service.deleteBizDomainsByIds(1L, List.of(10L, 11L, 999L), 100L);
@@ -344,7 +467,6 @@ class BizDomainAppServiceImplTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<Long>> idsCaptor = ArgumentCaptor.forClass(List.class);
         verify(bizDomainMapper).softDeleteBatch(eq(1L), idsCaptor.capture(), any());
-        // 仅有效域落删（未知 id 999 不在库内被过滤）
         assertEquals(Set.of(10L, 11L), Set.copyOf(idsCaptor.getValue()));
     }
 

@@ -257,8 +257,8 @@ class PermissionManifestPgIT {
         String serviceCode = "manifest-" + UUID.randomUUID();
         String typeCode = "MANIFEST_" + type;
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES (1,?,'manifest')", serviceCode);
-        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,extra) VALUES (1,'resource_type',?,?,'manifest',CAST(? AS jsonb))",
-                typeCode, type, "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + serviceCode + "\"}");
+        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES (1,'resource_type',?,?,'manifest','SYNC',?)",
+                typeCode, type, serviceCode);
         jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit) VALUES (1,?,'VIEW','view',2),(1,?,'UPDATE','update',4)", type, type);
         var result = new Fixture(serviceCode, type, typeCode);
         resource(result, "a");

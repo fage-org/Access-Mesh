@@ -193,7 +193,10 @@ function openForm(mode: "create" | "edit", row?: TypeDefResp) {
             </template>
             <template #operation="{ row }">
               <el-button
-                v-if="canEdit && !isSystemPreset(row)"
+                v-if="
+                  canEdit &&
+                  (!isSystemPreset(row) || row.typeKey === 'resource_type')
+                "
                 class="reset-margin"
                 link
                 type="primary"
@@ -215,7 +218,12 @@ function openForm(mode: "create" | "edit", row?: TypeDefResp) {
                 删除
               </el-button>
               <span
-                v-if="isSystemPreset(row) && !canEdit && !canDelete"
+                v-if="
+                  isSystemPreset(row) &&
+                  row.typeKey !== 'resource_type' &&
+                  !canEdit &&
+                  !canDelete
+                "
                 class="text-sm text-gray-400"
               >
                 —

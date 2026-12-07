@@ -48,7 +48,7 @@ public interface ConflictRuleAppService {
     /**
      * 查询冲突规则列表
      * <p>
-     * 获取租户的所有冲突规则列表。全量不分页（量小，对齐 permission-condition/domain-config 定案）。
+     * 获取租户的所有冲突规则列表。全量不分页（量小，对齐 permission-condition/service-config 定案）。
      * 类型级 CONFLICT_RULE:VIEW 门禁（T-PERM-030）。
      * </p>
      *

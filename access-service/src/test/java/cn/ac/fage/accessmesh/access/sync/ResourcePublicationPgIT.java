@@ -411,8 +411,8 @@ class ResourcePublicationPgIT {
         String source = "publication-" + UUID.randomUUID();
         String code = "PUB_" + type;
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,?,'publication')", source);
-        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,extra) VALUES(1,'resource_type',?,?,'publication',CAST(? AS jsonb))",
-                code, type, "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + source + "\"}");
+        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES(1,'resource_type',?,?,'publication','SYNC',?)",
+                code, type, source);
         return new Fixture(source, code, type);
     }
     private static void await(CountDownLatch latch) {

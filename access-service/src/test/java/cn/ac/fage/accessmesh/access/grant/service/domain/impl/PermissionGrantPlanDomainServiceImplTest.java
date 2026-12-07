@@ -5,21 +5,20 @@ import tools.jackson.databind.json.JsonMapper;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveKey;
-import cn.ac.fage.accessmesh.access.domain.entity.DomainConfig;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
+import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
 import cn.ac.fage.accessmesh.access.rule.entity.PermissionCondition;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
-import cn.ac.fage.accessmesh.access.domain.service.domain.DomainConfigDomainService;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
+import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeRelationDomainService;
+import cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
-import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
-import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -59,7 +58,6 @@ class PermissionGrantPlanDomainServiceImplTest {
     private static final Long ROLE = 20L;
 
     @Mock private TypeResolutionService typeResolutionService;
-    @Mock private DomainClassifyService domainClassifyService;
     // 具体实现类 mock：主权限条件不变量用例经 doCallRealMethod 执行真实 20041 校验
     // （validateGrantAttributes 不触达实例字段，安全）；其余方法保持默认 no-op stub
     @Mock private PermissionGrantDomainServiceImpl permissionGrantDomainService;
@@ -68,7 +66,8 @@ class PermissionGrantPlanDomainServiceImplTest {
     @Mock private RoleResourcePermissionMapper rolePermissionMapper;
     @Mock private ResourceEntityDomainService resourceEntityDomainService;
     @Mock private OperationPermissionDomainService operationPermissionMapper;
-    @Mock private DomainConfigDomainService domainConfigMapper;
+    @Mock private TypeDefinitionDomainService typeDefinitionDomainService;
+    @Mock private ResourceTypeRelationDomainService resourceTypeRelationDomainService;
     @Mock private cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService subjectDomainService;
 
     private PermissionGrantPlanDomainServiceImpl service;
@@ -76,9 +75,9 @@ class PermissionGrantPlanDomainServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new PermissionGrantPlanDomainServiceImpl(
-            typeResolutionService, domainClassifyService, permissionGrantDomainService,
+            typeResolutionService, permissionGrantDomainService,
             conditionDomainService, rolePermissionMapper, resourceEntityDomainService, operationPermissionMapper,
-            domainConfigMapper, JsonMapper.builder().configureForJackson2().build(), subjectDomainService,
+            typeDefinitionDomainService, resourceTypeRelationDomainService, subjectDomainService,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
     }
 
@@ -282,14 +281,21 @@ class PermissionGrantPlanDomainServiceImplTest {
             .thenReturn(List.of(dataView()));
     }
 
-    private void stubSubPermConfig(String extra, Long domainId) {
-        DomainConfig subPerm = new DomainConfig();
-        subPerm.setBizDomainId(domainId);
-        subPerm.setConfigType("SUB_PERM");
-        subPerm.setExtra(extra);
-        when(domainClassifyService.findDomainIdsByTypeCodes(TENANT, java.util.Set.of("DATA")))
-            .thenReturn(Map.of("DATA", domainId));
-        when(domainConfigMapper.selectByTenantId(TENANT)).thenReturn(List.of(subPerm));
+    private TypeDefinition resourceType(Long id, String code) {
+        TypeDefinition td = new TypeDefinition();
+        td.setId(id);
+        td.setTenantId(TENANT);
+        td.setTypeKey("resource_type");
+        td.setTypeCode(code);
+        return td;
+    }
+
+    private void stubSubPermAllowed(String parentTypeCode, List<String> allowedChildren) {
+        TypeDefinition parent = resourceType(400L, parentTypeCode);
+        when(typeDefinitionDomainService.selectResourceTypesByCodes(TENANT, java.util.Set.of(parentTypeCode)))
+            .thenReturn(List.of(parent));
+        when(resourceTypeRelationDomainService.findChildTypeCodesByParentTypeIds(TENANT, java.util.Set.of(400L), null))
+            .thenReturn(allowedChildren.isEmpty() ? Map.of() : Map.of(400L, allowedChildren));
     }
 
     private ApplyGrantPlanReq.GrantPlan nestedCreatePlan() {
@@ -321,10 +327,10 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
 
         @Test
-        void shouldPrepareNestedChildWithExplicitWildcardSubPermConfig() {
+        void shouldPrepareNestedChildWithExplicitSubPermWhitelist() {
             stubCreateBase();
             stubDelegationAllowed();
-            stubSubPermConfig("*", 7L);
+            stubSubPermAllowed("DATA", List.of("DATA"));
 
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared = service.prevalidate(
                 TENANT, SUBJECT, ROLE, null, nestedCreatePlan());
@@ -347,7 +353,7 @@ class PermissionGrantPlanDomainServiceImplTest {
             when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, java.util.Set.of(4)))
                 .thenReturn(List.of(dataView()));
             stubDelegationAllowed();
-            stubSubPermConfig("*", 7L);
+            stubSubPermAllowed("DATA", List.of("DATA"));
 
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared = service.prevalidate(
                 TENANT, SUBJECT, ROLE, null,
@@ -1108,13 +1114,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         @Test
         void shouldRejectPlanWhenOperatorCannotDelegate() {
             stubCreateBase();
-            DomainConfig subPerm = new DomainConfig();
-            subPerm.setBizDomainId(7L);
-            subPerm.setConfigType("SUB_PERM");
-            subPerm.setExtra("*");
-            when(domainClassifyService.findDomainIdsByTypeCodes(TENANT, java.util.Set.of("DATA")))
-                .thenReturn(Map.of("DATA", 7L));
-            when(domainConfigMapper.selectByTenantId(TENANT)).thenReturn(List.of(subPerm));
+            stubSubPermAllowed("DATA", List.of("DATA"));
             when(permissionGrantDomainService.checkCanGrant(eq(TENANT), eq(SUBJECT), any(), eq(null)))
                 .thenAnswer(invocation -> {
                     java.util.Set<PermissionGrantDomainService.GrantCheckKey> keys = invocation.getArgument(2);
@@ -1134,7 +1134,7 @@ class PermissionGrantPlanDomainServiceImplTest {
             // 固定批次数断言：整计划一次操作定义按类型加载 + 一次委托批量校验（与类型数无关）
             stubCreateBase();
             stubDelegationAllowed();
-            stubSubPermConfig("*", 7L);
+            stubSubPermAllowed("DATA", List.of("DATA"));
 
             service.prevalidate(TENANT, SUBJECT, ROLE, null, nestedCreatePlan());
 
@@ -1143,16 +1143,16 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
     }
 
-    // ========== SUB_PERM 四格（INSTANCE/ALL × 具体域/全局域） ==========
+    // ========== SUB_PERM 关系表白名单（不按业务域分叉、无通配 *） ==========
 
     @Nested
-    class SubPermFourGrid {
+    class SubPermWhitelistGrid {
 
         @Test
-        void shouldAllowChildCreateForAllScopeChildInSpecificDomain() {
+        void shouldAllowChildCreateForAllScopeChildWhenWhitelisted() {
             stubCreateBase();
             stubDelegationAllowed();
-            stubSubPermConfig("*", 7L);
+            stubSubPermAllowed("DATA", List.of("DATA"));
 
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared = service.prevalidate(
                 TENANT, SUBJECT, ROLE, null,
@@ -1165,11 +1165,10 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
 
         @Test
-        void shouldAllowChildCreateForInstanceChildInGlobalDomain() {
+        void shouldAllowChildCreateForInstanceChildWhenWhitelisted() {
             stubCreateBase();
             stubDelegationAllowed();
-            // 全局域：父类型未被具体域认领 -> 域分类回退全局域（findDomainIds 语义）
-            stubSubPermConfig("*", 99L);
+            stubSubPermAllowed("DATA", List.of("DATA"));
 
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared = service.prevalidate(
                 TENANT, SUBJECT, ROLE, null, nestedCreatePlan());
@@ -1178,11 +1177,9 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
 
         @Test
-        void shouldFailClosedWhenSubPermConfigIsMissing() {
+        void shouldFailClosedWhenSubPermRelationsAreMissing() {
             stubCreateBase();
-            when(domainClassifyService.findDomainIdsByTypeCodes(TENANT, java.util.Set.of("DATA")))
-                .thenReturn(Map.of("DATA", 7L));
-            when(domainConfigMapper.selectByTenantId(TENANT)).thenReturn(List.of());
+            stubSubPermAllowed("DATA", List.of());
 
             BizException exception = assertThrows(BizException.class, () ->
                 service.prevalidate(TENANT, SUBJECT, ROLE, null, nestedCreatePlan()));
@@ -1191,131 +1188,48 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
     }
 
-    // ========== SubPermissionPolicy 判定优先级（契约 §11.5 读写同源） ==========
+    // ========== SubPermissionPolicy 判定（T-ACCESS-169：resource_type_relation 读写同源，取消通配 *） ==========
 
     @Nested
     class SubPermissionPolicyResolution {
 
-        private PermissionGrantPlanDomainService.SubPermissionPolicy resolve(DomainConfig config) {
-            return service.parseSubPermissionPolicy(config, "MENU");
-        }
-
         @Test
-        void shouldReturnConfigMissingWhenConfigAbsent() {
-            var policy = resolve(null);
+        void shouldReturnParentNotConfiguredWhenNoRelationsExist() {
+            when(typeDefinitionDomainService.selectResourceTypesByCodes(TENANT, java.util.Set.of("MENU")))
+                .thenReturn(List.of(resourceType(10L, "MENU")));
+            when(resourceTypeRelationDomainService.findChildTypeCodesByParentTypeIds(TENANT, java.util.Set.of(10L), null))
+                .thenReturn(Map.of());
+
+            var policy = service.resolveSubPermissionPolicy(TENANT, "MENU");
             assertEquals(PermissionGrantPlanDomainService.SubPermissionPolicy.Mode.ALLOW_NONE, policy.mode());
-            assertEquals("CONFIG_MISSING", policy.reason());
+            assertEquals("PARENT_NOT_CONFIGURED", policy.reason());
             assertFalse(policy.allows("BUTTON"));
         }
 
         @Test
-        void shouldReturnConfigEmptyWhenExtraBlank() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra("   ");
-            var policy = resolve(config);
-            assertEquals("CONFIG_EMPTY", policy.reason());
-        }
+        void shouldReturnAllowListMergedFromRelationsAndMatchCaseInsensitively() {
+            when(typeDefinitionDomainService.selectResourceTypesByCodes(TENANT, java.util.Set.of("MENU")))
+                .thenReturn(List.of(resourceType(10L, "MENU")));
+            when(resourceTypeRelationDomainService.findChildTypeCodesByParentTypeIds(TENANT, java.util.Set.of(10L), null))
+                .thenReturn(Map.of(10L, List.of("BUTTON", "DATA")));
 
-        @Test
-        void shouldReturnAllowAllForTopLevelWildcard() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra(" * ");
-            var policy = resolve(config);
-            assertEquals(PermissionGrantPlanDomainService.SubPermissionPolicy.Mode.ALLOW_ALL, policy.mode());
-            assertTrue(policy.allows("ANY_TYPE"));
-        }
-
-        @Test
-        void shouldReturnConfigInvalidForNonStringParentTypeScalar() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra("{\"allowed\":[{\"parent_type\":5,\"child_types\":[\"BUTTON\"]}]}");
-            // 数字标量经 asText 会收编为 "5"——契约要求非字符串结构非法，落 CONFIG_INVALID
-            assertEquals("CONFIG_INVALID", resolve(config).reason());
-        }
-
-        @Test
-        void shouldReturnConfigInvalidForNonStringChildTypeScalar() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra("{\"allowed\":[{\"parent_type\":\"MENU\",\"child_types\":[5]}]}");
-            assertEquals("CONFIG_INVALID", resolve(config).reason());
-        }
-
-        @Test
-        void shouldReturnConfigInvalidForBrokenJson() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra("{not-json");
-            assertEquals("CONFIG_INVALID", resolve(config).reason());
-        }
-
-        @Test
-        void shouldReturnConfigInvalidForMalformedItemEvenIfUnmatched() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra("{\"allowed\":[{\"parent_type\":\"API\",\"child_types\":[\"X\"]},{\"child_types\":[]}]}");
-            // 非匹配项结构非法同样 CONFIG_INVALID（无法证明属于其他父类型，全局结构错误）
-            assertEquals("CONFIG_INVALID", resolve(config).reason());
-        }
-
-        @Test
-        void shouldReturnParentNotConfiguredWhenNoMatch() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra("{\"allowed\":[{\"parent_type\":\"API\",\"child_types\":[\"X\"]}]}");
-            assertEquals("PARENT_NOT_CONFIGURED", resolve(config).reason());
-        }
-
-        @Test
-        void shouldReturnAllowAllForNestedWildcard() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra("{\"allowed\":[{\"parent_type\":\"MENU\",\"child_types\":[\"*\"]}]}");
-            var policy = resolve(config);
-            assertEquals(PermissionGrantPlanDomainService.SubPermissionPolicy.Mode.ALLOW_ALL, policy.mode());
-        }
-
-        @Test
-        void shouldReturnUnionDedupedList() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra("{\"allowed\":[{\"parent_type\":\"MENU\",\"child_types\":[\"BUTTON\"]},"
-                + "{\"parent_type\":\"menu\",\"child_types\":[\"DATA\",\"button\"]},{\"parent_type\":\"MENU\",\"child_types\":[]}]}");
-            var policy = resolve(config);
+            var policy = service.resolveSubPermissionPolicy(TENANT, "menu");
             assertEquals(PermissionGrantPlanDomainService.SubPermissionPolicy.Mode.ALLOW_LIST, policy.mode());
+            assertNull(policy.reason());
             assertEquals(List.of("BUTTON", "DATA"), policy.allowedTypeCodes());
             assertTrue(policy.allows("button"));
             assertFalse(policy.allows("API"));
         }
 
         @Test
-        void shouldReturnChildTypesEmptyWhenAllMatchesEmpty() {
-            DomainConfig config = new DomainConfig();
-            config.setExtra("{\"allowed\":[{\"parent_type\":\"MENU\",\"child_types\":[]}]}");
-            assertEquals("CHILD_TYPES_EMPTY", resolve(config).reason());
-        }
-
-        @Test
         void shouldThrow20007ForUnknownParentType() {
-            when(typeResolutionService.resolveTypeValue(TENANT, "resource_type", "MENU"))
-                .thenReturn(null);
+            when(typeDefinitionDomainService.selectResourceTypesByCodes(TENANT, java.util.Set.of("MENU")))
+                .thenReturn(List.of());
 
             BizException exception = assertThrows(BizException.class,
                 () -> service.resolveSubPermissionPolicy(TENANT, "MENU"));
 
             assertEquals(20007, exception.getErrorCode());
-        }
-
-        @Test
-        void shouldResolvePolicyThroughPublicEntryPoint() {
-            when(typeResolutionService.resolveTypeValue(TENANT, "resource_type", "MENU"))
-                .thenReturn(4);
-            DomainConfig config = new DomainConfig();
-            config.setBizDomainId(7L);
-            config.setConfigType("SUB_PERM");
-            config.setExtra("{\"allowed\":[{\"parent_type\":\"MENU\",\"child_types\":[\"BUTTON\"]}]}");
-            when(domainClassifyService.findDomainIdsByTypeCodes(TENANT, java.util.Set.of("MENU")))
-                .thenReturn(Map.of("MENU", 7L));
-            when(domainConfigMapper.selectByTenantId(TENANT)).thenReturn(List.of(config));
-
-            var policy = service.resolveSubPermissionPolicy(TENANT, "MENU");
-
-            assertEquals(PermissionGrantPlanDomainService.SubPermissionPolicy.Mode.ALLOW_LIST, policy.mode());
-            assertEquals(List.of("BUTTON"), policy.allowedTypeCodes());
         }
     }
 

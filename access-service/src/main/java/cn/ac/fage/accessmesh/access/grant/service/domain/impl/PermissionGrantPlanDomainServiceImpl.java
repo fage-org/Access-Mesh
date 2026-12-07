@@ -7,29 +7,26 @@ import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveKey;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveRequest;
-import cn.ac.fage.accessmesh.access.domain.entity.DomainConfig;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
+import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
 import cn.ac.fage.accessmesh.access.rule.entity.PermissionCondition;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
 import cn.ac.fage.accessmesh.access.rule.enums.ConditionSource;
-import cn.ac.fage.accessmesh.access.domain.enums.ConfigType;
 import cn.ac.fage.accessmesh.access.grant.enums.GrantSource;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
-import cn.ac.fage.accessmesh.access.domain.service.domain.DomainConfigDomainService;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
+import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeRelationDomainService;
+import cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainService;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
-import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.grant.util.DatabaseExceptionSupport;
 import cn.ac.fage.accessmesh.access.engine.util.ScopeModeSupport;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
@@ -41,6 +38,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -54,38 +52,35 @@ import java.util.stream.Collectors;
 public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlanDomainService {
 
     private final TypeResolutionService typeResolutionService;
-    private final DomainClassifyService domainClassifyService;
     private final PermissionGrantDomainService permissionGrantDomainService;
     private final PermissionConditionDomainService conditionDomainService;
     private final RoleResourcePermissionMapper rolePermissionMapper;
     private final ResourceEntityDomainService resourceEntityDomainService;
     private final OperationPermissionDomainService operationPermissionDomainService;
-    private final DomainConfigDomainService domainConfigDomainService;
-    private final ObjectMapper objectMapper;
+    private final TypeDefinitionDomainService typeDefinitionDomainService;
+    private final ResourceTypeRelationDomainService resourceTypeRelationDomainService;
     private final cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService subjectDomainService;
     private final ResourceAssociationDomainService associations;
 
     public PermissionGrantPlanDomainServiceImpl(
             TypeResolutionService typeResolutionService,
-            DomainClassifyService domainClassifyService,
             PermissionGrantDomainService permissionGrantDomainService,
             PermissionConditionDomainService conditionDomainService,
             RoleResourcePermissionMapper rolePermissionMapper,
             ResourceEntityDomainService resourceEntityDomainService,
             OperationPermissionDomainService operationPermissionDomainService,
-            DomainConfigDomainService domainConfigDomainService,
-            ObjectMapper objectMapper,
+            TypeDefinitionDomainService typeDefinitionDomainService,
+            ResourceTypeRelationDomainService resourceTypeRelationDomainService,
             cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService subjectDomainService,
             ResourceAssociationDomainService associations) {
         this.typeResolutionService = typeResolutionService;
-        this.domainClassifyService = domainClassifyService;
         this.permissionGrantDomainService = permissionGrantDomainService;
         this.conditionDomainService = conditionDomainService;
         this.rolePermissionMapper = rolePermissionMapper;
         this.resourceEntityDomainService = resourceEntityDomainService;
         this.operationPermissionDomainService = operationPermissionDomainService;
-        this.domainConfigDomainService = domainConfigDomainService;
-        this.objectMapper = objectMapper;
+        this.typeDefinitionDomainService = typeDefinitionDomainService;
+        this.resourceTypeRelationDomainService = resourceTypeRelationDomainService;
         this.subjectDomainService = subjectDomainService;
         this.associations = associations;
     }
@@ -747,18 +742,21 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             return;
         }
         Set<String> parentTypeCodes = relations.stream().map(ParentChildTypes::parentTypeCode)
-            .filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<String, Long> domainIds = domainClassifyService.findDomainIdsByTypeCodes(
-            tenantId, parentTypeCodes);
-        Map<Long, DomainConfig> subPermByDomain = domainConfigDomainService.selectByTenantId(tenantId).stream()
-            .filter(config -> ConfigType.SUB_PERM.getValue().equals(config.getConfigType()))
-            .collect(Collectors.toMap(DomainConfig::getBizDomainId, Function.identity(),
-                (left, right) -> left));
+            .filter(Objects::nonNull)
+            .map(c -> c.toUpperCase(Locale.ROOT))
+            .collect(Collectors.toSet());
+        Map<String, SubPermissionPolicy> policyByParent = resolveSubPermissionPoliciesBatch(tenantId, parentTypeCodes);
         for (ParentChildTypes relation : relations) {
-            Long domainId = domainIds.get(relation.parentTypeCode());
-            DomainConfig config = domainId == null ? null : subPermByDomain.get(domainId);
+            String normalizedParent = relation.parentTypeCode() == null ? null : relation.parentTypeCode().toUpperCase(Locale.ROOT);
+            SubPermissionPolicy policy = policyByParent.getOrDefault(
+                normalizedParent,
+                new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_NONE, "PARENT_NOT_CONFIGURED", List.of()));
             for (String childTypeCode : relation.childTypeCodes()) {
-                assertSubPermissionAllowed(config, relation.parentTypeCode(), childTypeCode);
+                if (!policy.allows(childTypeCode)) {
+                    throw biz(AccessErrorCode.SUB_PERMISSION_RESOURCE_TYPE_NOT_ALLOWED,
+                        "Child type " + childTypeCode + " is not allowed for parent type " + relation.parentTypeCode()
+                            + " (" + policy.mode() + (policy.reason() == null ? "" : "/" + policy.reason()) + ")");
+                }
             }
         }
         associations.validateGrantBindings(tenantId, bindings);
@@ -770,129 +768,56 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             parent.getResourceType(), parent.getResourceEntityId(), child.getResourceType(), child.getResourceEntityId());
     }
 
-    private void assertSubPermissionAllowed(DomainConfig config, String parentTypeCode,
-                                            String childTypeCode) {
-        // 写链路复用读接口同一策略解析器（读写同源，契约 §11.5 实现约束）
-        SubPermissionPolicy policy = parseSubPermissionPolicy(config, parentTypeCode);
-        if (!policy.allows(childTypeCode)) {
-            throw biz(AccessErrorCode.SUB_PERMISSION_RESOURCE_TYPE_NOT_ALLOWED,
-                "Child type " + childTypeCode + " is not allowed for parent type " + parentTypeCode
-                    + " (" + policy.mode() + (policy.reason() == null ? "" : "/" + policy.reason()) + ")");
-        }
-    }
-
     /**
-     * SUB_PERM 策略唯一解析入口（读接口直接序列化，写链路 prevalidate 复用 allows()）。
-     * <p>
-     * 判定优先级固定（契约 §11.5）：0 配置存在性（CONFIG_MISSING/CONFIG_EMPTY）→
-     * 1 顶层通配 "*" → ALLOW_ALL；2 全量结构校验（JSON 失败或任一 allowed 项
-     * parent_type 非非空字符串 / child_types 非数组 → CONFIG_INVALID）→
-     * 3 无匹配 parent_type → PARENT_NOT_CONFIGURED；4 匹配项 child_types 含 "*" →
-     * ALLOW_ALL；5 并集去重非空 → ALLOW_LIST（配置原文，不做码转换）；
-     * 6 并集为空 → CHILD_TYPES_EMPTY。比较均大小写不敏感。
-     * </p>
+     * 子权限允许类型策略唯一解析入口（T-ACCESS-169）：
+     * 从 {@code resource_type_relation} 合并读取该父类型的 {@code ASSOCIATION_PARENT} 与 {@code SUB_PERM_CHILD}，
+     * 取消通配 {@code *}（{@code ALLOW_ALL}），不按业务域分叉；读写同源。
      *
      * @throws BizException parentResourceTypeCode 资源类型不存在（20007）
      */
     @Override
     public SubPermissionPolicy resolveSubPermissionPolicy(Long tenantId, String parentResourceTypeCode) {
-        if (typeResolutionService.resolveTypeValue(tenantId, "resource_type", parentResourceTypeCode) == null) {
+        String normalized = parentResourceTypeCode == null ? null : parentResourceTypeCode.trim().toUpperCase(Locale.ROOT);
+        if (normalized == null || normalized.isEmpty()) {
             throw biz(AccessErrorCode.RESOURCE_TYPE_NOT_FOUND,
                 "parentResourceTypeCode not found: " + parentResourceTypeCode);
         }
-        DomainConfig config = findSubPermConfigForParentType(tenantId, parentResourceTypeCode);
-        return parseSubPermissionPolicy(config, parentResourceTypeCode);
+        List<TypeDefinition> matched = typeDefinitionDomainService.selectResourceTypesByCodes(tenantId, Set.of(normalized));
+        if (matched.isEmpty()) {
+            throw biz(AccessErrorCode.RESOURCE_TYPE_NOT_FOUND,
+                "parentResourceTypeCode not found: " + parentResourceTypeCode);
+        }
+        TypeDefinition parentType = matched.getFirst();
+        List<String> allowed = resourceTypeRelationDomainService
+            .findChildTypeCodesByParentTypeIds(tenantId, Set.of(parentType.getId()), null)
+            .getOrDefault(parentType.getId(), List.of());
+        return toSubPermissionPolicy(allowed);
     }
 
-    /** 按父资源类型定位其所属域的 SUB_PERM 配置（域分类 + 全局域兜底口径同写链路批量路径） */
-    private DomainConfig findSubPermConfigForParentType(Long tenantId, String parentTypeCode) {
-        Map<String, Long> domainIds = domainClassifyService.findDomainIdsByTypeCodes(
-            tenantId, Set.of(parentTypeCode));
-        Long domainId = domainIds.get(parentTypeCode);
-        if (domainId == null) {
-            return null;
+    private Map<String, SubPermissionPolicy> resolveSubPermissionPoliciesBatch(Long tenantId, Set<String> parentTypeCodes) {
+        if (parentTypeCodes.isEmpty()) {
+            return Map.of();
         }
-        return domainConfigDomainService.selectByTenantId(tenantId).stream()
-            .filter(existing -> ConfigType.SUB_PERM.getValue().equals(existing.getConfigType()))
-            .filter(existing -> domainId.equals(existing.getBizDomainId()))
-            .findFirst().orElse(null);
+        List<TypeDefinition> parentTypes = typeDefinitionDomainService.selectResourceTypesByCodes(tenantId, parentTypeCodes);
+        if (parentTypes.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> parentIds = parentTypes.stream().map(TypeDefinition::getId).collect(Collectors.toSet());
+        Map<Long, List<String>> childCodesByParentId = resourceTypeRelationDomainService
+            .findChildTypeCodesByParentTypeIds(tenantId, parentIds, null);
+        Map<String, SubPermissionPolicy> result = new HashMap<>();
+        for (TypeDefinition parentType : parentTypes) {
+            List<String> allowed = childCodesByParentId.getOrDefault(parentType.getId(), List.of());
+            result.put(parentType.getTypeCode().toUpperCase(Locale.ROOT), toSubPermissionPolicy(allowed));
+        }
+        return result;
     }
 
-    /** 从单条 SUB_PERM 配置解析策略（契约 §11.5 优先级 0-6；读写同源；包内可见供同包单测直测判定表） */
-    SubPermissionPolicy parseSubPermissionPolicy(DomainConfig config, String parentTypeCode) {
-        if (config == null) {
-            return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_NONE,
-                "CONFIG_MISSING", List.of());
+    private static SubPermissionPolicy toSubPermissionPolicy(List<String> allowed) {
+        if (allowed == null || allowed.isEmpty()) {
+            return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_NONE, "PARENT_NOT_CONFIGURED", List.of());
         }
-        String extra = config.getExtra();
-        if (extra == null || extra.isBlank()) {
-            return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_NONE,
-                "CONFIG_EMPTY", List.of());
-        }
-        if ("*".equals(extra.trim())) {
-            return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_ALL, null, List.of());
-        }
-        List<String> matchedChildTypes = new ArrayList<>();
-        boolean parentMatched = false;
-        try {
-            JsonNode allowed = objectMapper.readTree(extra).get("allowed");
-            if (allowed == null || !allowed.isArray()) {
-                throw new IllegalArgumentException("allowed must be an array");
-            }
-            for (JsonNode item : allowed) {
-                // 全量结构校验：非匹配项不容错（无法证明属于其他父类型，属全局结构错误）；
-                // parent_type 必须为非空字符串、child_types 必须为字符串数组（数字/布尔等
-                // 非字符串标量按契约 §11.5 优先级 2 落 CONFIG_INVALID，不 asText 容错收编）
-                JsonNode parentNode = item.path("parent_type");
-                JsonNode childTypes = item.get("child_types");
-                if (!parentNode.isTextual() || parentNode.asText().isBlank()
-                    || childTypes == null || !childTypes.isArray()) {
-                    throw new IllegalArgumentException("invalid allowed item");
-                }
-                for (JsonNode childType : childTypes) {
-                    if (!childType.isTextual()) {
-                        throw new IllegalArgumentException("invalid allowed child_type");
-                    }
-                }
-                String configuredParent = parentNode.asText();
-                if (!configuredParent.equalsIgnoreCase(parentTypeCode)) {
-                    continue;
-                }
-                parentMatched = true;
-                for (JsonNode childType : childTypes) {
-                    matchedChildTypes.add(childType.asText());
-                }
-            }
-        } catch (IllegalArgumentException exception) {
-            return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_NONE,
-                "CONFIG_INVALID", List.of());
-        } catch (Exception exception) {
-            return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_NONE,
-                "CONFIG_INVALID", List.of());
-        }
-        if (!parentMatched) {
-            return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_NONE,
-                "PARENT_NOT_CONFIGURED", List.of());
-        }
-        if (matchedChildTypes.stream().anyMatch("*"::equals)) {
-            return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_ALL, null, List.of());
-        }
-        // 并集去重（大小写不敏感，保留配置原文首次出现顺序）
-        List<String> union = new ArrayList<>();
-        for (String childType : matchedChildTypes) {
-            if (childType == null || childType.isBlank()) {
-                continue;
-            }
-            boolean duplicated = union.stream().anyMatch(existing -> existing.equalsIgnoreCase(childType));
-            if (!duplicated) {
-                union.add(childType);
-            }
-        }
-        if (union.isEmpty()) {
-            return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_NONE,
-                "CHILD_TYPES_EMPTY", List.of());
-        }
-        return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_LIST, null, List.copyOf(union));
+        return new SubPermissionPolicy(SubPermissionPolicy.Mode.ALLOW_LIST, null, List.copyOf(allowed));
     }
 
     /** 子权限属性系统不变量（2026-08-08 产品确认）：create 形态的 conditionCode 必须 null、canGrant 必须 false；

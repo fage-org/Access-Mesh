@@ -1,55 +1,58 @@
 package cn.ac.fage.accessmesh.access.type.service.domain;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
+import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
 
+import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Set;
 
-/** 类型关系声明的统一解析；未知模式不能退化成无限制目录。 */
+/**
+ * 类型关系声明值对象（由 {@code type_definition.association_mode} 列与
+ * {@code resource_type_relation(ASSOCIATION_PARENT)} 构造，不再从 extra JSON 解析）。
+ */
 public record ResourceAssociationDeclaration(Mode mode, Set<String> parentTypeCodes) {
-    public enum Mode { NONE, EXCLUSIVE, SHARED }
+
+    public enum Mode {
+        NONE,
+        EXCLUSIVE,
+        SHARED;
+
+        public static Mode parseColumn(String raw) {
+            if (raw == null || raw.isBlank()) {
+                return NONE;
+            }
+            String normalized = raw.trim().toUpperCase(Locale.ROOT);
+            try {
+                return Mode.valueOf(normalized);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("associationMode 必须是 NONE/EXCLUSIVE/SHARED: " + raw);
+            }
+        }
+    }
+
     public static final ResourceAssociationDeclaration NONE = new ResourceAssociationDeclaration(Mode.NONE, Set.of());
 
     public ResourceAssociationDeclaration {
-        parentTypeCodes = Set.copyOf(parentTypeCodes);
+        parentTypeCodes = parentTypeCodes == null ? Set.of() : Set.copyOf(parentTypeCodes);
     }
 
-    public static ResourceAssociationDeclaration parse(ObjectMapper mapper, String extra) {
-        if (extra == null || extra.isBlank()) return NONE;
-        try {
-            return from(mapper.readTree(extra));
-        } catch (tools.jackson.core.JacksonException exception) {
-            throw new IllegalArgumentException("资源关系声明不是合法 JSON", exception);
-        }
-    }
-
-    public static ResourceAssociationDeclaration from(JsonNode root) {
-        JsonNode modeNode = root == null ? null : root.get("associationMode");
-        JsonNode parentsNode = root == null ? null : root.get("associationParentTypeCodes");
-        if (modeNode == null && parentsNode == null) return NONE;
-        if (modeNode == null || !modeNode.isTextual()) {
-            throw new IllegalArgumentException("associationMode 必须是 NONE/EXCLUSIVE/SHARED");
-        }
-        Mode mode;
-        try { mode = Mode.valueOf(modeNode.asText()); }
-        catch (IllegalArgumentException exception) {
-            throw new IllegalArgumentException("未知 associationMode", exception);
-        }
-        if (mode == Mode.NONE) {
-            if (parentsNode != null) throw new IllegalArgumentException("NONE 不允许声明 associationParentTypeCodes");
+    public static ResourceAssociationDeclaration from(TypeDefinition type, Collection<String> parentTypeCodes) {
+        if (type == null) {
             return NONE;
         }
-        if (parentsNode == null || !parentsNode.isArray() || parentsNode.isEmpty() || parentsNode.size() > 200) {
-            throw new IllegalArgumentException("associationParentTypeCodes 必须为非空数组，最多 200 项");
+        Mode mode = Mode.parseColumn(type.getAssociationMode());
+        if (mode == Mode.NONE) {
+            return NONE;
         }
-        Set<String> parents = new LinkedHashSet<>();
-        for (JsonNode parent : parentsNode) {
-            if (!parent.isTextual() || !parent.asText().matches("[A-Z][A-Z0-9_]{0,63}")
-                || !parents.add(parent.asText())) {
-                throw new IllegalArgumentException("associationParentTypeCodes 含非法或重复类型编码");
+        Set<String> normalized = new LinkedHashSet<>();
+        if (parentTypeCodes != null) {
+            for (String code : parentTypeCodes) {
+                if (code != null && !code.isBlank()) {
+                    normalized.add(code.trim().toUpperCase(Locale.ROOT));
+                }
             }
         }
-        return new ResourceAssociationDeclaration(mode, parents);
+        return new ResourceAssociationDeclaration(mode, normalized);
     }
 }

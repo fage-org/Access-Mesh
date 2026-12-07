@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.ac.fage.accessmesh.access.domain.mapper.BizDomainResourceTypeMapper">
+
+    <select id="selectByTenantId" flushCache="true" resultType="cn.ac.fage.accessmesh.access.domain.entity.BizDomainResourceType">
+        SELECT * FROM biz_domain_resource_type
+        WHERE tenant_id = #{tenantId}
+        ORDER BY biz_domain_id ASC, resource_type_id ASC
+    </select>
+
+    <select id="selectByDomainIds" flushCache="true" resultType="cn.ac.fage.accessmesh.access.domain.entity.BizDomainResourceType">
+        SELECT * FROM biz_domain_resource_type
+        WHERE tenant_id = #{tenantId}
+          AND biz_domain_id IN
+        <foreach collection="domainIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY biz_domain_id ASC, resource_type_id ASC
+    </select>
+
+    <delete id="deleteByDomainId">
+        DELETE FROM biz_domain_resource_type
+        WHERE tenant_id = #{tenantId}
+          AND biz_domain_id = #{bizDomainId}
+    </delete>
+
+    <delete id="deleteByResourceTypeIds">
+        DELETE FROM biz_domain_resource_type
+        WHERE tenant_id = #{tenantId}
+          AND resource_type_id IN
+        <foreach collection="resourceTypeIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </delete>
+
+    <insert id="insertMappings">
+        INSERT INTO biz_domain_resource_type (tenant_id, biz_domain_id, resource_type_id, created_by, created_at)
+        VALUES
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.tenantId}, #{row.bizDomainId}, #{row.resourceTypeId}, #{row.createdBy}, #{row.createdAt})
+        </foreach>
+    </insert>
+
+</mapper>

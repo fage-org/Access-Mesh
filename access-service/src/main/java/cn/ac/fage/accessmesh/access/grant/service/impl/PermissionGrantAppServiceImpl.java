@@ -367,9 +367,10 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
                 req.parentResourceTypeCode(), req.parentResourceCode(), req.parentCodeType());
             var candidates = associations.candidateTypes(tenantId, req.parentResourceTypeCode(), parent);
             if (!candidates.excludedCodes().isEmpty()) {
-                List<String> allowed = (policy.mode() == PermissionGrantPlanDomainService.SubPermissionPolicy.Mode.ALLOW_ALL
-                    ? candidates.knownCodes().stream() : policy.allowedTypeCodes().stream())
-                    .filter(code -> candidates.excludedCodes().stream().noneMatch(code::equalsIgnoreCase)).sorted().toList();
+                List<String> allowed = policy.allowedTypeCodes().stream()
+                    .filter(code -> candidates.excludedCodes().stream().noneMatch(code::equalsIgnoreCase))
+                    .sorted()
+                    .toList();
                 policy = new PermissionGrantPlanDomainService.SubPermissionPolicy(
                     allowed.isEmpty() ? PermissionGrantPlanDomainService.SubPermissionPolicy.Mode.ALLOW_NONE
                         : PermissionGrantPlanDomainService.SubPermissionPolicy.Mode.ALLOW_LIST,

@@ -134,6 +134,7 @@ class TimestamptzDualTimezonePgIT {
         domain.setCode(code);
         domain.setName("T-ACCESS-024 双时区验证标记");
         domain.setGlobal(false);
+        domain.setClassificationDeclared(false);
         domain.setDeleteFlag(0L);
         domain.setCreatedAt(MARKER);
         domain.setUpdatedAt(MARKER);

@@ -349,13 +349,16 @@ class ResourceOperationKeyPgIT {
         // 授权根通道走 mock（本 IT 聚焦操作预置行落真实 PG；种子链路由切片 IT 全链路锁定），
         // lenient 放行：merge 透传 extra、resolve 返回占位角色，种子 no-op
         var grantOrigin = mock(cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService.class);
-        lenient().when(grantOrigin.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
-        lenient().when(grantOrigin.resolveOwnerRoleId(anyLong(), any())).thenReturn(66L);
+        lenient().when(grantOrigin.resolveOwnerRoleIdByBusinessKey(anyLong(), any(), any())).thenReturn(66L);
         TypeDefinitionAppServiceImpl typeService = new TypeDefinitionAppServiceImpl(
-            typeDefinitionMapper, operationPermissionMapper, permitAllEngine(), ownershipGuard(),
+            typeDefinitionMapper, operationPermissionMapper,
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeRelationDomainService.class),
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.domain.service.domain.BizDomainResourceTypeDomainService.class),
+            permitAllEngine(), ownershipGuard(),
             resourceEntityDomainService,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService.class),
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService.class),

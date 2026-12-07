@@ -197,18 +197,13 @@ public final class BootstrapGraphDefinition {
             ApiRoute.route("POST", "/api/access/conflict-rule/update", "bootstrap:更新冲突规则", ResourceTypeCode.CONFLICT_RULE, OperationCode.UPDATE),
             ApiRoute.route("POST", "/api/access/conflict-rule/remove", "bootstrap:删除冲突规则", ResourceTypeCode.CONFLICT_RULE, OperationCode.DELETE),
             ApiRoute.route("POST", "/api/access/conflict-rule/detect", "bootstrap:冲突检测", ResourceTypeCode.CONFLICT_RULE, OperationCode.VIEW),
-            // T-FE-021：业务域配置页消费端点（biz-domain 5 + domain-config 4，T-PERM-026 实现）。
-            // biz-domain list/detail 门禁 DOMAIN:VIEW、写操作与 domain-config 门禁 SYSTEM_CONFIG:VIEW/MANAGE
-            // ——两类均已在固定图（系统配置页门禁），业务门禁零新增
+            // 业务域配置页消费端点（biz-domain 5；domain-config 4 端点已随 T-ACCESS-169 退役）。
+            // biz-domain list/detail 门禁 DOMAIN:VIEW、写操作门禁 SYSTEM_CONFIG:MANAGE
             ApiRoute.route("POST", "/api/access/biz-domain/list", "bootstrap:业务域列表", ResourceTypeCode.DOMAIN, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/biz-domain/detail", "bootstrap:业务域详情", ResourceTypeCode.DOMAIN, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/biz-domain/create", "bootstrap:创建业务域", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE),
             ApiRoute.route("POST", "/api/access/biz-domain/update", "bootstrap:更新业务域", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE),
             ApiRoute.route("POST", "/api/access/biz-domain/remove", "bootstrap:删除业务域", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE),
-            ApiRoute.route("POST", "/api/access/domain-config/list", "bootstrap:域配置列表", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/domain-config/detail", "bootstrap:域配置详情", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/domain-config/save", "bootstrap:保存域配置", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE),
-            ApiRoute.route("POST", "/api/access/domain-config/remove", "bootstrap:删除域配置", ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE),
             // T-FE-022：系统/服务配置页消费端点（type-definition/list、
             // resource-api-mapping/create 已在上方清单）。type-definition/detail、system-config/detail、
             // service-config/detail 页面不消费不注册——类型定义编辑用行数据、系统配置 save 幂等无

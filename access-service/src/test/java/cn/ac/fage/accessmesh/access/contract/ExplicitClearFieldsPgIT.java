@@ -198,12 +198,12 @@ class ExplicitClearFieldsPgIT {
     }
 
     @Test
-    @DisplayName("type description 清空落 NULL；extraClear 任何非 null 值服务层拒绝（U006 拍板）")
-    void typeDescriptionClearPersistsAndExtraClearRejected() {
+    @DisplayName("type description 与 extra 清空落 NULL；extra 与 extraClear 同传拒绝（T-ACCESS-169 结构化升级）")
+    void typeDescriptionClearPersistsAndExtraClearPersists() {
         String typeCode = "it-clear-type";
         jdbc.update(
             "INSERT INTO type_definition(tenant_id, type_key, type_code, type_value, name, description, is_system, extra) "
-                + "VALUES (?, 'biz_flag', ?, 9, '清空协议类型', '旧描述', false, '{}')", TENANT, typeCode);
+                + "VALUES (?, 'biz_flag', ?, 9, '清空协议类型', '旧描述', false, '{\"note\":\"old\"}')", TENANT, typeCode);
         Long typeId = jdbc.queryForObject(
             "SELECT id FROM type_definition WHERE tenant_id = ? AND type_code = ?", Long.class, TENANT, typeCode);
 
@@ -213,19 +213,26 @@ class ExplicitClearFieldsPgIT {
             "SELECT description FROM type_definition WHERE id = ?", String.class, typeId))
             .as("descriptionClear=true 后 description 必须真实落 NULL").isNull();
 
-        // extra 携带新值照常可写（非 resource_type 类型不受所有权声明校验拦截的空 JSON）
+        // extra 携带新值照常可写（纯业务扩展 JSON）
         typeDefinitionAppService.updateType(TENANT,
-            new cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq(typeId, null, "新描述", null, "{}", null, null), null);
+            new cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq(typeId, null, "新描述", null, "{\"note\":\"v2\"}", null, null), null);
         assertThat(jdbc.queryForObject(
             "SELECT description FROM type_definition WHERE id = ?", String.class, typeId)).isEqualTo("新描述");
 
+        // extra 与 extraClear=true 同传拒绝 20044，且不破坏原值
         assertThatThrownBy(() -> typeDefinitionAppService.updateType(TENANT,
-            new cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq(typeId, null, null, null, null, null, true), null))
+            new cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq(typeId, null, null, null, "{\"note\":\"v3\"}", null, true), null))
             .isInstanceOf(BizException.class)
-            .hasMessageContaining("类型 extra 不支持清空");
-        // 拒绝后 extra 未被破坏
+            .hasMessageContaining("extra 与 extraClear 不能同时提供");
         assertThat(jdbc.queryForObject(
-            "SELECT extra FROM type_definition WHERE id = ?", String.class, typeId)).isEqualTo("{}");
+            "SELECT extra FROM type_definition WHERE id = ?", String.class, typeId)).contains("v2");
+
+        // T-ACCESS-169 起安全键已迁至结构化列与关系表，extraClear=true 允许清空纯业务 extra 为 NULL
+        typeDefinitionAppService.updateType(TENANT,
+            new cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq(typeId, null, null, null, null, null, true), null);
+        assertThat(jdbc.queryForObject(
+            "SELECT extra FROM type_definition WHERE id = ?", String.class, typeId))
+            .as("extraClear=true 后 extra 必须真实落 NULL").isNull();
     }
 
     @Test

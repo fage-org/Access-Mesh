@@ -98,7 +98,7 @@ export default {
         icon: "ep/office-building",
         title: "业务域",
         // 单一事实源派生：见 views/system/biz-domain/utils/perms.ts
-        // biz-domain list/detail 门禁 DOMAIN:VIEW（独立资源类型）；domain-config 子区 + biz-domain 写操作门禁 SYSTEM_CONFIG:VIEW/MANAGE
+        // biz-domain list/detail 门禁 DOMAIN:VIEW（独立资源类型）；biz-domain 写操作（含域分类）门禁 SYSTEM_CONFIG:MANAGE
         auths: [...BIZ_DOMAIN_PERM_LIST]
       }
     },

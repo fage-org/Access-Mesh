@@ -196,7 +196,7 @@ URL 指向服务根地址，不附加 /api/access（方法映射已包含完整�
 ```text
 ① 注册服务（service-config/save，status=1）
 ② 声明类型（type-definition/create：typeKey=resource_type + typeCode=自有码
-   + extra={"managedMode":"SYNC","syncSourceService":"<服务码>"}）
+   + 顶层字段 managedMode="SYNC"、syncSourceService="<服务码>"；禁止再写入 extra，携带旧安全键 20044 拒绝）
    ——创建即自动预置 CRUD 四操作（CREATE/VIEW/UPDATE/DELETE，位 1/2/4/8）
 ③ 按需追加自定义操作（operation-permission/create：resourceTypeCode=自有码 + code
    + binaryBit——操作位空间按类型隔离，binaryBit 类型内唯一且须为正数单比特（2^0..2^62，共 63 位），避开预置位）
@@ -231,9 +231,9 @@ URL 指向服务根地址，不附加 /api/access（方法映射已包含完整�
 
 **T-PERM-062（2026-09-12 定案）后该缺口在产品内自举闭环**，接入方按 §3.2 走完「创建类型 → 追加操作 → 授权页」即可首授，**无需部署方种子或手工 SQL**：
 
-- **创建即建基座**：`type-definition/create` 同事务向「类型所有者角色」写 CRUD 四操作位首授行（`grant_source=AUTHORITY_ROOT`，类型级 scopeAll + 可转授）；所有者缺省引导角色 `bootstrap-admin`，可经请求字段 `ownerRoleTypeCode/ownerRoleExternalId` 指定（roleTypeCode 仅接受 BASIC_ROLE 功能角色；类型定义页「所有者角色」选择器同入口），指针持久化于 `type_definition.extra.grantOriginRole`。
+- **创建即建基座**：`type-definition/create` 同事务向「类型所有者角色」写 CRUD 四操作位首授行（`grant_source=AUTHORITY_ROOT`，类型级 scopeAll + 可转授）；所有者缺省引导角色 `bootstrap-admin`，可经请求顶层字段 `ownerRoleTypeCode/ownerRoleExternalId` 指定（roleTypeCode 仅接受 BASIC_ROLE 功能角色；类型定义页「所有者角色」选择器同入口），指针持久化于结构化列 `type_definition.grant_origin_role_id`。
 - **追加操作自动补种**：后续经 `operation-permission/create` 追加的操作（如 `EXPORT` 位 16）同事务向同一所有者补种——不会出现「CRUD 能授、EXPORT 仍 20040」。请求的 `inheritMask` 可省略（服务端归一为 0，与显式 0 等价，T-PERM-077）。
-- **所有者可迁移**：`type-definition/update` 变更 `extra.grantOriginRole` = 同事务「先清后种」迁移（旧所有者种子清理、新所有者补齐全部操作位）；所有者角色受删除守卫保护：最终删除集命中显式或缺省所有者时整批拒绝 20073；需先迁移所有者，再删除旧角色。种子行在授权页只读（20061），类型删除时级联清理。**注意 extra 为整串替换语义**：经 API 迁移时提交的 extra 必须保留现有 `managedMode`/`syncSourceService` 声明键——只提交 `grantOriginRole` 等于删掉所有权声明（类型下有资源行时 20056 拒绝、无资源行时隐式切回 MANAGED）；未携带 `grantOriginRole` 键则保留现值。管理台「所有者角色」选择器自动 merge 进现有 extra，无此风险。
+- **所有者可迁移**：`type-definition/update` 携带成对顶层字段 `ownerRoleTypeCode/ownerRoleExternalId` 变更 `grant_origin_role_id` = 同事务「先清后种」迁移（旧所有者种子清理、新所有者补齐全部操作位）；所有者角色受删除守卫保护：最终删除集命中显式或缺省所有者时整批拒绝 20073；需先迁移所有者，再删除旧角色。种子行在授权页只读（20061），类型删除时级联清理。未携带所有者字段则保留现值；`extra` 仅存纯业务扩展 JSON，禁止携带 `managedMode`/`syncSourceService`/`associationMode`/`associationParentTypeCodes`/`grantOriginRole` 等旧安全键（携带一律 20044 拒绝）。
 - **可发现性**：所有者的成员在授权页可见这些种子行（标注「授权根」），并可**向其他角色转授时**收窄为实例级授权（种子行本身只读 20061，不可就地改删）。20040 的 reason 分两种：非所有者成员对**已有授权根**的类型发起授权 → `NO_PERMISSION`/`NO_GRANT_RIGHT`（你的持有面不够——找所有者角色成员操作或加入该角色）；`TYPE_GRANT_ORIGIN_MISSING` 仅出现在**自定义类型且租户内零条可转授行**时（种子行被直改库清除——产品链路内种子不可销毁，正常运维不应出现；去类型定义页确认/重指所有者）。产品删除入口以 20073 保护所有者；只有绕过产品的直接改库才可能破坏引用，此类恢复须先核对类型指针和授权事实，再重指所有者。
 
 回归锁：`CustomResourceTypeSlicePgIT` 全链路固化——创建即落 4 条种子、追加操作补种第 5 条、管理员直接首授成功（原「部署方种子后放行」步骤已随修复退役）、非所有者仍 20040、种子行改删 20061、所有者迁移清理+补齐、零授权根时 reason=TYPE_GRANT_ORIGIN_MISSING。
@@ -288,7 +288,7 @@ URL 指向服务根地址，不附加 /api/access（方法映射已包含完整�
 2. **路由注册**：`src/router/modules/*.ts` 路由项 `meta` 引用 PERM_LIST（按钮级 `auths` / 页面级门禁）。注意侧栏菜单已切后端派生（T-FE-015）：**可见性按菜单形态派生（见下条），`meta.showLink` 不再控制侧栏**。
 3. **菜单种子**：sys_menu 行，三条通道按场景选：① bootstrap 固定图种子（平台内置页与默认树，`BootstrapGraphDefinition.menuSeeds()`——固定图**版本升级**须按 rebuild-runbook 重建库，与单加一条菜单无关）；② 后端管理 API `POST /api/access/menu/create`（**已实现**，runbook 记载直连 access-service 的造数用法；注意 Gateway 固定图未注册 `/api/access/menu/**` 路由——经 Gateway 调用会 403，须直连（T-ACCESS-042 起直连 `/api/access/**` 须携带 `X-Internal-Secret` 头，见 rebuild-runbook））；③ 管理台菜单管理**页面**尚未开发（前端无 menu 页），二开者当前走 ①/②。菜单可见性按形态分三支：**挂接资源的业务菜单** = 用户对该资源持有任一有效操作权限（类型级 scopeAll 或实例授权，∃op 派生），无持有面 fail-closed 不可见（自定义页要按权隐藏必须挂资源类型）；**纯展示菜单**（resource_type 为空）= 全员可见；**目录 DIR** = 恒候选（有可见子节点才渲染）。菜单行不单独授 MENU 码、无需逐菜单授权。
 4. **API 层**：`src/api/<page>.ts`——全部 POST + JSON Request DTO（禁 GET/RESTful，project-rules §API），响应统一信封 `{code, data, message}`。
-5. **页面分组**（可选）：业务域页为资源类型配置 `CLASSIFY`（domain_config），管理查询按域过滤（ALL/GLOBAL_PLUS/DOMAIN_ONLY 三模式）。
+5. **页面分组**（可选）：业务域页经 `biz-domain` 维护 `classificationDeclared` 与 `resourceTypeCodes`（写入 `biz_domain_resource_type`），管理查询按域过滤（`ALL`/`GLOBAL_PLUS` 两种模式；`domain_config` 与 `DOMAIN_ONLY` 已随 T-ACCESS-169 移除）。
 
 前端工程约束（pnpm/构建/布局）见 `docs/design/frontend/README.md` 与前端 rules（frontend-coding-standards、frontend-layout-patterns、css-design-system）。
 

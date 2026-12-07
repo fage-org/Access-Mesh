@@ -7,11 +7,15 @@ import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq;
 import java.util.Map;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
+import cn.ac.fage.accessmesh.access.type.service.domain.ResourceAssociationDeclaration;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceAssociationDeclaration.Mode;
+import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard;
 
 /** 调用方声明事务；关系写入复用资源树锁，实例与关系须同事务建立。 */
 public interface ResourceAssociationDomainService {
-    void assertTypeChangeAllowed(Long tenantId, Long typeId, String newExtra);
+    void assertTypeChangeAllowed(Long tenantId, Long typeId,
+                                 ResourceTypeOwnershipGuard.Ownership nextOwnership,
+                                 ResourceAssociationDeclaration nextDeclaration);
     void assertTypesDeletable(Long tenantId, Set<Long> typeIds);
     Set<Long> expandResourceDeletion(Long tenantId, Set<Long> resourceIds);
     void removeResourceAssociations(Long tenantId, Set<Long> resourceIds, Long actorId);

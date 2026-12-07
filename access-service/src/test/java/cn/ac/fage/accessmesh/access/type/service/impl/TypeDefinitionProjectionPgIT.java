@@ -408,6 +408,73 @@ class TypeDefinitionProjectionPgIT {
             .isZero();
     }
 
+    @Test
+    @DisplayName("T-ACCESS-169：subPermChildTypeCodes 持久化/替换/清空，删除类型时物理清理两张逻辑关系表")
+    void subPermChildWhitelistAndDeleteCleanupShouldPersistOnRealPostgres() {
+        Long admin = insertSubject("t169-op-admin", "类型管理员");
+        Long adminRole = insertBasicRole("t169-role-admin", "类型管理角色");
+        insertUserRole(admin, adminRole);
+        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
+        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_TYPE_DEFINITION, VIEW_BIT);
+        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_TYPE_DEFINITION, MANAGE_BIT);
+        bindOperator(admin);
+
+        TypeDefinitionResp childA = typeDefinitionAppService.createType(TENANT,
+            new TypeCreateReq("resource_type", "PGIT169_CHILD_A", "子类型A", null, null, null, null, null), admin);
+        TypeDefinitionResp childB = typeDefinitionAppService.createType(TENANT,
+            new TypeCreateReq("resource_type", "PGIT169_CHILD_B", "子类型B", null, null, null, null, null), admin);
+
+        // 1. 创建时落 SUB_PERM_CHILD 白名单并经 getType 回读
+        TypeDefinitionResp parent = typeDefinitionAppService.createType(TENANT,
+            new TypeCreateReq("resource_type", "PGIT169_PARENT", "父类型", null, null, null, null, null,
+                "MANAGED", null, "NONE", null, List.of("pgit169_child_a")), admin);
+        assertThat(parent.subPermChildTypeCodes()).containsExactly("PGIT169_CHILD_A");
+        assertThat(typeDefinitionAppService.getType(TENANT, parent.id()).subPermChildTypeCodes())
+            .containsExactly("PGIT169_CHILD_A");
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM resource_type_relation WHERE tenant_id = ? AND parent_type_id = ? AND relation_kind = 'SUB_PERM_CHILD'",
+            Long.class, TENANT, parent.id())).isEqualTo(1L);
+
+        // 2. 更新替换白名单
+        TypeDefinitionResp replaced = typeDefinitionAppService.updateType(TENANT,
+            new TypeUpdateReq(parent.id(), null, null, null, null, null, null,
+                null, null, null, null, List.of("PGIT169_CHILD_B"), null, null), admin);
+        assertThat(replaced.subPermChildTypeCodes()).containsExactly("PGIT169_CHILD_B");
+
+        // 3. 更新显式空数组清空白名单
+        TypeDefinitionResp cleared = typeDefinitionAppService.updateType(TENANT,
+            new TypeUpdateReq(parent.id(), null, null, null, null, null, null,
+                null, null, null, null, List.of(), null, null), admin);
+        assertThat(cleared.subPermChildTypeCodes()).isEmpty();
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM resource_type_relation WHERE tenant_id = ? AND parent_type_id = ? AND relation_kind = 'SUB_PERM_CHILD'",
+            Long.class, TENANT, parent.id())).isZero();
+
+        // 4. 重新挂上 SUB_PERM_CHILD 与 biz_domain_resource_type 映射后删除类型，两张逻辑关系表须物理清零
+        typeDefinitionAppService.updateType(TENANT,
+            new TypeUpdateReq(parent.id(), null, null, null, null, null, null,
+                null, null, null, null, List.of("PGIT169_CHILD_A"), null, null), admin);
+        Long domainId = jdbc.queryForObject(
+            "INSERT INTO biz_domain (tenant_id, code, name, global, classification_declared, delete_flag) "
+                + "VALUES (?, 'PGIT169_DOM', '测试域', false, true, 0) RETURNING id",
+            Long.class, TENANT);
+        jdbc.update(
+            "INSERT INTO biz_domain_resource_type (tenant_id, biz_domain_id, resource_type_id, created_by) "
+                + "VALUES (?, ?, ?, ?)",
+            TENANT, domainId, parent.id(), admin);
+
+        typeDefinitionAppService.deleteTypesByIds(TENANT, List.of(parent.id()), admin);
+
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM resource_type_relation WHERE tenant_id = ? AND (parent_type_id = ? OR child_type_id = ?)",
+            Long.class, TENANT, parent.id(), parent.id())).isZero();
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM biz_domain_resource_type WHERE tenant_id = ? AND resource_type_id = ?",
+            Long.class, TENANT, parent.id())).isZero();
+
+        typeDefinitionAppService.deleteTypesByIds(TENANT, List.of(childA.id(), childB.id()), admin);
+    }
+
     // ===== 数据装配（jdbc 直插事实/授权，先于相关主体首次引擎调用） =====
 
     private void bindOperator(Long operatorId) {

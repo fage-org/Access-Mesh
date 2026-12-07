@@ -22,7 +22,7 @@
 
 ## 当前待办入口
 
-当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一全部 6 张原子任务卡（`T-ACCESS-163` ~ `T-ACCESS-168`）已于 2026-12-05 ~ 2026-12-06 完成并验收通过；阶段二 9 张原子任务卡（`T-ACCESS-169` ~ `T-ACCESS-177`，覆盖里程碑 2A / 2B / 2C 与阶段二联合验收）已拆卡登记，当前可立即启动 [T-ACCESS-169](T-ACCESS-169.md) 与 [T-ACCESS-170](T-ACCESS-170.md)（两者均仅依赖已完成的 `T-ACCESS-168`，可并行推进）。
+当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一全部 6 张原子任务卡（`T-ACCESS-163` ~ `T-ACCESS-168`）已完成并验收通过；阶段二首卡 [T-ACCESS-169](T-ACCESS-169.md) 已完成，下一步推进 [T-ACCESS-170](T-ACCESS-170.md)。
 
 2026-12-03 起暂停的三份既有计划（[架构边界修复与维护复杂度收敛](../archive/2026-12-04/architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](../archive/2026-12-04/example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](../archive/2026-12-04/personal-role-lifecycle-plan.md)）已于 2026-12-04 经用户确认取消剩余暂停卡并统一归档至[2026-12-04 归档批次](../archive/2026-12-04/README.md)（其中 `T-PERM-127` 纯锁等待/持锁耗时日志并入 `T-ACCESS-166`，`T-ACCESS-161` 过渡内存报表路由族清理并入重构计划阶段三）。
 
@@ -49,7 +49,7 @@
 
 | ID | 标题 | 状态 | 直接依赖 |
 |---|---|---|---|
-| [T-ACCESS-169](T-ACCESS-169.md) | 类型强约束列结构化、去物理外键、类型关系表与业务域简化（2A-1） | ⚙️ | T-ACCESS-168 |
+| [T-ACCESS-169](T-ACCESS-169.md) | 类型强约束列结构化、去物理外键、类型关系表与业务域简化（2A-1） | ✅ | T-ACCESS-168 |
 | [T-ACCESS-170](T-ACCESS-170.md) | 主体/组织/角色规范化、取消菜单投影与统一投影清理（2A-2） | ⚙️ | T-ACCESS-168 |
 | [T-ACCESS-171](T-ACCESS-171.md) | 统一资源删除、授权乐观锁独立版本表与授权管线拆解（2A-3，含 2A 端到端回归） | ⚙️ | T-ACCESS-169、T-ACCESS-170 |
 | [T-ACCESS-172](T-ACCESS-172.md) | 操作模型去位掩码、操作蕴含 DAG 与依赖图操作 ID 化（2B-1） | ⚙️ | T-ACCESS-171 |

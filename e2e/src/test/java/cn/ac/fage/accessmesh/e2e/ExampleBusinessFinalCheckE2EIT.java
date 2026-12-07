@@ -675,9 +675,7 @@ class ExampleBusinessFinalCheckE2EIT {
     @Order(13)
     void persistentMetadataPublishesThroughServiceCredentialsAndSupportsScopedFieldGrants() throws Exception {
         for (String type : List.of("DEMO_REPORT", "DEMO_REPORT_FIELD", "DEMO_DATA_SCOPE", "DEMO_POLICY", "DEMO_DATASET", "DEMO_TASK")) {
-            String extra = demoTypeExtra(type);
-            postForData(gateway()+"/api/access/type-definition/create", adminToken,
-                JSON.createObjectNode().put("typeKey","resource_type").put("typeCode",type).put("name",type).put("extra",extra));
+            postForData(gateway()+"/api/access/type-definition/create", adminToken, demoTypeCreateBody(type));
             postForData(gateway()+"/api/access/operation-permission/create", adminToken,
                 JSON.createObjectNode().put("resourceTypeCode",type).put("code",type.equals("DEMO_TASK") ? "TRIGGER" : List.of("DEMO_POLICY", "DEMO_DATASET").contains(type) ? "MANAGE" : "DATA_READ")
                     .put("name","demo operation").put("binaryBit",16).put("inheritMask",0));
@@ -695,13 +693,15 @@ class ExampleBusinessFinalCheckE2EIT {
                         .put("binaryBit",32).put("inheritMask",0));
             }
         }
-        postForData(gateway()+"/api/access/biz-domain/create", adminToken,
-            JSON.createObjectNode().put("code","EXAMPLE_DEMO").put("name","Example demo"));
-        for (var config : Map.of("CLASSIFY", "{\"resourceTypeCodes\":[\"DEMO_REPORT\",\"DEMO_REPORT_FIELD\",\"DEMO_DATA_SCOPE\",\"DEMO_POLICY\",\"DEMO_DATASET\",\"DEMO_TASK\"]}",
-                "SUB_PERM", "{\"allowed\":[{\"parent_type\":\"DEMO_REPORT\",\"child_types\":[\"DEMO_REPORT_FIELD\",\"DEMO_DATA_SCOPE\"]}]}").entrySet()) {
-            postForData(gateway()+"/api/access/domain-config/save",adminToken,
-                JSON.createObjectNode().put("domainCode","EXAMPLE_DEMO").put("configType",config.getKey()).put("extra",config.getValue()));
+        var domainBody = JSON.createObjectNode()
+            .put("code", "EXAMPLE_DEMO")
+            .put("name", "Example demo")
+            .put("classificationDeclared", true);
+        var domainTypes = domainBody.putArray("resourceTypeCodes");
+        for (String t : List.of("DEMO_REPORT", "DEMO_REPORT_FIELD", "DEMO_DATA_SCOPE", "DEMO_POLICY", "DEMO_DATASET", "DEMO_TASK")) {
+            domainTypes.add(t);
         }
+        postForData(gateway()+"/api/access/biz-domain/create", adminToken, domainBody);
         var manifest=JSON.readTree(Files.readString(Path.of("..","example-service","examples","permission-demo-interfaces.json")));
         var oldMappings=postForData(gateway()+"/api/access/service-config/apis",adminToken,JSON.createObjectNode().put("serviceCode",SERVICE)).path("items");
         for (var declaration : manifest.path("groups").get(0).path("apis")) {
@@ -951,8 +951,7 @@ class ExampleBusinessFinalCheckE2EIT {
         postForData(gateway()+"/api/access/service-credential/update",token,JSON.createObjectNode().put("id",credential).put("status",1));
         for(String type:List.of("DEMO_REPORT","DEMO_REPORT_FIELD","DEMO_DATA_SCOPE","DEMO_POLICY","DEMO_DATASET","DEMO_TASK")) {
             boolean synced=List.of("DEMO_REPORT","DEMO_REPORT_FIELD","DEMO_DATA_SCOPE").contains(type);
-            String extra=demoTypeExtra(type);
-            postForData(gateway()+"/api/access/type-definition/create",token,JSON.createObjectNode().put("typeKey","resource_type").put("typeCode",type).put("name",type).put("extra",extra));
+            postForData(gateway()+"/api/access/type-definition/create",token,demoTypeCreateBody(type));
             var operations=synced?List.of("DATA_READ","DATA_EDIT"):type.equals("DEMO_TASK")?List.of("TRIGGER","ENABLE"):List.of("MANAGE");
             long bit=16;
             for(String operation:operations) {
@@ -1378,14 +1377,18 @@ class ExampleBusinessFinalCheckE2EIT {
         return result;
     }
 
-    private static String demoTypeExtra(String type) {
-        var extra=JSON.createObjectNode().put("managedMode",List.of("DEMO_REPORT","DEMO_REPORT_FIELD").contains(type)?"SYNC":"MANAGED");
-        if(List.of("DEMO_REPORT","DEMO_REPORT_FIELD").contains(type)) extra.put("syncSourceService",SERVICE);
+    private static tools.jackson.databind.node.ObjectNode demoTypeCreateBody(String type) {
+        var body=JSON.createObjectNode()
+            .put("typeKey","resource_type")
+            .put("typeCode",type)
+            .put("name",type)
+            .put("managedMode",List.of("DEMO_REPORT","DEMO_REPORT_FIELD").contains(type)?"SYNC":"MANAGED");
+        if(List.of("DEMO_REPORT","DEMO_REPORT_FIELD").contains(type)) body.put("syncSourceService",SERVICE);
         if(type.equals("DEMO_REPORT_FIELD") || type.equals("DEMO_DATA_SCOPE")) {
-            extra.put("associationMode",type.equals("DEMO_REPORT_FIELD")?"EXCLUSIVE":"SHARED");
-            extra.putArray("associationParentTypeCodes").add("DEMO_REPORT");
+            body.put("associationMode",type.equals("DEMO_REPORT_FIELD")?"EXCLUSIVE":"SHARED");
+            body.putArray("associationParentTypeCodes").add("DEMO_REPORT");
         }
-        return extra.toString();
+        return body;
     }
 
     private static void ensureDataSetup() throws Exception { ensureDataSetup(adminToken); }

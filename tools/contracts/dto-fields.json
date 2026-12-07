@@ -175,22 +175,42 @@
     ]
   },
   {
-    "name": "DomainConfigResp",
+    "name": "BizDomainCreateReq",
     "targets": [
       {
         "kind": "java",
-        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/domain/dto/resp/DomainConfigResp.java",
-        "name": "DomainConfigResp"
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/domain/dto/req/BizDomainCreateReq.java",
+        "name": "BizDomainCreateReq"
       },
       {
         "kind": "typescript",
-        "file": "frontend/src/api/domain-config.ts",
-        "name": "DomainConfigResp"
+        "file": "frontend/src/api/biz-domain.ts",
+        "name": "BizDomainCreateReq"
       },
       {
         "kind": "markdown",
         "file": "docs/design/dto-field-coverage.md",
-        "name": "DomainConfigResp"
+        "name": "BizDomainCreateReq"
+      }
+    ]
+  },
+  {
+    "name": "BizDomainUpdateReq",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/domain/dto/req/BizDomainUpdateReq.java",
+        "name": "BizDomainUpdateReq"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/biz-domain.ts",
+        "name": "BizDomainUpdateReq"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "BizDomainUpdateReq"
       }
     ]
   },
@@ -371,26 +391,6 @@
         "kind": "markdown",
         "file": "docs/design/dto-field-coverage.md",
         "name": "ConditionUpdateReq"
-      }
-    ]
-  },
-  {
-    "name": "DomainConfigReq",
-    "targets": [
-      {
-        "kind": "java",
-        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/domain/dto/req/DomainConfigReq.java",
-        "name": "DomainConfigReq"
-      },
-      {
-        "kind": "typescript",
-        "file": "frontend/src/api/domain-config.ts",
-        "name": "DomainConfigSaveReq"
-      },
-      {
-        "kind": "markdown",
-        "file": "docs/design/dto-field-coverage.md",
-        "name": "DomainConfigReq"
       }
     ]
   },

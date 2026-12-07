@@ -62,6 +62,8 @@ class ResourceAssociationAuthorizationPgIT {
         cache.evictAll(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, 1L);
         jdbc.execute("""
             DELETE FROM resource_association;
+            DELETE FROM resource_type_relation WHERE parent_type_id BETWEEN 91001 AND 91003 OR child_type_id BETWEEN 91001 AND 91003;
+            DELETE FROM biz_domain_resource_type WHERE biz_domain_id=91004;
             DELETE FROM role_resource_permission WHERE abstract_role_id IN (62001,62002);
             DELETE FROM user_role WHERE abstract_user_id IN (61001,61002);
             DELETE FROM abstract_user WHERE id IN (61001,61002);
@@ -69,16 +71,18 @@ class ResourceAssociationAuthorizationPgIT {
             DELETE FROM resource_entity WHERE resource_type BETWEEN 9101 AND 9103;
             DELETE FROM operation_permission WHERE resource_type BETWEEN 9101 AND 9103;
             DELETE FROM type_definition WHERE id BETWEEN 91001 AND 91003;
-            DELETE FROM domain_config WHERE biz_domain_id=91004;
             DELETE FROM biz_domain WHERE id=91004;
             DELETE FROM sync_metadata WHERE source_service='association-runtime';
             DELETE FROM resource_publication_state WHERE source_service='association-runtime';
             DELETE FROM service_config WHERE service_code='association-runtime';
             INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,'association-runtime','runtime');
-            INSERT INTO type_definition(id,tenant_id,type_key,type_code,type_value,name,extra) VALUES
-              (91001,1,'resource_type','ASSOC_RUNTIME_REPORT',9101,'report','{"managedMode":"SYNC","syncSourceService":"association-runtime"}'),
-              (91002,1,'resource_type','ASSOC_RUNTIME_FIELD',9102,'field','{"managedMode":"SYNC","syncSourceService":"association-runtime","associationMode":"EXCLUSIVE","associationParentTypeCodes":["ASSOC_RUNTIME_REPORT"]}'),
-              (91003,1,'resource_type','ASSOC_RUNTIME_SCOPE',9103,'scope','{"managedMode":"MANAGED","associationMode":"SHARED","associationParentTypeCodes":["ASSOC_RUNTIME_REPORT"]}');
+            INSERT INTO type_definition(id,tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service,association_mode) VALUES
+              (91001,1,'resource_type','ASSOC_RUNTIME_REPORT',9101,'report','SYNC','association-runtime','NONE'),
+              (91002,1,'resource_type','ASSOC_RUNTIME_FIELD',9102,'field','SYNC','association-runtime','EXCLUSIVE'),
+              (91003,1,'resource_type','ASSOC_RUNTIME_SCOPE',9103,'scope','MANAGED',NULL,'SHARED');
+            INSERT INTO resource_type_relation(tenant_id,parent_type_id,child_type_id,relation_kind) VALUES
+              (1,91001,91002,'ASSOCIATION_PARENT'),
+              (1,91001,91003,'ASSOCIATION_PARENT');
             INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES
               (1,9101,'VIEW','view',2,0),(1,9102,'VIEW','view',2,0),(1,9103,'VIEW','view',2,0),(1,9102,'UPDATE','update',4,0);
             INSERT INTO resource_entity(id,tenant_id,resource_type,code,name,source_entity_id) VALUES
@@ -87,10 +91,9 @@ class ResourceAssociationAuthorizationPgIT {
               (63201,1,9103,'region-x','X',NULL);
             INSERT INTO resource_association(tenant_id,primary_resource_id,exclusive_resource_id) VALUES(1,63001,63101),(1,63002,63102);
             INSERT INTO resource_association(tenant_id,primary_resource_id,shared_type_id) VALUES(1,63001,91003);
-            INSERT INTO biz_domain(id,tenant_id,code,name) VALUES(91004,1,'ASSOC_RUNTIME','runtime');
-            INSERT INTO domain_config(tenant_id,biz_domain_id,config_type,extra) VALUES
-              (1,91004,'CLASSIFY','{"resourceTypeCodes":["ASSOC_RUNTIME_REPORT","ASSOC_RUNTIME_FIELD","ASSOC_RUNTIME_SCOPE"]}'),
-              (1,91004,'SUB_PERM','{"allowed":[{"parent_type":"ASSOC_RUNTIME_REPORT","child_types":["ASSOC_RUNTIME_FIELD","ASSOC_RUNTIME_SCOPE"]}]}');
+            INSERT INTO biz_domain(id,tenant_id,code,name,classification_declared) VALUES(91004,1,'ASSOC_RUNTIME','runtime',true);
+            INSERT INTO biz_domain_resource_type(tenant_id,biz_domain_id,resource_type_id) VALUES
+              (1,91004,91001),(1,91004,91002),(1,91004,91003);
             """);
         int roleType = jdbc.queryForObject("SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_key='role_type' AND type_code='BASIC_ROLE' AND delete_flag=0", Integer.class);
         int userType = jdbc.queryForObject("SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_key='user_type' AND type_code='USER' AND delete_flag=0", Integer.class);

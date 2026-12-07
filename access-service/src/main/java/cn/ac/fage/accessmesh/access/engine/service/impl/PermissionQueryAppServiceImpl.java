@@ -177,7 +177,7 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
         };
 
         // 按 domainCode 过滤
-        // T-PERM-055：GLOBAL_PLUS 覆盖集一次预载，谓词内 contains 复用（消除逐条目 matchesTypeCode 点查放大）
+        // T-PERM-055/T-ACCESS-169：GLOBAL_PLUS 覆盖集一次预载，谓词内 contains 复用（避免逐条目点查放大）
         Set<String> domainCoveredTypeCodes = domainCode == null || domainCode.isBlank()
             ? null
             : domainClassifyService.preloadCoveredTypeCodes(tenantId, DomainQueryMode.GLOBAL_PLUS, domainCode);

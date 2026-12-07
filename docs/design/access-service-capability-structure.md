@@ -3,7 +3,7 @@ doc_type: design
 title: access-service 能力包结构与两域融合
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
+last_reviewed: 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
 ---
 
 # access-service 能力包结构与两域融合
@@ -41,8 +41,8 @@ last_reviewed: 2026-12-06（T-ACCESS-168：platform 随零消费 system_config �
 | role | abstract_role 管理、user-role 持有管理、角色同步执行层、互斥守卫 |
 | grant | role_resource_permission 授权与授权视图/计划、AUTHORITY_ROOT 种子 |
 | resource | resource_entity、resource_api_mapping、resource_dependency、资源同步执行层 |
-| type | type_definition、类型投影与所有权声明门禁 |
-| domain | biz_domain、domain_config、业务域分类查询 |
+| type | type_definition、operation_permission、resource_type_relation、类型投影与所有权声明门禁 |
+| domain | biz_domain、biz_domain_resource_type、业务域分类查询（原 domain_config 已随 T-ACCESS-169 移除） |
 | rule | permission_condition、permission_conflict_rule |
 | audit | 平台审计（`platform_audit_log`）、平台写入口失败/PENDING 切面与查询面（租户操作／权限变更／登录审计已随 T-ACCESS-164 移除；`JsonValidationUtils` 已随 T-ACCESS-168 迁至 `infrastructure.util`） |
 | ~~platform~~ | 已移除（字典、公告、文件、定时任务随 T-ACCESS-165 移除，零消费 `system_config` 随 T-ACCESS-168 移除，整包清空退出顶层包集合） |
@@ -52,7 +52,7 @@ last_reviewed: 2026-12-06（T-ACCESS-168：platform 随零消费 system_config �
 
 - 归属 sync 包：6 组 sync/status Controller——四组 sync/full-sync 基类（AbstractUserSyncController、AbstractRoleSyncController、UserRoleSyncController、ResourceEntitySyncController 及 full-sync 变体）+ SyncStatusController（T-PERM-108 已应用状态查询）+ PermissionManifestController（T-PERM-071 MANIFEST 通道；2026-10-06 逐任务评审修正旧「4 组」计数）、通道级守卫（来源/所有权/白名单的通道面）、`sync_metadata` 记账设施（SyncMetadataDomainService + mapper + 实体 + 契约测试锚点——全仓只有同步通道消费它）。
 - 执行层随实体：AbstractUserSyncAppServiceImpl 等执行 AppService 留在对应能力包；内部投影（LocalProjectionDomainService）不属于 sync 包，随实体同事务写路径。
-- 依赖形态：sync→实体包（Controller 编排）与实体包→sync（执行层调记账设施）构成包级双向边，接受；类级无环即可，「能力间不互读 Mapper」断言不受影响（记账 mapper 经 DomainService 封装）。
+- 依赖形态：sync→实体包（Controller 编排）与实体包→sync（执行层调记账设施）构成包级双向边，接受；类级无环即可，「能力间不互读 Mapper」断言不受影响（记账 mapper 经 DomainService 封装）。同理，T-ACCESS-169 引入的 `type`↔`domain` 包级双向边（`TypeDefinitionAppServiceImpl` 在删类型时调用 `BizDomainResourceTypeDomainService` 清理分类映射；`BizDomainAppServiceImpl`/`DomainClassifyServiceImpl` 调用 `TypeDefinitionDomainService` 与 `ResourceTypeOwnershipGuard` 校验/解析类型）两侧均经 DomainService/守卫封装、不直读对方 Mapper、类级无环，按同口径接受。
 
 ### 2.3 引擎子系统与 infrastructure
 
@@ -280,20 +280,22 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 | permission.entity：TypeDefinition、**OperationPermission** + 2 Mapper | type | 裁决 2；缓存条目归属注记随 T-PERM-113 目录退役失效（操作定义不再进缓存） |
 | permission.enums：ResourceType、ResourceTypeCode、RoleType | type.enums | 类型注册表镜像；engine/各能力跨包 import 允许 |
 
-表：`type_definition`、`operation_permission`。
+表：`type_definition`、`operation_permission`、`resource_type_relation`（T-ACCESS-169 新增 `ResourceTypeRelation` 实体、`ResourceTypeRelationMapper` 与 `ResourceTypeRelationDomainService/Impl`）。
 
 #### domain
 
+> **现状（T-ACCESS-169）**：原 `DomainConfigController`/`DomainConfigAppService(Impl)`/`DomainConfigDomainService(Impl)`/`DomainConfig`/`DomainConfigMapper`/`DomainConfig*Req`/`DomainConfigResp`/`ConfigType` 与 `domain_config` 表已整体移除；新增 `BizDomainResourceType` 实体、`BizDomainResourceTypeMapper` 与 `BizDomainResourceTypeDomainService/Impl` 承接结构化域分类。
+
 | 源 | 目标 |
 |---|---|
-| permission.controller：BizDomainController、DomainConfigController | domain.controller |
-| permission.dto.req：BizDomainCreateReq、BizDomainDetailReq、BizDomainListReq、BizDomainUpdateReq、DomainConfigReq、DomainConfigGetReq、DomainConfigListReq；resp：BizDomainResp、DomainConfigResp | domain.dto |
-| permission.service：BizDomainAppService/Impl、DomainConfigAppService/Impl | domain.service |
-| permission.service.domain.DomainClassifyService/Impl | domain.service.domain |
-| permission.entity：BizDomain、DomainConfig + 2 Mapper | domain |
-| permission.enums：ConfigType、DomainQueryMode | domain.enums |
+| permission.controller：BizDomainController（~~DomainConfigController~~ 已删） | domain.controller |
+| permission.dto.req：BizDomainCreateReq、BizDomainDetailReq、BizDomainListReq、BizDomainUpdateReq；resp：BizDomainResp（~~DomainConfig*~~ 已删） | domain.dto |
+| permission.service：BizDomainAppService/Impl（~~DomainConfigAppService/Impl~~ 已删） | domain.service |
+| permission.service.domain：DomainClassifyService/Impl；新增 BizDomainResourceTypeDomainService/Impl | domain.service.domain |
+| permission.entity：BizDomain、BizDomainResourceType + 2 Mapper（~~DomainConfig~~ 已删） | domain |
+| permission.enums：DomainQueryMode（仅 ALL/GLOBAL_PLUS；~~ConfigType~~ 已删） | domain.enums |
 
-表：`biz_domain`、`domain_config`。
+表：`biz_domain`、`biz_domain_resource_type`（原 `domain_config` 已随 T-ACCESS-169 移除）。
 
 #### rule
 

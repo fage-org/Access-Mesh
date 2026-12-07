@@ -151,9 +151,9 @@ public class OperationAppServiceImpl implements OperationAppService {
         // T-PERM-062：自定义 resource_type 追加操作同事务向类型所有者补种该操作位首授行——
         // 不钩则死锁转移到第五个操作（EXPORT 位 16 先例：类型创建只种 CRUD 四位）；is_system
         // 类型不钩（内置类型转授链收窄是既有产品选择，T-PERM-027 口径维持）。所有者以
-        // type_definition.extra.grantOriginRole 为准（缺失缺省引导角色；解析失败整单回滚）
+        // type_definition.grant_origin_role_id 为准（缺失缺省引导角色；解析失败整单回滚）
         if (typeDef != null && !Boolean.TRUE.equals(typeDef.getIsSystem())) {
-            Long ownerRoleId = grantOriginDomainService.resolveOwnerRoleId(tenantId, typeDef.getExtra());
+            Long ownerRoleId = grantOriginDomainService.resolveOwnerRoleId(tenantId, typeDef);
             grantOriginDomainService.seedAuthorityRootGrants(
                 tenantId, ownerRoleId, resourceType, List.of(op.getBinaryBit()), operatorId);
             PermissionChangeContext.markRoles(tenantId, ownerRoleId);
@@ -318,7 +318,7 @@ public class OperationAppServiceImpl implements OperationAppService {
         //（20061 不可改删）、新位零种子令该操作回到无人能首授的死锁；is_system 类型无种子不联动
         TypeDefinition typeDef = bitChanged ? currentType : null;
         if (bitChanged && typeDef != null && !Boolean.TRUE.equals(typeDef.getIsSystem())) {
-            Long ownerRoleId = grantOriginDomainService.resolveOwnerRoleId(tenantId, typeDef.getExtra());
+            Long ownerRoleId = grantOriginDomainService.resolveOwnerRoleId(tenantId, typeDef);
             Set<Long> affected = grantOriginDomainService.migrateOperationAuthorityRootGrants(
                 tenantId, ownerRoleId, op.getResourceType(), fromBit, op.getBinaryBit(), operatorId);
             PermissionChangeContext.markRoles(tenantId, affected);

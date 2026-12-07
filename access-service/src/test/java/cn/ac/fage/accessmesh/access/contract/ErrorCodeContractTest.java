@@ -58,7 +58,8 @@ class ErrorCodeContractTest {
         "NOTICE_NOT_FOUND",
         "FILE_NOT_FOUND", "FILE_UPLOAD_FAILED", "FILE_TOO_LARGE", "FILE_TYPE_NOT_ALLOWED",
         "FILE_DELETE_FAILED", "FILE_PATH_ILLEGAL", "FILE_READ_FAILED",
-        "JOB_NOT_FOUND");
+        "JOB_NOT_FOUND",
+        "DOMAIN_CONFIG_NOT_FOUND");
 
     /**
      * 归并后新增码的退役登记（枚举名已从当前合并册移除，退役码值不得被复用）：
@@ -79,7 +80,8 @@ class ErrorCodeContractTest {
         Map.entry("NOTICE_STATUS_CONFLICT", 10402),
         Map.entry("JOB_CRON_INVALID", 10602),
         Map.entry("CONFIG_KEY_NAMESPACE_INVALID", 20047),
-        Map.entry("CONFIG_KEY_SYSTEM_IMMUTABLE", 20064));
+        Map.entry("CONFIG_KEY_SYSTEM_IMMUTABLE", 20064),
+        Map.entry("DOMAIN_CONFIG_CONCURRENT_CONFLICT", 20058));
 
     /**
      * 归并前基线（git 5f1e65dd5^，管理段 + 权限段全量条目）。T-ACCESS-038 合一后键 =

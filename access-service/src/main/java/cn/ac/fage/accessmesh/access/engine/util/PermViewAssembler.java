@@ -251,7 +251,7 @@ public class PermViewAssembler {
             return entries;
         }
         String domainCode = filter.getDomainCode();
-        // T-PERM-055：GLOBAL_PLUS 覆盖集一次预载，循环内 contains 复用（消除逐条目 matchesTypeCode 点查放大）
+        // T-PERM-055/T-ACCESS-169：GLOBAL_PLUS 覆盖集一次预载，循环内 contains 复用（避免逐条目点查放大）
         Set<String> coveredTypeCodes = domainClassifyService.preloadCoveredTypeCodes(
             tenantId, DomainQueryMode.GLOBAL_PLUS, domainCode);
         return entries.stream()

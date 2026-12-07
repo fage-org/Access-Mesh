@@ -12,13 +12,6 @@ import {
 } from "@/api/type-def";
 import { createEmptyTypeDefForm, type TypeDefFormData } from "./types";
 
-/**
- * 类型定义页 hook（分页表格 + CRUD）。
- *
- * 范式对齐 user/utils/hook.ts：tableData/loading/searchForm/pagination + loadTable/分页回调。
- * T-PERM-023 收口：list 服务端 typeKey/keyword 过滤 + 分页（ORDER BY sortOrder,id），前端只消费。
- * T-FE-051：列表加载接线 usePagedList（失败提示保留旧数据 + latest-wins 请求代际）。
- */
 export function useTypeDef() {
   const searchForm = reactive({
     keyword: "",
@@ -50,15 +43,14 @@ export function useTypeDef() {
     onSearch();
   }
 
-  /** 提交新建/编辑。
-   *  original（T-API-004，编辑态必传）：编辑行原值——description 清空公式（原值非空且表单
-   *  清空 → descriptionClear）与 extra 清空守卫（type extra 不支持清空，U006 拍板）的判定基准。 */
   async function handleSubmitForm(
     mode: "create" | "edit",
     form: TypeDefFormData,
     editingId?: number,
     original?: TypeDefResp
   ): Promise<boolean> {
+    const isResourceType = form.typeKey === "resource_type";
+    const trimmedExtra = form.extra.trim();
     try {
       if (mode === "create") {
         await createTypeDef({
@@ -67,35 +59,68 @@ export function useTypeDef() {
           name: form.name,
           description: form.description.trim() || null,
           sortOrder: form.sortOrder,
-          extra: form.extra.trim() || null,
-          // T-PERM-062：resource_type 所有者角色（选择器值；空=后端缺省引导角色），
-          // 选项固定 BASIC_ROLE 功能角色；非 resource_type 后端忽略该字段
-          ownerRoleTypeCode: form.ownerRoleExternalId
-            ? "BASIC_ROLE"
-            : undefined,
-          ownerRoleExternalId: form.ownerRoleExternalId || undefined
+          extra: trimmedExtra || null,
+          ownerRoleTypeCode:
+            isResourceType && form.ownerRoleExternalId
+              ? "BASIC_ROLE"
+              : undefined,
+          ownerRoleExternalId:
+            isResourceType && form.ownerRoleExternalId
+              ? form.ownerRoleExternalId
+              : undefined,
+          managedMode: isResourceType ? form.managedMode : undefined,
+          syncSourceService:
+            isResourceType && form.managedMode === "SYNC"
+              ? form.syncSourceService.trim()
+              : undefined,
+          associationMode: isResourceType ? form.associationMode : undefined,
+          associationParentTypeCodes:
+            isResourceType && form.associationMode !== "NONE"
+              ? form.associationParentTypeCodes
+              : undefined,
+          subPermChildTypeCodes: isResourceType
+            ? form.subPermChildTypeCodes
+            : undefined
         });
         message("创建成功", { type: "success" });
       } else if (editingId) {
-        // extra 不支持清空（U006 拍板：含服务端管理键 managedMode/syncSourceService/
-        // grantOriginRole）：原值非空且表单清空时前端拦截提示，不静默提交 null（null=不修改，
-        // 提交后表单重开旧值回显，形成「看似清了实际没清」的静默失败）
-        if (original?.extra != null && original.extra !== "" && !form.extra) {
-          message(
-            "类型扩展属性不支持清空（含服务端管理键）；如需移除业务键请编辑 JSON 后提交",
-            { type: "warning" }
-          );
-          return false;
-        }
+        const isSystem = !!original?.isSystem;
+        const extraCleared =
+          original?.extra != null && original.extra !== "" && !trimmedExtra;
+        const ownerChanged =
+          isResourceType &&
+          !isSystem &&
+          !!form.ownerRoleExternalId &&
+          form.ownerRoleExternalId !== (original?.ownerRoleExternalId ?? "");
         await updateTypeDef({
           typeId: editingId,
-          name: form.name,
+          name: isSystem ? undefined : form.name,
           description: form.description || null,
-          // 显式清空（T-API-004）：JSON null 无法区分「未传」与「清空」，公式对齐
-          // role/resource 页 extraClear 先例
           descriptionClear: original?.description != null && !form.description,
           sortOrder: form.sortOrder,
-          extra: form.extra || null
+          extra: extraCleared ? null : trimmedExtra || null,
+          extraClear: extraCleared || undefined,
+          managedMode:
+            isResourceType && !isSystem ? form.managedMode : undefined,
+          syncSourceService:
+            isResourceType && !isSystem && form.managedMode === "SYNC"
+              ? form.syncSourceService.trim()
+              : undefined,
+          associationMode:
+            isResourceType && !isSystem ? form.associationMode : undefined,
+          associationParentTypeCodes:
+            isResourceType && !isSystem
+              ? form.associationMode !== "NONE"
+                ? form.associationParentTypeCodes
+                : []
+              : undefined,
+          subPermChildTypeCodes: isResourceType
+            ? form.subPermChildTypeCodes
+            : undefined,
+          ownerRoleTypeCode: ownerChanged ? "BASIC_ROLE" : undefined,
+          ownerRoleExternalId: ownerChanged
+            ? form.ownerRoleExternalId
+            : undefined
         });
         message("更新成功", { type: "success" });
       }
@@ -107,7 +132,6 @@ export function useTypeDef() {
     }
   }
 
-  /** 删除类型定义（系统预置项前端隐藏按钮，后端亦跳过） */
   async function handleDelete(row: TypeDefResp) {
     try {
       await ElMessageBox.confirm(

@@ -4,25 +4,10 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+import java.util.List;
+
 /**
- * 类型定义创建请求体
- * <p>
- * 用于创建新的类型定义。typeValue 由服务端在 tenant+typeKey 内自动分配
- * （全量行 max+1，软删不复用；resource_type 另跳过退役值）；typeCode 可选，留空时服务端按
- * {@code <TYPEKEY大写>_<typeValue>} 生成（如 RESOURCE_TYPE_12）；isSystem 不可由 API 创建（系统预置仅走租户初始化种子）。
- * 长度约束对齐 schema type_definition 列宽。
- * </p>
- *
- * @param typeKey     类型键，必填，用于分类（≤64）
- * @param typeCode    类型编码，可选，对外稳定编码（留空则服务端生成，≤64）
- * @param name        类型名称，必填（≤128）
- * @param description 类型描述，可选（≤512）
- * @param sortOrder   排序顺序，可选
- * @param extra       扩展属性JSON，可选（grantOriginRole 键由服务端维护，客户端携带拒绝 20044）
- * @param ownerRoleTypeCode   类型所有者角色类型编码，可选（仅 typeKey=resource_type 消费；
- *                            缺省 BASIC_ROLE；与授权页同一套角色业务键，T-PERM-062）
- * @param ownerRoleExternalId 类型所有者角色外部ID，可选（缺省 bootstrap-admin；持久化于
- *                            extra.grantOriginRole，创建即落 AUTHORITY_ROOT 首授基座）
+ * 类型定义创建请求体（T-ACCESS-169：安全元数据切换为强类型顶层字段，extra 禁止携带旧安全键）。
  */
 public record TypeCreateReq(
     @NotBlank @Size(max = 64) String typeKey,
@@ -34,5 +19,16 @@ public record TypeCreateReq(
     Integer sortOrder,
     @Pattern(regexp = "(?s)(?U).*\\S.*", message = "extra 不能为空白") String extra,
     @Size(max = 64) String ownerRoleTypeCode,
-    @Size(max = 64) String ownerRoleExternalId
-) {}
+    @Size(max = 64) String ownerRoleExternalId,
+    @Size(max = 16) String managedMode,
+    @Size(max = 128) String syncSourceService,
+    @Size(max = 16) String associationMode,
+    List<String> associationParentTypeCodes,
+    List<String> subPermChildTypeCodes
+) {
+    public TypeCreateReq(String typeKey, String typeCode, String name, String description,
+                         Integer sortOrder, String extra, String ownerRoleTypeCode, String ownerRoleExternalId) {
+        this(typeKey, typeCode, name, description, sortOrder, extra, ownerRoleTypeCode, ownerRoleExternalId,
+            null, null, null, null, null);
+    }
+}

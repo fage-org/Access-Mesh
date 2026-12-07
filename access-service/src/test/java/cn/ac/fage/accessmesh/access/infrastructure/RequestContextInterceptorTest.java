@@ -657,7 +657,7 @@ class RequestContextInterceptorTest {
     @Test
     @DisplayName("内部凭证 + X-User-Id 无 SIGNATURE_VERIFIED → 403（纵深防链序绕过）")
     void shouldReject_whenInternalWithUserIdWithoutVerifiedAttribute() throws Exception {
-        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/access/domain-config/list");
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/access/biz-domain/list");
         MockHttpServletResponse resp = new MockHttpServletResponse();
         req.addHeader("X-User-Id", "100");
         req.addHeader("X-Tenant-Id", "1");
@@ -673,7 +673,7 @@ class RequestContextInterceptorTest {
     @Test
     @DisplayName("内部凭证 + X-User-Id + 验签通过 → USER 上下文（G1 修复：验签才绑定操作者）")
     void shouldBindUser_whenInternalWithVerifiedUserId() throws Exception {
-        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/access/domain-config/list");
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/access/biz-domain/list");
         MockHttpServletResponse resp = new MockHttpServletResponse();
         long ts = System.currentTimeMillis() / 1000;
         req.addHeader("X-User-Id", "100");

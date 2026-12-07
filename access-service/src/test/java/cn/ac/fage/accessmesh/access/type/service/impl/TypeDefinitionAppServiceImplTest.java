@@ -47,11 +47,14 @@ class TypeDefinitionAppServiceImplTest {
 
     @Mock private cn.ac.fage.accessmesh.access.type.mapper.TypeDefinitionMapper typeDefinitionMapper;
     @Mock private cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper operationPermissionMapper;
+    @Mock private cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeRelationDomainService resourceTypeRelationDomainService;
+    @Mock private cn.ac.fage.accessmesh.access.domain.service.domain.BizDomainResourceTypeDomainService bizDomainResourceTypeDomainService;
     @Mock private QueryGate engine;
     @Mock private cn.ac.fage.accessmesh.access.resource.service.domain.ServiceConfigDomainService serviceConfigMapper;
     @Mock private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService resourceEntityDomainService;
     @Mock private cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService localProjectionDomainService;
     @Mock private cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService subjectDomainService;
+    @Mock private cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService typeResolutionService;
     @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService rolePermMapper;
     @Mock private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService apiMappingMapper;
     @Mock private cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport treeWriteLockSupport;
@@ -62,24 +65,30 @@ class TypeDefinitionAppServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        // 新鲜行锁读取复用此单测的实体夹具；真实事务互斥由 PgIT 验证。
         org.mockito.Mockito.lenient().when(typeDefinitionMapper.selectValidByIdForUpdate(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
             .thenAnswer(call -> typeDefinitionMapper.selectValidById(call.getArgument(0), call.getArgument(1)));
+        org.mockito.Mockito.lenient().when(resourceTypeRelationDomainService.findParentTypeCodesByChildTypeIds(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+            .thenReturn(java.util.Map.of());
+        org.mockito.Mockito.lenient().when(resourceTypeRelationDomainService.findChildTypeCodesByParentTypeIds(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+            .thenReturn(java.util.Map.of());
+        org.mockito.Mockito.lenient().when(subjectDomainService.selectValidRolesByIds(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+            .thenReturn(java.util.List.of());
 
-        // T-PERM-052：真实守卫实例（mapper mock）——声明校验与变更守卫在 AppService 路径真实执行
         cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard ownershipGuard =
             new cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard(
                 typeDefinitionMapper, serviceConfigMapper, resourceEntityDomainService,
                 JsonMapper.builder().configureForJackson2().build());
         service = new TypeDefinitionAppServiceImpl(
-            typeDefinitionMapper, operationPermissionMapper, engine, ownershipGuard,
+            typeDefinitionMapper, operationPermissionMapper,
+            resourceTypeRelationDomainService, bizDomainResourceTypeDomainService,
+            engine, ownershipGuard,
             resourceEntityDomainService, localProjectionDomainService, subjectDomainService,
+            typeResolutionService,
             rolePermMapper, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.class), apiMappingMapper, treeWriteLockSupport, cacheService,
-            grantOriginDomainService
-        , org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
+            grantOriginDomainService,
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
-        // list/count 走 OperatorContext（读 AccessRequestContext），绑定用户上下文
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
     }
 
@@ -93,8 +102,7 @@ class TypeDefinitionAppServiceImplTest {
         when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), eq((String) null), any()))
             .thenReturn(true);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(5);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
-        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any())).thenReturn(55L);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(eq(1L), any(), any())).thenReturn(55L);
 
         when(typeDefinitionMapper.selectByTypeKeyAndCode(1L, "resource_type", "CUSTOM")).thenReturn(null);
 
@@ -120,8 +128,7 @@ class TypeDefinitionAppServiceImplTest {
         // 回归锁：typeValue 由服务端分配，且 max 查询必须含软删行（软删不复用，T-PERM-019 D1）
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any()))
             .thenReturn(true);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
-        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any())).thenReturn(55L);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(eq(1L), any(), any())).thenReturn(55L);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(7);
 
         TypeCreateReq req = new TypeCreateReq("resource_type", null, "AutoCode", null, null, null, null, null);
@@ -158,8 +165,7 @@ class TypeDefinitionAppServiceImplTest {
         // 回归锁：resource_type 退役值禁止复用——全新租户种子止于 ORG=29，下一个未退役值是 32（跳过 30/31）
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any()))
             .thenReturn(true);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
-        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any())).thenReturn(55L);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(eq(1L), any(), any())).thenReturn(55L);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(29);
 
         service.createType(1L, new TypeCreateReq("resource_type", null, "Custom", null, null, null, null, null), 100L);
@@ -291,8 +297,7 @@ class TypeDefinitionAppServiceImplTest {
         // T-PERM-028：resource_type 新类型联动预置 CRUD 四操作位（DDL 预置组模板同款）
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any()))
             .thenReturn(true);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
-        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any())).thenReturn(55L);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(eq(1L), any(), any())).thenReturn(55L);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(9);
 
         service.createType(1L, new TypeCreateReq("resource_type", null, "NewRes", null, null, null, null, null), 100L);
@@ -479,18 +484,19 @@ class TypeDefinitionAppServiceImplTest {
     void shouldCreateSyncDeclaredResourceType_whenSourceServiceRegistered() {
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(5);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any()))
-            .thenReturn(SYNC_DECLARATION);
-        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any())).thenReturn(55L);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(eq(1L), any(), any())).thenReturn(55L);
         when(serviceConfigMapper.selectByTenantAndServiceCode(1L, "hr-service"))
             .thenReturn(registeredEnabledService());
 
         service.createType(1L, new TypeCreateReq("resource_type", "HR_ORG", "HR组织", null, null,
-            SYNC_DECLARATION, null, null), 100L);
+            null, null, null, "SYNC", "hr-service", "NONE", null, null), 100L);
 
         ArgumentCaptor<TypeDefinition> captor = ArgumentCaptor.forClass(TypeDefinition.class);
         verify(typeDefinitionMapper).insert(captor.capture());
-        assertEquals(SYNC_DECLARATION, captor.getValue().getExtra());
+        assertEquals("SYNC", captor.getValue().getManagedMode());
+        assertEquals("hr-service", captor.getValue().getSyncSourceService());
+        assertEquals("NONE", captor.getValue().getAssociationMode());
+        assertEquals(55L, captor.getValue().getGrantOriginRoleId());
     }
 
     @Test
@@ -513,7 +519,8 @@ class TypeDefinitionAppServiceImplTest {
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
 
         BizException ex = assertThrows(BizException.class, () -> service.createType(1L,
-            new TypeCreateReq("group_type", "G1", "组", null, null, SYNC_DECLARATION, null, null), 100L));
+            new TypeCreateReq("group_type", "G1", "组", null, null, null, null, null,
+                "SYNC", "hr-service", "NONE", null, null), 100L));
         assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
         verify(typeDefinitionMapper, never()).insert(any(TypeDefinition.class));
     }
@@ -524,7 +531,7 @@ class TypeDefinitionAppServiceImplTest {
 
         BizException ex = assertThrows(BizException.class, () -> service.createType(1L,
             new TypeCreateReq("resource_type", "HR_ORG", "HR组织", null, null,
-                "{\"managedMode\":\"SYNC\"}", null, null), 100L));
+                null, null, null, "SYNC", null, "NONE", null, null), 100L));
         assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
         verify(typeDefinitionMapper, never()).insert(any(TypeDefinition.class));
     }
@@ -535,7 +542,7 @@ class TypeDefinitionAppServiceImplTest {
 
         BizException ex = assertThrows(BizException.class, () -> service.createType(1L,
             new TypeCreateReq("resource_type", "HR_ORG", "HR组织", null, null,
-                "{\"managedMode\":\"AUTO\"}", null, null), 100L));
+                null, null, null, "AUTO", null, "NONE", null, null), 100L));
         assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
     }
 
@@ -546,15 +553,13 @@ class TypeDefinitionAppServiceImplTest {
 
         BizException ex = assertThrows(BizException.class, () -> service.createType(1L,
             new TypeCreateReq("resource_type", "HR_ORG", "HR组织", null, null,
-                SYNC_DECLARATION, null, null), 100L));
+                null, null, null, "SYNC", "hr-service", "NONE", null, null), 100L));
         assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
         verify(typeDefinitionMapper, never()).insert(any(TypeDefinition.class));
     }
 
     @Test
     void shouldRejectDeclarationChangeWhenTypeHasValidRows() {
-        // 无有效行才可改（2026-09-05 定案）：类型下有行时 managedMode 变更 → 20056；
-        // 旧实现无守卫会直接落库
         when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
         TypeDefinition existing = new TypeDefinition();
         existing.setId(9L);
@@ -562,33 +567,39 @@ class TypeDefinitionAppServiceImplTest {
         existing.setTypeKey("resource_type");
         existing.setTypeCode("HR_ORG");
         existing.setTypeValue(5);
-        existing.setExtra(SYNC_DECLARATION);
+        existing.setManagedMode("SYNC");
+        existing.setSyncSourceService("hr-service");
+        existing.setAssociationMode("NONE");
         when(typeDefinitionMapper.selectValidById(1L, 9L)).thenReturn(existing);
         when(resourceEntityDomainService.hasValidRowsOfType(1L, 5)).thenReturn(true);
 
         BizException ex = assertThrows(BizException.class, () -> service.updateType(1L,
-            new TypeUpdateReq(9L, null, null, null, "{\"managedMode\":\"MANAGED\"}", null, null), 100L));
+            new TypeUpdateReq(9L, null, null, null, null, null, null,
+                "MANAGED", null, null, null, null, null, null), 100L));
         assertEquals(AccessErrorCode.TYPE_OWNERSHIP_CHANGE_CONFLICT.getCode(), ex.getErrorCode());
         verify(typeDefinitionMapper, never()).update(any(TypeDefinition.class));
     }
 
     @Test
-    void shouldRejectImplicitModeRevertWhenTypeHasValidRows() {
-        // 删键=隐式切回 MANAGED（extra 整串替换）：同样视为有效值变更 → 20056
-        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
+    void shouldRejectLegacySecurityKeysInExtraOnCreateAndUpdate() {
+        when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
+        BizException createEx = assertThrows(BizException.class, () -> service.createType(1L,
+            new TypeCreateReq("resource_type", "HR_ORG", "HR组织", null, null,
+                SYNC_DECLARATION, null, null), 100L));
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), createEx.getErrorCode());
+
         TypeDefinition existing = new TypeDefinition();
         existing.setId(9L);
         existing.setTenantId(1L);
         existing.setTypeKey("resource_type");
         existing.setTypeCode("HR_ORG");
         existing.setTypeValue(5);
-        existing.setExtra(SYNC_DECLARATION);
+        existing.setManagedMode("MANAGED");
+        existing.setAssociationMode("NONE");
         when(typeDefinitionMapper.selectValidById(1L, 9L)).thenReturn(existing);
-        when(resourceEntityDomainService.hasValidRowsOfType(1L, 5)).thenReturn(true);
-
-        BizException ex = assertThrows(BizException.class, () -> service.updateType(1L,
-            new TypeUpdateReq(9L, "改名", null, null, "{\"k\":1}", null, null), 100L));
-        assertEquals(AccessErrorCode.TYPE_OWNERSHIP_CHANGE_CONFLICT.getCode(), ex.getErrorCode());
+        BizException updateEx = assertThrows(BizException.class, () -> service.updateType(1L,
+            new TypeUpdateReq(9L, "改名", null, null, SYNC_DECLARATION, null, null), 100L));
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), updateEx.getErrorCode());
     }
 
     @Test
@@ -600,20 +611,21 @@ class TypeDefinitionAppServiceImplTest {
         existing.setTypeKey("resource_type");
         existing.setTypeCode("HR_ORG");
         existing.setTypeValue(5);
+        existing.setManagedMode("MANAGED");
+        existing.setAssociationMode("NONE");
         when(typeDefinitionMapper.selectValidById(1L, 9L)).thenReturn(existing);
         when(serviceConfigMapper.selectByTenantAndServiceCode(1L, "hr-service"))
             .thenReturn(registeredEnabledService());
         when(resourceEntityDomainService.hasValidRowsOfType(1L, 5)).thenReturn(false);
 
-        service.updateType(1L, new TypeUpdateReq(9L, null, null, null, SYNC_DECLARATION, null, null), 100L);
+        service.updateType(1L, new TypeUpdateReq(9L, null, null, null, null, null, null,
+            "SYNC", "hr-service", "NONE", null, null, null, null), 100L);
 
         verify(typeDefinitionMapper).update(any(TypeDefinition.class));
     }
 
     @Test
     void shouldPinSystemTypeDeclarationButAllowUnchangedResubmissionAndFieldEdits() {
-        // codex 三轮复评 P2-2：钉死只拒「有效声明变更」——同声明重复提交与仅改非声明字段必须放行
-        // （isSystem 判定若误移到相等比较之前，系统类型正常编辑被 20056 阻断而本组拒绝用例仍绿）
         when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
         TypeDefinition user = new TypeDefinition();
         user.setId(9L);
@@ -622,24 +634,21 @@ class TypeDefinitionAppServiceImplTest {
         user.setTypeCode("USER");
         user.setTypeValue(6);
         user.setIsSystem(true);
-        user.setExtra("{\"managedMode\":\"SYNC\",\"syncSourceService\":\"access-service\"}");
+        user.setManagedMode("SYNC");
+        user.setSyncSourceService("access-service");
+        user.setAssociationMode("NONE");
         when(typeDefinitionMapper.selectValidById(1L, 9L)).thenReturn(user);
 
-        // 同声明重复提交（仅附加无关键）+ 仅改名称（extra=null 维持原声明）
-        service.updateType(1L, new TypeUpdateReq(9L, null, null, null,
-            "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"access-service\",\"k\":1}", null, null), 100L);
+        service.updateType(1L, new TypeUpdateReq(9L, null, null, null, "{\"k\":1}", null, null,
+            "SYNC", "access-service", "NONE", null, null, null, null), 100L);
         service.updateType(1L, new TypeUpdateReq(9L, "用户类型改名", null, null, null, null, null), 100L);
 
         verify(typeDefinitionMapper, org.mockito.Mockito.times(2)).update(any(TypeDefinition.class));
-        // 声明未变：不触发行数查询
         verify(resourceEntityDomainService, never()).hasValidRowsOfType(anyLong(), any());
     }
 
     @Test
-    void shouldAllowApiSeedExtraEchoResubmission() {
-        // T-PERM-069 外评处置（grok P3）：API 种子声明后 get-then-update 原样回传 extra
-        // 必须放行（保存边界硬拒曾使其误报 20044，与 USER 系统类型同声明回写先例分叉）；
-        // 有效变更仍由 rejectIfDeclarationChangeBlocked 的 is_system 钉死 20056
+    void shouldAllowApiSeedEchoResubmission() {
         when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
         TypeDefinition apiType = new TypeDefinition();
         apiType.setId(11L);
@@ -648,11 +657,13 @@ class TypeDefinitionAppServiceImplTest {
         apiType.setTypeCode("API");
         apiType.setTypeValue(3);
         apiType.setIsSystem(true);
-        apiType.setExtra("{\"managedMode\":\"SYNC\",\"syncSourceService\":\"access-service\"}");
+        apiType.setManagedMode("SYNC");
+        apiType.setSyncSourceService("access-service");
+        apiType.setAssociationMode("NONE");
         when(typeDefinitionMapper.selectValidById(1L, 11L)).thenReturn(apiType);
 
-        service.updateType(1L, new TypeUpdateReq(11L, null, null, null,
-            "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"access-service\"}", null, null), 100L);
+        service.updateType(1L, new TypeUpdateReq(11L, null, null, null, null, null, null,
+            "SYNC", "access-service", "NONE", null, null, null, null), 100L);
 
         verify(typeDefinitionMapper).update(any(TypeDefinition.class));
         verify(resourceEntityDomainService, never()).hasValidRowsOfType(anyLong(), any());
@@ -660,12 +671,8 @@ class TypeDefinitionAppServiceImplTest {
 
     @Test
     void shouldLockTreeWritesForResourceTypeCreate() {
-        // codex 三轮复评 P1-1：resource_type 类型创建与资源写入口共持树写锁（锁先于首次类型读取；
-        // 管理面门禁对「类型不存在」放行，创建类型不持锁时在途资源插入可落进并发新建的 SYNC 类型）；
-        // 非 resource_type 类型创建不持锁
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
-        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any())).thenReturn(55L);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(eq(1L), any(), any())).thenReturn(55L);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(5);
 
         service.createType(1L, new TypeCreateReq("resource_type", "HR_ORG", "HR组织", null, null, null, null, null), 100L);
@@ -709,11 +716,14 @@ class TypeDefinitionAppServiceImplTest {
         user.setTypeCode("USER");
         user.setTypeValue(6);
         user.setIsSystem(true);
-        user.setExtra("{\"managedMode\":\"SYNC\",\"syncSourceService\":\"access-service\"}");
+        user.setManagedMode("SYNC");
+        user.setSyncSourceService("access-service");
+        user.setAssociationMode("NONE");
         when(typeDefinitionMapper.selectValidById(1L, 9L)).thenReturn(user);
 
         BizException ex = assertThrows(BizException.class, () -> service.updateType(1L,
-            new TypeUpdateReq(9L, null, null, null, "{\"managedMode\":\"MANAGED\"}", null, null), 100L));
+            new TypeUpdateReq(9L, null, null, null, null, null, null,
+                "MANAGED", null, "NONE", null, null, null, null), 100L));
         assertEquals(AccessErrorCode.TYPE_OWNERSHIP_CHANGE_CONFLICT.getCode(), ex.getErrorCode());
         // 钉死判定先于行数查询
         verify(resourceEntityDomainService, never()).hasValidRowsOfType(anyLong(), any());
@@ -834,16 +844,17 @@ class TypeDefinitionAppServiceImplTest {
         existing.setTypeKey("resource_type");
         existing.setTypeCode("HR_ORG");
         existing.setTypeValue(5);
-        existing.setExtra(SYNC_DECLARATION);
+        existing.setManagedMode("SYNC");
+        existing.setSyncSourceService("hr-service");
+        existing.setAssociationMode("NONE");
         when(typeDefinitionMapper.selectValidById(1L, 9L)).thenReturn(existing);
-        when(serviceConfigMapper.selectByTenantAndServiceCode(1L, "hr-service"))
-            .thenReturn(registeredEnabledService());
 
-        service.updateType(1L, new TypeUpdateReq(9L, null, null, null,
-            SYNC_DECLARATION.substring(0, SYNC_DECLARATION.length() - 1) + ",\"k\":1}", null, null), 100L);
+        service.updateType(1L, new TypeUpdateReq(9L, null, null, null, "{\"k\":1}", null, null,
+            "SYNC", "hr-service", "NONE", null, null, null, null), 100L);
 
         verify(typeDefinitionMapper).update(any(TypeDefinition.class));
-        // 声明未变不触发行数查询
+        // 声明未变不触发来源启用检查与行数查询
+        verify(serviceConfigMapper, never()).selectByTenantAndServiceCode(anyLong(), any());
         verify(resourceEntityDomainService, never()).hasValidRowsOfType(anyLong(), any());
     }
 
@@ -1199,38 +1210,39 @@ class TypeDefinitionAppServiceImplTest {
 
     @Test
     void shouldSeedAuthorityRootGrantsOnResourceTypeCreate() {
-        // 创建 resource_type 即向所有者角色种 CRUD 四操作位首授行（缺省引导角色；旧实现无钩子本用例必红）
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(9);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
-        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any())).thenReturn(55L);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(1L, null, null)).thenReturn(55L);
 
         service.createType(1L, new TypeCreateReq("resource_type", null, "NewRes", null, null, null, null, null), 100L);
 
-        // 缺省引导角色经 merge 注入指针；种子位与预置操作位单一来源（CRUD 1/2/4/8）
-        verify(grantOriginDomainService).mergeGrantOriginPointer(isNull(), eq("BASIC_ROLE"), eq("bootstrap-admin"));
+        ArgumentCaptor<TypeDefinition> captor = ArgumentCaptor.forClass(TypeDefinition.class);
+        verify(typeDefinitionMapper).insert(captor.capture());
+        assertEquals(55L, captor.getValue().getGrantOriginRoleId());
         verify(grantOriginDomainService).seedAuthorityRootGrants(eq(1L), eq(55L), eq(10),
             eq(List.of(1L, 2L, 4L, 8L)), eq(100L));
     }
 
     @Test
-    void shouldPassExplicitOwnerRoleToGrantOriginMerge() {
+    void shouldPassExplicitOwnerRoleToGrantOriginResolve() {
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(9);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
-        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any())).thenReturn(66L);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(1L, "BASIC_ROLE", "order-admin")).thenReturn(66L);
 
         service.createType(1L, new TypeCreateReq("resource_type", null, "NewRes", null, null, null,
             "BASIC_ROLE", "order-admin"), 100L);
 
-        verify(grantOriginDomainService).mergeGrantOriginPointer(isNull(), eq("BASIC_ROLE"), eq("order-admin"));
+        ArgumentCaptor<TypeDefinition> captor = ArgumentCaptor.forClass(TypeDefinition.class);
+        verify(typeDefinitionMapper).insert(captor.capture());
+        assertEquals(66L, captor.getValue().getGrantOriginRoleId());
     }
 
     @Test
     void shouldRejectHalfProvidedOwnerRoleFields() {
-        // ownerRoleTypeCode 与 ownerRoleExternalId 必须成对（缺一 20044；先于类型行落库）
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(9);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(1L, "BASIC_ROLE", null))
+            .thenThrow(new BizException(AccessErrorCode.PERM_INVALID_PARAM.getCode(), "owner role half provided"));
 
         BizException ex = assertThrows(BizException.class, () -> service.createType(1L,
             new TypeCreateReq("resource_type", null, "NewRes", null, null, null, "BASIC_ROLE", null), 100L));
@@ -1242,11 +1254,9 @@ class TypeDefinitionAppServiceImplTest {
 
     @Test
     void shouldRollbackCreateWhenOwnerRoleUnresolvable() {
-        // 所有者角色不存在/停用 → 整单回滚，不存在「已建类型但无所有者」中间态
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(9);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(null);
-        when(grantOriginDomainService.resolveOwnerRoleId(eq(1L), any()))
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(eq(1L), any(), any()))
             .thenThrow(new BizException(AccessErrorCode.ROLE_NOT_FOUND.getCode(), "类型授权根角色不存在"));
 
         BizException ex = assertThrows(BizException.class, () -> service.createType(1L,
@@ -1258,12 +1268,7 @@ class TypeDefinitionAppServiceImplTest {
 
     @Test
     void shouldRejectClientSuppliedPointerKeyOnAnyTypeKeyCreate() {
-        // 评审批次 P3-2：指针键统一拒绝——非 resource_type 类型的 create extra 自带
-        // grantOriginRole 也拒绝（服务端管理键不得绕道入库成脏键）；旧实现静默落库本用例必红
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
-        when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "group_type")).thenReturn(null);
-        when(grantOriginDomainService.hasGrantOriginPointerKey(any()))
-            .thenReturn(true);
 
         BizException ex = assertThrows(BizException.class, () -> service.createType(1L,
             new TypeCreateReq("group_type", "G1", "组", null, null,
@@ -1276,23 +1281,18 @@ class TypeDefinitionAppServiceImplTest {
 
     @Test
     void shouldNotTouchGrantOriginForNonResourceTypeKey() {
-        // 非 resource_type 类型键不注入指针、不落种子（typeKey 分组维度的钩子边界）
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any())).thenReturn(true);
         when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "group_type")).thenReturn(null);
 
         service.createType(1L, new TypeCreateReq("group_type", null, "First", null, null, null, null, null), 100L);
 
-        verify(grantOriginDomainService, never()).mergeGrantOriginPointer(any(), any(), any());
-        verify(grantOriginDomainService, never()).resolveOwnerRoleId(anyLong(), any());
+        verify(grantOriginDomainService, never()).resolveOwnerRoleIdByBusinessKey(anyLong(), any(), any());
         verify(grantOriginDomainService, never()).seedAuthorityRootGrants(anyLong(), anyLong(), any(), any(), any());
     }
 
     @Test
-    void shouldMigrateAuthorityRootWhenOwnerPointerChanged() {
-        // 用户定案 2026-09-12「允许变更并补齐种子」：指针变更 → 类型行更新后同事务先清后种迁移
+    void shouldMigrateAuthorityRootWhenOwnerRoleChanged() {
         when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
-        String oldExtra = "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"bootstrap-admin\"}}";
-        String newExtra = "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"order-admin\"}}";
         TypeDefinition existing = new TypeDefinition();
         existing.setId(9L);
         existing.setTenantId(1L);
@@ -1300,26 +1300,22 @@ class TypeDefinitionAppServiceImplTest {
         existing.setTypeCode("HR_ORG");
         existing.setTypeValue(5);
         existing.setIsSystem(false);
-        existing.setExtra(oldExtra);
+        existing.setManagedMode("MANAGED");
+        existing.setAssociationMode("NONE");
+        existing.setGrantOriginRoleId(55L);
         when(typeDefinitionMapper.selectValidById(1L, 9L)).thenReturn(existing);
-        when(grantOriginDomainService.parseGrantOriginPointer(oldExtra))
-            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService.GrantOriginRole(
-                "BASIC_ROLE", "bootstrap-admin"));
-        when(grantOriginDomainService.parseGrantOriginPointer(newExtra))
-            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService.GrantOriginRole(
-                "BASIC_ROLE", "order-admin"));
-        when(grantOriginDomainService.resolveOwnerRoleId(1L, newExtra)).thenReturn(77L);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(1L, "BASIC_ROLE", "order-admin"))
+            .thenReturn(77L);
 
-        service.updateType(1L, new TypeUpdateReq(9L, null, null, null, newExtra, null, null), 100L);
+        service.updateType(1L, new TypeUpdateReq(9L, null, null, null, null, null, null,
+            null, null, null, null, null, "BASIC_ROLE", "order-admin"), 100L);
 
         verify(grantOriginDomainService).rematerializeAuthorityRootGrants(1L, 5, 77L, 100L);
     }
 
     @Test
-    void shouldPreserveOwnerPointerWhenExtraOmitted() {
-        // 客户端 extra 未带指针键：服务端保留现值（指针无清除语义），不触发迁移
+    void shouldPreserveOwnerRoleWhenOwnerFieldsOmitted() {
         when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
-        String oldExtra = "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"bootstrap-admin\"}}";
         TypeDefinition existing = new TypeDefinition();
         existing.setId(9L);
         existing.setTenantId(1L);
@@ -1327,24 +1323,19 @@ class TypeDefinitionAppServiceImplTest {
         existing.setTypeCode("HR_ORG");
         existing.setTypeValue(5);
         existing.setIsSystem(false);
-        existing.setExtra(oldExtra);
+        existing.setManagedMode("MANAGED");
+        existing.setAssociationMode("NONE");
+        existing.setGrantOriginRoleId(55L);
         when(typeDefinitionMapper.selectValidById(1L, 9L)).thenReturn(existing);
-        when(grantOriginDomainService.parseGrantOriginPointer(oldExtra))
-            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService.GrantOriginRole(
-                "BASIC_ROLE", "bootstrap-admin"));
-        when(grantOriginDomainService.parseGrantOriginPointer("{\"k\":1}")).thenReturn(null);
-        when(grantOriginDomainService.mergeGrantOriginPointer(any(), any(), any())).thenReturn(oldExtra);
 
         service.updateType(1L, new TypeUpdateReq(9L, null, null, null, "{\"k\":1}", null, null), 100L);
 
-        verify(grantOriginDomainService).mergeGrantOriginPointer("{\"k\":1}", "BASIC_ROLE", "bootstrap-admin");
         verify(grantOriginDomainService, never()).rematerializeAuthorityRootGrants(anyLong(), any(), any(), any());
         verify(typeDefinitionMapper).update(any(TypeDefinition.class));
     }
 
     @Test
-    void shouldRejectOwnerPointerOnNonCustomResourceType() {
-        // 指针仅自定义 resource_type 可携带：is_system 类型（及其他 typeKey）携带即 20044
+    void shouldRejectOwnerRoleChangeOnSystemResourceType() {
         when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
         TypeDefinition user = new TypeDefinition();
         user.setId(9L);
@@ -1353,16 +1344,177 @@ class TypeDefinitionAppServiceImplTest {
         user.setTypeCode("USER");
         user.setTypeValue(6);
         user.setIsSystem(true);
+        user.setManagedMode("SYNC");
+        user.setSyncSourceService("access-service");
+        user.setAssociationMode("NONE");
         when(typeDefinitionMapper.selectValidById(1L, 9L)).thenReturn(user);
-        when(grantOriginDomainService.parseGrantOriginPointer(any()))
-            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService.GrantOriginRole(
-                "BASIC_ROLE", "order-admin"));
 
         BizException ex = assertThrows(BizException.class, () -> service.updateType(1L,
-            new TypeUpdateReq(9L, null, null, null, "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"order-admin\"}}", null, null), 100L));
+            new TypeUpdateReq(9L, null, null, null, null, null, null,
+                null, null, null, null, null, "BASIC_ROLE", "order-admin"), 100L));
 
         assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
         verify(typeDefinitionMapper, never()).update(any(TypeDefinition.class));
         verify(grantOriginDomainService, never()).rematerializeAuthorityRootGrants(anyLong(), any(), any(), any());
+    }
+
+    // ========== T-ACCESS-169：subPermChildTypeCodes、删除物理清理、响应装配与停用来源更新 ==========
+
+    @Test
+    void shouldPersistReplaceAndClearSubPermChildTypeCodesOnCreateAndUpdate() {
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
+        when(typeDefinitionMapper.selectMaxTypeValueAllRows(1L, "resource_type")).thenReturn(5);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(eq(1L), any(), any())).thenReturn(55L);
+        TypeDefinition childA = new TypeDefinition();
+        childA.setId(201L);
+        childA.setTypeKey("resource_type");
+        childA.setTypeCode("CHILD_A");
+        TypeDefinition childB = new TypeDefinition();
+        childB.setId(202L);
+        childB.setTypeKey("resource_type");
+        childB.setTypeCode("CHILD_B");
+        when(typeDefinitionMapper.selectByTypeKeyAndCodes(1L, "resource_type", java.util.Set.of("CHILD_A")))
+            .thenReturn(List.of(childA));
+        when(typeDefinitionMapper.selectByTypeKeyAndCodes(1L, "resource_type", java.util.Set.of("CHILD_B")))
+            .thenReturn(List.of(childB));
+        when(typeDefinitionMapper.insert(any(TypeDefinition.class))).thenAnswer(inv -> {
+            TypeDefinition td = inv.getArgument(0);
+            td.setId(100L);
+            return 1;
+        });
+
+        service.createType(1L, new TypeCreateReq("resource_type", "PARENT_T", "父类型", null, null,
+            null, null, null, "MANAGED", null, "NONE", null, List.of("child_a")), 100L);
+        verify(resourceTypeRelationDomainService).replaceSubPermChildren(
+            eq(1L), eq(100L), eq(List.of(201L)), eq(100L), any());
+
+        TypeDefinition existing = new TypeDefinition();
+        existing.setId(100L);
+        existing.setTenantId(1L);
+        existing.setTypeKey("resource_type");
+        existing.setTypeCode("PARENT_T");
+        existing.setTypeValue(6);
+        existing.setIsSystem(false);
+        existing.setManagedMode("MANAGED");
+        existing.setAssociationMode("NONE");
+        when(typeDefinitionMapper.selectValidById(1L, 100L)).thenReturn(existing);
+
+        // 替换子权限白名单
+        service.updateType(1L, new TypeUpdateReq(100L, null, null, null, null, null, null,
+            null, null, null, null, List.of("CHILD_B"), null, null), 100L);
+        verify(resourceTypeRelationDomainService).replaceSubPermChildren(
+            eq(1L), eq(100L), eq(List.of(202L)), eq(100L), any());
+
+        // 清空白名单（显式空数组 []）
+        service.updateType(1L, new TypeUpdateReq(100L, null, null, null, null, null, null,
+            null, null, null, null, List.of(), null, null), 100L);
+        verify(resourceTypeRelationDomainService).replaceSubPermChildren(
+            eq(1L), eq(100L), eq(List.of()), eq(100L), any());
+    }
+
+    @Test
+    void shouldCleanRelationTablesWhenDeletingResourceType() {
+        when(engine.getDeniedResourceCodes(eq(1L), eq(100L), any(), any(), any())).thenReturn(java.util.Set.of());
+        TypeDefinition existing = new TypeDefinition();
+        existing.setId(88L);
+        existing.setTenantId(1L);
+        existing.setTypeKey("resource_type");
+        existing.setTypeCode("CUSTOM_RES");
+        existing.setTypeValue(20);
+        existing.setIsSystem(false);
+        when(typeDefinitionMapper.selectValidByIds(1L, java.util.Set.of(88L))).thenReturn(List.of(existing));
+        when(resourceEntityDomainService.findTypesWithValidRows(1L, java.util.Set.of(20))).thenReturn(java.util.Set.of());
+        when(localProjectionDomainService.findTypeDefinitionResourceIds(eq(1L), any())).thenReturn(List.of());
+        when(rolePermMapper.selectValidPermIdsByResourceTypes(1L, java.util.Set.of(20))).thenReturn(List.of());
+        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, java.util.Set.of(20))).thenReturn(List.of());
+        when(rolePermMapper.selectRoleIdsByResourceTypes(1L, java.util.Set.of(20))).thenReturn(java.util.Set.of());
+
+        service.deleteTypesByIds(1L, List.of(88L), 100L);
+
+        verify(resourceTypeRelationDomainService).deleteByTypeIds(1L, java.util.Set.of(88L));
+        verify(bizDomainResourceTypeDomainService).deleteByResourceTypeIds(1L, java.util.Set.of(88L));
+    }
+
+    @Test
+    void shouldAssembleStructuredFieldsInTypeDefinitionResp() {
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
+        TypeDefinition td = new TypeDefinition();
+        td.setId(300L);
+        td.setTenantId(1L);
+        td.setTypeKey("resource_type");
+        td.setTypeCode("FIELD_TYPE");
+        td.setTypeValue(30);
+        td.setName("字段");
+        td.setIsSystem(false);
+        td.setManagedMode("SYNC");
+        td.setSyncSourceService("bi-service");
+        td.setAssociationMode("EXCLUSIVE");
+        td.setGrantOriginRoleId(77L);
+        when(typeDefinitionMapper.selectValidById(1L, 300L)).thenReturn(td);
+        when(resourceTypeRelationDomainService.findParentTypeCodesByChildTypeIds(
+            1L, java.util.Set.of(300L), cn.ac.fage.accessmesh.access.type.entity.ResourceTypeRelation.KIND_ASSOCIATION_PARENT))
+            .thenReturn(java.util.Map.of(300L, List.of("REPORT")));
+        when(resourceTypeRelationDomainService.findChildTypeCodesByParentTypeIds(
+            1L, java.util.Set.of(300L), cn.ac.fage.accessmesh.access.type.entity.ResourceTypeRelation.KIND_SUB_PERM_CHILD))
+            .thenReturn(java.util.Map.of(300L, List.of("CELL")));
+        cn.ac.fage.accessmesh.access.role.entity.AbstractRole owner =
+            new cn.ac.fage.accessmesh.access.role.entity.AbstractRole();
+        owner.setId(77L);
+        owner.setRoleType(6);
+        owner.setExternalId("bi-owner");
+        when(subjectDomainService.selectValidRolesByIds(1L, java.util.Set.of(77L))).thenReturn(List.of(owner));
+        when(typeResolutionService.batchResolveTypeCodes(1L, "role_type", java.util.Set.of(6)))
+            .thenReturn(java.util.Map.of(6, "BASIC_ROLE"));
+
+        TypeDefinitionResp resp = service.getType(1L, 300L);
+
+        assertEquals("SYNC", resp.managedMode());
+        assertEquals("bi-service", resp.syncSourceService());
+        assertEquals("EXCLUSIVE", resp.associationMode());
+        assertEquals(List.of("REPORT"), resp.associationParentTypeCodes());
+        assertEquals(List.of("CELL"), resp.subPermChildTypeCodes());
+        assertEquals("BASIC_ROLE", resp.ownerRoleTypeCode());
+        assertEquals("bi-owner", resp.ownerRoleExternalId());
+    }
+
+    @Test
+    void shouldAllowNonOwnershipEditsWhenSyncSourceServiceDisabledButRejectOwnershipSwitch() {
+        when(engine.hasPermissionByCode(eq(1L), eq(100L), any(), any(), any())).thenReturn(true);
+        TypeDefinition existing = new TypeDefinition();
+        existing.setId(12L);
+        existing.setTenantId(1L);
+        existing.setTypeKey("resource_type");
+        existing.setTypeCode("HR_ORG");
+        existing.setTypeValue(5);
+        existing.setIsSystem(false);
+        existing.setManagedMode("SYNC");
+        existing.setSyncSourceService("hr-service");
+        existing.setAssociationMode("NONE");
+        existing.setGrantOriginRoleId(55L);
+        when(typeDefinitionMapper.selectValidById(1L, 12L)).thenReturn(existing);
+        cn.ac.fage.accessmesh.access.resource.entity.ServiceConfig disabled =
+            new cn.ac.fage.accessmesh.access.resource.entity.ServiceConfig();
+        disabled.setStatus(0);
+        disabled.setDeleteFlag(0L);
+        org.mockito.Mockito.lenient().when(serviceConfigMapper.selectByTenantAndServiceCode(1L, "hr-service"))
+            .thenReturn(disabled);
+        when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(1L, "BASIC_ROLE", "hr-admin"))
+            .thenReturn(88L);
+
+        // API 省略所有权字段改名 + 迁移所有者：来源停用仍应放行
+        service.updateType(1L, new TypeUpdateReq(12L, "组织（已下线）", null, null, null, null, null,
+            null, null, null, null, null, "BASIC_ROLE", "hr-admin"), 100L);
+        verify(grantOriginDomainService).rematerializeAuthorityRootGrants(1L, 5, 88L, 100L);
+
+        // 管理台表单原样回传 SYNC + hr-service 改名：来源未变仍应放行
+        service.updateType(1L, new TypeUpdateReq(12L, "组织（归档）", null, null, null, null, null,
+            "SYNC", "hr-service", "NONE", List.of(), null, null, null), 100L);
+
+        // 切换至另一个停用/未注册来源服务：所有权实际变更，必须报 20044
+        when(serviceConfigMapper.selectByTenantAndServiceCode(1L, "disabled-other")).thenReturn(disabled);
+        BizException ex = assertThrows(BizException.class, () -> service.updateType(1L,
+            new TypeUpdateReq(12L, null, null, null, null, null, null,
+                "SYNC", "disabled-other", null, null, null, null, null), 100L));
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
     }
 }

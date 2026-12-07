@@ -74,7 +74,6 @@ const canView = computed(() => canViewResource.value || canViewOperation.value);
 const selectedDeclaration = computed(() =>
   resourceDeclaration(
     resourceTypes.value.find(t => t.typeCode === selectedResourceTypeCode.value)
-      ?.extra
   )
 );
 const resourceWritable = computed(

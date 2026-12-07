@@ -412,10 +412,7 @@ public enum AccessErrorCode {
      */
     DOMAIN_NOT_FOUND(20017, "业务域不存在"),
 
-    /**
-     * 域配置不存在
-     */
-    DOMAIN_CONFIG_NOT_FOUND(20018, "域配置不存在"),
+    // 20018 已退役：DOMAIN_CONFIG_NOT_FOUND 随 domain_config 淘汰移除（T-ACCESS-169），编号不复用。
 
     /**
      * 资源依赖不存在
@@ -566,11 +563,9 @@ public enum AccessErrorCode {
     ROLE_PARENT_INVALID(20050, "父角色不能是自身或该角色的子孙"),
 
     /**
-     * 业务域删除冲突：目标域为全局域（global=true，每租户唯一，范围=CLASSIFY 声明或动态补集），
-     * 或域下仍存在有效域配置（domain_config 引用检查拒删，schema 表注释约定）。
-     * 同一删除被拒语义承载两类原因，message 区分具体原因（T-PERM-026 设计定案）。
+     * 业务域删除冲突：目标域为全局域，或域下仍存在已关联的资源类型分类（biz_domain_resource_type）。
      */
-    DOMAIN_DELETE_CONFLICT(20051, "业务域不可删除：全局域或域下存在域配置"),
+    DOMAIN_DELETE_CONFLICT(20051, "业务域不可删除：全局域或域下仍关联资源类型分类"),
 
     /**
      * 业务域编码在租户内已存在（uk_biz_domain，软删行不占用）。
@@ -614,11 +609,7 @@ public enum AccessErrorCode {
      */
     DOMAIN_GLOBAL_EXISTS(20057, "全局域已存在（每租户仅一个）"),
 
-    /**
-     * 域配置并发保存冲突（uk_domain_config：tenant+biz_domain+configType 有效行唯一，T-PERM-046）。
-     * save 的 check-then-insert 并发窗口由唯一索引兜底转本码，提示重试（后到者重试即转为 update）。
-     */
-    DOMAIN_CONFIG_CONCURRENT_CONFLICT(20058, "域配置并发冲突，请重试"),
+    // 20058 已退役：DOMAIN_CONFIG_CONCURRENT_CONFLICT 随 domain_config 淘汰移除（T-ACCESS-169），编号不复用。
 
     /**
      * 条件被授权引用不可删除（T-PERM-048 定案③，2026-09-11 引用守卫）：两类引用任一命中即整批拒绝——
@@ -730,10 +721,10 @@ public enum AccessErrorCode {
      * recycleRoleGrants 回收该类型的 AUTHORITY_ROOT 授权根种子（T-PERM-072「授权根随角色消亡」），
      * 类型保留即无人能通过该类型首授/转授资格检查、追加操作位解析指针整单回滚——引用面守卫
      * 整批拒绝（对齐 20056/20051 先例），恢复通道=type-definition/update 迁移所有者
-     * （extra.grantOriginRole 先清后种重整化）后再删。命中含级联子孙与无指针缺省所有者
+     * （经 ownerRoleTypeCode/ownerRoleExternalId 更新 grant_origin_role_id 并先清后种重整化）后再删。命中含级联子孙与无指针缺省所有者
      * （bootstrap-admin）两种形态，命中角色与引用类型见 message 明细。
      */
-    ROLE_GRANT_ORIGIN_CONFLICT(20073, "角色被资源类型所有者指针引用，不可删除：请先经 type-definition/update 迁移该类型所有者（extra.grantOriginRole）后再删除（命中角色与引用类型见 message 明细）"),
+    ROLE_GRANT_ORIGIN_CONFLICT(20073, "角色被资源类型所有者引用，不可删除：请先经 type-definition/update 迁移该类型所有者后再删除（命中角色与引用类型见 message 明细）"),
 
     BOOTSTRAP_SEED_READONLY(20074, "平台初始化种子行只读，不可修改或删除"),
 

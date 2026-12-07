@@ -325,24 +325,15 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
 
 ## 9. 业务域分类
 
-**MUST** 通过 `DomainClassifyService` 进行管理查询的域范围过滤。权限查询管线不感知业务域。
+**MUST** 通过 `DomainClassifyService` 进行管理查询的域范围过滤。权限查询管线不感知业务域（T-ACCESS-169 起淘汰 `domain_config`、`DOMAIN_ONLY` 与零调用的 `matchesTypeCode`/`getClassifiedTypeCodes`，改由 `biz_domain.classification_declared` + `biz_domain_resource_type` 逻辑关系表驱动）。
 
 ```java
-// ✅ 正确 — 管理查询按域判断资源类型是否可见（单次调用场景）
-boolean visible = domainClassifyService.matchesTypeCode(
-    tenantId, DomainQueryMode.GLOBAL_PLUS, "HR", ResourceTypeCode.USER
-);
-
-// ✅ 正确 — 批量上下文（逐条目循环/列表过滤）必须一次预载覆盖集，循环内 contains 复用（T-PERM-055，
-//    与 matchesTypeCode 同语义；循环内逐条调 matchesTypeCode 会产生逐条目点查放大）
+// ✅ 正确 — 一次预载模式覆盖集，循环内 contains 复用（类型码全大写标准化）
 Set<String> covered = domainClassifyService.preloadCoveredTypeCodes(
     tenantId, DomainQueryMode.GLOBAL_PLUS, "HR");
 boolean visibleInBatch = covered.contains(ResourceTypeCode.USER);
 
-// ✅ 正确 — 获取域声明的类型码范围
-Set<String> typeCodes = domainClassifyService.getClassifiedTypeCodes(tenantId, "HR");
-
-// ✅ 正确 — 通过资源类型码批量反查域（返回 类型码→域ID 映射）
+// ✅ 正确 — 通过资源类型码批量反查域（返回 类型码→域ID 映射，多域重叠按 biz_domain.id ASC 确定性排序）
 Map<String, Long> domainIds = domainClassifyService.findDomainIdsByTypeCodes(tenantId, Set.of("ORG"));
 
 // ❌ 禁止 — 在实体上使用 bizDomainId 字段（已从 abstract_role, resource_entity 等表中删除）
@@ -356,12 +347,11 @@ role.getBizDomainId();           // 字段已删除
 | ------------- | ---------------------------------------------- |
 | `ALL`         | 不过滤，查看全部                               |
 | `GLOBAL_PLUS` | 全局域 + 指定域（指定域类型 + 全局域实际范围） |
-| `DOMAIN_ONLY` | 仅指定域声明的类型                             |
 
 ### 全局域
 
 - 每个租户有且仅有一个全局域（`biz_domain.global = true`）
-- 全局域范围=有 CLASSIFY 声明按声明（声明即收窄）、无声明为未被其他域认领的资源类型动态补集（T-PERM-046 定案 2026-09-09；create 可选 global 入口每租户仅一个，20057）
+- 全局域范围：`classification_declared = true` 按 `biz_domain_resource_type` 声明收窄；`classification_declared = false` 为未被其他域认领的资源类型动态补集（create 可选 global 入口每租户仅一个，20057）
 - `DomainClassifyService` 仅负责查询与匹配，不承担全局域创建（biz-domain create 入口）
 
 ## 10. 类型解析
@@ -535,7 +525,7 @@ engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), 
 | `ResourceApiMapping`     | 同上                                                                  |
 | `PermissionConflictRule` | 同上                                                                  |
 
-域分类通过 `domain_config` 表的 `CLASSIFY` 配置实现，参见 §9。
+域分类通过 `biz_domain.classification_declared` 与 `biz_domain_resource_type` 逻辑关系表实现（T-ACCESS-169 取代原 `domain_config`），参见 §9。
 
 ## 19. AI 代码生成检查清单
 

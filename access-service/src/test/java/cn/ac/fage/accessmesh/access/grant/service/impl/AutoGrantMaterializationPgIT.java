@@ -289,7 +289,7 @@ class AutoGrantMaterializationPgIT {
         String newOwner = "owner-" + UUID.randomUUID();
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,?,'new owner')", newOwner);
         cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq update = new cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq(
-            typeId, null, null, null, "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + newOwner + "\"}", null, null);
+            typeId, null, null, null, null, null, null, "SYNC", newOwner, null, null, null, null, null);
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         // T-PERM-052 20056：类型下有有效资源行时所有权声明不可变更（变更面资源在时不可达）
         assertThatThrownBy(() -> types.updateType(1L, update, 100L))
@@ -462,8 +462,8 @@ class AutoGrantMaterializationPgIT {
         String source = "autogrant-" + UUID.randomUUID();
         String roleExternal = "ag-role-" + UUID.randomUUID();
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,?,'autogrant')", source);
-        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,extra) VALUES(1,'resource_type',?,?,'autogrant',CAST(? AS jsonb))",
-            code, type, "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + source + "\"}");
+        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES(1,'resource_type',?,?,'autogrant','SYNC',?)",
+            code, type, source);
         jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(1,?,'VIEW','View',2,0),(1,?,'READ','Read',4,0),(1,?,'EXPORT','Export',8,0)", type, type, type);
         long roleId = jdbc.queryForObject("INSERT INTO abstract_role(tenant_id,role_type,external_id,name) VALUES(1,(SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_key='role_type' AND type_code=?),?,'ag role') RETURNING id",
                 Long.class, roleTypeCode, roleExternal);

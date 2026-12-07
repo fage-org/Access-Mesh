@@ -3,7 +3,7 @@ doc_type: design
 title: DTO 字段对账覆盖
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-06（T-ACCESS-168：SystemConfigResp/SystemConfigReq 随零消费 system_config 移除）；此前 2026-12-06（T-ACCESS-165：FileResp 随文件能力移除）；此前 2026-12-05
+last_reviewed: 2026-12-06（T-ACCESS-169：TypeDefinition/BizDomain 强类型结构化字段同步，淘汰 DomainConfigResp/DomainConfigReq）；此前 2026-12-06（T-ACCESS-168：SystemConfigResp/SystemConfigReq 随零消费 system_config 移除）；此前 2026-12-05
 ---
 
 # DTO 字段对账覆盖
@@ -19,7 +19,7 @@ RolePermissionItemResp 与其列表信封已由 perm-common 单源供服务端�
 | DTO | 字段集合 |
 |---|---|
 | `RolePermissionItemResp` | canGrant, childCount, codeType, conditionCode, createdAt, dependOn, grantSource, grantedBits, id, operationCode, resourceCode, resourceName, resourceTypeCode, scopeMode |
-| `TypeDefinitionResp` | createdAt, description, extra, id, isSystem, name, sortOrder, tenantId, typeCode, typeKey, typeValue |
+| `TypeDefinitionResp` | associationMode, associationParentTypeCodes, createdAt, description, extra, grantOriginRoleId, id, isSystem, managedMode, name, ownerRoleExternalId, ownerRoleTypeCode, sortOrder, subPermChildTypeCodes, syncSourceService, tenantId, typeCode, typeKey, typeValue |
 | `RoleResp` | createdAt, externalId, extra, id, name, parentId, roleTypeCode, roleTypeName, sortOrder, status, tenantId, updatedAt |
 | `ResourceResp` | code, codeType, createdAt, extra, id, name, parentId, path, resourceTypeCode, resourceTypeName, status, tenantId, updatedAt |
 | `ResourceTreeNode` | associationMode, associationOwner, children, code, codeType, id, name, parentId, path, resourceTypeCode, status |
@@ -28,18 +28,18 @@ RolePermissionItemResp 与其列表信封已由 perm-common 单源供服务端�
 | `OperationPermissionResp` | binaryBit, code, createdAt, id, inheritMask, name, resourceTypeCode, resourceTypeName, tenantId, updatedAt |
 | `ConditionResp` | code, conditionRules, createdAt, description, enabled, gatewayEvaluable, id, name, source, tenantId, updatedAt |
 | `ConflictRuleResp` | conflictType, createdAt, description, firstAbstractRoleId, firstOperationPermissionId, id, resourceTypeValue, secondAbstractRoleId, secondOperationPermissionId, tenantId, updatedAt |
-| `BizDomainResp` | code, createdAt, description, global, id, name, tenantId |
-| `DomainConfigResp` | bizDomainId, configType, extra, id, tenantId, updatedAt |
+| `BizDomainResp` | classificationDeclared, code, createdAt, description, global, id, name, resourceTypeCodes, tenantId |
+| `BizDomainCreateReq` | classificationDeclared, code, description, global, name, resourceTypeCodes |
+| `BizDomainUpdateReq` | classificationDeclared, description, domainCode, name, resourceTypeCodes |
 | `ServiceConfigResp` | basePath, createdAt, description, extra, id, name, serviceCode, status, tenantId, updatedAt |
-| `TypeCreateReq` | description, extra, name, ownerRoleExternalId, ownerRoleTypeCode, sortOrder, typeCode, typeKey |
-| `TypeUpdateReq` | description, descriptionClear, extra, extraClear, name, sortOrder, typeId |
+| `TypeCreateReq` | associationMode, associationParentTypeCodes, description, extra, managedMode, name, ownerRoleExternalId, ownerRoleTypeCode, sortOrder, subPermChildTypeCodes, syncSourceService, typeCode, typeKey |
+| `TypeUpdateReq` | associationMode, associationParentTypeCodes, description, descriptionClear, extra, extraClear, managedMode, name, ownerRoleExternalId, ownerRoleTypeCode, sortOrder, subPermChildTypeCodes, syncSourceService, typeId |
 | `RoleCreateReq` | externalId, extra, name, parentId, roleTypeCode, sortOrder |
 | `RoleUpdateReq` | extra, extraClear, name, roleId, sortOrder, status |
 | `ResourceCreateReq` | code, codeType, extra, name, parentCodeType, parentDomainCode, parentId, parentResourceCode, parentResourceTypeCode, path, resourceTypeCode, status |
 | `ResourceUpdateReq` | code, codeType, extra, extraClear, name, path, resourceTypeCode, status |
 | `ConditionCreateReq` | code, conditionRules, description, enabled, gatewayEvaluable, name |
 | `ConditionUpdateReq` | code, conditionRules, description, descriptionClear, enabled, gatewayEvaluable, name |
-| `DomainConfigReq` | configType, domainCode, extra |
 | `AuthCheckResp` | allowed, conditionEvaluated, matchedPermissionIds, matchedRoleIds, reason |
 | `BatchAuthCheckResp` | items |
 | `AuthorizeReq` | clientId, codeChallenge, codeChallengeMethod, redirectUri, responseType, scope, state |

@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * T-PERM-099 验收：deleteRoles 类型所有者引用守卫端到端回归锁（真实 PostgreSQL + Redis）。
  * <p>
  * 拍板（2026-10-03）：硬守卫整批拒绝 + 覆盖缺省引用。锁五面——①显式指针引用：删除被
- * {@code type_definition.extra.grantOriginRole} 指向的角色（含同批普通角色）→ 20073 整批
+ * {@code type_definition.grant_origin_role_id} 指向的角色（含同批普通角色）→ 20073 整批
  * 回滚，角色行与 AUTHORITY_ROOT 种子行均不被动（旧实现删除成功且回收种子——本类用例
  * ①③④在旧实现下必红：资格基座被回收即「删除所有者→该类型首授/转授资格检查无人通过」）；
  * ②缺省引用：预置 is_system 类型 extra 无指针，运行时按 BASIC_ROLE/bootstrap-admin 缺省
@@ -84,7 +84,7 @@ class RoleGrantOriginGuardPgIT {
         Long operator = prepareOperator("t099-op-a");
         Long ownerRole = insertBasicRole("t099-pm-admin");
         Long normalRole = insertBasicRole("t099-normal-a");
-        int typeValue = insertResourceTypeWithOwner("T099_PROJ_A", "t099-pm-admin");
+        int typeValue = insertResourceTypeWithOwnerId("T099_PROJ_A", ownerRole);
         insertAuthorityRoot(ownerRole, typeValue, 2L);
 
         Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(
@@ -106,7 +106,7 @@ class RoleGrantOriginGuardPgIT {
         // 前提：种子 resource_type 行 extra 无指针（缺省解析面存在；-> 返回 SQL NULL 即键不存在）
         Long noPointerTypes = jdbc.queryForObject(
             "SELECT COUNT(*) FROM type_definition WHERE tenant_id = ? AND type_key = 'resource_type' "
-                + "AND delete_flag = 0 AND (extra IS NULL OR extra -> 'grantOriginRole' IS NULL)",
+                + "AND delete_flag = 0 AND grant_origin_role_id IS NULL",
             Long.class, TENANT);
         assertThat(noPointerTypes).as("预置 resource_type 必须存在无指针行（缺省引用面前提）").isPositive();
         Long bootstrapAdmin = insertBasicRole("bootstrap-admin");
@@ -126,7 +126,7 @@ class RoleGrantOriginGuardPgIT {
         Long parent = insertBasicRole("t099-parent");
         Long childOwner = insertBasicRole("t099-child-owner");
         jdbc.update("UPDATE abstract_role SET parent_id = ? WHERE tenant_id = ? AND id = ?", parent, TENANT, childOwner);
-        insertResourceTypeWithOwner("T099_PROJ_C", "t099-child-owner");
+        insertResourceTypeWithOwnerId("T099_PROJ_C", childOwner);
 
         assertThatThrownBy(() -> roleManageAppService.deleteRoles(TENANT, List.of(parent), operator))
             .isInstanceOf(BizException.class)
@@ -141,13 +141,12 @@ class RoleGrantOriginGuardPgIT {
     void migrateOwnerThenDeleteShouldSucceed() {
         Long operator = prepareOperator("t099-op-d");
         Long oldOwner = insertBasicRole("t099-old-owner");
-        insertBasicRole("t099-new-owner");
-        int typeValue = insertResourceTypeWithOwner("T099_PROJ_D", "t099-old-owner");
-        // 模拟 updateType 迁移结果（迁移本身的先清后种正确性由 CustomResourceTypeSlicePgIT 锁）
+        Long newOwner = insertBasicRole("t099-new-owner");
+        int typeValue = insertResourceTypeWithOwnerId("T099_PROJ_D", oldOwner);
         jdbc.update(
-            "UPDATE type_definition SET extra = ?::jsonb WHERE tenant_id = ? AND type_key = 'resource_type' "
+            "UPDATE type_definition SET grant_origin_role_id = ? WHERE tenant_id = ? AND type_key = 'resource_type' "
                 + "AND type_code = 'T099_PROJ_D' AND delete_flag = 0",
-            "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"t099-new-owner\"}}", TENANT);
+            newOwner, TENANT);
 
         roleManageAppService.deleteRoles(TENANT, List.of(oldOwner), operator);
 
@@ -157,20 +156,16 @@ class RoleGrantOriginGuardPgIT {
     }
 
     @Test
-    @DisplayName("⑤悬挂指针：坏结构 extra 行（jsonb 列已挡非法 JSON，现实悬挂=合法 JSON 坏指针）不匹配任何角色，不拦无关删除")
+    @DisplayName("⑤孤立指针：指向不存在角色的 grant_origin_role_id 不匹配任何角色，不拦无关删除")
     void danglingPointerRowShouldNotBlockUnrelatedDelete() {
         Long operator = prepareOperator("t099-op-e");
-        insertResourceTypeWithExtra("T099_BROKEN_A", "{\"grantOriginRole\":\"not-an-object\"}");
-        insertResourceTypeWithExtra("T099_BROKEN_B", "{\"grantOriginRole\":null}");
+        insertResourceTypeWithOwnerId("T099_DANGLING", 999999999L);
         Long normalRole = insertBasicRole("t099-normal-e");
         Long innocentOwner = insertBasicRole("t099-innocent-owner");
-        insertResourceTypeWithExtra("T099_PROJ_E",
-            "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"t099-innocent-owner\"}}");
+        insertResourceTypeWithOwnerId("T099_PROJ_E", innocentOwner);
 
-        // 无引用普通角色照常删除（守卫不误伤；同时证明坏指针行未把任何角色误判为被引用）
         roleManageAppService.deleteRoles(TENANT, List.of(normalRole), operator);
         assertThat(liveRoleCount("t099-normal-e")).isEqualTo(0);
-        // 好指针指向的角色不受本删除影响（该角色确被引用，本就不在删除集内）
         assertThat(liveRoleCount("t099-innocent-owner")).isEqualTo(1);
     }
 
@@ -206,21 +201,16 @@ class RoleGrantOriginGuardPgIT {
             Long.class, TENANT, ROLE_TYPE_BASIC, externalId, externalId);
     }
 
-    /** 直插自定义 resource_type（type_value=现值 max+1）并显式指向所有者角色，返回 type_value。 */
-    private int insertResourceTypeWithOwner(String typeCode, String ownerExternalId) {
-        return insertResourceTypeWithExtra(typeCode,
-            "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"" + ownerExternalId + "\"}}");
-    }
-
-    private int insertResourceTypeWithExtra(String typeCode, String extraJson) {
+    /** 直插自定义 resource_type 并显式写入 grant_origin_role_id 列，返回 type_value。 */
+    private int insertResourceTypeWithOwnerId(String typeCode, Long ownerRoleId) {
         Integer typeValue = jdbc.queryForObject(
             "SELECT COALESCE(MAX(type_value), 0) + 1 FROM type_definition "
                 + "WHERE tenant_id = ? AND type_key = 'resource_type'",
             Integer.class, TENANT);
         jdbc.update(
-            "INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, is_system, extra) "
-                + "VALUES (?, 'resource_type', ?, ?, ?, false, ?::jsonb)",
-            TENANT, typeCode, typeValue, typeCode, extraJson);
+            "INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, is_system, grant_origin_role_id) "
+                + "VALUES (?, 'resource_type', ?, ?, ?, false, ?)",
+            TENANT, typeCode, typeValue, typeCode, ownerRoleId);
         return typeValue;
     }
 

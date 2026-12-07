@@ -295,7 +295,7 @@ COMMENT ON COLUMN sys_menu.resource_code IS '关联业务资源实例（不参�
 COMMENT ON COLUMN sys_menu.source_service IS '业务服务标识（链路追溯，替代原 service_code）';
 COMMENT ON COLUMN sys_menu.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
--- 15. system_config 已随阶段一评审移除（全仓零业务消费；SYSTEM_CONFIG 门禁资源类型保留供 biz-domain/domain-config 复用）。
+-- 15. system_config 已随阶段一评审移除（全仓零业务消费；SYSTEM_CONFIG 门禁资源类型保留供 biz-domain 复用）。
 
 -- -----------------------------------------------------------------------------
 -- 17. type_definition - 类型定义表（预置 + 租户可扩展，is_system 区分）
@@ -304,30 +304,51 @@ COMMENT ON COLUMN sys_menu.delete_flag IS '逻辑删除：0=未删除，删除�
 --     （均与 RoleType/ResourceType 枚举一致），其余按声明顺序从 5 起分配。
 -- -----------------------------------------------------------------------------
 CREATE TABLE type_definition (
-    id            BIGSERIAL PRIMARY KEY,
-    tenant_id     BIGINT NOT NULL,
-    type_key      VARCHAR(64) NOT NULL,
-    type_code     VARCHAR(64) NOT NULL,
-    type_value    INT NOT NULL,
-    name          VARCHAR(128) NOT NULL,
-    description   VARCHAR(512),
-    is_system     BOOLEAN NOT NULL DEFAULT false,
-    sort_order    INT DEFAULT 0,
-    extra         JSONB DEFAULT '{}',
-    created_by    BIGINT,
-    updated_by    BIGINT,
-    deleted_by    BIGINT,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at    TIMESTAMPTZ,
-    delete_flag   BIGINT NOT NULL DEFAULT 0
+    id                   BIGSERIAL PRIMARY KEY,
+    tenant_id            BIGINT NOT NULL,
+    type_key             VARCHAR(64) NOT NULL,
+    type_code            VARCHAR(64) NOT NULL,
+    type_value           INT NOT NULL,
+    name                 VARCHAR(128) NOT NULL,
+    description          VARCHAR(512),
+    is_system            BOOLEAN NOT NULL DEFAULT false,
+    sort_order           INT DEFAULT 0,
+    managed_mode         VARCHAR(16) NOT NULL DEFAULT 'MANAGED',
+    sync_source_service  VARCHAR(128),
+    association_mode     VARCHAR(16) NOT NULL DEFAULT 'NONE',
+    grant_origin_role_id BIGINT,
+    extra                JSONB DEFAULT '{}',
+    created_by           BIGINT,
+    updated_by           BIGINT,
+    deleted_by           BIGINT,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_at           TIMESTAMPTZ,
+    delete_flag          BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT ck_type_definition_managed_mode CHECK (managed_mode IN ('MANAGED', 'SYNC')),
+    CONSTRAINT ck_type_definition_sync_source CHECK (
+        (managed_mode = 'SYNC' AND sync_source_service IS NOT NULL)
+        OR (managed_mode = 'MANAGED' AND sync_source_service IS NULL)
+    ),
+    CONSTRAINT ck_type_definition_association_mode CHECK (association_mode IN ('NONE', 'EXCLUSIVE', 'SHARED')),
+    CONSTRAINT ck_type_definition_association_ownership CHECK (
+        association_mode = 'NONE'
+        OR (association_mode = 'EXCLUSIVE' AND managed_mode = 'SYNC')
+        OR (association_mode = 'SHARED' AND managed_mode = 'MANAGED')
+    ),
+    CONSTRAINT ck_type_definition_resource_only_columns CHECK (
+        type_key = 'resource_type'
+        OR (managed_mode = 'MANAGED' AND sync_source_service IS NULL
+            AND association_mode = 'NONE' AND grant_origin_role_id IS NULL)
+    )
 );
 
 CREATE UNIQUE INDEX uk_type_definition_value ON type_definition (tenant_id, type_key, type_value) WHERE delete_flag = 0;
 CREATE UNIQUE INDEX uk_type_definition_code ON type_definition (tenant_id, type_key, type_code) WHERE delete_flag = 0;
-ALTER TABLE type_definition ADD CONSTRAINT uk_type_definition_tenant_identity UNIQUE (tenant_id, id);
+CREATE INDEX idx_type_definition_grant_origin_role ON type_definition (tenant_id, grant_origin_role_id)
+    WHERE delete_flag = 0 AND grant_origin_role_id IS NOT NULL;
 
-COMMENT ON TABLE type_definition IS '类型定义：type_code 是对外稳定编码，type_value 是内部存储和计算值。type_key 如 user_type/role_type/resource_type，is_system=true 为系统预置不可删改。创建 resource_type 时自动预置 CRUD 四个 operation_permission；删除 resource_type（非系统、类型下无有效资源行）时同事务级联软删该类型全部有效 operation_permission 与该类型下有效授权行（正常流仅剩 scope_all 类型级行，T-PERM-050）；删除 user_type/role_type（非系统、类型下存在有效 abstract_user/abstract_role 行）时整批拒绝（20056 删除保护——主体数据不级联，T-PERM-056）';
+COMMENT ON TABLE type_definition IS '类型定义：type_code 是对外稳定编码，type_value 是内部存储和计算值。type_key 如 user_type/role_type/resource_type，is_system=true 为系统预置不可删改。强约束安全元数据（managed_mode/sync_source_service/association_mode/grant_origin_role_id）已结构化为正式表列（T-ACCESS-169），extra 仅保留纯展示或非安全扩展属性。创建 resource_type 时自动预置 CRUD 四个 operation_permission；删除 resource_type（非系统、类型下无有效资源行）时同事务级联软删该类型全部有效 operation_permission 与该类型下有效授权行，并清理 resource_type_relation 与 biz_domain_resource_type 关联行；删除 user_type/role_type（非系统、类型下存在有效 abstract_user/abstract_role 行）时整批拒绝（20056）';
 COMMENT ON COLUMN type_definition.type_key IS '类型键，如 user_type、role_type、resource_type';
 COMMENT ON COLUMN type_definition.type_code IS '对外稳定编码，如 USER、SERVICE、BASIC_ROLE、MENU、DATA';
 COMMENT ON COLUMN type_definition.type_value IS '内部枚举值；同一 tenant_id + type_key 内全局唯一，只用于存储、索引和计算，不作为外部 API 契约';
@@ -335,8 +356,38 @@ COMMENT ON COLUMN type_definition.name IS '显示名称';
 COMMENT ON COLUMN type_definition.description IS '描述';
 COMMENT ON COLUMN type_definition.is_system IS '是否系统预置：true=预置不可删改，false=租户自定义可扩展';
 COMMENT ON COLUMN type_definition.sort_order IS '排序';
-COMMENT ON COLUMN type_definition.extra IS '扩展配置(JSON)，如 {"max_depth": 5} 控制资源树深度。resource_type 类型承载类型级所有权声明（T-PERM-052，2026-09-05 定案）：managedMode=MANAGED(缺省,管理面维护)/SYNC(外部同步维护)，SYNC 时必填 syncSourceService（须为已注册有效服务，type_key 非 resource_type 携带此二键保存拒绝）；声明有效值变更（含删键隐式切回 MANAGED）——系统预置类型钉死不可变更、自定义类型在类型下存在有效资源行时拒绝（20056），保存边界校验已知键结构（显式 null 拒绝），未知键开放不视为声明（拼错键=无声明按缺省 MANAGED）；读取侧 extra 损坏按 MANAGED 处理（对外部同步 fail-closed、对管理面可写=可恢复方向）。内部来源 syncSourceService=access-service 仅 is_system 预置类型可声明（USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION 六类事实链路类型，种子声明 SYNC+access-service；TYPE_DEFINITION 类型定义实例投影由写路径同事务维护+bootstrap 自愈补种产出，T-PERM-051；CONDITION 管理页条件投影由条件写路径同事务维护+bootstrap 自愈补种产出（仅 source=MANAGED），T-PERM-048；API 类型同款种子声明（T-PERM-069，2026-09-18 Q-008 定案「仅 API 收紧」）——唯一事实入口=service-config/sync-v2 接口声明通道+bootstrap 固定图，管理面资源 CRUD 20055，SERVICE 维持 MANAGED）。授权根所有者指针（T-PERM-062）：grantOriginRole={"roleTypeCode":..,"roleExternalId":..}（服务端管理键——create 请求经 ownerRoleTypeCode/ownerRoleExternalId 字段注入、extra 自带该键拒绝 20044；仅自定义 resource_type 携带，缺省 BASIC_ROLE/bootstrap-admin，roleTypeCode 值域仅 BASIC_ROLE 功能角色（容器角色拒绝 20044，2026-09-12 claude 外评定案）；指针无清除语义，变更=所有者迁移（同事务先清后种重整化 AUTHORITY_ROOT 行））';
+COMMENT ON COLUMN type_definition.managed_mode IS '资源维护方模式（仅 resource_type 有效）：MANAGED=IAM 管理员维护（缺省），SYNC=外部/内部事实同步维护';
+COMMENT ON COLUMN type_definition.sync_source_service IS '同步来源服务编码（managed_mode=SYNC 时必填，MANAGED 时必空）；内部事实链路类型由种子设为 access-service';
+COMMENT ON COLUMN type_definition.association_mode IS '资源关联模式（仅自定义 resource_type 有效）：NONE=普通资源，EXCLUSIVE=专属资源（须 SYNC），SHARED=通用整类引用资源（须 MANAGED）';
+COMMENT ON COLUMN type_definition.grant_origin_role_id IS '类型授权根所有者角色 ID（逻辑引用有效 BASIC_ROLE，仅自定义 resource_type 可选携带，缺省指向租户引导管理员角色）';
+COMMENT ON COLUMN type_definition.extra IS '纯展示或非安全扩展配置(JSON)，如 {"max_depth": 5}；禁止再写入 managedMode/syncSourceService/associationMode/associationParentTypeCodes/grantOriginRole 安全键（T-ACCESS-169）';
 COMMENT ON COLUMN type_definition.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
+
+-- -----------------------------------------------------------------------------
+-- 17b. resource_type_relation - 资源类型逻辑关系表（无物理外键，T-ACCESS-169）
+--      替代原 type_definition.extra.associationParentTypeCodes 与 domain_config(SUB_PERM)，
+--      取消 SUB_PERM 通配 *（ALLOW_ALL），不按业务域分叉。
+-- -----------------------------------------------------------------------------
+CREATE TABLE resource_type_relation (
+    id             BIGSERIAL PRIMARY KEY,
+    tenant_id      BIGINT NOT NULL,
+    parent_type_id BIGINT NOT NULL,
+    child_type_id  BIGINT NOT NULL,
+    relation_kind  VARCHAR(32) NOT NULL,
+    created_by     BIGINT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT ck_resource_type_relation_kind CHECK (relation_kind IN ('ASSOCIATION_PARENT', 'SUB_PERM_CHILD')),
+    CONSTRAINT ck_resource_type_relation_not_self CHECK (parent_type_id <> child_type_id),
+    CONSTRAINT uk_resource_type_relation UNIQUE (tenant_id, parent_type_id, child_type_id, relation_kind)
+);
+
+CREATE INDEX idx_resource_type_relation_parent ON resource_type_relation (tenant_id, parent_type_id, relation_kind);
+CREATE INDEX idx_resource_type_relation_child ON resource_type_relation (tenant_id, child_type_id, relation_kind);
+
+COMMENT ON TABLE resource_type_relation IS '资源类型逻辑关系表（零物理外键，以 type_definition.id 逻辑关联，RESOURCE_ENTITY 锁内校验同租户有效性）：ASSOCIATION_PARENT=专属/通用子类型允许归属或引用的主类型（运行时自动允许作为该主类型的授权子权限），SUB_PERM_CHILD=独立维护的普通子权限白名单（取消通配 *，不按业务域分叉）';
+COMMENT ON COLUMN resource_type_relation.parent_type_id IS '父资源类型定义 ID（type_definition.id）';
+COMMENT ON COLUMN resource_type_relation.child_type_id IS '子资源类型定义 ID（type_definition.id）';
+COMMENT ON COLUMN resource_type_relation.relation_kind IS '关系种类：ASSOCIATION_PARENT=关联主子类型关系，SUB_PERM_CHILD=普通子权限白名单';
 
 -- 预置类型种子（tenant 1；type_value 为权威数值，与文件头 type_value 终值分配表一致——
 -- T-ACCESS-016 定稿收敛映射，T-ACCESS-018 重编：五组 ADMIN_* 管理类型并入既有公共类型、
@@ -363,28 +414,51 @@ COMMENT ON COLUMN type_definition.delete_flag IS '逻辑删除：0=未删除，�
 -- 18. biz_domain - 业务域表（扁平列表，无启停，引用检查拒删）
 -- -----------------------------------------------------------------------------
 CREATE TABLE biz_domain (
-    id          BIGSERIAL PRIMARY KEY,
-    tenant_id   BIGINT NOT NULL,
-    code        VARCHAR(64) NOT NULL,
-    name        VARCHAR(128) NOT NULL,
-    global      BOOLEAN NOT NULL DEFAULT false,
-    description VARCHAR(512),
-    created_by  BIGINT,
-    updated_by  BIGINT,
-    deleted_by  BIGINT,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at  TIMESTAMPTZ,
-    delete_flag BIGINT NOT NULL DEFAULT 0
+    id                      BIGSERIAL PRIMARY KEY,
+    tenant_id               BIGINT NOT NULL,
+    code                    VARCHAR(64) NOT NULL,
+    name                    VARCHAR(128) NOT NULL,
+    global                  BOOLEAN NOT NULL DEFAULT false,
+    classification_declared BOOLEAN NOT NULL DEFAULT false,
+    description             VARCHAR(512),
+    created_by              BIGINT,
+    updated_by              BIGINT,
+    deleted_by              BIGINT,
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted_at              TIMESTAMPTZ,
+    delete_flag             BIGINT NOT NULL DEFAULT 0
 );
 
 CREATE UNIQUE INDEX uk_biz_domain ON biz_domain (tenant_id, code) WHERE delete_flag = 0;
 CREATE UNIQUE INDEX uk_biz_domain_global ON biz_domain (tenant_id) WHERE global = TRUE AND delete_flag = 0;
 
-COMMENT ON TABLE biz_domain IS '业务域，扁平列表，对权限对象分类，无启停，删除前检查引用。全局域(global=true)每个租户仅一个，由管理 API 创建（create 可选 global 字段，T-PERM-046）；其范围：有 CLASSIFY 声明时按声明（2026-09-09 定案），否则=未被其他域认领的资源类型（动态补集）';
+COMMENT ON TABLE biz_domain IS '业务域，扁平列表，对权限对象分类，无启停，删除前检查引用。全局域(global=true)每个租户仅一个；其范围：classification_declared=true 时按 biz_domain_resource_type 显式声明集（无行=显式空集），false 时为未被其他域认领的资源类型动态补集（T-ACCESS-169）';
 COMMENT ON COLUMN biz_domain.code IS '域编码';
 COMMENT ON COLUMN biz_domain.name IS '域名称';
-COMMENT ON COLUMN biz_domain.global IS '是否全局域：true=全局域（每租户仅一个），其范围=有 CLASSIFY 声明按声明（T-PERM-046 定案），否则为未被其他域认领的资源类型动态补集';
+COMMENT ON COLUMN biz_domain.global IS '是否全局域：true=全局域（每租户仅一个，不可删除）';
+COMMENT ON COLUMN biz_domain.classification_declared IS '是否已显式声明分类范围：全局域 true 且关联表无行=显式空集，false=未被其他域认领的资源类型动态补集';
+
+-- -----------------------------------------------------------------------------
+-- 18b. biz_domain_resource_type - 业务域与资源类型逻辑关联表（无物理外键，T-ACCESS-169）
+--      替代原 domain_config(CLASSIFY) 自由 JSON；支持同一资源类型归属多域，
+--      反查按 biz_domain.id ASC 确定性排序。
+-- -----------------------------------------------------------------------------
+CREATE TABLE biz_domain_resource_type (
+    id               BIGSERIAL PRIMARY KEY,
+    tenant_id        BIGINT NOT NULL,
+    biz_domain_id    BIGINT NOT NULL,
+    resource_type_id BIGINT NOT NULL,
+    created_by       BIGINT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uk_biz_domain_resource_type UNIQUE (tenant_id, biz_domain_id, resource_type_id)
+);
+
+CREATE INDEX idx_biz_domain_resource_type_type ON biz_domain_resource_type (tenant_id, resource_type_id);
+
+COMMENT ON TABLE biz_domain_resource_type IS '业务域与资源类型多对多逻辑关联（零物理外键，以 type_definition.id 逻辑关联，替代原 domain_config CLASSIFY）';
+COMMENT ON COLUMN biz_domain_resource_type.biz_domain_id IS '业务域 ID（biz_domain.id）';
+COMMENT ON COLUMN biz_domain_resource_type.resource_type_id IS '资源类型定义 ID（type_definition.id）';
 
 -- -----------------------------------------------------------------------------
 -- 19. abstract_user - 抽象用户表
@@ -562,7 +636,6 @@ COMMENT ON COLUMN resource_entity.source_entity_id IS '参与资源关系的业�
 CREATE INDEX idx_resource_entity_parent ON resource_entity (parent_id) WHERE delete_flag = 0;
 CREATE INDEX idx_resource_entity_type ON resource_entity (tenant_id, resource_type) WHERE delete_flag = 0;
 CREATE INDEX idx_resource_entity_sync_owner ON resource_entity (tenant_id, owner_service_code, maintain_source) WHERE delete_flag = 0 AND owner_service_code IS NOT NULL;
-ALTER TABLE resource_entity ADD CONSTRAINT uk_resource_entity_tenant_identity UNIQUE (tenant_id, id);
 
 CREATE TABLE resource_association (
     id                    BIGSERIAL PRIMARY KEY,
@@ -578,10 +651,7 @@ CREATE TABLE resource_association (
     deleted_at            TIMESTAMPTZ,
     delete_flag           BIGINT NOT NULL DEFAULT 0,
     CONSTRAINT ck_resource_association_target CHECK (num_nonnulls(exclusive_resource_id, shared_type_id) = 1),
-    CONSTRAINT ck_resource_association_not_self CHECK (exclusive_resource_id IS NULL OR exclusive_resource_id <> primary_resource_id),
-    CONSTRAINT fk_resource_association_primary FOREIGN KEY (tenant_id, primary_resource_id) REFERENCES resource_entity(tenant_id, id),
-    CONSTRAINT fk_resource_association_exclusive FOREIGN KEY (tenant_id, exclusive_resource_id) REFERENCES resource_entity(tenant_id, id),
-    CONSTRAINT fk_resource_association_shared FOREIGN KEY (tenant_id, shared_type_id) REFERENCES type_definition(tenant_id, id)
+    CONSTRAINT ck_resource_association_not_self CHECK (exclusive_resource_id IS NULL OR exclusive_resource_id <> primary_resource_id)
 );
 CREATE UNIQUE INDEX uk_resource_association_exclusive ON resource_association(tenant_id, exclusive_resource_id)
     WHERE delete_flag = 0 AND exclusive_resource_id IS NOT NULL;
@@ -590,9 +660,9 @@ CREATE UNIQUE INDEX uk_resource_association_shared ON resource_association(tenan
 CREATE INDEX idx_resource_association_primary ON resource_association(tenant_id, primary_resource_id) WHERE delete_flag = 0;
 CREATE INDEX idx_resource_association_shared_type ON resource_association(tenant_id, shared_type_id)
     WHERE delete_flag = 0 AND shared_type_id IS NOT NULL;
-COMMENT ON TABLE resource_association IS '主资源的专属实例归属或通用类型整体引用；类型模式、来源与软删除有效性在共同资源树锁内校验，外键保证同租户身份，部分唯一索引保证专属基数和引用去重';
+COMMENT ON TABLE resource_association IS '主资源的专属实例归属或通用类型整体引用（零物理外键，T-ACCESS-169）；同租户目标存在性、类型模式、来源与软删除级联在共同 RESOURCE_ENTITY 树写锁内由领域服务保障，部分唯一索引保证专属基数和引用去重';
 
-COMMENT ON TABLE resource_entity IS '权限资源实体，树形；同一资源可有多行不同 code_type 用于编码转换（如 "default"="100", "en"="Britain", "cn"="英国"）。用户/组织等管理对象通过既有资源类型（如 USER/ORG）建模实例级权限（T-ACCESS-018 收敛，原 ADMIN_* 管理类型已并入）；owner_service_code/maintain_source 仅记录行归属（service-config 声明通道的撞码归属消歧与前端展示），写入门禁不依赖该列——资源边界以 type_definition.extra 类型级所有权声明为准（T-PERM-052，architecture §4.3）';
+COMMENT ON TABLE resource_entity IS '权限资源实体，树形；同一资源可有多行不同 code_type 用于编码转换（如 "default"="100", "en"="Britain", "cn"="英国"）。用户/组织等管理对象通过既有资源类型（如 USER/ORG）建模实例级权限（T-ACCESS-018 收敛，原 ADMIN_* 管理类型已并入）；owner_service_code/maintain_source 仅记录行归属（service-config 声明通道的撞码归属消歧与前端展示），写入门禁不依赖该列——资源边界以 type_definition 结构化所有权列（managed_mode/sync_source_service）为准（T-ACCESS-169，architecture §4.3）';
 COMMENT ON COLUMN resource_entity.code IS '资源业务编码。长度上限 256（T-PERM-051：TYPE_DEFINITION 实例投影为复合键 {typeKey}:{typeCode}，type_key/type_code 各 ≤64，最坏 129 字符超出原 128 列宽而加宽；手工/同步入口的编码长度语义不变，仅列宽放行）';
 COMMENT ON COLUMN resource_entity.parent_id IS '父节点ID';
 COMMENT ON COLUMN resource_entity.resource_type IS '资源类型枚举（type_definition type_value），来自 type_definition；除 MENU/BUTTON/API/DATA 等公共基础类型外，租户可通过 type_definition 扩展管理资源类型（终态注册表见 type_definition 种子与头部终值分配表）';
@@ -602,7 +672,7 @@ COMMENT ON COLUMN resource_entity.path IS '树路径（物化路径）';
 COMMENT ON COLUMN resource_entity.status IS '状态：0=停用 1=启用';
 COMMENT ON COLUMN resource_entity.extra IS '扩展属性(JSON)，如菜单图标/路由等';
 COMMENT ON COLUMN resource_entity.owner_service_code IS '资源维护方服务编码；仅用于 service-config/sync-v2、资源依赖等既有维护来源标记。新 resource-entity/sync/full-sync：本地管理投影由 access.application 同一事务写入 access-service（sync 入口已拒绝旧内部来源 admin-service，20045）；外部业务服务同步保持 NULL，其 ownership 以 sync_metadata 为准';
-COMMENT ON COLUMN resource_entity.maintain_source IS '维护来源（记录值，判定不依赖本列——资源所有权由类型声明 type_definition.extra.managedMode 承载，T-PERM-052）：MANUAL=人工维护，SERVICE_SYNC=service-config/sync-v2 自动维护，SYNC=resource-entity 外部同步通道写入值（owner_service_code=NULL，所有权由类型声明+sync_metadata 承载），SDK_SCAN/MANIFEST/ADMIN_UI 可用于后续扩展；列无 CHECK 约束，新值须同步登记本注释';
+COMMENT ON COLUMN resource_entity.maintain_source IS '维护来源（记录值，判定不依赖本列——资源所有权由类型结构化列 type_definition.managed_mode/sync_source_service 承载，T-ACCESS-169）：MANUAL=人工维护，SERVICE_SYNC=service-config/sync-v2 自动维护，SYNC=resource-entity 外部同步通道写入值（owner_service_code=NULL，所有权由类型声明+sync_metadata 承载），SDK_SCAN/MANIFEST/ADMIN_UI 可用于后续扩展；列无 CHECK 约束，新值须同步登记本注释';
 
 -- -----------------------------------------------------------------------------
 -- 23. resource_api_mapping - 接口资源映射表
@@ -864,31 +934,7 @@ COMMENT ON COLUMN role_resource_permission.can_grant IS '是否可授权(该权�
 COMMENT ON COLUMN role_resource_permission.condition_id IS '生效条件ID（引用 permission_condition），NULL 表示始终生效';
 COMMENT ON COLUMN role_resource_permission.grant_source IS '授权来源：MANUAL=手动授权，BOOTSTRAP_SEED=平台初始化固定图（授权 API 只读 20074，旧库备份后重建），AUTO_DEP=resource_dependency 自动补全，AUTHORITY_ROOT=类型授权根种子（T-PERM-062：自定义 resource_type 的首授基座，类型创建/追加操作自动补种、所有者变更同事务迁移（先清后种）、类型删除级联清理（T-PERM-050）；apply-grant-plan 不可改删 20061，形状由 ck_role_resource_permission_authority_root 焊死）';
 
--- -----------------------------------------------------------------------------
--- 29. domain_config - 域配置表（SUB_PERM 子权限 / CLASSIFY 域分类；SCOPE/RELATION/BINDING 为历史设想类型，未实现）
--- -----------------------------------------------------------------------------
-CREATE TABLE domain_config (
-    id            BIGSERIAL PRIMARY KEY,
-    tenant_id     BIGINT NOT NULL,
-    biz_domain_id BIGINT NOT NULL,
-    config_type   VARCHAR(32) NOT NULL,
-    extra         JSONB NOT NULL DEFAULT '{}',
-    created_by    BIGINT,
-    updated_by    BIGINT,
-    deleted_by    BIGINT,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at    TIMESTAMPTZ,
-    delete_flag   BIGINT NOT NULL DEFAULT 0
-);
-
--- 唯一索引（T-PERM-046）：save 的 check-then-insert 并发双插窗口由 uk 兜底
--- （违例映射 20058 提示重试）；覆盖域配置查询全部用途（原普通索引已由本索引取代）
-CREATE UNIQUE INDEX uk_domain_config ON domain_config (tenant_id, biz_domain_id, config_type) WHERE delete_flag = 0;
-
-COMMENT ON TABLE domain_config IS '域配置：SUB_PERM=子权限配置 / CLASSIFY=域分类配置（仅此两类已实现并接受写入；SCOPE/RELATION/BINDING 为历史设想类型，未实现，请求校验拒绝）。每个域独立，无继承。CLASSIFY 挂全局域时生效（T-PERM-046，2026-09-09 定案：有声明按声明，无声明退动态补集）';
-COMMENT ON COLUMN domain_config.config_type IS 'SUB_PERM / CLASSIFY（实现范围与 ConfigType 枚举一致；其余历史类型不分配）';
-COMMENT ON COLUMN domain_config.extra IS 'SUB_PERM示例: {"allowed":[{"parent_type":"MENU","child_types":["BUTTON","DATA"]}]}, CLASSIFY示例: {"resourceTypeCodes":["ORG","USER"]}';
+-- 29. domain_config 已随 T-ACCESS-169 淘汰（CLASSIFY 迁至 biz_domain.classification_declared + biz_domain_resource_type，SUB_PERM 迁至 resource_type_relation）。
 
 -- -----------------------------------------------------------------------------
 -- 30. resource_dependency - 资源依赖表（操作位级别触发，支持自动补全）
@@ -1208,7 +1254,8 @@ INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, i
     (p_tenant_id, 'resource_type', 'ORG',                29, '组织管理',     true, 29, 0, now(), now());
 
 UPDATE type_definition
-SET extra = '{"managedMode":"SYNC","syncSourceService":"access-service"}'
+SET managed_mode = 'SYNC',
+    sync_source_service = 'access-service'
 WHERE tenant_id = p_tenant_id AND type_key = 'resource_type'
   AND type_code IN ('USER', 'ORG', 'MENU', 'ROLE', 'TYPE_DEFINITION', 'CONDITION', 'API');
 

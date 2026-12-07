@@ -1,78 +1,114 @@
-/**
- * 业务域页域配置加载竞态回归（外部评审收口）：
- * 切域时旧请求晚归不得把 A 域配置回写到 B 域（旧实现无请求序号守卫，慢响应直接覆盖 configData，
- * 且 B 标题下编辑/删除会操作 A 的配置值与 ID）。
- */
-import { flush } from "@/test-support/async";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const getDomainConfigList = vi.fn();
+const getBizDomainList = vi.fn();
+const createBizDomain = vi.fn();
+const updateBizDomain = vi.fn();
+const removeBizDomain = vi.fn();
 
-// 阻断 hook 模块级的 store/router/element-plus 链（同 conflict-rule hook.spec 范式）
 vi.mock("@/utils/http", () => ({ http: { request: vi.fn() } }));
 vi.mock("@/utils/auth", () => ({ hasPerms: () => true }));
 vi.mock("@/utils/message", () => ({ message: vi.fn() }));
-vi.mock("@/api/biz-domain", () => ({}));
-vi.mock("@/api/domain-config", () => ({
-  getDomainConfigList: (...args: unknown[]) => getDomainConfigList(...args)
+vi.mock("element-plus", () => ({
+  ElMessageBox: { confirm: vi.fn().mockResolvedValue("confirm") }
+}));
+vi.mock("@/api/biz-domain", () => ({
+  getBizDomainList: (...args: unknown[]) => getBizDomainList(...args),
+  createBizDomain: (...args: unknown[]) => createBizDomain(...args),
+  updateBizDomain: (...args: unknown[]) => updateBizDomain(...args),
+  removeBizDomain: (...args: unknown[]) => removeBizDomain(...args)
 }));
 
 import { useBizDomain } from "./hook";
 
-function domain(code: string) {
-  return { id: 1, code, name: code, global: false } as any;
-}
-
-describe("业务域页域配置加载竞态", () => {
+describe("业务域页 hook（结构化分类）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getBizDomainList.mockResolvedValue({ items: [], total: 0 });
+    createBizDomain.mockResolvedValue({ id: 1 });
+    updateBizDomain.mockResolvedValue({ id: 1 });
+    removeBizDomain.mockResolvedValue(undefined);
   });
 
-  it("先选 A 再选 B、A 晚归：configData 只保留 B 的配置（旧实现被 A 覆盖必失败）", async () => {
-    const pending: Array<(v: any) => void> = [];
-    getDomainConfigList.mockImplementation(
-      () => new Promise(resolve => pending.push(resolve))
-    );
-
+  it("创建普通业务域时自动根据已选类型设置 classificationDeclared", async () => {
     const hook = useBizDomain();
-    hook.selectDomain(domain("A"));
-    hook.selectDomain(domain("B"));
-    // 切域立即清空旧域数据
-    expect(hook.configData.value).toEqual([]);
-
-    // B（最新请求）先完成
-    pending[1]({ items: [{ id: 20, configType: "CLASSIFY" }] });
-    await flush();
-    expect(getDomainConfigList).toHaveBeenLastCalledWith("B");
-    expect(hook.configData.value).toEqual([{ id: 20, configType: "CLASSIFY" }]);
-
-    // A（过期请求）晚归被丢弃，不覆盖 B、不误清 loading
-    pending[0]({ items: [{ id: 10, configType: "SUB_PERM" }] });
-    await flush();
-    expect(hook.configData.value).toEqual([{ id: 20, configType: "CLASSIFY" }]);
-    expect(hook.configLoading.value).toBe(false);
+    const ok = await hook.handleSubmitBizDomain("create", {
+      code: "ORDER_DOMAIN",
+      name: "订单域",
+      description: "订单相关",
+      global: false,
+      classificationDeclared: false,
+      resourceTypeCodes: ["ORDER", "ORDER_ITEM"]
+    });
+    expect(ok).toBe(true);
+    expect(createBizDomain).toHaveBeenCalledWith({
+      code: "ORDER_DOMAIN",
+      name: "订单域",
+      description: "订单相关",
+      global: false,
+      classificationDeclared: true,
+      resourceTypeCodes: ["ORDER", "ORDER_ITEM"]
+    });
   });
 
-  it("过期请求失败不弹错不清数据（旧实现会误报误清）", async () => {
-    const resolvers: Array<(v: any) => void> = [];
-    const rejecters: Array<(v: any) => void> = [];
-    getDomainConfigList.mockImplementation(
-      () =>
-        new Promise((resolve, reject) => {
-          resolvers.push(resolve);
-          rejecters.push(reject);
-        })
-    );
-
+  it("编辑全局域关闭显式声明时清空 resourceTypeCodes 以避免参数冲突", async () => {
     const hook = useBizDomain();
-    hook.selectDomain(domain("A"));
-    hook.selectDomain(domain("B"));
-    resolvers[1]({ items: [{ id: 21 }] });
-    await flush();
-    rejecters[0](new Error("stale A failed"));
-    await flush();
+    const ok = await hook.handleSubmitBizDomain(
+      "edit",
+      {
+        code: "GLOBAL",
+        name: "全局域",
+        description: "",
+        global: true,
+        classificationDeclared: false,
+        resourceTypeCodes: ["REPORT"]
+      },
+      {
+        id: 1,
+        code: "GLOBAL",
+        name: "全局域",
+        global: true,
+        classificationDeclared: true,
+        resourceTypeCodes: ["REPORT"]
+      }
+    );
+    expect(ok).toBe(true);
+    expect(updateBizDomain).toHaveBeenCalledWith({
+      domainCode: "GLOBAL",
+      name: "全局域",
+      description: "",
+      classificationDeclared: false,
+      resourceTypeCodes: []
+    });
+  });
 
-    expect(hook.configData.value).toEqual([{ id: 21 }]);
-    expect(hook.configLoading.value).toBe(false);
+  it("编辑全局域开启显式声明且未选类型时提交显式空集", async () => {
+    const hook = useBizDomain();
+    const ok = await hook.handleSubmitBizDomain(
+      "edit",
+      {
+        code: "GLOBAL",
+        name: "全局域",
+        description: "",
+        global: true,
+        classificationDeclared: true,
+        resourceTypeCodes: []
+      },
+      {
+        id: 1,
+        code: "GLOBAL",
+        name: "全局域",
+        global: true,
+        classificationDeclared: false,
+        resourceTypeCodes: []
+      }
+    );
+    expect(ok).toBe(true);
+    expect(updateBizDomain).toHaveBeenCalledWith({
+      domainCode: "GLOBAL",
+      name: "全局域",
+      description: "",
+      classificationDeclared: true,
+      resourceTypeCodes: []
+    });
   });
 });

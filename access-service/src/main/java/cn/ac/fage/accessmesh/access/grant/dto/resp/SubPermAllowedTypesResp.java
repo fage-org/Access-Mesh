@@ -10,11 +10,11 @@ import java.util.List;
  * </p>
  *
  * @param parentResourceTypeCode        回显请求父资源类型
- * @param mode                          ALLOW_ALL / ALLOW_LIST / ALLOW_NONE
- * @param reason                        ALLOW_NONE 细分原因：CONFIG_MISSING / CONFIG_EMPTY /
- *                                      CONFIG_INVALID / PARENT_NOT_CONFIGURED / CHILD_TYPES_EMPTY；
- *                                      其余 mode 为 null
- * @param allowedChildResourceTypeCodes ALLOW_LIST 时的允许子类型集合（配置原文并集去重）；
+ * @param mode                          ALLOW_LIST / ALLOW_NONE
+ * @param reason                        ALLOW_NONE 细分原因：PARENT_NOT_CONFIGURED /
+ *                                      ASSOCIATION_NOT_AVAILABLE；其余 mode 为 null
+ * @param allowedChildResourceTypeCodes ALLOW_LIST 时的允许子类型集合（resource_type_relation 中
+ *                                      ASSOCIATION_PARENT 与 SUB_PERM_CHILD 并集去重排序）；
  *                                      其余 mode 为空数组
  */
 public record SubPermAllowedTypesResp(

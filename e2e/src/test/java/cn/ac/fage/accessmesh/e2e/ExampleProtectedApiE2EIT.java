@@ -467,7 +467,8 @@ class ExampleProtectedApiE2EIT {
                 .put("typeKey", "resource_type")
                 .put("typeCode", "E2E_CRED_RES")
                 .put("name", "E2E 凭证同步演示类型")
-                .put("extra", "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"example-service\"}"));
+                .put("managedMode", "SYNC")
+                .put("syncSourceService", "example-service"));
         long fixtureTypeId = typeCreated.path("id").asLong();
         assertThat(fixtureTypeId)
             .as("SYNC 类型 fixture 必须创建成功，响应：" + typeCreated).isPositive();

@@ -22,7 +22,7 @@ tasks:
   - T-ACCESS-176
   - T-ACCESS-177
 acceptance: "阶段一至阶段五（含子里程碑）按序完成设计落地、存留非设计缺陷复核修复、新一代租户审计与权限排障体系落地、全量回归（含容器与 E2E）通过、受影响权威设计回写且索引一致后归档。"
-last_updated: 2026-12-06
+last_updated: 2026-12-07
 ---
 
 # AccessMesh 通用 IAM 架构重构分阶段计划
@@ -123,7 +123,7 @@ last_updated: 2026-12-06
 | [T-ACCESS-166](../tasks/T-ACCESS-166.md) | 缓存瘦身（移除 L1_L2/RTopic）与 Redis 事务锁有界等待及耗时观测 | ✅ | — |
 | [T-ACCESS-167](../tasks/T-ACCESS-167.md) | 租户门禁云原生化与原生会话 credential_version | ✅ | T-ACCESS-163、T-ACCESS-165 |
 | [T-ACCESS-168](../tasks/T-ACCESS-168.md) | 阶段一联合回归验收与基线文档回写 | ✅ | T-ACCESS-163、T-ACCESS-164、T-ACCESS-165、T-ACCESS-166、T-ACCESS-167 |
-| [T-ACCESS-169](../tasks/T-ACCESS-169.md) | 类型强约束列结构化、去物理外键、类型关系表与业务域简化（2A-1） | ⚙️ | T-ACCESS-168 |
+| [T-ACCESS-169](../tasks/T-ACCESS-169.md) | 类型强约束列结构化、去物理外键、类型关系表与业务域简化（2A-1） | ✅ | T-ACCESS-168 |
 | [T-ACCESS-170](../tasks/T-ACCESS-170.md) | 主体/组织/角色规范化、取消菜单投影与统一投影清理（2A-2） | ⚙️ | T-ACCESS-168 |
 | [T-ACCESS-171](../tasks/T-ACCESS-171.md) | 统一资源删除、授权乐观锁独立版本表与授权管线拆解（2A-3，含 2A 端到端回归） | ⚙️ | T-ACCESS-169、T-ACCESS-170 |
 | [T-ACCESS-172](../tasks/T-ACCESS-172.md) | 操作模型去位掩码、操作蕴含 DAG 与依赖图操作 ID 化（2B-1） | ⚙️ | T-ACCESS-171 |
@@ -141,5 +141,5 @@ last_updated: 2026-12-06
 
 ## 当前进度
 
-- **当前状态**：`active`（2026-12-04 目标方案与分阶段计划已定稿；三份暂停计划已完成归档；阶段一 6 张原子任务卡 `T-ACCESS-163` ~ `T-ACCESS-168` 已于 2026-12-05 ~ 2026-12-06 全部完成并提交；阶段二 9 张原子任务卡 `T-ACCESS-169` ~ `T-ACCESS-177` 已拆卡登记）。
-- **下一步**：启动阶段二里程碑 2A 首批可并行任务卡 [T-ACCESS-169](../tasks/T-ACCESS-169.md) 与 [T-ACCESS-170](../tasks/T-ACCESS-170.md)。
+- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二首卡 `T-ACCESS-169` 已完成并验收通过）。
+- **下一步**：推进阶段二里程碑 2A 任务卡 [T-ACCESS-170](../tasks/T-ACCESS-170.md)。

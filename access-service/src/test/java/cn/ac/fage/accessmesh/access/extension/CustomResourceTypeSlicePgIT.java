@@ -147,7 +147,8 @@ class CustomResourceTypeSlicePgIT {
                 .put("typeKey", "resource_type")
                 .put("typeCode", CUSTOM_TYPE)
                 .put("name", "订单（扩展链路验证）")
-                .put("extra", "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + SOURCE_SERVICE + "\"}"));
+                .put("managedMode", "SYNC")
+                .put("syncSourceService", SOURCE_SERVICE));
         Long typeId = jdbc.queryForObject(
             "SELECT id FROM type_definition WHERE tenant_id = ? AND type_key = 'resource_type' "
                 + "AND type_code = ? AND delete_flag = 0",
@@ -155,16 +156,14 @@ class CustomResourceTypeSlicePgIT {
         Integer typeValue = jdbc.queryForObject(
             "SELECT type_value FROM type_definition WHERE id = ?", Integer.class, typeId);
         assertThat(typeValue).as("自定义资源类型必须成功建号（type_value 自动分配）").isNotNull();
-        // T-PERM-062 锁①：创建即建授权根——引导角色持有 CRUD 四操作位 AUTHORITY_ROOT 行
-        //（scopeAll+canGrant+无条件+无实例+单 bit，形状由 DDL CHECK 焊死；extra 持久化缺省指针）
         assertThat(authorityRootBits(adminRoleId, typeValue))
             .as("创建 resource_type 必须向缺省所有者（bootstrap-admin）落 CRUD 四操作位首授行")
             .containsExactlyInAnyOrder(1L, 2L, 4L, 8L);
-        String storedExtra = jdbc.queryForObject(
-            "SELECT extra FROM type_definition WHERE id = ?", String.class, typeId);
-        assertThat(storedExtra)
-            .as("所有者指针必须持久化于 extra.grantOriginRole（缺省引导角色）")
-            .contains("\"grantOriginRole\"").contains("bootstrap-admin");
+        Long storedOwnerRoleId = jdbc.queryForObject(
+            "SELECT grant_origin_role_id FROM type_definition WHERE id = ?", Long.class, typeId);
+        assertThat(storedOwnerRoleId)
+            .as("所有者角色 ID 必须持久化于结构化列 grant_origin_role_id（缺省引导角色）")
+            .isEqualTo(adminRoleId);
 
         // —— 阶段 3：为自有类型追加自定义操作（创建类型时已自动预置 CRUD 四操作，断言预置后再追加 EXPORT；
         //     操作位空间按类型隔离，binaryBit 类型内唯一且避开预置位 1/2/4/8） ——
@@ -315,9 +314,10 @@ class CustomResourceTypeSlicePgIT {
         postAsAdmin("/api/access/type-definition/update", adminUserId,
             JSON.objectNode()
                 .put("typeId", typeId)
-                .put("extra", "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + SOURCE_SERVICE + "\","
-                    + "\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\","
-                    + "\"roleExternalId\":\"" + NEW_OWNER_EXTERNAL_ID + "\"}}"));
+                .put("managedMode", "SYNC")
+                .put("syncSourceService", SOURCE_SERVICE)
+                .put("ownerRoleTypeCode", "BASIC_ROLE")
+                .put("ownerRoleExternalId", NEW_OWNER_EXTERNAL_ID));
         assertThat(authorityRootBits(adminRoleId, typeValue))
             .as("所有者变更后旧所有者（bootstrap-admin）种子行必须全部清空").isEmpty();
         assertThat(authorityRootBits(newOwnerRoleId, typeValue))
@@ -361,11 +361,11 @@ class CustomResourceTypeSlicePgIT {
         Integer teamTypeValue = jdbc.queryForObject(
             "SELECT type_value FROM type_definition WHERE tenant_id = ? AND type_key = 'role_type' "
                 + "AND type_code = 'E2E_TEAM_ROLE' AND delete_flag = 0", Integer.class, TENANT);
-        String teamExtra = jdbc.queryForObject(
-            "SELECT extra FROM type_definition WHERE tenant_id = ? AND type_key = 'role_type' "
-                + "AND type_code = 'E2E_TEAM_ROLE' AND delete_flag = 0", String.class, TENANT);
-        assertThat(teamExtra == null || !teamExtra.contains("grantOriginRole"))
-            .as("非 resource_type 类型不得注入所有者指针").isTrue();
+        Long teamOwnerRoleId = jdbc.queryForObject(
+            "SELECT grant_origin_role_id FROM type_definition WHERE tenant_id = ? AND type_key = 'role_type' "
+                + "AND type_code = 'E2E_TEAM_ROLE' AND delete_flag = 0", Long.class, TENANT);
+        assertThat(teamOwnerRoleId)
+            .as("非 resource_type 类型不得写入所有者角色列").isNull();
         Integer teamSeeds = jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND resource_type = ? "
                 + "AND grant_source = 'AUTHORITY_ROOT' AND delete_flag = 0",

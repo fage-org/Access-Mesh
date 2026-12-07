@@ -60,7 +60,7 @@ public interface ConditionAppService {
      * 查询权限条件列表
      * <p>
      * 获取租户的所有权限条件列表（条件模板数量有界，全量返回不分页，
-     * 与 domain-config/service-config 同款定案）。
+     * 与 service-config 同款定案）。
      * 双轨制（T-PERM-048）：缺省只返回 MANAGED 管理页条件（权限条件页口径）；
      * includeInline=true 时含授权页内联条件（授权页回显用）。
      * </p>

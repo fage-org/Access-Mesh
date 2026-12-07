@@ -74,13 +74,12 @@ public interface PermissionGrantPlanDomainService {
      */
     SubPermissionPolicy resolveSubPermissionPolicy(Long tenantId, String parentResourceTypeCode);
 
-    /** SUB_PERM 不可变策略对象（mode/reason/允许集），判定优先级见实现与契约 §11.5 */
+    /** SUB_PERM 不可变策略对象（mode/reason/允许集，T-ACCESS-169 取消通配 ALLOW_ALL） */
     record SubPermissionPolicy(Mode mode, String reason, List<String> allowedTypeCodes) {
 
-        public enum Mode { ALLOW_ALL, ALLOW_LIST, ALLOW_NONE }
+        public enum Mode { ALLOW_LIST, ALLOW_NONE }
 
         public boolean allows(String childTypeCode) {
-            if (mode == Mode.ALLOW_ALL) return true;
             if (mode != Mode.ALLOW_LIST || childTypeCode == null) return false;
             return allowedTypeCodes.stream()
                 .anyMatch(allowed -> allowed.equalsIgnoreCase(childTypeCode));

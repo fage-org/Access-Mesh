@@ -474,8 +474,8 @@ class AutoGrantInsightPgIT {
         String source = "insight-" + UUID.randomUUID();
         String roleExternal = "in-role-" + UUID.randomUUID();
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,?,'insight')", source);
-        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,extra) VALUES(1,'resource_type',?,?,'insight',CAST(? AS jsonb))",
-            code, type, "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + source + "\"}");
+        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES(1,'resource_type',?,?,'insight','SYNC',?)",
+            code, type, source);
         jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(1,?,'VIEW','View',2,0),(1,?,'READ','Read',4,0)", type, type);
         long roleId = jdbc.queryForObject("INSERT INTO abstract_role(tenant_id,role_type,external_id,name) VALUES(1,6,?,'in role') RETURNING id", Long.class, roleExternal);
         long operatorRoleId = jdbc.queryForObject("SELECT id FROM abstract_role WHERE tenant_id=1 AND role_type=6 AND external_id='bootstrap-admin' AND delete_flag=0", Long.class);

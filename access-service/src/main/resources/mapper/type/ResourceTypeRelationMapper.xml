@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.ac.fage.accessmesh.access.type.mapper.ResourceTypeRelationMapper">
+
+    <select id="selectByParentTypeIds" flushCache="true" resultType="cn.ac.fage.accessmesh.access.type.entity.ResourceTypeRelation">
+        SELECT * FROM resource_type_relation
+        WHERE tenant_id = #{tenantId}
+          AND parent_type_id IN
+        <foreach collection="parentTypeIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        <if test="relationKind != null and relationKind != ''">
+          AND relation_kind = #{relationKind}
+        </if>
+        ORDER BY parent_type_id, child_type_id, relation_kind
+    </select>
+
+    <select id="selectByChildTypeIds" flushCache="true" resultType="cn.ac.fage.accessmesh.access.type.entity.ResourceTypeRelation">
+        SELECT * FROM resource_type_relation
+        WHERE tenant_id = #{tenantId}
+          AND child_type_id IN
+        <foreach collection="childTypeIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        <if test="relationKind != null and relationKind != ''">
+          AND relation_kind = #{relationKind}
+        </if>
+        ORDER BY child_type_id, parent_type_id, relation_kind
+    </select>
+
+    <delete id="deleteByChildTypeIdAndKind">
+        DELETE FROM resource_type_relation
+        WHERE tenant_id = #{tenantId}
+          AND child_type_id = #{childTypeId}
+          AND relation_kind = #{relationKind}
+    </delete>
+
+    <delete id="deleteByParentTypeIdAndKind">
+        DELETE FROM resource_type_relation
+        WHERE tenant_id = #{tenantId}
+          AND parent_type_id = #{parentTypeId}
+          AND relation_kind = #{relationKind}
+    </delete>
+
+    <delete id="deleteByTypeIds">
+        DELETE FROM resource_type_relation
+        WHERE tenant_id = #{tenantId}
+          AND (parent_type_id IN
+        <foreach collection="typeIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+           OR child_type_id IN
+        <foreach collection="typeIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>)
+    </delete>
+
+    <insert id="insertRelations">
+        INSERT INTO resource_type_relation (tenant_id, parent_type_id, child_type_id, relation_kind, created_by, created_at)
+        VALUES
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.tenantId}, #{row.parentTypeId}, #{row.childTypeId}, #{row.relationKind}, #{row.createdBy}, #{row.createdAt})
+        </foreach>
+    </insert>
+
+</mapper>

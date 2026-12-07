@@ -76,9 +76,8 @@ class SyncFailureAtomicityPgIT {
                 ON CONFLICT DO NOTHING
                 """, TENANT, SOURCE);
         jdbc.update("""
-                INSERT INTO type_definition(tenant_id, type_key, type_code, type_value, name, extra)
-                VALUES (?, 'resource_type', 'ATOMIC_RESOURCE', 900, 'sync atomicity',
-                  '{"managedMode":"SYNC","syncSourceService":"atomicity-service"}')
+                INSERT INTO type_definition(tenant_id, type_key, type_code, type_value, name, managed_mode, sync_source_service)
+                VALUES (?, 'resource_type', 'ATOMIC_RESOURCE', 900, 'sync atomicity', 'SYNC', 'atomicity-service')
                 ON CONFLICT DO NOTHING
                 """, TENANT);
         bind();

@@ -1,6 +1,8 @@
 package cn.ac.fage.accessmesh.access.resource.service.domain;
 
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.type.service.domain.ResourceAssociationDeclaration;
+import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -73,6 +75,7 @@ class ResourceAssociationDomainPgIT {
     void prepare() {
         tx = new TransactionTemplate(transactions);
         jdbc.update("DELETE FROM resource_association");
+        jdbc.update("DELETE FROM resource_type_relation WHERE parent_type_id BETWEEN 991010 AND 991012 OR child_type_id BETWEEN 991010 AND 991012");
         jdbc.update("DELETE FROM sync_metadata WHERE source_service=?", SOURCE);
         jdbc.update("DELETE FROM resource_publication_state WHERE source_service=?", SOURCE);
         jdbc.update("DELETE FROM role_resource_permission WHERE resource_type BETWEEN 991 AND 993");
@@ -82,13 +85,13 @@ class ResourceAssociationDomainPgIT {
         jdbc.update("DELETE FROM service_config WHERE service_code=?", SOURCE);
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES (1,?,?)", SOURCE, SOURCE);
         jdbc.execute("""
-            INSERT INTO type_definition(id,tenant_id,type_key,type_code,type_value,name,extra) VALUES
-            (991010,1,'resource_type','ASSOCIATION_REPORT',991,'report',
-             '{"managedMode":"SYNC","syncSourceService":"association-business"}'),
-            (991011,1,'resource_type','ASSOCIATION_FIELD',992,'field',
-             '{"managedMode":"SYNC","syncSourceService":"association-business","associationMode":"EXCLUSIVE","associationParentTypeCodes":["ASSOCIATION_REPORT"]}'),
-            (991012,1,'resource_type','ASSOCIATION_SCOPE',993,'scope',
-             '{"managedMode":"MANAGED","associationMode":"SHARED","associationParentTypeCodes":["ASSOCIATION_REPORT"]}');
+            INSERT INTO type_definition(id,tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service,association_mode) VALUES
+            (991010,1,'resource_type','ASSOCIATION_REPORT',991,'report','SYNC','association-business','NONE'),
+            (991011,1,'resource_type','ASSOCIATION_FIELD',992,'field','SYNC','association-business','EXCLUSIVE'),
+            (991012,1,'resource_type','ASSOCIATION_SCOPE',993,'scope','MANAGED',NULL,'SHARED');
+            INSERT INTO resource_type_relation(tenant_id,parent_type_id,child_type_id,relation_kind) VALUES
+            (1,991010,991011,'ASSOCIATION_PARENT'),
+            (1,991010,991012,'ASSOCIATION_PARENT');
             INSERT INTO resource_entity(id,tenant_id,resource_type,code,name,source_entity_id) VALUES
             (991001,1,991,'report-a','A','10'),(991002,1,991,'report-b','B','20'),
             (991003,1,992,'field-a','field',NULL),(991004,2,991,'foreign-report','foreign','foreign-10'),
@@ -380,11 +383,13 @@ class ResourceAssociationDomainPgIT {
         assertThat(sync.sync(1L, publication("UPSERT", "ASSOCIATION_REPORT", "report-a", "10", 1, null, java.util.List.of("ASSOCIATION_SCOPE")), null).applied()).isTrue();
         assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypesDeletable(1L, Set.of(991012L))))
             .isInstanceOf(BizException.class);
-        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(1L, 991012L, "{}")))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
+            1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, ResourceAssociationDeclaration.NONE)))
             .isInstanceOf(BizException.class);
         assertThat(sync.sync(1L, publication("UPSERT", "ASSOCIATION_REPORT", "report-a", "10", 2, null, java.util.List.of()), null).applied()).isTrue();
         tx.executeWithoutResult(s -> associations.assertTypesDeletable(1L, Set.of(991012L)));
-        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(1L, 991012L, "{}")))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
+            1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, ResourceAssociationDeclaration.NONE)))
             .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getErrorCode()).isEqualTo(20081));
     }
 
@@ -392,12 +397,16 @@ class ResourceAssociationDomainPgIT {
     void shouldKeepTypePurposeLockedAfterLastInstanceIsDeleted() {
         jdbc.update("DELETE FROM resource_entity WHERE id=991005");
         jdbc.update("INSERT INTO resource_entity(id,tenant_id,resource_type,code,name,delete_flag) VALUES (991006,2,993,'old-region','other tenant',991006)");
-        tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(1L, 991012L, "{}"));
+        tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
+            1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, ResourceAssociationDeclaration.NONE));
         jdbc.update("INSERT INTO resource_entity(id,tenant_id,resource_type,code,name,delete_flag) VALUES (991005,1,993,'region-r1','R1',991005)");
-        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(1L, 991012L, "{}")))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
+            1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, ResourceAssociationDeclaration.NONE)))
             .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getErrorCode()).isEqualTo(20081));
-        String unchanged = jdbc.queryForObject("SELECT extra::text FROM type_definition WHERE id=991012", String.class);
-        tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(1L, 991012L, unchanged));
+        ResourceAssociationDeclaration unchanged = new ResourceAssociationDeclaration(
+            ResourceAssociationDeclaration.Mode.SHARED, Set.of("ASSOCIATION_REPORT"));
+        tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
+            1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, unchanged));
     }
 
     @Test
@@ -405,16 +414,20 @@ class ResourceAssociationDomainPgIT {
         jdbc.update("DELETE FROM resource_entity WHERE id=991005");
         jdbc.update("INSERT INTO abstract_role(id,tenant_id,role_type,external_id,name) VALUES (991020,1,1,'association-role','role')");
         jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,991020,993,1,true,true,'AUTHORITY_ROOT')");
-        tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(1L, 991012L, "{}"));
+        tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
+            1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, ResourceAssociationDeclaration.NONE));
         jdbc.update("UPDATE role_resource_permission SET delete_flag=id WHERE abstract_role_id=991020");
-        tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(1L, 991012L, "{}"));
+        tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
+            1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, ResourceAssociationDeclaration.NONE));
         jdbc.update("UPDATE role_resource_permission SET delete_flag=0 WHERE abstract_role_id=991020");
         jdbc.update("UPDATE role_resource_permission SET grant_source='MANUAL' WHERE abstract_role_id=991020");
-        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(1L, 991012L, "{}")))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
+            1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, ResourceAssociationDeclaration.NONE)))
             .isInstanceOf(BizException.class);
         jdbc.update("UPDATE role_resource_permission SET delete_flag=id WHERE abstract_role_id=991020");
         jdbc.update("UPDATE abstract_role SET delete_flag=id WHERE id=991020");
-        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(1L, 991012L, "{}")))
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
+            1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, ResourceAssociationDeclaration.NONE)))
             .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getErrorCode()).isEqualTo(20081));
     }
 
@@ -463,11 +476,12 @@ class ResourceAssociationDomainPgIT {
             () -> {
                 AccessRequestContext.bind(RequestContext.user(1L, 42L));
                 typeService.updateType(1L, new cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq(
-                    991012L, null, null, null, "{\"managedMode\":\"MANAGED\",\"associationMode\":\"NONE\"}", null, null), 42L);
+                    991012L, null, null, null, null, null, null,
+                    "MANAGED", null, "NONE", null, null, null, null), 42L);
             });
         assertThat(failure).isInstanceOf(BizException.class);
         assertThat(((BizException) failure).getErrorCode()).isEqualTo(20081);
-        assertThat(jdbc.queryForObject("SELECT extra->>'associationMode' FROM type_definition WHERE id=991012", String.class)).isEqualTo("SHARED");
+        assertThat(jdbc.queryForObject("SELECT association_mode FROM type_definition WHERE id=991012", String.class)).isEqualTo("SHARED");
         assertThat(count()).isEqualTo(1);
     }
 
@@ -550,5 +564,35 @@ class ResourceAssociationDomainPgIT {
 
     private long count() {
         return jdbc.queryForObject("SELECT count(*) FROM resource_association WHERE delete_flag=0", Long.class);
+    }
+
+    @Test
+    void applyPublicationShouldRejectCrossTenantOrMissingTargetsWithoutForeignKeys() {
+        // 1. 跨租户目标资源 ID（991004 属于 tenant 2）：必须抛 20081 且不落库
+        var crossTenantSelfPlan = new ResourceAssociationPublication.Plan(
+            null, null, true, "id-1", null, false, Set.of(991012L), Set.of(), false);
+        assertThatThrownBy(() -> tx.executeWithoutResult(s ->
+            associations.applyPublication(1L, 991004L, crossTenantSelfPlan, 1L)))
+            .isInstanceOf(BizException.class)
+            .extracting("errorCode").isEqualTo(20081);
+        assertThat(count()).isZero();
+
+        // 2. 跨租户主资源 ownerId（991004 属于 tenant 2）：必须抛 20081 且不落库
+        var crossTenantOwnerPlan = new ResourceAssociationPublication.Plan(
+            null, null, true, "id-2", 991004L, true, Set.of(), Set.of(), false);
+        assertThatThrownBy(() -> tx.executeWithoutResult(s ->
+            associations.applyPublication(1L, 991003L, crossTenantOwnerPlan, 1L)))
+            .isInstanceOf(BizException.class)
+            .extracting("errorCode").isEqualTo(20081);
+        assertThat(count()).isZero();
+
+        // 3. 不存在或跨租户的通用类型 addedTypeIds：必须抛 20081 且不落库
+        var missingSharedTypePlan = new ResourceAssociationPublication.Plan(
+            null, null, true, "id-3", null, false, Set.of(999999L), Set.of(), false);
+        assertThatThrownBy(() -> tx.executeWithoutResult(s ->
+            associations.applyPublication(1L, 991001L, missingSharedTypePlan, 1L)))
+            .isInstanceOf(BizException.class)
+            .extracting("errorCode").isEqualTo(20081);
+        assertThat(count()).isZero();
     }
 }

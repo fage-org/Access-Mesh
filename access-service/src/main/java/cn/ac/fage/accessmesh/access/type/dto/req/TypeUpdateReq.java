@@ -1,26 +1,15 @@
 package cn.ac.fage.accessmesh.access.type.dto.req;
 
-import jakarta.validation.constraints.AssertTrue;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+
+import java.util.List;
 
 /**
- * 类型定义更新请求体
- * <p>
- * 用于更新类型定义的信息，包括名称、描述、排序等。
- * </p>
- *
- * @param typeId          类型定义ID，必填
- * @param name            类型名称，可选
- * @param description     类型描述，可选；空白拒绝，清空须传 descriptionClear（T-API-004）
- * @param sortOrder       排序顺序，可选
- * @param extra           扩展属性JSON，可选；空白拒绝；不支持清空（extraClear 任何非 null 值拒绝——
- *                        含服务端管理键 managedMode/syncSourceService/grantOriginRole，U006 拍板）
- * @param descriptionClear 描述显式清空标志（T-API-004）：true=清空 description 为 NULL，
- *                        与 description 同传拒绝；false/缺省无清空作用
- * @param extraClear      恒拒绝字段（T-API-004/U006 拍板「type extra 拒绝清空」）：任何非 null 值
- *                        由服务层 400 拒绝——占位声明意图，给误传调用方明确错误而非静默忽略
+ * 类型定义更新请求体（T-ACCESS-169：强约束安全字段独立传递，extra 仅保留纯展示/非安全属性并支持显式清空）。
  */
 public record TypeUpdateReq(
     @NotNull Long typeId,
@@ -28,17 +17,33 @@ public record TypeUpdateReq(
     @Pattern(regexp = "(?s)(?U).*\\S.*", message = "description 不能为空白；清空请传 descriptionClear=true")
     String description,
     Integer sortOrder,
-    @Pattern(regexp = "(?s)(?U).*\\S.*", message = "extra 不能为空白；不支持清空（含服务端管理键）")
+    @Pattern(regexp = "(?s)(?U).*\\S.*", message = "extra 不能为空白；清空请传 extraClear=true")
     String extra,
     Boolean descriptionClear,
-    Boolean extraClear
+    Boolean extraClear,
+    @Size(max = 16) String managedMode,
+    @Size(max = 128) String syncSourceService,
+    @Size(max = 16) String associationMode,
+    List<String> associationParentTypeCodes,
+    List<String> subPermChildTypeCodes,
+    @Size(max = 64) String ownerRoleTypeCode,
+    @Size(max = 64) String ownerRoleExternalId
 ) {
-    /**
-     * T-API-004（U006 拍板：全端点冲突拒绝）：新值与 Clear 同传拒绝。
-     */
+    public TypeUpdateReq(Long typeId, String name, String description, Integer sortOrder,
+                         String extra, Boolean descriptionClear, Boolean extraClear) {
+        this(typeId, name, description, sortOrder, extra, descriptionClear, extraClear,
+            null, null, null, null, null, null, null);
+    }
+
     @AssertTrue(message = "description 与 descriptionClear 不能同时提供（清空请只传 descriptionClear=true）")
     @JsonIgnore
     public boolean isDescriptionConflictFree() {
         return description == null || !Boolean.TRUE.equals(descriptionClear);
+    }
+
+    @AssertTrue(message = "extra 与 extraClear 不能同时提供（清空请只传 extraClear=true）")
+    @JsonIgnore
+    public boolean isExtraConflictFree() {
+        return extra == null || !Boolean.TRUE.equals(extraClear);
     }
 }

@@ -6,7 +6,7 @@ domain: cross-service
 supersedes:
   - docs/design/permission-center/api-contract.md
   - docs/design/services/admin-service-api-contract.md
-last_reviewed: 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
+last_reviewed: 2026-12-07（T-ACCESS-169：类型强约束列、resource_type_relation、biz_domain_resource_type 与去物理外键，含停用来源非所有权更新放行、biz-domain update 成对校验与 type extraClear 允许清空定案）；此前 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
 ---
 
 # access-service API 契约总册
@@ -146,7 +146,7 @@ for (let pageNum = 1; ; pageNum++) {
 }
 ```
 
-JSON 字符串字段（type extra、domain-config extra、conditionRules）在保存前必须是完整单根 JSON，UTF-8 长度不超过 64 KiB；尾随第二根值与超限统一 HTTP 200 + `code=20044`。从数据库读回的 JSON 字段只做语法校验，不套用外部字段长度限制。
+JSON 字符串字段（type extra、conditionRules、service/mapping/role/resource extra 等）在保存前必须是完整单根 JSON，UTF-8 长度不超过 64 KiB；尾随第二根值与超限统一 HTTP 200 + `code=20044`。从数据库读回的 JSON 字段只做语法校验，不套用外部字段长度限制。
 
 <a id="contract-section-2-4"></a>
 ### 2.4 标准标识字段
@@ -178,7 +178,7 @@ JSON 字符串字段（type extra、domain-config extra、conditionRules）在�
 - 对外 API 使用稳定字符串 `typeCode`；数据库实体继续保存 `type_value INT`，由服务端通过缓存解析，避免外部系统依赖内部数字枚举。
 - **实例授权业务编码语义（T-ACCESS-016 定稿）**：`resource_entity(USER).code = subjectId`（主体 ID 字符串化）、`resource_entity(ROLE).code = roleId`（`abstract_role.id` 字符串化）；业务对象门禁与跨服务 SDK 统一使用业务 `resourceCode`，不得使用 `resource_entity.id`——权限面内部及直接管理资源实体的后台接口（资源树、API 映射、资源依赖、权限树等）允许继续使用，现有 `ApiMappingResp`/`ResourceDependencyResp` 等契约不因此重构（原 `ResourcePermissionTreeResp` 已随 T-PERM-059 删除，2026-09-10）。引擎内部 Java API 契约见 engine/implementation.md §3.1（`hasPermissionByCode`/`getDeniedResourceCodes` 对外，`getDeniedEntityIds`/`hasPermissionByEntityId` 仅引擎内部或已完成解析的调用方）。
 - `type_value` 在同一 `tenant_id + type_key` 内全局唯一，不随 `domainCode/biz_domain_id` 重复；`type_code` 仍可按业务域和全局分别定义。
-- `domainCode` 用于**管理查询的域过滤与同步命名空间**：管理查询经 `DomainClassifyService.matchesTypeCode/getClassifiedTypeCodes` 按 **ALL / GLOBAL_PLUS / DOMAIN_ONLY** 三种模式过滤（`domain_config` 表 `CLASSIFY` 配置按 `resourceTypeCode` 关联）；批量上下文（逐条目循环/列表过滤）必须走 `preloadCoveredTypeCodes` 一次预载模式覆盖集、循环内 `Set.contains` 复用（T-PERM-055，与 `matchesTypeCode` 同语义的批量形态，三模式判定结果不变）；**查询管线不做按域的对象过滤，仅按域分类过滤资源类型**（`queryResources`/`queryScopes` 经 `DomainClassifyService(GLOBAL_PLUS)` 分类过滤，非按 domainCode 定位对象）；角色/资源实体不内嵌域列，`domainCode` 不参与角色/资源定位（仅域存在性校验，见 §11.2/§10.4）。**不存在"传域查域+全局，不传只查全局"的旧命名空间语义**——如有接口确需旧语义，须逐项列出并标注迁移（ P2-2 修正）。
+- `domainCode` 用于**管理查询的域过滤与同步命名空间**：管理查询经 `DomainClassifyService.preloadCoveredTypeCodes` 按 **ALL / GLOBAL_PLUS** 两种模式一次预载覆盖集（由 `biz_domain.classification_declared` + `biz_domain_resource_type` 逻辑关系表驱动，原 `domain_config(CLASSIFY)`、`DOMAIN_ONLY` 与零调用的 `matchesTypeCode`/`getClassifiedTypeCodes` 已随 T-ACCESS-169 移除）；多域重叠反查（`findDomainIdsByTypeCodes`）按 `biz_domain.id ASC` 确定性排序，类型码全大写标准化；**查询管线不做按域的对象过滤，仅按域分类过滤资源类型**（`queryResources`/`queryScopes` 经 `DomainClassifyService(GLOBAL_PLUS)` 分类过滤，非按 domainCode 定位对象）；角色/资源实体不内嵌域列，`domainCode` 不参与角色/资源定位（仅域存在性校验，见 §11.2/§10.4）。**不存在"传域查域+全局，不传只查全局"的旧命名空间语义**。
 - Gateway 必须清洗外部伪造的 `X-Tenant-Id/X-User-Id/X-Service-Code`，再基于 Token 或可信服务身份重新注入；permission-center 不信任客户端原始 Header。
 
 <a id="contract-section-2-5"></a>
@@ -186,7 +186,7 @@ JSON 字符串字段（type extra、domain-config extra、conditionRules）在�
 
 **operationCode/resourceTypeCode 族入参大写（T-PERM-066，2026-09-14 定案 raw 严格化）**：operationCode 族字段（`operationCode`/`operationCodes`/`parentOperationCodes`/`sourceOperationCodes`/`requiredOperationCodes`/`scopeOperationCodes` 等）与同链路的 `resourceTypeCode` 族字段（含 `resourceTypeCodes`/`scopeResourceTypeCodes` 复数形）统一 `@Pattern("^[A-Z][A-Z0-9_]*$")`——小写/混合大小写/含首尾空格一律 **400（90001，Bean Validation 层）**，不进解析链路。覆盖：`auth/check`、`auth/batch-check`（含 item 与请求级 parent 链）、`auth/query-scopes`（parent/scope 四列表）、`auth/query-resources`、`user-effective-permission-codes`、`role-resource-permission/apply-grant-plan`（`recordKey` 主键与 `children` 嵌套级联）、`integration/permission-manifest/full-sync`（source/target 类型码及源/目标操作码列表）、`operation-permission` create/update/detail/remove（`code`）、`type-definition` create（`typeCode`，可选——null 与空串放行走留空生成分支（`^$` 显式放行，grok 外评 P2 处置），非空值须大写）。**定义侧同款锁死**：小写操作码/类型码定义自本批不可再建（未部署零存量迁移；服务端自动生成的 typeCode 恒大写）。授权域旧 `toUpperCase/trim` 归一已随本批退役——两域统一 raw 裸拼，小写不再存在「授权面（apply-grant-plan 经归一）静默成功、查询面 20005 fail-closed 拒绝」的双语义。守卫：`OperationCodeCaseValidationTest` 行为锁（旧实现无注解必红）+ `PermCommonReqContractTest` 注解签名快照。边界（不锁面）：`roleTypeCode`/`subjectTypeCode`/`domainCode` 的 **user-role 三写入口**（assign/revoke 条目与 batch-assign 请求级字段）已随 T-PERM-104 加同款 `@Pattern`（见 §10.4 标识码格式锁），**其余面**与 `typeKey` 不在本锁范围（两域一致 raw，值域口径另议）；**仅含 `resourceTypeCode` 的纯查询/资源实体 CRUD 面不加锁**（`operation-permission/list`、`resource-entity` list/tree/detail/create/update/key 族、`resource-dependency/check` 等——两域一致 raw，非授权/查询不对称面）。`/api/access/org/tree` 的 `operationCode`（VIEW/CREATE 白名单 10008）维持既有严格口径。SDK 消费方（perm-common 单源）随注解同批生效——客户端启用 bean validation 时构造期即拒绝。
 
-**批量上限 1000（SDK 公开契约，2026-09-12 登记）**：进入权限引擎批量入口的列表型字段一律 `@Size(max = 1000)`（超限 400，Bean Validation 层拒绝，不进引擎）。覆盖：`user-role/assign` 的 `items`、`user-role/revoke` 的 `items`、`resource-entity/batch-create` 的 `items`（**仅封规模**——嵌套项不级联校验，畸形项走服务端宽容收集逐条跳过、部分成功语义为有意设计，2026-09-12 用户拍板维持）、perm 家族 `IdsReq.ids` 批量端点族（abstract-role/remove、abstract-user/remove、biz-domain/remove、conflict-rule/remove、domain-config/remove、resource-api-mapping/remove、service-config/remove、type-definition/remove）、`auth/batch-check` 的 `items`、`AuthCheckReq/BatchAuthCheckReq` 的 `parentOperationCodes`。SDK 消费方（perm-common）与服务端同限值（`BatchEntrySizeValidationTest` 行为锁 + `PermCommonReqContractTest` 注解签名快照双守卫）。管理面家族中不进引擎闭包的批删端点**不设此限**（2026-09-12 用户拍板不换绑；原举例 `/api/access/dict/type/delete` 已随 T-ACCESS-165 移除）。`integration/permission-manifest/full-sync` 的 `dependencies`/`requires` 清单同**不设此限**（2026-09-21 拍板豁免登记：发布通道天然大批量、非引擎批量入口——清单完整性是协议语义〔含完整空清单〕，规模由源侧快照完整性与部署侧报文限制约束，4,370 目标项清单为已验证设计预期；与资源 full-sync `items` 同族）。
+**批量上限 1000（SDK 公开契约，2026-09-12 登记）**：进入权限引擎批量入口的列表型字段一律 `@Size(max = 1000)`（超限 400，Bean Validation 层拒绝，不进引擎）。覆盖：`user-role/assign` 的 `items`、`user-role/revoke` 的 `items`、`resource-entity/batch-create` 的 `items`（**仅封规模**——嵌套项不级联校验，畸形项走服务端宽容收集逐条跳过、部分成功语义为有意设计，2026-09-12 用户拍板维持）、perm 家族 `IdsReq.ids` 批量端点族（abstract-role/remove、abstract-user/remove、biz-domain/remove、conflict-rule/remove、resource-api-mapping/remove、service-config/remove、type-definition/remove；原 domain-config/remove 已随 T-ACCESS-169 退役）、`auth/batch-check` 的 `items`、`AuthCheckReq/BatchAuthCheckReq` 的 `parentOperationCodes`。SDK 消费方（perm-common）与服务端同限值（`BatchEntrySizeValidationTest` 行为锁 + `PermCommonReqContractTest` 注解签名快照双守卫）。管理面家族中不进引擎闭包的批删端点**不设此限**（2026-09-12 用户拍板不换绑；原举例 `/api/access/dict/type/delete` 已随 T-ACCESS-165 移除）。`integration/permission-manifest/full-sync` 的 `dependencies`/`requires` 清单同**不设此限**（2026-09-21 拍板豁免登记：发布通道天然大批量、非引擎批量入口——清单完整性是协议语义〔含完整空清单〕，规模由源侧快照完整性与部署侧报文限制约束，4,370 目标项清单为已验证设计预期；与资源 full-sync `items` 同族）。
 
 **Req 单源（DTO 双轨收敛）**：原 access-service `permission/dto/req` 与 perm-common `dto/req` 双轨维护的同名 Req 已收敛——服务端 Controller/AppService 与 SDK 消费方统一消费 perm-common 类型（`AuthCheckReq`、`BatchAuthCheckReq`、~~`CheckInterfaceReq`~~（已随 T-ACCESS-062 legacy 协议退役删除）、`IdReq`、`IdsReq`、`OperationListReq`、`ResourceBatchCreateReq`、`ResourceCreateReq`、`ResourceKeyReq`、`ResourceKeysReq`、`ResourceUpdateReq`、`RoleCreateReq`、`RoleDetailReq`、`RoleListReq`、`UserAssignRoleReq`、`UserRoleBatchRevokeReq`、`UserRoleListReq`），access-service 侧副本删除。T-PERM-122 起 SDK 只承载凭证通道方法（[服务认证 §3.6](service-authentication.md#sdk-client-scope)），本清单中仍经 `PermissionFeignClient` 消费的只有 `AuthCheckReq`、`BatchAuthCheckReq`，其余为服务端 Controller/AppService 使用的管理面请求类型，留在 perm-common。SDK 侧 T-PERM-028 同批漏改三处同步修复为服务端业务键定稿形态：`ResourceUpdateReq`（update，原 id 定位）、`PermissionFeignClient.getRole`（原 `IdReq`→`RoleDetailReq`）、`deleteResources`（原 `IdsReq`→`ResourceKeysReq`）——原形态发至服务端均必 400，三处所在的 SDK 方法声明已随 T-PERM-122 移除；`UserAssignRoleReq.items`/`UserRoleBatchRevokeReq.items`/`IdsReq.ids`/`ResourceBatchCreateReq.items` 补齐 `@Size(max=1000)`（原 SDK 契约缺失，外部服务按 SDK 构造超限请求会被服务端拒——现在 DTO 侧同限值，构造期即感知）。`UserAssignRoleReq`/`UserRoleBatchRevokeReq`/`ResourceBatchCreateReq` 的 `items` 另带元素级 `@NotNull`（null 元素 400，不级联嵌套字段——不触碰 batch-create 宽容收集拍板语义）。管理面家族同名 `IdsReq`/`UserRoleListReq`（后者与 perm-common 同名异义：`userId` 内部 ID 查询）保持独立，不参与单源。check 族响应 DTO 仍双副本（`CheckFamilyWireShapeTest` 同形守卫），Resp 面收敛未盘点、另定。
 
@@ -217,7 +217,7 @@ JSON 字符串字段（type extra、domain-config extra、conditionRules）在�
 - **空串拒绝**：空白拒绝覆盖**全部入口（新建+更新）**的可选字段——范围=六字段+perm 轨 extra（phone/email/type description+extra/service basePath+description+extra/mapping extra/abstract-user extra），及 T-API-006 扩展的 condition `description`（原 system-config `description` 随 T-ACCESS-168 移除）、menu `icon`、oauth2-client `clientSecret/clientName/grantTypes/redirectUris/scopes/audiences` 与 role/resource `extra`——传空串或纯空白 → 400——杜绝空串入库与唯一索引空串撞车（`uk_user_phone` 部分索引含空串行）；清空唯一通道=`xxxClear`；新建入口可选字段缺省传 null（2026-10-04 拍板 A：create 面同批补齐空白拒绝，前端新建表单留空提交 null；`ResourceBatchCreateReq` 嵌套项沿 T-PERM-065 宽容收集拍板不级联校验，唯一例外）。
 - **false/缺省无清空作用**：仅 `true` 触发清空。
 - **落库语义**：清空经 MyBatis-Flex `UpdateEntity` 显式 NULL 列写入（`update(entity)` 默认忽略 null 列——T-PERM-028 起先例）。
-- **覆盖面**：user `phoneClear`/`emailClear`（§7.4）、abstract-user `extraClear`（§7.8）、type `descriptionClear`（§13.1——**type `extraClear` 任何非 null 值 20044（PERM_INVALID_PARAM）拒绝**：extra 含服务端管理键 managedMode/syncSourceService/grantOriginRole，不支持清空，U006 拍板）、service `basePathClear`/`descriptionClear`/`extraClear`（§12.2——创建分支携带任一 true 拒绝 20044〔PERM_INVALID_PARAM〕；extraClear 语义=撤销 syncTypes 同步白名单，该服务同步通道全拒 fail-closed）、api-mapping `extraClear`（§12.2）、role `extraClear`（§10.3）、resource `extraClear`（§12.1）。
+- **覆盖面**：user `phoneClear`/`emailClear`（§7.4）、abstract-user `extraClear`（§7.8）、type `descriptionClear`/`extraClear`（§13.1——T-ACCESS-169 起原安全键已晋升为结构化列与 `resource_type_relation`，`type_definition.extra` 仅存业务扩展，支持 `extraClear=true` 真实清空为 NULL；与 `extra` 同传拒绝 20044）、service `basePathClear`/`descriptionClear`/`extraClear`（§12.2——创建分支携带任一 true 拒绝 20044〔PERM_INVALID_PARAM〕；extraClear 语义=撤销 syncTypes 同步白名单，该服务同步通道全拒 fail-closed）、api-mapping `extraClear`（§12.2）、role `extraClear`（§10.3）、resource `extraClear`（§12.1）。
 - role/resource 的 `extraClear` 同时执行冲突与空白拒绝。
 - 前端表单统一公式：**原值非 null 且表单清空 → `xxxClear=true`**（role/resource 页既有公式推广）。
 
@@ -260,7 +260,7 @@ JSON 字符串字段（type extra、domain-config extra、conditionRules）在�
 ### 3.2 `remove` 与 `{ "ids": [...] }`
 
 - 动词 `remove` 的请求体统一为 `{ "ids": [ ... ] }`，元素为**权限中心表主键**（`BIGINT`），用于删除已在 `list` / `detail` 响应中暴露过的配置行。
-- **适用范围**：`domain-config/remove`、`service-config/remove`、`resource-api-mapping/remove` 以及其它已声明支持批量的 `remove` 接口。
+- **适用范围**：`biz-domain/remove`、`service-config/remove`、`resource-api-mapping/remove`、`type-definition/remove` 以及其它已声明支持批量的 `remove` 接口（原 `domain-config/remove` 已随 T-ACCESS-169 退役）。
 - **与业务键的关系**：`ids` 中的主键**不**用于「首次定位外部主体/角色」；主体与角色在其它接口中仍使用 `subjectTypeCode + subjectExternalId`、`domainCode + roleTypeCode + roleExternalId` 等稳定键。调用方应先通过列表或详情拿到待删行的 `id`，再调用 `remove`。
 
 <a id="contract-section-4"></a>
@@ -1338,7 +1338,7 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 - `list`/`detail` 读门禁（T-PERM-022 补齐 + T-ACCESS-052 实例准入）：`tree`/`list`/`count` 类型级 `ROLE:VIEW` 通过全量；否则持任一角色实例 VIEW（ROLE 业务码=roleId，含继承覆盖）者进入并按可见角色裁剪（树保留可见节点∪祖先导航链，list/count 可见集合下推，先过滤再分页/计数）；零可见角色 403（`list` 信息量不低于 `tree`，不设门禁会使 tree 门禁事实可绕）。`detail` 门禁改实例级（ROLE 业务码=roleId；无权与不存在同返回 null——查询语义防探测，与 list 空分页口径一致）。
 - `update` 补 `extraClear` 显式清空标志（T-FE-016 联调收口，对齐 §12 resource-entity 同款口径）：boolean 可选，`true`=清空 `extra` 为 null（JSON null 无法区分「未传」与「清空」）；其余字段 null=不更新维持。前端编辑表单按「原 extra 非空且表单清空」判定传 `true`（resource-operation 同构公式）。**T-API-004（U006 拍板）起 `extra` 与 `extraClear` 同传 400 拒绝**——取代旧「true 优先于 extra」的静默丢值口径（全端点冲突拒绝统一协议，§2.7 清空协议注记）。
 - `sync`/`full-sync` 的 parent 同款环路判定（评审收口补齐）：parent 为目标角色自身或其子孙时拒绝（单条 nonRetryable、批量该项 failed + `ROLE_PARENT_INVALID`）；只读版本预判先行——旧版本无条件按 STALE 钝化（§19.5 成功 no-op，含携带非法父边的旧事件），新版本才进入父解析/判环，判环拒绝不推进版本（上游修正后同版本重试不被判 STALE；预判与写入间的并发交错由 applyVersion 原子判定兜底）。full-sync 为**写入前逐项判定**：当前生效图 = 库内既有关系 + 本事务已应用项的边，内存图严格镜像写入语义（未携带父字段的更新不清图内旧边）——STALE 项不落边、天然保持旧边（含同批次多边共同成环、批内/库内混合、STALE+APPLIED 混合的组合均覆盖），仅拒绝真正闭合环的项、指向环的前缀安全项放行。同批重复 `businessKey` 的后续项写入前拒绝（`DUPLICATE_BUSINESS_KEY`，对齐 user-role/full-sync 先例）。item 省略 `parentRoleTypeCode` 时缺省 = `scope.roleTypeCode`（§19.7 既有规则，父解析/判环/写入均按缺省类型）；显式传入其他类型时该项写入前拒绝（`NON_RETRYABLE` + `PARENT_TYPE_MISMATCH`，不推进版本，对齐资源同步 T-PERM-068，见 §10.6）。
-- `remove` 级联覆盖 BASIC_ROLE 子孙（容器类型 GROUP_ROLE/ORG 之外）；级联根有权即整棵子树可删、不对子孙做独立权限过滤（项目规则「父级有权限子级即有权限」，2026-08-28 设计定案——统一引擎判定面继承落地登记 T-PERM-057，终态设计已并入 engine/implementation.md §3；原 T-PERM-045 已取消并入 057）。**类型所有者引用守卫（T-PERM-099，2026-10-03 用户拍板：硬守卫整批拒绝 + 覆盖缺省引用）**：最终删除集（直接目标∪级联子孙）内任一角色被 `resource_type` 的 `extra.grantOriginRole` 显式引用，或命中无指针类型的缺省所有者 `BASIC_ROLE/bootstrap-admin` 时，整批拒绝 **20073** `ROLE_GRANT_ORIGIN_CONFLICT`（message 携带命中角色与引用类型）——删除所有者会随授权回收清掉 AUTHORITY_ROOT 种子（§13.1 恢复路径与边界），守卫前置于任何软删/回收写。
+- `remove` 级联覆盖 BASIC_ROLE 子孙（容器类型 GROUP_ROLE/ORG 之外）；级联根有权即整棵子树可删、不对子孙做独立权限过滤（项目规则「父级有权限子级即有权限」，2026-08-28 设计定案——统一引擎判定面继承落地登记 T-PERM-057，终态设计已并入 engine/implementation.md §3；原 T-PERM-045 已取消并入 057）。**类型所有者引用守卫（T-PERM-099，T-ACCESS-169 切结构化列）**：最终删除集（直接目标∪级联子孙）内任一角色被有效 `resource_type` 的 `type_definition.grant_origin_role_id` 显式引用，或命中未设值类型的缺省所有者 `BASIC_ROLE/bootstrap-admin` 时，整批拒绝 **20073** `ROLE_GRANT_ORIGIN_CONFLICT`（message 携带命中角色与引用类型）——删除所有者会随授权回收清掉 AUTHORITY_ROOT 种子（§13.1 恢复路径与边界），守卫前置于任何软删/回收写。
 
 <a id="contract-section-10-4"></a>
 ### 10.4 user-role 管理与同步端点（/api/access/user-role/*）
@@ -1543,7 +1543,7 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 
 - 子权限继承父权限的 `abstract_role_id`，调用方不需要再次传角色。
 - 子权限的 `depend_on = parentPermissionId`，只支持一层，不允许子权限继续挂子权限。
-- 子权限资源类型必须符合 `domain_config(config_type='SUB_PERM')` 中对当前业务域的配置。**fail-closed**：配置不存在 / `extra` 为空 / `extra` 格式错误 → 统一拒绝（20011，错误信息区分"配置缺失/配置为空/配置格式错误"）；`extra="*"` = **显式**允许任意子资源类型（通配必须显式声明，不得靠"未配置"隐式放行；顶层 `"*"` 经真实 jsonb 链路暂不可达——已知缺陷登记见 §11.5 判定步骤 1，ALLOW_ALL 以嵌套通配配置）。父域直接按父权限记录自身 `resource_type` 批量反查类型码与所属域，INSTANCE/ALL 统一，不依赖 `resource_entity_id`。该规则由 `PermissionGrantPlanDomainService.prevalidate` 强制；旧 `add-child` 已删除（2026-08-27 端点退役，无映射 404），不作为授权页面入口亦无从调用。**授权页面的类型选择过滤走只读契约 `sub-perm-allowed-types`（§11.5，判定口径与本条一致）**。
+- 子权限资源类型必须命中 `resource_type_relation` 中父类型对应的允许子类型集合（`ASSOCIATION_PARENT` 关联子类型自动允许 ∪ `SUB_PERM_CHILD` 显式白名单，T-ACCESS-169 取代原 `domain_config(config_type='SUB_PERM')` 并彻底取消通配 `*` / `ALLOW_ALL`，不按业务域分叉）。**fail-closed**：父类型未配置任何允许子类型或子类型不在并集内 → 统一拒绝（**20011** `SUB_PERMISSION_TYPE_NOT_ALLOWED`）。该规则由 `PermissionGrantPlanDomainService.prevalidate` 强制；旧 `add-child` 已删除（2026-08-27 端点退役，无映射 404），不作为授权页面入口亦无从调用。**授权页面的类型选择过滤走只读契约 `sub-perm-allowed-types`（§11.5，判定口径与本条同源，仅输出 `ALLOW_LIST` / `ALLOW_NONE`）**。
 - `scopeMode=ALL` 表示该授权覆盖 `resourceTypeCode` 下全部资源；此时请求不传 `resourceCode/codeType`，运行时响应也通过 `scopeMode=ALL` 明确表达全量范围。
 - 删除主权限时，系统必须级联软删 `depend_on` 指向该主权限的所有子权限。
 - 子权限写入、删除后通过 Redis pub/sub 广播 `PermInvalidateEvent` 失效父角色缓存（afterCommit）。
@@ -1650,11 +1650,11 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 > **落地状态（T-PERM-073，2026-09-21）**：端点/响应形状已按上文实现——`PermissionGrantPlanDomainService` 拆纯准备 `prepare`（与保存同源校验、INLINE 以负数合成 ID 暂挂）+ 保存阶段物化，预览经 `AutoGrantInsightDomainService`（prepare + 三次共享推导 before/after/affectedOld，retained=受影响但仍有其他显式来源支持，根来源经直接前驱 DAG 拓扑传播，不枚举完整路径）；AppService `@Transactional(readOnly=true, isolation=REPEATABLE_READ)` 单次一致视图，不取写锁、不写任何数据（INLINE 零残留）。条件身份补充口径：`ConditionRef.conditionCode` 为 EXISTING 的可见描述字段（nullable）。回归锁 `AutoGrantInsightPgIT`（真实 PG：retained/removed/added+PREVIEW_INLINE 临时身份/零残留/门禁/停用角色/漂移）。前端：授权页变更清单「预览影响」手动按钮 + 抽屉（M5 边界说明四要素；2026-09-21 用户定案），保存独立不依赖预览。2026-09-21 claude 外评处置：响应补 removedTotal/addedTotal/retainedTotal 分组完整数（截断时分组计数不失真），前端分组头按完整数渲染并附「展示前 N 条」注记。
 
 <a id="contract-section-11-5"></a>
-### 11.5 子权限类型只读查询（sub-perm-allowed-types，v3.1，已随 T-PERM-034 落地 2026-08-30，收口修订）
+### 11.5 子权限类型只读查询（sub-perm-allowed-types，T-ACCESS-169 收口修订）
 
 `POST /api/access/role-resource-permission/sub-perm-allowed-types`
 
-授权弹窗子权限配置器专用**只读**契约：按**父资源类型**返回该父类型允许挂载的子资源类型，判定口径与 §11.3 SUB_PERM fail-closed 校验一致（父域按父资源类型反查类型码与所属域，不依赖 `resource_entity_id`）。本接口只做配置查询，不触发权限缓存失效。
+授权弹窗子权限配置器专用**只读**契约：按**父资源类型**返回该父类型允许挂载的子资源类型，判定口径与 §11.3/§11.4 写侧白名单校验完全同源。自 T-ACCESS-169 起淘汰 `domain_config(SUB_PERM)` 与通配 `*`（`ALLOW_ALL`），改由 `resource_type_relation`（`ASSOCIATION_PARENT` ∪ `SUB_PERM_CHILD`）驱动，**不再按业务域分叉**。本接口只做配置查询，不触发权限缓存失效。
 
 请求：
 
@@ -1669,35 +1669,29 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 
 - `domainCode`（可选，授权页恒传 null，同 §11.2 list 的 domainCode 口径）、`roleTypeCode`、`roleExternalId`：**目标角色业务键，门禁定位用**（`resolveRoleId` 解析失败 -> 20001，见下方门禁）。
 - `parentResourceTypeCode` 必填；资源类型不存在 -> **20007** `RESOURCE_TYPE_NOT_FOUND`。
+- 可选 `parentResourceCode` / `parentCodeType`：提供主资源编码时叠加 §12.6 资源关系过滤（未引用的 SHARED 类型及不允许该主类型的关联类型剔除）。
 
 响应 `data`：
 
 | 字段 | 类型 | 口径 |
 |---|---|---|
 | parentResourceTypeCode | string | 回显请求父资源类型 |
-| mode | string | `ALLOW_ALL` / `ALLOW_LIST` / `ALLOW_NONE` |
-| reason | string\|null | `ALLOW_NONE` 时细分原因：`CONFIG_MISSING`（配置缺失）/ `CONFIG_EMPTY`（extra 为空）/ `CONFIG_INVALID`（extra 格式错误）/ `PARENT_NOT_CONFIGURED`（无匹配 parent_type 项）/ **`CHILD_TYPES_EMPTY`（匹配到 parent_type 但 child_types 为空，2026-08-08 定案）**；`ALLOW_ALL` / `ALLOW_LIST` 时为 null |
-| allowedChildResourceTypeCodes | string[] | `ALLOW_LIST` 时返回允许的子资源类型集合（匹配项并集去重）；`ALLOW_ALL` / `ALLOW_NONE` 时为空数组 |
+| mode | string | `ALLOW_LIST` / `ALLOW_NONE`（T-ACCESS-169 取消通配 `ALLOW_ALL`） |
+| reason | string\|null | `ALLOW_NONE` 时细分原因：`PARENT_NOT_CONFIGURED`（该父类型未配置任何 `ASSOCIATION_PARENT`/`SUB_PERM_CHILD` 子类型）/ `ASSOCIATION_NOT_AVAILABLE`（叠加主资源关系过滤后无可用子类型）；`ALLOW_LIST` 时为 null |
+| allowedChildResourceTypeCodes | string[] | `ALLOW_LIST` 时返回允许的子资源类型集合（`ASSOCIATION_PARENT` ∪ `SUB_PERM_CHILD` 去重有序大写类型码）；`ALLOW_NONE` 时为空数组 |
 
-`mode` 判定（与 `PermissionGrantPlanDomainServiceImpl.assertSubPermissionAllowed` 写校验**同一策略解析函数**，前端据 `mode` 过滤选择器，**不得前端硬编码允许集**）。**判定优先级顺序固定如下（2026-08-08 定案，消除多匹配项歧义）**：
+`mode` 判定（与 `PermissionGrantPlanDomainServiceImpl.assertSubPermissionAllowed` 写校验**同一策略解析函数**，前端据 `mode` 过滤选择器，**不得前端硬编码允许集**）：
 
-0. **配置存在性**：`domain_config(config_type='SUB_PERM')` 不存在 -> **`CONFIG_MISSING`**；`extra` 为空/空白 -> **`CONFIG_EMPTY`**。
-1. **顶层通配识别（必须先于 JSON 解析——`"*"` 不是合法 JSON）**：`extra.trim() == "*"` -> **`ALLOW_ALL`**，直接结束。
-   **已知缺陷（2026-09-02 T-FE-018 联调实证，登记待办）——顶层通配经真实链路暂不可达**：`domain_config.extra` 为 jsonb 列，正规写入口（domain-config save）仅校验 JSON 语法，裸 `*` 不是合法 JSON、无法落库；即便以 JSON 字符串 `"*"` 形态入库，读回为带引号文本，本步骤裸串比对不命中、步骤 2 解析得到标量字符串而非 `allowed[]` 结构 -> `CONFIG_INVALID`（单测 fixture 为裸字符串形态、未覆盖真实 jsonb 读回）。**ALLOW_ALL 请以嵌套通配 `{"allowed":[{"parent_type":"<父类型>","child_types":["*"]}]}` 配置（实测可用）**；修复（解析层兼容带引号形态 + 写入口口径）另立任务收口，本判定语义不变。
-2. **全量解析与校验（非匹配项不再容错）**：其余值解析为 JSON 失败 -> **`CONFIG_INVALID`**；解析成功后，**完整验证 `allowed[]` 的每一项**——`parent_type` 必须为非空字符串、`child_types` 必须为字符串数组，**任一项结构非法 -> `CONFIG_INVALID`**（与写实现一致：`assertSubPermissionAllowed` L452-453 在比较父类型前遍历全部项校验结构，缺 `parent_type` 的项即拒绝——它无法证明属于其他父类型，属全局结构错误；且不得因"先前匹配项已放行"跳过后续项校验——**禁止匹配即 return**）。
-3. 无任何匹配 `parent_type` 的项 -> **`PARENT_NOT_CONFIGURED`**。
-4. **任一匹配项的 `child_types` 内含 `"*"`**（嵌套通配，写校验 L460 接受）-> **`ALLOW_ALL`**。
-5. 所有匹配项 `child_types` **并集（去重）非空** -> **`ALLOW_LIST`**（如 `[{"parent_type":"MENU","child_types":["BUTTON"]},{"parent_type":"MENU","child_types":["DATA"]}]` -> `["BUTTON","DATA"]`；`[{MENU,[]},{MENU,["BUTTON"]}]` -> `ALLOW_LIST["BUTTON"]`，空项不覆盖非空项）。
-6. 所有匹配项并集为空（如全部 `child_types=[]`）-> **`CHILD_TYPES_EMPTY`**。
-- **大小写口径**：`parent_type` 与 `child_types` 的比较均**大小写不敏感**（对齐写校验 `equalsIgnoreCase`）；响应返回**配置原文**（不做规范码转换，避免配置含 `type_definition` 外码时丢失），前端按大小写不敏感匹配过滤。
-- **实现约束**：读写链路必须复用同一个策略解析函数（抽取 `assertSubPermissionAllowed` 的配置解析逻辑为共享方法），保证"后端允许集 == 前端过滤集"。
+1. 按 `tenantId + parentTypeId` 从 `resource_type_relation` 批量查询全部 `ASSOCIATION_PARENT` 与 `SUB_PERM_CHILD` 子类型，反解为有效 `resource_type` 的全大写 `typeCode` 有序去重集合。
+2. 集合非空 -> **`ALLOW_LIST`**；集合为空 -> **`ALLOW_NONE / PARENT_NOT_CONFIGURED`**。
+3. 携带 `parentResourceCode` 时再按 §12.6 资源关系过滤；过滤后为空 -> **`ALLOW_NONE / ASSOCIATION_NOT_AVAILABLE`**。
+- **大小写口径**：类型码在入库和比对时统一全大写标准化；响应返回规范大写 `typeCode`。
+- **实现约束**：读写链路必须复用同一个策略解析函数（`PermissionGrantPlanDomainService.resolveSubPermissionPolicy`），保证"后端允许集 == 前端过滤集"。
 
-- 门禁：`resolveRoleId(domainCode, roleTypeCode, roleExternalId)` 解析**失败 -> 20001** `ROLE_NOT_FOUND`（明确抛出，不返回空结果——本接口无"空列表即自然结果"语义，避免前端把角色不存在误判为 `ALLOW_NONE`）；`hasPermission(ROLE, roleId, VIEW)` 为 false 时**抛 `SecurityException` 走统一访问拒绝**（与 §11.4 写入口同模式；**区别于 §11.2 list 的"失败返回空列表"**——本接口不采用空结果掩盖鉴权失败，以免把"无权查看"误判为"SUB_PERM 未配置"）。
+- 门禁：`resolveRoleId(domainCode, roleTypeCode, roleExternalId)` 解析**失败 -> 20001** `ROLE_NOT_FOUND`；`hasPermission(ROLE, roleId, VIEW)` 为 false 时**抛 `SecurityException` 走统一访问拒绝**（与 §11.4 写入口同模式）。
 - 错误码：不新增；`parentResourceTypeCode` 无效 -> 20007，角色定位失败 -> 20001，无 ROLE:VIEW -> 统一访问拒绝（全局异常处理）。
 
-**实现绑定（收口补充）**：SUB_PERM 解析的唯一公开入口为 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy(tenantId, parentResourceTypeCode)`，返回不可变策略对象 `SubPermissionPolicy { mode, reason, allowedTypeCodes, allows(childTypeCode) }`（`assertSubPermissionAllowed` 抽取，见 engine/implementation.md §4）；调用链：Controller → `PermissionGrantAppService`（请求/响应 DTO 映射）→ `planDomainService.resolveSubPermissionPolicy`（读接口直接序列化策略结果）；`prevalidate` 内部复用同一解析器（`policy.allows`）。**禁止在 AppService/Controller 另行编写 SUB_PERM 判断**，读写必须同源。
-
-> **落地状态（T-PERM-034 收口，2026-08-30）**：端点/策略对象/判定优先级已按上文逐条实现（`resolveSubPermissionPolicy` 唯一公开入口，读接口经 ROLE:VIEW 实例门禁直接序列化，写链路复用 `allows()`）；单测覆盖判定表全分支（CONFIG_MISSING/EMPTY/INVALID×2/PARENT_NOT_CONFIGURED/嵌套通配/并集去重/CHILD_TYPES_EMPTY/20007）与门禁（20001/SecurityException）。
+**实现绑定**：SUB_PERM 解析的唯一公开入口为 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy(tenantId, parentResourceTypeCode)`，返回不可变策略对象 `SubPermissionPolicy { mode, reason, allowedTypeCodes, allows(childTypeCode) }`；Controller → `PermissionGrantAppService` → `planDomainService.resolveSubPermissionPolicy`；`prevalidate` 内部复用同一解析器（`policy.allows`）。**禁止在 AppService/Controller 另行编写 SUB_PERM 判断**，读写必须同源。
 
 <a id="contract-section-12"></a>
 ## 12. resource 能力（资源实体、操作、服务接入与接口映射、资源依赖）
@@ -1757,7 +1751,7 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 | create/batch-create 父校验（T-PERM-068，2026-09-17 Q-007 定案②） | 与 move 同口径：业务键父 `parentResourceTypeCode` ≠ 自身类型 → 20053（拒绝/宽容收集跳过）；单条 create 裸 `parentId` 补父存在性（20004）与类型校验（20053），batch-create 裸 `parentId` 存在性既有、补类型比对；父业务键半传（只传 code 无 typeCode）仍按「无父造根」处理（与 sync 缺省回填语义有意不同——管理面交互式 API，半传视为前端缺陷更安全） |
 | create/batch-create 查重身份（T-PERM-076，2026-09-22 实施定案） | 查重/重复身份=完整业务键（tenant+resourceTypeCode+code+归一 codeType，同 DDL `uk_resource_entity`）：同 code 跨资源类型、同类型跨 codeType 均可分别创建；batch-create 对**存量与本批已接受项**按完整键判重——命中项宽容收集逐项跳过（部分成功，不因重复项整批 SQL 失败），批内同完整键首项胜出；畸形项（code/name 空白）同样逐项跳过（items 不级联 Bean Validation 的既定拍板下由服务端收集，不再以 NOT NULL 违例连坐整批）；成功项响应 `id` 经完整键回查校准（insertBatch 不回填自增主键，回查先例=投影轨）；单条 create 语义不变（唯一索引兜底），并发插入按既有契约由唯一索引拒绝 |
 | remove 未命中键 | 静默跳过（对齐原 ids 批删语义），级联软删子孙 |
-| SYNC 类型只读（T-PERM-052；API 入列 T-PERM-069） | 目标类型声明 `extra.managedMode=SYNC` 时 create/batch-create/update/move/remove 一律拒绝 **20055** `RESOURCE_EXTERNALLY_MAINTAINED`——message 按声明来源分两支：**内部来源**（`syncSourceService=access-service`，事实链路六类型 USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION + API，T-PERM-069 起）为「资源由系统事实链路维护（用户/组织/菜单/角色/类型定义/条件管理、服务接口同步 service-config/sync-v2——末项仅 API 适用），资源管理面只读: resourceTypeCode=X」；**外部来源**为「资源由外部来源维护，请到来源系统操作: resourceTypeCode=X, syncSourceService=Y」；**remove 的级联守卫覆盖删除全集（含展开的后代）**——入口虽已收紧同类型父边（T-PERM-068），DB 直写脏数据仍可能构成 MANAGED 根下含 SYNC 类型后代的跨类型子树，命中即整批拒绝不软删；读路径（tree/list/detail）不受限 |
+| SYNC 类型只读（T-PERM-052；API 入列 T-PERM-069；T-ACCESS-169 切结构化列） | 目标类型声明 `type_definition.managed_mode=SYNC` 时 create/batch-create/update/move/remove 一律拒绝 **20055** `RESOURCE_EXTERNALLY_MAINTAINED`——message 按声明来源分两支：**内部来源**（`syncSourceService=access-service`，事实链路六类型 USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION + API，T-PERM-069 起）为「资源由系统事实链路维护（用户/组织/菜单/角色/类型定义/条件管理、服务接口同步 service-config/sync-v2——末项仅 API 适用），资源管理面只读: resourceTypeCode=X」；**外部来源**为「资源由外部来源维护，请到来源系统操作: resourceTypeCode=X, syncSourceService=Y」；**remove 的级联守卫覆盖删除全集（含展开的后代）**——入口虽已收紧同类型父边（T-PERM-068），DB 直写脏数据仍可能构成 MANAGED 根下含 SYNC 类型后代的跨类型子树，命中即整批拒绝不软删；读路径（tree/list/detail）不受限 |
 
 > **resource 面 sortOrder 字段退役（T-ACCESS-036，2026-09-13）**：`resource_entity.sort_order` 全仓零读取方（列表分页 `ORDER BY id`、资源树不按该列排序），列与实体字段、SDK 双册 `ResourceCreateReq/ResourceUpdateReq/ResourceResp`、服务端 `ResourceResp/ResourceTreeResp`、`ResourceEntitySyncReq` 与 full-sync item、`ResourceTreeResp.ResourceTreeNode` 及全部写入点（管理面 create/batch-create/update、资源同步通道、service-config/sync 资源落库）一次性退役；前端提交与表单链路同批清理。仍携带 `sortOrder` 的旧载荷在反序列化层被拒（全局 ObjectMapper 严格模式，未知字段 → 400/90001 信封，与 T-PERM-053 operationCode 退役同机制）；`ResourceSortOrderRetiredTest` 锁定四 DTO 面行为。role/menu/org/type_definition 的 `sortOrder` 不在退役范围（各自在用）。
 
@@ -1775,9 +1769,9 @@ PERSONAL 的后端创建/维护/授权与用户详情角色分配入口可用，
 
 **类型授权根生命周期（T-PERM-062，2026-09-12 定案——新类型首笔授权自举）**：全新自定义类型在租户内初始可转授行为 0，apply-grant-plan 委托校验（checkCanGrant 严格无旁路，§14.1 红线维持）下无人能完成首笔授权——通过类型生命周期产生受保护的首授基座（API 类型授权已退役，不参与此机制）：
 
-- **创建即建基座**：`type-definition/create`（typeKey=resource_type）同事务向所有者角色写 CRUD 四操作位 `AUTHORITY_ROOT` 首授行（`grant_source=AUTHORITY_ROOT`；scopeAll + canGrant + 无条件 + 无实例 + 单操作位，形状由 DDL CHECK `ck_role_resource_permission_authority_root` 焊死）；所有者指针持久化于 `type_definition.extra.grantOriginRole`（`{"roleTypeCode":..,"roleExternalId":..}`，roleTypeCode 值域仅 BASIC_ROLE）——**服务端管理键**：create 请求 extra 自带该键拒绝 **20044**（合法输入通道是 `ownerRoleTypeCode/ownerRoleExternalId` 请求字段）。
+- **创建即建基座**：`type-definition/create`（typeKey=resource_type）同事务向所有者角色写 CRUD 四操作位 `AUTHORITY_ROOT` 首授行（`grant_source=AUTHORITY_ROOT`；scopeAll + canGrant + 无条件 + 无实例 + 单操作位，形状由 DDL CHECK `ck_role_resource_permission_authority_root` 焊死）；所有者指针持久化于结构化列 `type_definition.grant_origin_role_id`（合法输入通道为顶层成对字段 `ownerRoleTypeCode/ownerRoleExternalId`，`roleTypeCode` 仅接受 `BASIC_ROLE`，缺省 `BASIC_ROLE/bootstrap-admin`）——`extra` 禁止再携带 `grantOriginRole` 等旧安全键（携带一律拒绝 **20044**）。
 - **追加操作补种**：`operation-permission/create` 目标为自定义 resource_type 时同事务向同一所有者补种该操作位（不钩则死锁转移到第五个操作）；`is_system` 类型不钩（内置类型转授链收窄是既有产品选择，T-PERM-027 口径维持）。
-- **所有者变更迁移（用户定案：变更=转移而非叠加）**：`type-definition/update` 的 extra 携带不同 `grantOriginRole` → 新所有者先解析（不存在 20001/停用 20003 整单回滚），类型行落库后同事务「先清后种」重整化——软删该类型全部 AUTHORITY_ROOT 行（含已删角色/误配旧 owner 残留，杜绝误配 owner 的一次性永久扩权——AUTHORITY_ROOT 经授权页不可改删，只补不迁则旧 owner 无产品内移除通道），再向新所有者补齐该类型全部有效操作位；markRoles 覆盖旧 owners 与新 owner。未携带该键 = 保留现值（指针无「清除」语义，所有权无空态）；同值重提交 = 幂等无迁移；指针仅自定义 resource_type 可携带（其他 typeKey / is_system 类型 20044）；指针显式 null / 结构非法 20044（fail-closed）。
+- **所有者变更迁移（用户定案：变更=转移而非叠加，T-ACCESS-169 迁至顶层字段）**：`type-definition/update` 携带成对顶层字段 `ownerRoleTypeCode/ownerRoleExternalId` 指向新所有者 → 新所有者先解析（不存在 20001/停用 20003 整单回滚），更新 `type_definition.grant_origin_role_id` 后同事务「先清后种」重整化——软删该类型全部 AUTHORITY_ROOT 行（含已删角色/误配旧 owner 残留，杜绝误配 owner 的一次性永久扩权——AUTHORITY_ROOT 经授权页不可改删，只补不迁则旧 owner 无产品内移除通道），再向新所有者补齐该类型全部有效操作位；markRoles 覆盖旧 owners 与新 owner。未携带所有者字段 = 保留现值（指针无「清除」语义，所有权无空态）；仅传半边拒绝 **20044**；同值重提交 = 幂等无迁移；仅自定义 resource_type 允许迁移（其他 typeKey / is_system 类型 20044）。
 - **种子行只读**：AUTHORITY_ROOT 行经 apply-grant-plan updates/removes（含向其挂子权限）一律拒绝 **20061** `AUTHORITY_ROOT_READONLY`（对齐 AUTO_DEP 只读 20034 先例）；类型删除级联清理是类型生命周期的回收路径（T-PERM-050 级联覆盖全部 grant_source）；角色删除级联是第二回收路径（拍板 A，仅删所有者角色时触及授权根行，[历史定案原文](../archive/2026-09-26/decision-registry-before.md) 2026-09-21）。
 - **写入通道**：bootstrap 直写通道下沉为 `PermissionGrantPlanDomainService.seedGrants`（跳过 prevalidate/verifyDelegation、保留 validateSingleManualGrants + validateGrantAttributes 两条领域校验、幂等 insert-if-absent），bootstrap 固定图与类型授权根共用——「在委托不变量之外建立引导」而非开洞；checkCanGrant 与通用授权链零改动。
 - **20040 reason 细分**：委托失败（NO_PERMISSION/NO_GRANT_RIGHT）且目标为**自定义 resource_type**（is_system=false）在租户内零条可转授覆盖行（canGrant=true + 无条件 + 范围匹配 + 位覆盖，任意角色）时，message reason 改判 `TYPE_GRANT_ORIGIN_MISSING`（区分「类型未初始化」与「操作者持有面不够」；内置类型零可转授行是转授链收窄的设计状态，reason 维持原值——用户定案 2026-09-12）。
@@ -1904,14 +1898,14 @@ ResourceDependencyResp 提供 id、tenantId、源/目标实体 ID 与业务编�
 本节由 T-ACCESS-145 定稿，T-ACCESS-146～150、T-FE-080 已实现并完成联合验收。范围包括类型声明、sync/full-sync 的关系与来源身份、持久化、生命周期、候选/只读接口、SDK、授权守卫与运行时消费，以及原页面和 example 接入。验收见[任务看板](../tasks/README.md)，完整语义见[资源关系设计](resource-association.md)。
 
 - 专属类型的实例由指定业务服务维护，必须唯一归属某个主资源；通用类型的实例由 IAM 管理，业务服务维护主资源对整个通用类型的引用，不能提交实例子集。整类引用不授予权限，管理员仍可只授权其中部分实例。
-- 候选及保存继续满足 SUB_PERM；专属候选按当前主资源归属限定，通用候选来自已引用类型的全部有效实例。未声明关系能力的类型保持原行为。引用维护不授予业务服务修改 MANAGED 实例的资格。
+- 候选及保存按 `resource_type_relation` 合并判定（`ASSOCIATION_PARENT` 自动允许作为该主类型的授权子权限，与 `SUB_PERM_CHILD` 显式白名单取并集）；专属候选按当前主资源归属限定，通用候选来自已引用类型的全部有效实例。未声明关系能力的类型保持原行为。引用维护不授予业务服务修改 MANAGED 实例的资格。
 - 需要计算子权限的 query-scopes 与带父上下文 check/batchCheck 完整收集有效主授权来源；父 ALL 不遮蔽具体主授权下的子项。普通不计算子权限的布尔检查保留快速路径，条件及互斥不放宽。
 - 通用 ALL 在有效整类引用下保留全范围含义，不能改成目录实例所表达范围的并集。专属 ALL 只覆盖当前主资源的有效专属实例；“选择当前全部”保存具体实例集合，不等价于 ALL。无父上下文的原直接检查和类型级授权根不虚构主资源。
 - 解除整类引用时，清理明确依附当前主资源实例主授权、属于该通用类型的子授权；保留父 ALL 共享子项及 DIRECT/类型 ALL。解绑期间保留来源也不能在该主资源中贡献；重绑后它们可恢复，已删子授权须重新授予。
 - 删除通用实例沿现有权限门禁进行，清理该实例授权，不删除整类引用或其他实例；同名重建为新身份。停用实例保留其授权但停止实例贡献，不缩窄独立类型 ALL。删除仍被整类引用的通用类型须拒绝，先解除引用。
 - 关系模式及允许主类型声明在曾有实例、关系或用户业务授权（含软删除历史）时不可变更；AUTHORITY_ROOT 不计入业务授权。名称等普通字段仍可更新，不提供在线用途转换。
 
-**类型声明**：沿现有 `type_definition.extra` 扩展 `associationMode` 与 `associationParentTypeCodes`。模式为 `NONE`（缺省、维持原行为）、`EXCLUSIVE`（专属实例）或 `SHARED`（通用整类引用）；后两者要求非空、去重的允许主资源类型编码列表。只允许自定义 `resource_type` 声明，非法模式、显式 null、空列表、未知主类型及递归声明拒绝，不能降级为 NONE。EXCLUSIVE 必须为 SYNC，SHARED 必须为 MANAGED；主类型须为 NONE 且由合法业务服务 SYNC 维护，专属类型与主类型来源须一致。允许主类型声明不得包含自身或另一个关联类型。系统内置类型保持原声明，不隐式启用。模式及允许主类型变更守卫覆盖当前和历史实例、作为主/子目标的关系及非 AUTHORITY_ROOT 业务授权，不因授权或所属角色已删除而解锁；树锁内以数据库事实核验。
+**类型声明（T-ACCESS-169 结构化升级）**：通过 `type-definition/create|update` 请求体顶层强类型字段 `associationMode` 与 `associationParentTypeCodes` 声明（分别持久化至 `type_definition.association_mode` 与逻辑关系表 `resource_type_relation(relation_kind='ASSOCIATION_PARENT')`；禁止再写入 `type_definition.extra`，携带旧键拒绝 20044）。模式为 `NONE`（缺省、维持原行为）、`EXCLUSIVE`（专属实例）或 `SHARED`（通用整类引用）；后两者要求非空、去重的允许主资源类型编码列表（全大写标准化，上限 200）。只允许自定义 `resource_type` 声明，非法模式、空列表、未知主类型及递归声明拒绝，不能降级为 NONE。EXCLUSIVE 必须为 SYNC，SHARED 必须为 MANAGED；主类型须为 NONE 且由合法业务服务 SYNC 维护，专属类型与主类型来源须一致。允许主类型声明不得包含自身或另一个关联类型。系统内置类型保持原声明，不隐式启用。模式及允许主类型变更守卫覆盖当前和历史实例、作为主/子目标的关系及非 AUTHORITY_ROOT 业务授权，不因授权或所属角色已删除而解锁；树锁内以数据库事实核验。
 
 **发布复用现有资源 sync/full-sync**：不新增独立关系写端点或第二套版本账本。在 `ResourceEntitySyncReq` 和 FULL item 上增加：
 
@@ -1974,15 +1968,15 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 
 **类型投影删除的剩余交错边界**：资源删除及包含 resource_type 的类型删除已与授权写入共持 RESOURCE_ENTITY 锁；纯 user_type/role_type 删除中的 TYPE_DEFINITION 投影级联尚未共持该锁，仍可能留下 fail-closed 悬挂授权及 INLINE 孤儿。该路径沿既有接受边界由重建/清理 runbook 兜底，不能扩大为全部资源删除的豁免；共同锁实际落实或影响变化时复核。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 83 行；T-PERM-072 已关闭的范围不再保留例外）。
 
-**type-definition 契约要点（T-PERM-023 收口，2026-08-28）**：
+**type-definition 契约要点（T-PERM-023 收口，T-ACCESS-169 结构化升级）**：
 
-- `create`：`{typeKey, typeCode?, name, description?, sortOrder?, extra?, ownerRoleTypeCode?, ownerRoleExternalId?}`——`typeValue` 由服务端在 tenant+typeKey 内自动分配（全量行含软删行 max+1，软删不复用；`typeKey=resource_type` 另跳过[§13](#contract-section-13) 登记的退役 type_value，如全新租户第一个新建的资源类型为 32）；`typeCode` 留空按 `<TYPEKEY大写>_<typeValue>` 生成（如 `RESOURCE_TYPE_12`），显式提供时查重（重复 20049；DB 唯一索引对并发窗口与生成码被显式码抢占的场景兜底，同映射 20049）；`isSystem` 不可由 API 创建（固定 false，系统预置仅走租户初始化种子）。`ownerRole*` 仅 `typeKey=resource_type` 消费（T-PERM-062，2026-09-12 定案）：类型所有者角色业务键（与授权页同一套键），必须成对提供、缺省 `BASIC_ROLE/bootstrap-admin`；`roleTypeCode` 值域仅 `BASIC_ROLE` 功能角色——容器角色（ORG/POSITION/GROUP_ROLE）携带拒绝 **20044**（授权根是「该类型全部实例可转授」的类型级行，挂容器角色等于给全体容器成员发转授权，且种子行 20061 只读无逐行移除通道；2026-09-12 claude 外评定案）；所有者角色不存在（**20001**）/停用（**20003**）整单回滚，不存在「已建类型但无所有者」中间态。
-- `update` 补显式清空（T-API-004，§2.7 统一协议）：`descriptionClear` true 经 UpdateEntity 真实落 NULL（与 `description` 同传 400、description 空白 400）；**`extraClear` 任何非 null 值拒绝 20044 `PERM_INVALID_PARAM`**——type extra 含服务端管理键（所有权声明 `managedMode`/`syncSourceService` + 授权根指针 `grantOriginRole`，指针无清除语义），不支持整体清空（U006 拍板 2026-09-24）；移除业务键（如 `max_depth`）= 提交编辑后的 extra。前端编辑表单对「原 extra 非空且表单清空」提交前拦截提示。管理台的类型表单（T-FE-087，前端行为，本节契约不变）：值合法的所有权声明、关联声明与所有者指针经各自的明确字段修改，不出现在「扩展属性」文本框；文本框里出现值合法的这些键时提交前拦截；两段在提交时合并为一个 `extra` 字符串。
-- `list`：`{typeKey?, keyword?, pageNum?, pageSize?}` → 分页结构（§2.3）；`keyword` 匹配 name/typeCode（LIKE，大小写敏感），排序 `sort_order, id`；分页参数均不传 = 字典首批（上限 200，更多数据按 hasNext 翻页；先例 `/system-config/list`），供下拉数据源消费。资源与操作、接口映射、授权页和冲突规则的完整类型候选统一由前端 loadAllTypeDefs 按 hasNext 续页；后续页失败不提交部分候选。
+- `create`：`{typeKey, typeCode?, name, description?, sortOrder?, extra?, managedMode?, syncSourceService?, associationMode?, associationParentTypeCodes?, subPermChildTypeCodes?, ownerRoleTypeCode?, ownerRoleExternalId?}`——`typeValue` 由服务端在 tenant+typeKey 内自动分配（全量行含软删行 max+1，软删不复用；`typeKey=resource_type` 另跳过[§13](#contract-section-13) 登记的退役 type_value）；`typeCode` 留空按 `<TYPEKEY大写>_<typeValue>` 生成，显式提供时查重（重复 20049）；`isSystem` 固定 false。`managedMode`/`syncSourceService`/`associationMode`/`associationParentTypeCodes`/`subPermChildTypeCodes`/`ownerRole*` 仅 `typeKey=resource_type` 消费（非 `resource_type` 携带拒绝 **20044**）。`ownerRole*` 必须成对提供、缺省 `BASIC_ROLE/bootstrap-admin`、`roleTypeCode` 仅 `BASIC_ROLE`（容器角色拒绝 **20044**），解析后写入 `type_definition.grant_origin_role_id`；角色不存在（**20001**）/停用（**20003**）整单回滚。`subPermChildTypeCodes` 写入 `resource_type_relation(relation_kind='SUB_PERM_CHILD')`，禁止包含通配符 `*`、自身类型或不存在的资源类型（均拒绝 **20044**）。`extra` 仅存纯业务扩展 JSON，携带已晋升旧安全键（`managedMode`/`syncSourceService`/`associationMode`/`associationParentTypeCodes`/`grantOriginRole`）一律 fail-closed 拒绝 **20044**。
+- `update`：`{typeId, name?, description?, descriptionClear?, sortOrder?, extra?, extraClear?, managedMode?, syncSourceService?, associationMode?, associationParentTypeCodes?, subPermChildTypeCodes?, ownerRoleTypeCode?, ownerRoleExternalId?}`——`descriptionClear=true` 与 `extraClear=true` 经 `UpdateEntity` 真实落 NULL（各自与对应值同传拒绝 400/20044，空白拒绝 400）；未传的强类型字段沿用当前值；`managedMode` 切回 `MANAGED` 时自动清空 `syncSourceService`，`associationMode` 切回 `NONE` 时自动清空 `associationParentTypeCodes`；`subPermChildTypeCodes` 传空数组 `[]` 清空该类型的普通子权限白名单。仅自定义 `resource_type` 允许携带成对 `ownerRoleTypeCode`/`ownerRoleExternalId` 迁移 `grant_origin_role_id`（同事务先清后种重整化 `AUTHORITY_ROOT`）。
+- `detail`/`list` 响应 `TypeDefinitionResp` 顶层返回强类型字段：`managedMode`、`syncSourceService`、`associationMode`、`associationParentTypeCodes`、`subPermChildTypeCodes`、`grantOriginRoleId`、`ownerRoleTypeCode`、`ownerRoleExternalId` 及纯业务 `extra`。`list` 分页/排序/门禁规则不变（类型级 `TYPE_DEFINITION:VIEW` 或任一实例级 VIEW）。
 
-**resource_type 类型所有权声明（T-PERM-052，2026-09-05 定案）**：`create`/`update` 的 `extra` 可携带类型级所有权声明，约定键 `managedMode`（`MANAGED`=缺省，管理面维护 / `SYNC`=外部同步维护）与 `syncSourceService`（`mode=SYNC` 时必填，须为已注册、未软删且 `status=1` 启用的服务——与运行时同步入口同规则（codex 外评 P2 对齐，仅查注册非空会保存出无人可写的锁死类型）；保留内部来源（如 `admin-service`）拒绝声明（运行时拒绝其冒充）；`type_key` 非 resource_type 携带此二键保存拒绝 20044）。规则：SYNC 类型归声明来源服务独占同步（§19.1 门禁），管理面 create/update/move/remove 只读（§12，20055）；声明有效值变更（含删键隐式切回 MANAGED——extra 为整串替换语义）：**系统预置类型（is_system=true）所有权声明钉死不可变更**（**20056** `TYPE_OWNERSHIP_CHANGE_CONFLICT`，2026-09-05 codex 外评定案——事实链路类型空行翻转后事实写入方照旧写即双 writer，无需并发）；自定义类型在类型下存在有效资源行时拒绝（无有效行才可改，2026-09-05 用户定案）；读取侧 extra 损坏按 MANAGED 处理（fail-closed）。外部服务接入流程：`service-config/save` 注册服务 → `type-definition/create` 建自有类型并声明 `managedMode=SYNC` + 来源 → 调 `resource-entity/sync|full-sync`。内部来源：`syncSourceService=access-service` 仅 is_system 预置类型可声明（豁免服务注册校验）——USER/ORG/MENU/ROLE/TYPE_DEFINITION 六类事实链路类型由种子声明（前四类行经用户/组织/菜单/角色管理自动维护；原 ADMIN_FILE 文件夹实例类型已随 T-ACCESS-165 移除；TYPE_DEFINITION 类型定义实例（code=`{typeKey}:{typeCode}` 复合业务键）由 type-definition 写路径同事务投影 + bootstrap 自愈补种产出，T-PERM-051；CONDITION 管理页条件实例（code=条件 code，租户内唯一）由条件写路径同事务投影 + bootstrap 自愈补种产出（仅 source=MANAGED——INLINE 内联条件不投影，无资源身份消费者，T-PERM-048 定案⑤）；外部同步与管理面资源 CRUD 均拒绝，20055 message 指向事实链路管理入口）；来源编码禁止首尾空白（校验按 trim、运行时按原值精确匹配，空白会造出无人可同步的锁死类型，保存拒绝 20044）；已知键显式 null 保存拒绝 20044（与「清除声明=删除键」语义歧义，fail-closed）；未知键开放不视为声明（extra 是通用扩展位，拼错键=无声明按缺省 MANAGED——codex 外评定案）；`API` 类型禁止经本接口声明 SYNC（T-PERM-069，2026-09-18 Q-008「仅 API 收紧」定案：所有权由种子钉死 SYNC+access-service——唯一事实入口=service-config 接口声明通道（§19.8）+bootstrap 固定图，管理面资源 CRUD 20055、外部 resource-entity/sync 一律拒绝；SERVICE 维持 MANAGED——新 SERVICE 行唯一通道=管理面手工建行，做按服务实例级授权目标行，收紧即零 writer）。`remove`：类型下存在有效资源行时不可删除（20056，与声明变更守卫同款——软删类型会让其行成为外部源与管理面都无法触达的永久孤儿；评审批次补齐）。**T-PERM-050（2026-09-09 定案级联）**：`remove` 同事务级联软删被删 resource_type 的全部有效操作定义行（含创建联动预置的 CRUD 四操作位，对称于创建语义——根治「删类型留 4 条永久孤儿操作行、列表过滤后不可见且无清理入口」）与该类型下有效授权行（正常流仅剩 scope_all 类型级行：资源行已被行数守卫拒绝、实例级授权随资源删除级联；防御性含引用已软删资源行的残留实例行），markRoles 提交后失效受影响角色快照（操作定义缓存已随 T-PERM-113 退役，无 per-type 失效）；级联面限定 `type_key=resource_type`（type_value 仅 tenant+type_key 内唯一，user_type/role_type 同值删除不得误伤 resource_type 空间）。存量孤儿订正语句登记 rebuild-runbook。**T-PERM-056（2026-09-09 用户定案删除保护）**：`remove` 对主体类型补引用面守卫——user_type/role_type 下存在有效 `abstract_user`/`abstract_role` 行时整批拒绝（20056，message 列冲突 typeCode；管理员须先删/迁走该类型用户/角色再删类型——用户/角色是业务主体数据不级联，对齐 resource_entity 面=守卫先例而非操作位/投影=级联先例）。并发语义：role_type 面与角色写入口共持 ABSTRACT_ROLE 树写锁并锁内重读（管理面 updateRole/moveRole 与角色 sync/full-sync 均持同锁；自定义 role_type 角色行的唯一**创建**入口是角色 sync/full-sync——管理面 createRole 经 RoleType 枚举校验只接受种子类型），闭合「守卫查零行→并发建该类型角色→删除落库」交错；user_type 面类型删除尚未接入共同主体事务锁，保留 best-effort 守卫（T-PERM-056 接受边界；主体写入虽已共用 PG106，但不代表类型删除已参与互斥，见[公共锁覆盖](redis-transaction-locks.md#subject-lifecycle-lock)），极窄交错残留由 typeValue 软删不复用兜底（孤儿 user_type 值永不撞新类型，后果同存量孤儿=列表反解缺项，无越权通道），存量孤儿检测语句登记 rebuild-runbook。门禁（2026-09-03 放宽定案，用户决策）：类型级 TYPE_DEFINITION:VIEW **或任一实例级 VIEW** 均可查询——与登录权限串投影口径对齐（权限串全集含实例级授权；此前仅认类型级，出现「前端 hasPerms 探查通过、后端拒绝」的口径不一致，T-FE-018 评审发现）；`detail` 维持按目标实例校验 VIEW、写操作维持类型级/实例级 MANAGE 不变。**T-PERM-051（2026-09-07 收口）**：实例业务键统一为复合键 `{typeKey}:{typeCode}`（typeCode 仅 tenant+type_key 内唯一，种子 user_type 与 resource_type 均有 USER/SERVICE 同名行，裸 code 跨族撞 uk_resource_entity，2026-09-05 定案）——四处门禁消费方全部迁移：`list`/`count` 实例判定、`detail`/`update` 编码轨（原 type_definition.id 字符串系 ID 空间错位）、`remove` 批量编码轨（原 id 直传实体轨，同款错位）；投影行由写路径同事务维护（create 联动 / name 变更同步 / 软删级联投影行与投影行下授权行，deleteResources 同款级联语义）+ bootstrap 自愈补种存量行（幂等，2026-09-07 用户定案启动自愈对齐 T-ADMIN-025 先例；runbook 登记订正语句兜底）；授权页 TYPE_DEFINITION 实例按资源选择器既有模式呈现（类型已声明 SYNC+access-service，资源管理面只读 20055）。全拒判定按去重复合键集比较 fail-closed 拒绝（跨 type_key 重码曾致 fail-open，2026-09-03 修复；复合键行级唯一后去重语义不变，2026-09-07 随 T-PERM-051 迁移）。
+**resource_type 类型所有权声明（T-PERM-052 定案，T-ACCESS-169 迁至表列）**：所有权声明持久化于 `type_definition.managed_mode`（`MANAGED` 缺省 / `SYNC`）与 `type_definition.sync_source_service`（`CHECK` 约束保证 `MANAGED` 必 NULL、`SYNC` 必非空）。新建或将 `(managedMode, syncSourceService)` 变更为外部 `SYNC` 来源时，`syncSourceService` 须为已注册启用服务（`access-service` 仅 `is_system=true` 系统预置七类 USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION/API 种子声明；`API` 钉死 `SYNC+access-service`；其余保留内部来源拒绝 20044）；`update` 若未改变 `(managedMode, syncSourceService)` 有效值，即使原来源服务当前已停用，仍允许编辑名称、描述、扩展属性、子权限白名单与所有者角色（停用服务拦截同步写入由同步入口单独负责）。规则：SYNC 类型归来源服务独占同步（§19.1），管理面 CRUD 只读（20055）；系统预置类型所有权声明不可变更（20056）；自定义类型存在有效资源行时不可变更所有权声明（20056）或关联模式（20081）。`remove`：类型下存在有效资源行/用户行/角色行拒绝 **20056**，仍被关联引用拒绝 **20081**；删除自定义 `resource_type` 同事务级联软删操作定义、类型授权行与 `TYPE_DEFINITION` 投影行，并物理删除其在 `resource_type_relation`（主/子两端）与 `biz_domain_resource_type` 的逻辑关系行，提交后失效 `TYPE_VALUE`/`TYPE_CODE` 缓存与受影响角色快照。
 
-**类型所有者与角色删除（T-PERM-099，2026-10-03 用户拍板）**：所有者角色的删除受引用守卫保护——`abstract-role/remove`（§10.3）对最终删除集内被 `extra.grantOriginRole` 显式引用的角色、或命中无指针类型缺省所有者（`BASIC_ROLE/bootstrap-admin`，is_system 预置类型 extra 无指针按运行时解析口径同源命中）的角色整批拒绝 **20073** `ROLE_GRANT_ORIGIN_CONFLICT`（判定含级联子孙——级联路径同样回收 AUTHORITY_ROOT 种子）。动机：删除所有者会随角色授权回收清掉该类型的 AUTHORITY_ROOT 种子行（T-PERM-072「授权根随角色消亡」），类型保留即无人能通过该类型首授/转授资格检查（`checkCanGrant` 20040），悬挂指针另使追加操作位解析失败整单回滚——属「可恢复但隐性」的数据完整性陷阱。**恢复/迁移路径**：删除前先经 `type-definition/update` 携带新 `extra.grantOriginRole` 迁移所有者（同事务先清后种重整化，T-PERM-062 迁移语义），迁移完成后原所有者角色即可删除；误删的存量锁死场景同此路径恢复（`updateType` 指针覆盖 + 授权根重建）。坏指针结构行（合法 JSON、`grantOriginRole` 非对象/显式 null——非法 JSON 被 jsonb 列挡下不可能存在）不匹配任何角色，不构成引用；其修复通道=updateType 覆盖合法 extra，守卫不放大存量数据问题。并发语义（对齐 T-PERM-056 user_type 面 best-effort 先例）：守卫反查与 createType（新类型指向待删角色）/updateType（指针迁移）不共锁——createType 侧交错由其指针解析自愈（角色已删则 20001 整单回滚），「守卫读在 createType 提交前」的极窄交错可产出悬挂指针新类型，后果与存量悬挂同态、同 updateType 修复通道；updateType 侧交错方向保守（守卫读到旧指针→多拒一次，重删即可）。
+**类型所有者与角色删除（T-PERM-099，T-ACCESS-169 切结构化列）**：`abstract-role/remove`（§10.3）按 `type_definition.grant_origin_role_id`（含未显式设值类型对应的缺省所有者 `BASIC_ROLE/bootstrap-admin`）检查引用——若最终删除集（含级联子孙）命中任意有效 `resource_type` 的所有者角色，整批拒绝 **20073** `ROLE_GRANT_ORIGIN_CONFLICT`。恢复/迁移路径：先经 `type-definition/update` 携带新 `ownerRoleTypeCode`/`ownerRoleExternalId` 迁移所有者并重建 `AUTHORITY_ROOT`，再删除原角色。
 
 <a id="contract-section-13-2"></a>
 ### 13.2 operation-permission（/api/access/operation-permission/*）
@@ -1998,7 +1992,7 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 > 操作权限端点的业务键定位、类型查询参数、响应字段与授权根联动契约与 resource-entity 同节成文，见 §12.1（原册 §12 整节迁移，语义零变化）。
 
 <a id="contract-section-14"></a>
-## 14. domain 能力（业务域与域配置）
+## 14. domain 能力（业务域）
 <a id="domain-classify"></a>
 
 <a id="contract-section-14-1"></a>
@@ -2012,37 +2006,27 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 | `POST /api/access/biz-domain/update`      | 更新业务域           |
 | `POST /api/access/biz-domain/remove`      | 删除业务域，支持批量 |
 
-**biz-domain 契约要点（T-PERM-026 收口，2026-08-29）**：
+**biz-domain 契约要点（T-PERM-026 收口，T-ACCESS-169 合并域分类）**：
 
-- `detail`/`update` 切业务键 `code` 定位（`uk_biz_domain(tenant_id, code)`，软删行不占用；detail/update 的定位键由内部主键退役——`remove` 仍收 `{ids}` 批量软删、`BizDomainResp` 保留 `id`，type-definition 先例）：`detail` 请求 `{domainCode}`，未知编码返回 `data=null` 不抛错（role detail 先例）；`update` 请求 `{domainCode, name?, description?}`——`code` 不可改（改 code 等于新建新域），`name/description` 为 null 表示不更新、`description` 传空串表示显式清空；未命中 **20017** `DOMAIN_NOT_FOUND`。
-- `list`：`{keyword?, pageNum?, pageSize?}` → 分页结构（§2.3）；`keyword` 匹配 code/name/description（LIKE，大小写敏感），排序 `code, id`；分页参数均不传 = 字典首批（上限 200，更多数据按 hasNext 翻页；先例 `/system-config/list`）。门禁 DOMAIN:VIEW 类型级（与 detail 同级，先于查询避免存在性泄露）。
-- `create`：`{code, name, description?, global?}`——编码重复拒绝 **20052** `DOMAIN_CODE_DUPLICATE`（预查 + `uk_biz_domain` 唯一索引 DIVE 兜底同映射，TypeDefinition 先例）；`global` 可选默认 false（null 同 false），**T-PERM-046（2026-09-09）**：true=创建全局域，每租户仅一个——已存在时预查拒绝 **20057** `DOMAIN_GLOBAL_EXISTS`，并发窗口由 `uk_biz_domain_global` 唯一索引兜底同映射（约束名带引号精确匹配，防 `uk_biz_domain` 前缀误吞）；`global` 创建后不可变（update 请求体不含此字段，换轨=新建域）；全局域不可删保护既有（20051）；全局域范围=CLASSIFY 声明或动态补集（有声明按声明、无声明退「未被其他域认领」补集，用户定案 2026-09-09，DomainClassifyService 消费）。前端 create 表单加「全局域」开关（已存在全局域时禁用+提示，预判失败由 20057 兜底）。
-- `remove` 删除保护（**20051** `DOMAIN_DELETE_CONFLICT`，message 区分原因）：全局域（`global=true`，每租户唯一）不可删；域下仍存在有效 `domain_config` 行时引用检查拒删（schema「删除前检查引用」落地，需先删除该域下配置）；整批校验失败则整批不变更。
-- `BizDomainResp` 含 `global` 字段（是否全局域，前端预判禁删）；`create`/`update` 请求体字段长度与格式校验对齐 schema 列宽（code 64 大写字母开头+大写/数字/下划线、name 128、description 512）。
-- 权限门禁：读（list/detail）`DOMAIN:VIEW`；写（create/update/remove）`SYSTEM_CONFIG:MANAGE`。DOMAIN:VIEW 已补入空库 bootstrap 固定图（无授予起点死锁防护，沿 OPERATION_LOG:VIEW 先例——该权限码已随 T-ACCESS-164 退役）。
+- `detail`/`update` 按业务键 `code` 定位：`detail` 请求 `{domainCode}`，未知编码返回 `data=null`；`update` 请求 `{domainCode, name?, description?, classificationDeclared?, resourceTypeCodes?}`——`code` 不可改，未传 `classificationDeclared`/`resourceTypeCodes` 保持现有归类不变；未命中 **20017** `DOMAIN_NOT_FOUND`。
+- `create`：`{code, name, description?, global?, classificationDeclared?, resourceTypeCodes?}`——编码重复 **20052** `DOMAIN_CODE_DUPLICATE`；`global=true` 每租户唯一（冲突 **20057** `DOMAIN_GLOBAL_EXISTS`）且创建后不可变。
+- **结构化域分类（T-ACCESS-169 取代原 `domain_config(CLASSIFY)`）**：
+  - `classificationDeclared`（布尔，持久化于 `biz_domain.classification_declared`）与 `resourceTypeCodes`（大写资源类型编码数组，上限 200，持久化于逻辑关系表 `biz_domain_resource_type`）表达该域归类声明。
+  - `classificationDeclared=false` 与非空 `resourceTypeCodes` 互斥（拒绝 **20044**）；`update` 时 `classificationDeclared=true` 必须伴随非 null 的 `resourceTypeCodes`（省略拒绝 **20044**，清空须显式传 `[]`；`create` 允许省略并建为空声明）；`resourceTypeCodes` 含空白、通配符 `*`、非法字符、重复项或超 200 项拒绝 **20044**，含不存在资源类型拒绝 **20007** `RESOURCE_TYPE_NOT_FOUND`；显式传入 `resourceTypeCodes`（含空数组 `[]`）且未设 `classificationDeclared=false` 时自动置 `classificationDeclared=true`。
+  - 全局域双态语义：`classificationDeclared=false` 时动态补集（全部有效资源类型减去所有非全局域认领类型）；`classificationDeclared=true` 时按 `biz_domain_resource_type` 显式清单收窄（空清单即全局域零类型）。
+  - 同一资源类型允许归属多个业务域；反查单域归属（`DomainClassifyService.findDomainIdsByTypeCodes`）按 `biz_domain.id ASC` 确定性排序，未命中非全局域则兜底全局域。
+- `list`：`{keyword?, pageNum?, pageSize?}` → 分页结构（§2.3），排序 `code, id`。门禁 `DOMAIN:VIEW`。
+- `remove` 删除保护（**20051** `DOMAIN_DELETE_CONFLICT`）：全局域（`global=true`）不可删；域下仍存在 `biz_domain_resource_type` 映射行时拒删（需先经 `update` 清空归类）；整批校验失败整批不变更。
+- `BizDomainResp` 返回 `{id, tenantId, code, name, description, global, classificationDeclared, resourceTypeCodes, createdAt}`。
+- 权限门禁：读（list/detail）`DOMAIN:VIEW`；写（create/update/remove）`SYSTEM_CONFIG:MANAGE`。
 
 <a id="contract-section-14-2"></a>
-### 14.2 domain-config（/api/access/domain-config/*）
+### 14.2 domain-config（已随 T-ACCESS-169 退役）
 
-域配置的 SUB_PERM 按主资源类型被授权页子权限允许集读取，CLASSIFY 用于资源类型域分类；不需要用户在授权页再选择域。
+`domain_config` 表及 `/api/access/domain-config/{list,detail,save,remove}` 四个端点已随 T-ACCESS-169 移除，错误码 `20018`（`DOMAIN_CONFIG_NOT_FOUND`）与 `20058`（`DOMAIN_CONFIG_CONCURRENT_CONFLICT`）退役且不复用：
 
-| 接口                                            | 说明                   |
-| ----------------------------------------------- | ---------------------- |
-| `POST /api/access/domain-config/list`             | 查询域配置             |
-| `POST /api/access/domain-config/detail`           | 查询单条域配置         |
-| `POST /api/access/domain-config/save`             | 幂等保存域配置         |
-| `POST /api/access/domain-config/remove`           | 删除域配置             |
-
-**domain-config 契约要点（T-PERM-026 收口，2026-08-29）**：
-
-- `save`（upsert）：`{domainCode, configType, extra}`——按 `domainCode+configType` 查存在则 update `extra`、不存在则 insert（新建/编辑统一走 save）；`configType` 白名单仅接受 `SUB_PERM/CLASSIFY`（历史设想类型 SCOPE/RELATION/BINDING 未实现，写入校验拒绝）；`extra` 为 JSON 字符串，写入前经 `JsonValidationUtils` 校验（非法 JSON fail-closed，错误口径同全局 §2.3：HTTP 200 + **20044** `PERM_INVALID_PARAM`，system-config `configValue` 同款；本分章不再单列码值，2026-10-06 逐任务评审修正旧 400 残留）；未知 domainCode 拒绝 **20017** `DOMAIN_NOT_FOUND`。
-- `detail`：`{domainCode, configType}` 业务键二元组，未命中 `data=null` 不抛错。
-- `list`：`{domainCode?}` 过滤（不传全量），量小不分页（每域至多 SUB_PERM/CLASSIFY 两条）。
-- `extra` JSONB↔String 映射已确认（`JsonbStringTypeHandler`，BizDomainConfigPgIT 真库锁定）：读出为 DB 规范化 JSON 文本，语义等价、可直接再提交。
-- `extra` 字段名口径（save 仅校验 JSON 语法不校验 schema，字段名以消费方为准，PgIT 跨层锁锁定）：CLASSIFY 用 `{"resourceTypeCodes":["ORG","USER"]}`（`DomainClassifyService` 消费）；SUB_PERM 用 `{"allowed":[{"parent_type":"USER","child_types":["POSITION"]}]}`（授权链路 `assertSubPermissionAllowed` 消费，`*` 通配）。
-- 权限门禁：读（list/detail）`SYSTEM_CONFIG:VIEW`；写（save/remove）`SYSTEM_CONFIG:MANAGE`。
-- 并发语义（T-PERM-046 收口，2026-09-09）：①save 的 check-then-insert 并发双插窗口由部分唯一索引 `uk_domain_config(tenant_id, biz_domain_id, config_type) WHERE delete_flag=0` 兜底，违例映射 **20058** `DOMAIN_CONFIG_CONCURRENT_CONFLICT`（提示重试——后到者重试时另一事务已提交，转 update 分支）；②biz-domain remove 的引用检查（FOR UPDATE 域行锁）与 save 的域解析（同款域行锁）双向互斥：remove 提交后 save 解析不到软删域（20017），save 持锁插入的配置会被 remove 引用检查看到（20051 拒删）——孤儿配置窗口闭合。 remove/save 可以精确锁定域行，采用数据库同事务行锁，不另加 Redisson，以免引入额外 Redis fail-closed 依赖。
-- 全局域 CLASSIFY 声明生效（T-PERM-046 用户定案 2026-09-09）：save 目标域为全局域时 CLASSIFY 配置有真实语义（全局域实际范围=声明集，声明即收窄覆盖动态补集；GLOBAL_PLUS 隐式段同源对齐）；SUB_PERM 挂全局域继续有效（未被认领类型经反查兜底读全局域策略）。
+- 原 `CLASSIFY` 归类配置迁至 §14.1 `biz-domain`（`biz_domain.classification_declared` + `biz_domain_resource_type`）。
+- 原 `SUB_PERM` 子权限白名单迁至 §13.1 `type-definition`（`subPermChildTypeCodes`）与逻辑关系表 `resource_type_relation(relation_kind='SUB_PERM_CHILD')`，并取消 `*` 通配（`ALLOW_ALL`），只读消费见 §11.5。
 
 <a id="contract-section-15"></a>
 ## 15. rule 能力（权限条件与冲突规则）
@@ -2063,7 +2047,7 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 
 - **业务键**：管理端点 `detail`/`update`/`remove` 一律以 `code` 定位（`uk_permission_condition(tenant_id, code) WHERE delete_flag=0`，从内部主键 id/conditionId 切换；管理端点请求体不再使用内部 id——id 仅见于 Resp、授权链路 `role_resource_permission.condition_id` 引用及原 explain 排查明细——该端点已随 T-PERM-059 删除，2026-09-10）。`detail` 请求 `{conditionCode}`（ConditionDetailReq）；`update` 请求 `{code, name?, conditionRules?, enabled?, gatewayEvaluable?, description?, descriptionClear?}`（code 为定位键不可改，null 字段不更新，name≤128/description≤512 列宽校验）；`remove` 请求 `{codes:[...]}`（ConditionRemoveReq，元素 1-64 字符非空白，批量软删）。
 - **detail 收紧**：查不到抛 **20006** `CONDITION_NOT_FOUND`（原 `data:null` 宽松语义删除，对齐 resource-entity/detail 收紧定案与授权链路 apply-grant-plan 未知 conditionCode 同码）。
-- **list 全量不分页**（设计定案）：返回全量 `ItemsResp<ConditionResp>`——条件模板数量有界（租户内几十个量级，非流水表），与 domain-config/service-config「量小不分页」同款；keyword/enabled 过滤由前端本地完成（前端设计文档 §8 🔧3 登记的 ConditionListReq 分页方案据此反转）。**双轨制（T-PERM-048 收口 2026-09-11）**：list 请求体 `{includeInline?}`（ConditionListReq）——缺省/false 只返回 source=MANAGED 管理页条件（权限条件页口径：内联条件在管理页查不到也不能管理）；`includeInline=true` 含 INLINE（授权页回显内联条件名称/规则摘要用）。
+- **list 全量不分页**（设计定案）：返回全量 `ItemsResp<ConditionResp>`——条件模板数量有界（租户内几十个量级，非流水表），与 service-config「量小不分页」同款；keyword/enabled 过滤由前端本地完成（前端设计文档 §8 🔧3 登记的 ConditionListReq 分页方案据此反转）。**双轨制（T-PERM-048 收口 2026-09-11）**：list 请求体 `{includeInline?}`（ConditionListReq）——缺省/false 只返回 source=MANAGED 管理页条件（权限条件页口径：内联条件在管理页查不到也不能管理）；`includeInline=true` 含 INLINE（授权页回显内联条件名称/规则摘要用）。
 - **ConditionResp**：`{id, tenantId, code, name, conditionRules, enabled, gatewayEvaluable, source, description, createdAt, updatedAt}`——`updatedAt` 为 T-PERM-029 补齐、`source` 为 T-PERM-048 补齐（`MANAGED`/`INLINE`，值域 schema CHECK 焊死）；`conditionRules` 结构 `{logic, items[]}`（4 预置类型 DATE_RANGE/TIME_RANGE/IP_WHITELIST/IP_BLACKLIST），语义等价可直接再提交——**注意来源差异**：list/detail 为 JSONB 回读的 DB 规范化文本，create/update 直接返回本次最终接受的规则文本（未做写后反查，调用方提交的空白/键序原样保留）。**IP 条件 CIDR 参数约束（T-PERM-109，2026-10-14）**：`items[].params.cidrs` 每项须为 IP 数值字面量或 `字面量/前缀`（前缀 1-3 位纯数字且 ≤ 地址族位数，IPv4=32/IPv6=128；负前缀/超界/主机名样串拒 20031）——外部输入路径（create/update 与 INLINE）统一校验，DB 读回旧规则的仅改名/停用更新不回溯拦截；判定面任一非法项令整个 IP 条件不满足（黑名单不因反转放行）。**再提交容量边界（2026-10-06 拍板：服务端豁免+前端紧凑化）**：PG jsonb 不保存原文、读回必然重排膨胀（实测 44KiB 紧凑入 66KiB 读出）——64KiB 输入限额只量「提交原文」；更新轨对 DB 载入的旧规则仅语法校验不占限额（近限条件仅改名/停用不受阻），前端 config/条件编辑提交前 parse→stringify 紧凑化回填内容。
 - **条件双轨制（T-PERM-048 收口，2026-09-11 五项定案见 [历史定案原文](../archive/2026-09-26/decision-registry-before.md) 同日行）**：条件分两类、管理边界互斥——①**MANAGED 管理页条件**：仅权限条件页 CRUD（create 固定 source=MANAGED，不接受请求指定来源），授权页只能 conditionCode 引用；有 resource_entity(CONDITION) 实例投影（code=条件 code，status 镜像 enabled），可被实例级授权；②**INLINE 内联条件**：仅授权页随 apply-grant-plan 产生（§11.4 inlineCondition），由创建它的一个 MANUAL 授权拥有、禁止用户显式共享；系统派生 AUTO_DEP 可直传同一条件身份（见 [自动授权设计 §6.4](dependency-auto-grant.md#64-diff撤销与条件回收)）（code 自动生成 `inline-` 前缀、enabled 恒 true、**不建投影行**——无资源身份消费者），授权行删除/换绑时引用归零同事务回收。管理面防线（20060 `CONDITION_INLINE_NOT_MANAGEABLE`）：update/remove 遇 INLINE 行整批拒绝、detail 拒绝、apply-grant-plan 的 conditionCode 引用轨遇 INLINE 行拒绝（用户不可显式共享的 API 焊点——引用轨值域恒 MANAGED）。
 - **权限门禁（T-PERM-048 定案④升级实例级）**：读（list/detail）无门禁（2026-08-08 产品确认：条件规则全租户开放、非敏感）；写 create = CONDITION:CREATE **类型级**（scope_all）维持；update/remove 升**实例级** CONDITION:UPDATE@{code} / DELETE@{code}（经 resource_entity(CONDITION).code=条件 code 投影解析，业务编码轨同款——原参照系 USER:MANAGE 已随 T-ACCESS-034 退役，门禁细码化为 UPDATE/DELETE；投影行缺失 fail-closed）——bootstrap 固定图与存量授权全为 scope_all 三档，类型级（scopeAll）判定天然覆盖全部实例，升级**零破坏**（实例级授权此前配不进，不存在会被降权的存量行）。remove 实例级全有或全无（getDeniedResourceCodes 批量，任一 code 拒绝整批不变更）。CONDITION 的 CREATE/UPDATE/DELETE 三档独立，非 MANAGE 聚合（与 RESOURCE/OPERATION 的 CREATE+MANAGE 两档不同）。
@@ -2910,7 +2894,7 @@ full-sync 接口在顶层成功响应壳的基础上，额外在 `data.detail` �
 语义（与 `SyncTypeGuard` 实现一致）：
 
 - **三个分类均可选**；某分类缺失或为空数组 = 该分类无任何权限（对应链路同步全部 `SECURITY_DENIED`）。
-- **资源维度已退役（T-PERM-052，2026-09-05 定案）**：原 `resourceTypeCodes` 字段删除——resource-entity 同步通道改由**类型级所有权声明**判定（`type-definition` 的 `extra.managedMode=SYNC` + `extra.syncSourceService`，见 §19.1），服务侧不再声明资源类型；保存含 `resourceTypeCodes` 字段直接拒绝（防旧结构配置误导）。
+- **资源维度已退役（T-PERM-052，2026-09-05 定案；T-ACCESS-169 切结构化列）**：原 `resourceTypeCodes` 字段删除——resource-entity 同步通道改由**类型级所有权声明**判定（`type_definition` 结构化列 `managed_mode=SYNC` + `sync_source_service`，见 §13.1/§19.1），服务侧不再声明资源类型；保存含 `resourceTypeCodes` 字段直接拒绝（防旧结构配置误导）。
 - **三条链路的最小映射**：主体同步校验 `subjectTypeCode`；角色同步校验 `roleTypeCode`；用户角色同步校验写入事实使用的 `subjectTypeCode` + `roleTypeCode` + `sourceType`（`relationKey` 角色类型为引用，不要求声明）；资源同步走类型级所有权门禁（不经本白名单）。
 - **GROUP_ROLE 例外（T-PERM-043）**：角色同步在白名单之外恒拒 `GROUP_ROLE`（`ROLE_TYPE_MISMATCH(20022)`，先于白名单判定）——即使服务声明了 `roleTypeCodes: ["GROUP_ROLE"]` 也不生效。
 - **预置类型（T-PERM-124）**：`abstract-role` 同步只接受自定义 `role_type`，声明 `BASIC_ROLE`、`PERSONAL` 不生效（入口 `ROLE_TYPE_MISMATCH(20022)`，先于白名单判定）；成员关系同步声明 `BASIC_ROLE` 后可绑定，声明 `PERSONAL` 不生效。见 §10.6。
@@ -3106,8 +3090,7 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 | `20014` | PERMISSION_NOT_CHILD | [§11.4](#contract-section-11-4) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20015` | PERM_USER_NOT_FOUND | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20016` | PERM_USER_ALREADY_EXISTS | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
-| `20017` | DOMAIN_NOT_FOUND | [§14.1](#contract-section-14-1)、[§14.2](#contract-section-14-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
-| `20018` | DOMAIN_CONFIG_NOT_FOUND | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
+| `20017` | DOMAIN_NOT_FOUND | [§14.1](#contract-section-14-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20019` | DEPENDENCY_NOT_FOUND | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20020` | CONFLICT_RULE_NOT_FOUND | [§15.2](#contract-section-15-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20021` | TYPE_CODE_NOT_FOUND | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
@@ -3134,14 +3117,13 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 | `20046` | LOCAL_PROJECTION_DEPENDENCY_MISSING | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20049` | TYPE_DEFINITION_CODE_DUPLICATE | [§13.1](#contract-section-13-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20050` | ROLE_PARENT_INVALID | [§10.3](#contract-section-10-3) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
-| `20051` | DOMAIN_DELETE_CONFLICT | [§14.1](#contract-section-14-1)、[§14.2](#contract-section-14-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
+| `20051` | DOMAIN_DELETE_CONFLICT | [§14.1](#contract-section-14-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20052` | DOMAIN_CODE_DUPLICATE | [§14.1](#contract-section-14-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20053` | RESOURCE_PARENT_INVALID | [§12.1](#contract-section-12-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20054` | DEPENDENCY_DUPLICATE | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20055` | RESOURCE_EXTERNALLY_MAINTAINED | [§5](#contract-section-5)、[§12.1](#contract-section-12-1)、[§13.1](#contract-section-13-1)、[§17.1.6](#contract-section-17-1-6)、[§19.1](#contract-section-19-1)、[§19.8](#contract-section-19-8)、[§21.2](#contract-section-21-2)、[§24.2](#contract-section-24-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20056` | TYPE_OWNERSHIP_CHANGE_CONFLICT | [§13.1](#contract-section-13-1)、[§21.2](#contract-section-21-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20057` | DOMAIN_GLOBAL_EXISTS | [§14.1](#contract-section-14-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
-| `20058` | DOMAIN_CONFIG_CONCURRENT_CONFLICT | [§10.4](#contract-section-10-4)、[§14.2](#contract-section-14-2) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20059` | CONDITION_REFERENCED_BY_GRANTS | [§15.1](#contract-section-15-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20060` | CONDITION_INLINE_NOT_MANAGEABLE | [§11.4](#contract-section-11-4)、[§15.1](#contract-section-15-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `20061` | AUTHORITY_ROOT_READONLY | [§11.4](#contract-section-11-4)、[§12.1](#contract-section-12-1)、[§13.1](#contract-section-13-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
@@ -3233,13 +3215,13 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 7. **范围权限**：`query-scopes = DIRECT 直接范围权限 ∪ DEPENDENT 子权限范围权限`，并支持 `parentOperationCodes[]` 与 `scopeOperationCodes[]` 多操作查询。
 8. **全量范围**：`role_resource_permission` 保留内部 `scope_all` 字段；对外协议使用 `scopeMode=ALL` 显式表示某资源类型下的全量范围权限；空 `items=[]` 不表示全量。
 9. **类型模型**：对外 API 使用 `subjectTypeCode/resourceTypeCode/roleTypeCode`，内部存储继续使用 `type_value INT`，通过 `type_definition` 缓存解析；`type_value` 在同一 `tenant_id + type_key` 内全局唯一。
-10. **业务域模型**：角色、资源等实体**不内嵌 `bizDomainId` 列**，域分类通过 `domain_config` 表的 `CLASSIFY` 配置实现（按 `resourceTypeCode` 关联，管理查询经 `DomainClassifyService.matchesTypeCode/getClassifiedTypeCodes` 按 ALL / GLOBAL_PLUS / DOMAIN_ONLY 三种模式过滤，批量上下文走 `preloadCoveredTypeCodes` 预载，见 §2.4）；**查询管线不做按域的对象过滤，仅按域分类过滤资源类型**（`queryResources`/`queryScopes` 经 `DomainClassifyService(GLOBAL_PLUS)` 分类过滤）；对外管理接口的 `domainCode` 参数仅做域存在性校验与同步命名空间，不参与角色/资源定位（见 §11.2/§10.4，abstract_role/resource_entity 均无域列）。（ P2-3 修正：原"传域查域+全局，不传只查全局"为旧命名空间模型残留； P2-2 同步"仅分类过滤"措辞）
+10. **业务域模型（T-ACCESS-169 简化）**：角色、资源等实体**不内嵌 `bizDomainId` 列**，域分类由 `biz_domain.classification_declared` 与逻辑关系表 `biz_domain_resource_type` 驱动（原 `domain_config(CLASSIFY)`、`DOMAIN_ONLY` 与零调用的 `matchesTypeCode`/`getClassifiedTypeCodes` 已移除），管理查询经 `DomainClassifyService.preloadCoveredTypeCodes` 按 **ALL / GLOBAL_PLUS** 两种模式一次预载覆盖集（多域重叠反查 `findDomainIdsByTypeCodes` 按 `biz_domain.id ASC` 确定性排序，见 §2.4/§14.1）；**查询管线不做按域的对象过滤，仅按域分类过滤资源类型**（`queryResources`/`queryScopes` 经 `DomainClassifyService(GLOBAL_PLUS)` 分类过滤）；对外管理接口的 `domainCode` 参数仅做域存在性校验与同步命名空间，不参与角色/资源定位（见 §11.2/§10.4，abstract_role/resource_entity 均无域列）。
 11. **接口映射**：同一路径允许多条映射，映射必填所引用的业务操作（T-ACCESS-059 起无操作引用的映射为配置故障）；经完整路由匹配与要求去重后**要求必须唯一**——无命中＝未注册拒绝（DENY），命中多条不同业务操作要求＝配置故障（20070，网关侧 503）；准入按唯一要求的候选分支 OR 评估（任一分支通过＝MAY_ENTER，非最终许可，业务侧仍做最终检查），判定序与四态以 [§25](#operation-admission-protocol) 为准（T-ACCESS-153 订正：旧「任一映射资源权限通过即允许」的多要求 OR 语义已废弃）。
 12. **委托授权**：`canGrant=true` 表示可把同一条权限授权给他人，但不得扩大资源、操作或范围；被授权对象候选范围由业务服务控制。
 13. **资源依赖方向**：`resource_dependency.resource_entity_id` 是源资源/被授权资源，`depends_on_resource_entity_id` 是被源资源依赖、需要自动补全的目标资源。
 14. **同步所有权**：服务接口同步按映射自身 `maintain_source=SERVICE_SYNC` 与 `serviceCode` 限定 FULL diff 删除范围（T-ACCESS-058 起不从资源来源推断；映射行 `extra.syncKey` 已停写）；资源依赖同步通过 `ownerServiceCode + maintainSource + syncKey`（`resource_dependency.sync_key`，非 `resource_entity.sync_key`——后者已删除）。
 15. **变更摘要枚举（已退役）**：`diff_snapshot.eventType` 与 `items[].changeType` 的固定枚举约束随租户旧审计移除（T-ACCESS-164；原 `recent-changes.impactLevel` 枚举已于 2026-09-10 随端点删除，T-PERM-059），编号保留防历史锚点断链。
-16. **子权限类型只读契约（v3.1，D5，2026-08-08 收口修订）**：授权页面子权限配置器通过 `POST /api/access/role-resource-permission/sub-perm-allowed-types`（§11.5）按父资源类型获取 SUB_PERM 允许的子资源类型并过滤选择器；请求携带目标角色业务键（domainCode/roleTypeCode/roleExternalId），门禁使用与 §11.2 list **相同的 ROLE:VIEW 权限资源与操作码，但失败响应不同**（list 失败返回空列表，本接口角色定位失败 20001、无 VIEW 抛 SecurityException 走统一访问拒绝）；`mode` 判定（ALLOW_ALL / ALLOW_LIST / ALLOW_NONE + reason 细分）与写校验 `assertSubPermissionAllowed` 完全同口径——覆盖顶层与嵌套 `"*"` 通配、多匹配项并集去重、大小写不敏感，**读写复用同一策略解析函数**；前端不硬编码允许集；本契约不改变任何写语义，不新增错误码（复用 20007/20001）。
+16. **子权限类型只读契约（v3.1，D5；T-ACCESS-169 取消通配）**：授权页面子权限配置器通过 `POST /api/access/role-resource-permission/sub-perm-allowed-types`（§11.5）按父资源类型获取允许的子资源类型并过滤选择器；请求携带目标角色业务键（domainCode/roleTypeCode/roleExternalId），门禁使用与 §11.2 list **相同的 ROLE:VIEW 权限资源与操作码，但失败响应不同**（list 失败返回空列表，本接口角色定位失败 20001、无 VIEW 抛 SecurityException 走统一访问拒绝）；`mode` 判定仅保留 `ALLOW_LIST / ALLOW_NONE`（`reason` 为 `PARENT_NOT_CONFIGURED` / `ASSOCIATION_NOT_AVAILABLE`；原 `ALLOW_ALL` 与 `"*"` 通配已随 T-ACCESS-169 移除），读写复用同一策略解析函数 `resolveSubPermissionPolicy`（合并 `resource_type_relation` 的 `ASSOCIATION_PARENT` 与 `SUB_PERM_CHILD`，大小写全大写归一）；前端不硬编码允许集；不新增错误码（复用 20007/20001）。
 17. **子权限属性系统不变量（2026-08-08 定案）**：子权限不承载条件与再授予是**系统不变量而非 UI 限制**——两种子权限 create 形态（`creates[].children[]` 与 `parentPermissionId` 挂父）的 `conditionCode` 必须为 null、`canGrant` 必须为 false（违反 -> **20043**）；`updates[]` 目标为子权限一律拒绝（20043，仅可删除）；历史异常记录只兼容读取与删除，不允许继续属性编辑；20042 不再描述 child create（子权限带条件 -> 20043 而非 20042）。
 18. **引擎显式资源 API 与实例门禁业务编码（T-ACCESS-016 定稿，2026-08-23）**：引擎便捷 API 拆分为 `hasPermissionByCode(...)`/`getDeniedResourceCodes(...)`（对外，业务编码语义）与 `getDeniedEntityIds(...)`/`hasPermissionByEntityId(...)`（仅引擎内部或已完成解析的调用方）；泛型 `<ID>`、`Object resourceId`、`toLongId()` 运行时猜测全部删除，抛异常便捷方法从引擎移除（引擎纯查询不抛 `SecurityException`，异常由调用方显式抛出：管理面能力 AppService 经 `AdminPermissionValidator` 门面、权限面 AppService if-throw）。`resource_entity(USER).code = subjectId`、`resource_entity(ROLE).code = roleId` 业务编码定稿（§2.4）；资源类型收敛映射、`type_value` 终值与扩展操作 bit 终值以 access-service-architecture §13 资源类型注册表为准（实施 T-PERM-042/T-ACCESS-018）。
 

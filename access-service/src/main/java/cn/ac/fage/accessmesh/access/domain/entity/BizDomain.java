@@ -50,9 +50,14 @@ public class BizDomain {
     private String description;
 
     /**
-     * 是否全局域（每租户仅一个全局域，其范围=有 CLASSIFY 声明按声明、无声明为未被其他域认领的资源类型）
+     * 是否全局域（每租户仅一个全局域）
      */
     private Boolean global;
+
+    /**
+     * 是否已显式声明分类范围（全局域 true 且关联表无行=显式空集，false=无声明动态补集）
+     */
+    private Boolean classificationDeclared;
 
     /**
      * 创建者用户ID

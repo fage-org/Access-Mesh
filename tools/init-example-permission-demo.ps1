@@ -65,17 +65,24 @@ function Ensure-DemoType([string]$Code,[bool]$Sync,[string]$AssociationMode = 'N
     } while ($result.hasNext)
     if ($found.Count -gt 1) { throw "Ambiguous type $Code" }
     if ($found.Count -eq 0) {
-        $extra=if ($Sync) {@{managedMode='SYNC';syncSourceService='example-service'}} else {@{managedMode='MANAGED'}}
-        if ($AssociationMode -ne 'NONE') { $extra.associationMode=$AssociationMode; $extra.associationParentTypeCodes=@('DEMO_REPORT') }
-        $null=Invoke-DemoApi '/api/access/type-definition/create' @{typeKey='resource_type';typeCode=$Code;name=$Code;extra=($extra|ConvertTo-Json -Compress)}
+        $req=@{
+            typeKey='resource_type'
+            typeCode=$Code
+            name=$Code
+            managedMode=$(if ($Sync) {'SYNC'} else {'MANAGED'})
+            associationMode=$AssociationMode
+        }
+        if ($Sync) { $req.syncSourceService='example-service' }
+        if ($AssociationMode -ne 'NONE') { $req.associationParentTypeCodes=@('DEMO_REPORT') }
+        $null=Invoke-DemoApi '/api/access/type-definition/create' $req
     } else {
-        $extra=if ([string]::IsNullOrWhiteSpace($found[0].extra)) {@{}} else {$found[0].extra | ConvertFrom-Json -AsHashtable}
-        $mode=if ($extra.ContainsKey('managedMode')) {$extra.managedMode} else {'MANAGED'}
-        if (($Sync -and ($mode -ne 'SYNC' -or -not $extra.ContainsKey('syncSourceService') -or $extra.syncSourceService -ne 'example-service')) -or (-not $Sync -and $mode -ne 'MANAGED')) {
+        $mode=if ([string]::IsNullOrWhiteSpace($found[0].managedMode)) {'MANAGED'} else {$found[0].managedMode}
+        $source=if ($null -ne $found[0].syncSourceService) {$found[0].syncSourceService} else {''}
+        if (($Sync -and ($mode -ne 'SYNC' -or $source -cne 'example-service')) -or (-not $Sync -and $mode -ne 'MANAGED')) {
             throw "Existing type $Code has incompatible ownership."
         }
-        $association=if ($extra.ContainsKey('associationMode')) {$extra.associationMode} else {'NONE'}
-        $parents=@(if ($extra.ContainsKey('associationParentTypeCodes')) { $extra.associationParentTypeCodes })
+        $association=if ([string]::IsNullOrWhiteSpace($found[0].associationMode)) {'NONE'} else {$found[0].associationMode}
+        $parents=@(if ($null -ne $found[0].associationParentTypeCodes) { $found[0].associationParentTypeCodes })
         if ($association -cne $AssociationMode -or ($AssociationMode -ne 'NONE' -and ($parents.Count -ne 1 -or $parents[0] -cne 'DEMO_REPORT'))) {
             throw "Existing type $Code has incompatible association declaration; use a new type or an empty demonstration environment."
         }
@@ -110,23 +117,17 @@ Ensure-DemoOperation 'DEMO_POLICY' 'MANAGE'
 Ensure-DemoOperation 'DEMO_DATASET' 'MANAGE'
 foreach ($op in @('ENABLE','TRIGGER')) { Ensure-DemoOperation 'DEMO_TASK' $op }
 
-$domain=(Invoke-DemoApi '/api/access/biz-domain/detail' @{domainCode='EXAMPLE_DEMO'}).data
-if ($null -eq $domain) { $null=Invoke-DemoApi '/api/access/biz-domain/create' @{code='EXAMPLE_DEMO';name='权限演示';global=$false} }
 $types=@('DEMO_REPORT',$FieldType,$ScopeType,'DEMO_POLICY','DEMO_DATASET','DEMO_TASK')
-foreach ($kind in @('CLASSIFY','SUB_PERM')) {
-    $config=(Invoke-DemoApi '/api/access/domain-config/detail' @{domainCode='EXAMPLE_DEMO';configType=$kind}).data
-    $desired=if ($kind -eq 'CLASSIFY') {@{resourceTypeCodes=$types}} else {@{allowed=@(@{parent_type='DEMO_REPORT';child_types=@($FieldType,$ScopeType)})}}
-    if ($null -ne $config) {
-        $actual=$config.extra|ConvertFrom-Json -AsHashtable
-        if ($kind -eq 'CLASSIFY') {
-            $matches=(($actual.resourceTypeCodes|Sort-Object)-join ',') -ceq (($types|Sort-Object)-join ',')
-        } else {
-            $matches=$actual.allowed.Count -eq 1 -and $actual.allowed[0].parent_type -ceq 'DEMO_REPORT' -and
-                (($actual.allowed[0].child_types|Sort-Object)-join ',') -ceq ((@($FieldType,$ScopeType)|Sort-Object)-join ',')
-        }
-        if (-not $matches) { throw "Existing EXAMPLE_DEMO/$kind configuration differs; it has not been overwritten." }
+$domain=(Invoke-DemoApi '/api/access/biz-domain/detail' @{domainCode='EXAMPLE_DEMO'}).data
+if ($null -eq $domain) {
+    $null=Invoke-DemoApi '/api/access/biz-domain/create' @{code='EXAMPLE_DEMO';name='权限演示';global=$false;classificationDeclared=$true;resourceTypeCodes=$types}
+} else {
+    $actualTypes=@(if ($null -ne $domain.resourceTypeCodes) { $domain.resourceTypeCodes })
+    if ($actualTypes.Count -eq 0 -and -not $domain.classificationDeclared) {
+        $null=Invoke-DemoApi '/api/access/biz-domain/update' @{domainCode='EXAMPLE_DEMO';classificationDeclared=$true;resourceTypeCodes=$types}
     } else {
-        $null=Invoke-DemoApi '/api/access/domain-config/save' @{domainCode='EXAMPLE_DEMO';configType=$kind;extra=($desired|ConvertTo-Json -Depth 8 -Compress)}
+        $matches=(($actualTypes|Sort-Object)-join ',') -ceq (($types|Sort-Object)-join ',')
+        if (-not $matches) { throw "Existing EXAMPLE_DEMO classification differs; it has not been overwritten." }
     }
 }
 $null=Invoke-DemoApi '/api/access/service-config/sync-v2' $manifest $serviceHeaders

@@ -1,19 +1,18 @@
 package cn.ac.fage.accessmesh.access.grant.service.domain.impl;
 
-import tools.jackson.databind.json.JsonMapper;
-
-import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
-import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
-import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
-import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
+import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
+import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService;
-import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
-import tools.jackson.databind.ObjectMapper;
+import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
+import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
+import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
+import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
+import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
+import cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainService;
+import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +21,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,144 +38,107 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * T-PERM-062：类型授权根领域服务——指针解析（fail-closed）/角色解析（缺省引导角色 + 20001/20003）、
- * 指针注入（客户端自带键拒绝）、种子行构造（AUTHORITY_ROOT 形状）、所有者变更先清后种迁移。
+ * 类型授权根领域服务单测（T-ACCESS-169：全面切换至结构化列 {@code type_definition.grant_origin_role_id}）。
  */
 @ExtendWith(MockitoExtension.class)
 class GrantOriginDomainServiceImplTest {
-
-    private static final String POINTER_JSON =
-        "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"bootstrap-admin\"}}";
 
     @Mock private TypeResolutionService typeResolutionService;
     @Mock private SubjectDomainService subjectDomainService;
     @Mock private RoleResourcePermissionMapper roleResourcePermissionMapper;
     @Mock private OperationPermissionDomainService operationPermissionMapper;
     @Mock private PermissionGrantPlanDomainService permissionGrantPlanDomainService;
-    @Mock private cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainService typeDefinitionDomainService;
+    @Mock private TypeDefinitionDomainService typeDefinitionDomainService;
 
     private GrantOriginDomainServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new GrantOriginDomainServiceImpl(JsonMapper.builder().configureForJackson2().build(), typeResolutionService,
-            subjectDomainService, roleResourcePermissionMapper, operationPermissionMapper,
-            permissionGrantPlanDomainService, typeDefinitionDomainService);
+        service = new GrantOriginDomainServiceImpl(
+            typeResolutionService,
+            subjectDomainService,
+            roleResourcePermissionMapper,
+            operationPermissionMapper,
+            permissionGrantPlanDomainService,
+            typeDefinitionDomainService
+        );
     }
 
-    // ===== 指针解析 =====
+    // ===== 按业务键解析 =====
 
     @Test
-    void shouldParseValidPointer() {
-        GrantOriginDomainService.GrantOriginRole pointer = service.parseGrantOriginPointer(POINTER_JSON);
-        assertEquals("BASIC_ROLE", pointer.roleTypeCode());
-        assertEquals("bootstrap-admin", pointer.roleExternalId());
-    }
+    void shouldResolveOwnerByBusinessKey() {
+        when(typeResolutionService.resolveRoleId(1L, "BASIC_ROLE", "order-admin", null)).thenReturn(66L);
+        when(subjectDomainService.selectValidRoleById(1L, 66L)).thenReturn(enabledRole(66L, "order-admin"));
 
-    @Test
-    void shouldReturnNullWhenPointerAbsent() {
-        assertNull(service.parseGrantOriginPointer(null));
-        assertNull(service.parseGrantOriginPointer("  "));
-        assertNull(service.parseGrantOriginPointer("{\"managedMode\":\"SYNC\"}"));
-        // 显式 null 与缺键同歧义，fail-closed 拒绝（对齐 managedMode/syncSourceService 先例）
-        BizException ex = assertThrows(BizException.class, () ->
-            service.parseGrantOriginPointer("{\"grantOriginRole\":null}"));
-        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
+        assertEquals(66L, service.resolveOwnerRoleIdByBusinessKey(1L, "BASIC_ROLE", "order-admin"));
     }
 
     @Test
-    void shouldRejectMalformedPointer() {
-        for (String bad : List.of(
-            "{\"grantOriginRole\":\"BASIC_ROLE\"}",
-            "{\"grantOriginRole\":{}}",
-            "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\"}}",
-            "{\"grantOriginRole\":{\"roleTypeCode\":\" \",\"roleExternalId\":\"x\"}}",
-            "{bad json")) {
-            BizException ex = assertThrows(BizException.class, () ->
-                service.parseGrantOriginPointer(bad));
-            assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
-        }
-    }
-
-    // ===== 角色解析 =====
-
-    @Test
-    void shouldResolveOwnerWithPointer() {
-        when(typeResolutionService.resolveRoleId(1L, "BASIC_ROLE", "bootstrap-admin", null)).thenReturn(55L);
-        when(subjectDomainService.selectValidRoleById(1L, 55L)).thenReturn(enabledRole(55L));
-        assertEquals(55L, service.resolveOwnerRoleId(1L, POINTER_JSON));
-    }
-
-    @Test
-    void shouldFallbackToBootstrapAdminWhenPointerMissing() {
-        // 缺省引导角色（permission 域不反向依赖 application 包，行为由切片 IT 锁定与 bootstrap-admin 同值）
+    void shouldFallbackToBootstrapAdminWhenBusinessKeyBlank() {
         when(typeResolutionService.resolveRoleId(1L,
             GrantOriginDomainService.DEFAULT_OWNER_ROLE_TYPE_CODE,
             GrantOriginDomainService.DEFAULT_OWNER_ROLE_EXTERNAL_ID, null)).thenReturn(55L);
-        when(subjectDomainService.selectValidRoleById(1L, 55L)).thenReturn(enabledRole(55L));
-        assertEquals(55L, service.resolveOwnerRoleId(1L, null));
+        when(subjectDomainService.selectValidRoleById(1L, 55L)).thenReturn(enabledRole(55L, "bootstrap-admin"));
+
+        assertEquals(55L, service.resolveOwnerRoleIdByBusinessKey(1L, null, null));
     }
 
     @Test
-    void shouldRejectNonBasicRoleOwnerTypeCode() {
-        // 值域定案（2026-09-12 claude 外评拍板）：所有者仅 BASIC_ROLE 功能角色——容器角色
-        //（ORG/POSITION/GROUP_ROLE）携带拒绝 20044（授权根是类型级可转授行，容器角色全体
-        // 成员获得转授权且种子 20061 只读无逐行移除通道）；旧实现接受任意角色类型本用例必红
-        BizException ex = assertThrows(BizException.class, () -> service.resolveOwnerRoleId(1L,
-            "{\"grantOriginRole\":{\"roleTypeCode\":\"ORG\",\"roleExternalId\":\"org-x\"}}"));
-        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
+    void shouldRejectHalfFilledOrNonBasicRoleOwnerKey() {
+        BizException half = assertThrows(BizException.class,
+            () -> service.resolveOwnerRoleIdByBusinessKey(1L, "BASIC_ROLE", null));
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), half.getErrorCode());
+
+        BizException nonBasic = assertThrows(BizException.class,
+            () -> service.resolveOwnerRoleIdByBusinessKey(1L, "ORG", "org-x"));
+        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), nonBasic.getErrorCode());
     }
 
     @Test
-    void shouldRejectMissingAndDisabledOwner() {
+    void shouldRejectMissingAndDisabledOwnerByBusinessKey() {
         when(typeResolutionService.resolveRoleId(anyLong(), any(), any(), isNull())).thenReturn(null);
-        BizException missing = assertThrows(BizException.class, () -> service.resolveOwnerRoleId(1L, POINTER_JSON));
+        BizException missing = assertThrows(BizException.class,
+            () -> service.resolveOwnerRoleIdByBusinessKey(1L, "BASIC_ROLE", "ghost"));
         assertEquals(AccessErrorCode.ROLE_NOT_FOUND.getCode(), missing.getErrorCode());
 
         when(typeResolutionService.resolveRoleId(anyLong(), any(), any(), isNull())).thenReturn(55L);
-        AbstractRole disabled = enabledRole(55L);
+        AbstractRole disabled = enabledRole(55L, "disabled-admin");
         disabled.setStatus(0);
         when(subjectDomainService.selectValidRoleById(1L, 55L)).thenReturn(disabled);
-        BizException disabledEx = assertThrows(BizException.class, () -> service.resolveOwnerRoleId(1L, POINTER_JSON));
+        BizException disabledEx = assertThrows(BizException.class,
+            () -> service.resolveOwnerRoleIdByBusinessKey(1L, "BASIC_ROLE", "disabled-admin"));
         assertEquals(AccessErrorCode.ROLE_DISABLED.getCode(), disabledEx.getErrorCode());
     }
 
-    // ===== 指针注入 =====
+    // ===== 按结构化列解析 =====
 
     @Test
-    void shouldMergePointerIntoClientExtra() {
-        String merged = service.mergeGrantOriginPointer(
-            "{\"managedMode\":\"SYNC\"}", "BASIC_ROLE", "order-admin");
-        assertTrue(merged.contains("\"managedMode\":\"SYNC\""));
-        assertTrue(merged.contains("\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\","
-            + "\"roleExternalId\":\"order-admin\"}"));
+    void shouldResolveOwnerFromStructuredColumnOrFallbackToBootstrapAdmin() {
+        TypeDefinition explicit = resourceType("PROJECT", 77L);
+        when(subjectDomainService.selectValidRoleById(1L, 77L)).thenReturn(enabledRole(77L, "pm-admin"));
+        assertEquals(77L, service.resolveOwnerRoleId(1L, explicit));
+
+        TypeDefinition implicit = resourceType("USER", null);
+        when(typeResolutionService.resolveRoleId(1L,
+            GrantOriginDomainService.DEFAULT_OWNER_ROLE_TYPE_CODE,
+            GrantOriginDomainService.DEFAULT_OWNER_ROLE_EXTERNAL_ID, null)).thenReturn(55L);
+        when(subjectDomainService.selectValidRoleById(1L, 55L)).thenReturn(enabledRole(55L, "bootstrap-admin"));
+        assertEquals(55L, service.resolveOwnerRoleId(1L, implicit));
     }
 
     @Test
-    void shouldCreateExtraWhenClientExtraBlank() {
-        String merged = service.mergeGrantOriginPointer(null, "BASIC_ROLE", "bootstrap-admin");
-        assertTrue(merged.contains("grantOriginRole"));
-    }
+    void shouldRejectMissingOrDisabledRoleOnStructuredColumn() {
+        TypeDefinition missingRef = resourceType("PROJECT", 88L);
+        when(subjectDomainService.selectValidRoleById(1L, 88L)).thenReturn(null);
+        BizException missing = assertThrows(BizException.class, () -> service.resolveOwnerRoleId(1L, missingRef));
+        assertEquals(AccessErrorCode.ROLE_NOT_FOUND.getCode(), missing.getErrorCode());
 
-    @Test
-    void shouldDetectPointerKeyPresenceLeniently() {
-        // 键存在性探测：命中任意形态该键（含显式 null/结构非法）返回 true；坏 JSON false（探测非校验）
-        assertTrue(service.hasGrantOriginPointerKey(POINTER_JSON));
-        assertTrue(service.hasGrantOriginPointerKey("{\"grantOriginRole\":null}"));
-        assertTrue(service.hasGrantOriginPointerKey("{\"grantOriginRole\":\"x\"}"));
-        assertTrue(service.hasGrantOriginPointerKey("{\"managedMode\":\"SYNC\",\"grantOriginRole\":{}}"));
-        org.junit.jupiter.api.Assertions.assertFalse(service.hasGrantOriginPointerKey(null));
-        org.junit.jupiter.api.Assertions.assertFalse(service.hasGrantOriginPointerKey("  "));
-        org.junit.jupiter.api.Assertions.assertFalse(service.hasGrantOriginPointerKey("{\"managedMode\":\"SYNC\"}"));
-        org.junit.jupiter.api.Assertions.assertFalse(service.hasGrantOriginPointerKey("{bad json"));
-    }
-
-    @Test
-    void shouldRejectClientSuppliedPointerKey() {
-        // 指针是服务端管理键：客户端自带一律拒绝（合法输入通道是请求字段）
-        BizException ex = assertThrows(BizException.class, () ->
-            service.mergeGrantOriginPointer(POINTER_JSON, "BASIC_ROLE", "order-admin"));
-        assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
+        AbstractRole disabled = enabledRole(88L, "pm-admin");
+        disabled.setStatus(0);
+        when(subjectDomainService.selectValidRoleById(1L, 88L)).thenReturn(disabled);
+        BizException disabledEx = assertThrows(BizException.class, () -> service.resolveOwnerRoleId(1L, missingRef));
+        assertEquals(AccessErrorCode.ROLE_DISABLED.getCode(), disabledEx.getErrorCode());
     }
 
     // ===== 种子行构造 =====
@@ -209,7 +172,7 @@ class GrantOriginDomainServiceImplTest {
         verify(permissionGrantPlanDomainService, never()).seedGrants(anyLong(), anyLong(), any());
     }
 
-    // ===== 所有者变更迁移（先清后种） =====
+    // ===== 所有者变更迁移 =====
 
     @Test
     void shouldRematerializeByClearingAndReseedingAllOperationBits() {
@@ -223,7 +186,6 @@ class GrantOriginDomainServiceImplTest {
 
         Set<Long> affected = service.rematerializeAuthorityRootGrants(1L, 12, 77L, 100L);
 
-        // 旧 owner 的残留行同事务清理；返回受影响角色集合（markRoles 面）
         assertEquals(Set.of(66L), affected);
         verify(roleResourcePermissionMapper).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
         @SuppressWarnings("unchecked")
@@ -265,7 +227,6 @@ class GrantOriginDomainServiceImplTest {
 
         Set<Long> affected = service.migrateOperationAuthorityRootGrants(1L, 77L, 12, 16L, 32L, 100L);
 
-        // 仅旧位（16）行被清理，他位（2=VIEW）不动；新位补种到新所有者
         assertEquals(Set.of(66L), affected);
         verify(roleResourcePermissionMapper).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
         verify(permissionGrantPlanDomainService).seedGrants(eq(1L), eq(77L), any());
@@ -287,15 +248,60 @@ class GrantOriginDomainServiceImplTest {
             .thenReturn(List.of(target, otherType));
 
         Set<Long> affected = service.removeOperationAuthorityRootGrants(
-            1L, java.util.Map.of(12, Set.of(16L)));
+            1L, Map.of(12, Set.of(16L)));
 
         assertEquals(Set.of(66L), affected);
         verify(roleResourcePermissionMapper).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
     }
 
-    private AbstractRole enabledRole(Long id) {
+    // ===== 角色删除引用守卫反查（结构化列 + 缺省引导角色引用） =====
+
+    @Test
+    void shouldFindExplicitAndDefaultGrantOriginReferences() {
+        AbstractRole pmRole = enabledRole(77L, "pm-admin");
+        pmRole.setRoleType(1);
+        AbstractRole bootRole = enabledRole(55L, "bootstrap-admin");
+        bootRole.setRoleType(1);
+
+        when(subjectDomainService.selectValidRolesByIds(1L, Set.of(77L, 55L)))
+            .thenReturn(List.of(pmRole, bootRole));
+        when(typeResolutionService.batchResolveTypeCodes(1L, "role_type", Set.of(1)))
+            .thenReturn(Map.of(1, "BASIC_ROLE"));
+        when(typeDefinitionDomainService.selectByTenantAndTypeKey(1L, "resource_type"))
+            .thenReturn(List.of(
+                resourceType("PROJECT", 77L),
+                resourceType("USER", null),
+                resourceType("OTHER", 88L)
+            ));
+
+        String detail = service.resolveGrantOriginReferenceDetail(1L, Set.of(77L, 55L));
+        assertTrue(detail.contains("BASIC_ROLE/pm-admin <- [PROJECT]"));
+        assertTrue(detail.contains("BASIC_ROLE/bootstrap-admin <- [USER]"));
+    }
+
+    @Test
+    void shouldReturnNullWhenNoGrantOriginReferenceMatches() {
+        AbstractRole unrelated = enabledRole(99L, "unrelated");
+        unrelated.setRoleType(1);
+        when(subjectDomainService.selectValidRolesByIds(1L, Set.of(99L))).thenReturn(List.of(unrelated));
+        when(typeResolutionService.batchResolveTypeCodes(1L, "role_type", Set.of(1)))
+            .thenReturn(Map.of(1, "BASIC_ROLE"));
+        when(typeDefinitionDomainService.selectByTenantAndTypeKey(1L, "resource_type"))
+            .thenReturn(List.of(resourceType("PROJECT", 77L), resourceType("USER", null)));
+
+        assertNull(service.resolveGrantOriginReferenceDetail(1L, Set.of(99L)));
+    }
+
+    @Test
+    void shouldShortCircuitWhenCandidatesEmpty() {
+        assertNull(service.resolveGrantOriginReferenceDetail(1L, Set.of()));
+        verifyNoInteractions(typeDefinitionDomainService);
+    }
+
+    private AbstractRole enabledRole(Long id, String externalId) {
         AbstractRole role = new AbstractRole();
         role.setId(id);
+        role.setExternalId(externalId);
         role.setStatus(1);
         return role;
     }
@@ -307,74 +313,10 @@ class GrantOriginDomainServiceImplTest {
         return op;
     }
 
-    // ===== T-PERM-099 引用守卫反查（拍板：硬守卫整批拒绝 + 覆盖缺省引用） =====
-
-    private cn.ac.fage.accessmesh.access.type.entity.TypeDefinition resourceType(
-            String typeCode, String extra) {
-        cn.ac.fage.accessmesh.access.type.entity.TypeDefinition type =
-            new cn.ac.fage.accessmesh.access.type.entity.TypeDefinition();
+    private TypeDefinition resourceType(String typeCode, Long grantOriginRoleId) {
+        TypeDefinition type = new TypeDefinition();
         type.setTypeCode(typeCode);
-        type.setExtra(extra);
+        type.setGrantOriginRoleId(grantOriginRoleId);
         return type;
-    }
-
-    @Test
-    void shouldFindExplicitPointerReference() {
-        when(typeDefinitionDomainService.selectByTenantAndTypeKey(1L, "resource_type"))
-            .thenReturn(List.of(
-                resourceType("PROJECT",
-                    "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"pm-admin\"}}"),
-                resourceType("OTHER",
-                    "{\"grantOriginRole\":{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"someone-else\"}}")));
-
-        var hits = service.findOwnerPointerReferences(1L, Set.of(
-            new GrantOriginDomainService.GrantOriginRole("BASIC_ROLE", "pm-admin"),
-            new GrantOriginDomainService.GrantOriginRole("BASIC_ROLE", "unrelated")));
-
-        // 仅显式指向候选的类型命中；指向他人的类型不命中
-        assertEquals(1, hits.size());
-        assertEquals(List.of("PROJECT"),
-            hits.get(new GrantOriginDomainService.GrantOriginRole("BASIC_ROLE", "pm-admin")));
-    }
-
-    @Test
-    void shouldFindDefaultPointerReferenceWhenExtraHasNoPointer() {
-        // 预置 is_system 类型 extra 无指针——运行时按缺省引导角色解析，反查同源命中（拍板：覆盖缺省引用）
-        when(typeDefinitionDomainService.selectByTenantAndTypeKey(1L, "resource_type"))
-            .thenReturn(List.of(
-                resourceType("USER", null),
-                resourceType("PROJECT", "{\"managedMode\":\"MANAGED\"}")));
-
-        var hits = service.findOwnerPointerReferences(1L, Set.of(
-            new GrantOriginDomainService.GrantOriginRole("BASIC_ROLE", "bootstrap-admin")));
-
-        assertEquals(1, hits.size());
-        assertEquals(List.of("USER", "PROJECT"),
-            hits.get(new GrantOriginDomainService.GrantOriginRole("BASIC_ROLE", "bootstrap-admin")));
-    }
-
-    @Test
-    void shouldSkipDanglingPointerRowsAndNotBlockUnrelatedCandidates() {
-        // 坏 JSON/坏结构指针行不匹配任何角色（悬挂指针与运行时 20044 同态，修复通道=updateType 覆盖）；
-        // 无指针类型对非缺省候选也不命中
-        when(typeDefinitionDomainService.selectByTenantAndTypeKey(1L, "resource_type"))
-            .thenReturn(List.of(
-                resourceType("BROKEN_JSON", "{bad json"),
-                resourceType("BAD_POINTER", "{\"grantOriginRole\":\"not-an-object\"}"),
-                resourceType("NULL_POINTER", "{\"grantOriginRole\":null}"),
-                resourceType("NO_POINTER", "{\"managedMode\":\"SYNC\"}")));
-
-        var hits = service.findOwnerPointerReferences(1L, Set.of(
-            new GrantOriginDomainService.GrantOriginRole("BASIC_ROLE", "pm-admin")));
-
-        assertTrue(hits.isEmpty());
-    }
-
-    @Test
-    void shouldShortCircuitWhenCandidatesEmpty() {
-        var hits = service.findOwnerPointerReferences(1L, Set.of());
-
-        assertTrue(hits.isEmpty());
-        verifyNoInteractions(typeDefinitionDomainService);
     }
 }

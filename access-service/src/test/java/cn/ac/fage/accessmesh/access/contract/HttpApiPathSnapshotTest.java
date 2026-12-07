@@ -112,10 +112,6 @@ class HttpApiPathSnapshotTest {
 /api/access/conflict-rule/list
 /api/access/conflict-rule/remove
 /api/access/conflict-rule/update
-/api/access/domain-config/detail
-/api/access/domain-config/list
-/api/access/domain-config/remove
-/api/access/domain-config/save
 /api/access/operation-permission/create
 /api/access/operation-permission/detail
 /api/access/operation-permission/list
@@ -283,10 +279,6 @@ class HttpApiPathSnapshotTest {
 /api/access/conflict-rule/list|access.infrastructure.dto.EmptyReq|common.model.R<perm.common.dto.resp.ItemsResp<access.rule.dto.resp.ConflictRuleResp>>
 /api/access/conflict-rule/remove|perm.common.dto.req.IdsReq|common.model.R<Void>
 /api/access/conflict-rule/update|access.rule.dto.req.ConflictRuleUpdateReq|common.model.R<access.rule.dto.resp.ConflictRuleResp>
-/api/access/domain-config/detail|access.domain.dto.req.DomainConfigGetReq|common.model.R<access.domain.dto.resp.DomainConfigResp>
-/api/access/domain-config/list|access.domain.dto.req.DomainConfigListReq|common.model.R<perm.common.dto.resp.ItemsResp<access.domain.dto.resp.DomainConfigResp>>
-/api/access/domain-config/remove|perm.common.dto.req.IdsReq|common.model.R<Void>
-/api/access/domain-config/save|access.domain.dto.req.DomainConfigReq|common.model.R<access.domain.dto.resp.DomainConfigResp>
 /api/access/operation-permission/create|access.type.dto.req.OperationCreateReq|common.model.R<access.type.dto.resp.OperationPermissionResp>
 /api/access/operation-permission/detail|access.type.dto.req.OperationKeyReq|common.model.R<access.type.dto.resp.OperationPermissionResp>
 /api/access/operation-permission/list|perm.common.dto.req.OperationListReq|common.model.R<perm.common.dto.resp.ItemsResp<access.type.dto.resp.OperationPermissionResp>>
@@ -476,6 +468,11 @@ class HttpApiPathSnapshotTest {
         "/api/access/role-resource-permission/children",
         "/api/access/role-resource-permission/add-child",
         "/api/access/role-resource-permission/remove-child",
+        // T-ACCESS-169：淘汰 domain_config（分类归入 biz-domain，子权限白名单归入 type-definition/resource_type_relation）
+        "/api/access/domain-config/detail",
+        "/api/access/domain-config/list",
+        "/api/access/domain-config/remove",
+        "/api/access/domain-config/save",
         // 阶段一评审：零业务消费的 system-config 三端点退役
         "/api/access/system-config/detail",
         "/api/access/system-config/list",

@@ -72,7 +72,27 @@ public class TypeDefinition {
     private Integer sortOrder;
 
     /**
-     * 扩展信息（JSON格式），存储额外属性
+     * 资源维护方模式（仅 resource_type 有效）：MANAGED / SYNC
+     */
+    private String managedMode;
+
+    /**
+     * 同步来源服务编码（managedMode=SYNC 时必填，MANAGED 时为 null）
+     */
+    private String syncSourceService;
+
+    /**
+     * 资源关联模式（仅自定义 resource_type 有效）：NONE / EXCLUSIVE / SHARED
+     */
+    private String associationMode;
+
+    /**
+     * 类型授权根所有者角色 ID（逻辑引用有效 BASIC_ROLE，仅自定义 resource_type 可选携带）
+     */
+    private Long grantOriginRoleId;
+
+    /**
+     * 扩展信息（JSON格式），仅保留纯展示或非安全扩展属性
      */
     @Column(typeHandler = JsonbStringTypeHandler.class)
     private String extra;

@@ -108,7 +108,7 @@ class BackendWriteConcurrencyPgIT {
     void roleSyncMustNotPersistTheTypeFromALateCacheFill(boolean full) {
         String source = "role-source-" + UUID.randomUUID();
         String code = "role-type-" + UUID.randomUUID();
-        int currentType = recreateTypeWithLateCacheFill("role_type", code, "{}");
+        int currentType = recreateTypeWithLateCacheFill("role_type", code, "MANAGED", null);
         var version = new SyncVersionRef(java.time.LocalDateTime.of(2026, 10, 18, 0, 0), 1L);
         AccessRequestContext.bind(RequestContext.service(1L, source));
         try {
@@ -131,8 +131,7 @@ class BackendWriteConcurrencyPgIT {
         String source = "resource-source-" + UUID.randomUUID();
         String code = "resource-type-" + UUID.randomUUID();
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES (1,?,'sync source')", source);
-        int currentType = recreateTypeWithLateCacheFill("resource_type", code,
-            "{\"managedMode\":\"SYNC\",\"syncSourceService\":\"" + source + "\"}");
+        int currentType = recreateTypeWithLateCacheFill("resource_type", code, "SYNC", source);
         var version = new SyncVersionRef(java.time.LocalDateTime.of(2026, 10, 18, 0, 0), 1L);
         AccessRequestContext.bind(RequestContext.service(1L, source));
         try {
@@ -155,7 +154,7 @@ class BackendWriteConcurrencyPgIT {
     void userWritersMustNotPersistTheTypeFromALateCacheFill(String entrance) {
         String source = "user-source-" + UUID.randomUUID();
         String code = "user-type-" + UUID.randomUUID();
-        int currentType = recreateTypeWithLateCacheFill("user_type", code, "{}");
+        int currentType = recreateTypeWithLateCacheFill("user_type", code, "MANAGED", null);
         var version = new SyncVersionRef(java.time.LocalDateTime.of(2026, 10, 18, 0, 0), 1L);
         AccessRequestContext.bind(entrance.equals("management")
             ? RequestContext.user(1L, 99L) : RequestContext.service(1L, source));
@@ -176,11 +175,11 @@ class BackendWriteConcurrencyPgIT {
         }
     }
 
-    private int recreateTypeWithLateCacheFill(String key, String code, String extra) {
+    private int recreateTypeWithLateCacheFill(String key, String code, String managedMode, String syncSourceService) {
         int oldValue = jdbc.queryForObject("SELECT coalesce(max(type_value),0)+1 FROM type_definition WHERE tenant_id=1 AND type_key=?",
             Integer.class, key);
-        long id = jdbc.queryForObject("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,extra) VALUES (1,?,?,?,'old type',?::jsonb) RETURNING id",
-            Long.class, key, code, oldValue, extra);
+        long id = jdbc.queryForObject("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES (1,?,?,?,'old type',?,?) RETURNING id",
+            Long.class, key, code, oldValue, managedMode, syncSourceService);
         String cacheKey = BusinessKeyUtil.typeValueCacheKey(key, code);
         AccessRequestContext.bind(RequestContext.user(1L, 99L));
         try {
@@ -188,8 +187,8 @@ class BackendWriteConcurrencyPgIT {
             var token = caches.beginRead(AccessCacheCatalog.TYPE_VALUE);
             var oldType = typeMapper.selectByTypeKeyAndCode(1L, key, code);
             types.deleteTypesByIds(1L, java.util.List.of(id), 99L);
-            jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,extra) VALUES (1,?,?,?,'new type',?::jsonb)",
-                key, code, oldValue + 1, extra);
+            jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES (1,?,?,?,'new type',?,?)",
+                key, code, oldValue + 1, managedMode, syncSourceService);
             caches.put(token, 1L, cacheKey, java.util.Map.of(code, oldType.getTypeValue()));
             assertThat(caches.get(AccessCacheCatalog.TYPE_VALUE, 1L, cacheKey)).containsEntry(code, oldValue);
             return oldValue + 1;

@@ -66,7 +66,7 @@ public class DependencyCompilationDomainService {
         Map<String, DependencyCompiler.TypeInfo> typeInfo = new HashMap<>();
         Map<Integer, String> codes = new HashMap<>();
         for (var type : types.selectByTenantAndTypeKey(tenantId, "resource_type")) {
-            var owner = ownership.parseOwnership(type.getExtra());
+            var owner = ownership.ownershipOf(type);
             typeInfo.put(type.getTypeCode(), new DependencyCompiler.TypeInfo(type.getTypeValue(),
                     ResourceTypeOwnershipGuard.MODE_SYNC.equals(owner.managedMode()) ? owner.syncSourceService() : null));
             codes.put(type.getTypeValue(), type.getTypeCode());

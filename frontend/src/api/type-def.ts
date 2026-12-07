@@ -2,7 +2,6 @@
  * 类型定义 API
  * 经 @/utils/http 使用 POST + JSON 调用 /api/access/**；Gateway 外部路径与服务路径一致。
  * 响应统一为后端 R<T> 信封（code=200 为成功），本层按 code 解包并抛错，对组件暴露裸数据。
- * 信封类型与 unwrap 工具函数共享自 `@/api/_envelope`；分页/列表包络复用 role-manage 定义。
  *
  * 契约依据：docs/design/access-service-api-contract.md §13.1
  * 后端实现：access-service TypeDefinitionController + TypeDefinitionAppService
@@ -13,13 +12,6 @@ import type { PageResp, ItemsResp } from "./role-manage";
 
 // ========== 类型种类常量（type_key 分组） ==========
 
-/**
- * type_definition.type_key 取值（对齐 schema V1__init_schema.sql 注释）。
- * - user_type：用户/主体类型
- * - role_type：角色类型（ORG/POSITION/PERSONAL/GROUP_ROLE/BASIC_ROLE）
- * - resource_type：资源类型（MENU/BUTTON/API/DATA 等）
- * - group_type：分组类型
- */
 export const TYPE_KEY = {
   USER_TYPE: "user_type",
   ROLE_TYPE: "role_type",
@@ -29,7 +21,6 @@ export const TYPE_KEY = {
 
 export type TypeKey = (typeof TYPE_KEY)[keyof typeof TYPE_KEY];
 
-/** type_key 中文标签（前端展示用） */
 export const TYPE_KEY_LABEL: Record<string, string> = {
   user_type: "用户类型",
   role_type: "角色类型",
@@ -37,7 +28,6 @@ export const TYPE_KEY_LABEL: Record<string, string> = {
   group_type: "分组类型"
 };
 
-/** 全部 type_key（下拉选项 + mock 种子遍历用） */
 export const ALL_TYPE_KEYS: TypeKey[] = [
   TYPE_KEY.USER_TYPE,
   TYPE_KEY.ROLE_TYPE,
@@ -47,32 +37,38 @@ export const ALL_TYPE_KEYS: TypeKey[] = [
 
 // ========== 类型定义 ==========
 
-/** 类型定义响应（对齐后端 TypeDefinitionResp） */
+/** 类型定义响应（对齐后端 TypeDefinitionResp，T-ACCESS-169 结构化强类型列） */
 export type TypeDefResp = {
   id: number;
   tenantId?: number;
-  /** 类型分组键（user_type/role_type/resource_type/group_type） */
   typeKey: string;
-  /** 对外稳定编码（租户+typeKey 内唯一） */
   typeCode: string;
-  /** 内部存储/计算值（服务端自动分配，前端只读展示） */
   typeValue: number;
-  /** 显示名称 */
   name: string;
-  /** 描述（可空） */
   description: string | null;
-  /** 系统预置不可删改（true）；租户自定义（false） */
   isSystem: boolean;
-  /** 排序顺序 */
   sortOrder: number;
-  /** 扩展属性 JSON（可空，如 {"max_depth":5}） */
+  /** 纯展示或非安全扩展属性 JSON（可空） */
   extra: string | null;
   createdAt?: string;
+  /** 资源维护方模式：MANAGED / SYNC */
+  managedMode: string;
+  /** 同步来源服务编码（managedMode=SYNC 时非空） */
+  syncSourceService: string | null;
+  /** 资源关联模式：NONE / EXCLUSIVE / SHARED */
+  associationMode: string;
+  /** 允许归属或引用的主资源类型编码列表（ASSOCIATION_PARENT） */
+  associationParentTypeCodes: string[];
+  /** 独立维护的普通子权限白名单类型编码列表（SUB_PERM_CHILD） */
+  subPermChildTypeCodes: string[];
+  /** 类型授权根所有者角色 ID（仅自定义 resource_type 可选携带） */
+  grantOriginRoleId: number | null;
+  /** 类型授权根所有者角色类型编码 */
+  ownerRoleTypeCode: string | null;
+  /** 类型授权根所有者角色外部 ID */
+  ownerRoleExternalId: string | null;
 };
 
-/** 类型定义列表查询参数（T-PERM-023 收口：服务端 typeKey/keyword 过滤 + 分页）。
- *  keyword 匹配 name/typeCode（LIKE，大小写敏感）；单页上限 200。
- *  完整候选使用 loadAllTypeDefs 按 hasNext 续页，不将缺省分页视为全量。 */
 export type TypeDefListQuery = {
   typeKey?: string | null;
   keyword?: string | null;
@@ -80,13 +76,7 @@ export type TypeDefListQuery = {
   pageSize?: number;
 };
 
-/** 类型定义创建请求（T-PERM-023 收口，对齐后端 TypeCreateReq）：
- *  - 不含 typeValue：服务端在 tenant+typeKey 内自动分配（全量行含软删行 max+1，软删不复用；resource_type 另跳过退役值）。
- *  - typeCode 可选：留空则服务端按 <TYPEKEY大写>_<typeValue> 生成（如 RESOURCE_TYPE_12）；显式提供时后端查重（20049）。
- *  - 不含 isSystem：系统预置仅走租户初始化种子，API 创建固定 isSystem=false。
- *  - ownerRole*（T-PERM-062，仅 typeKey=resource_type 消费）：类型所有者角色业务键，缺省
- *    BASIC_ROLE/bootstrap-admin；创建即向所有者落 AUTHORITY_ROOT 首授基座（extra 携带
- *    grantOriginRole 键由服务端维护，客户端自带拒绝 20044）。 */
+/** 类型定义创建请求（对齐后端 TypeCreateReq，T-ACCESS-169 强类型顶层字段） */
 export type TypeDefCreateReq = {
   typeKey: string;
   typeCode?: string | null;
@@ -96,30 +86,34 @@ export type TypeDefCreateReq = {
   extra?: string | null;
   ownerRoleTypeCode?: string;
   ownerRoleExternalId?: string;
+  managedMode?: string | null;
+  syncSourceService?: string | null;
+  associationMode?: string | null;
+  associationParentTypeCodes?: string[] | null;
+  subPermChildTypeCodes?: string[] | null;
 };
 
-/** 类型定义更新请求（对齐 TypeUpdateReq，仅可改 name/description/sortOrder/extra；
- *  typeKey/typeCode/typeValue 不可改——稳定编码设计。
- *  T-PERM-062：自定义 resource_type 的 extra.grantOriginRole 变更 = 所有者迁移（后端同事务
- *  先清后种重整化 AUTHORITY_ROOT 行）；未携带该键 = 保留现值，指针无清除语义） */
+/** 类型定义更新请求（对齐后端 TypeUpdateReq，T-ACCESS-169 强类型顶层字段） */
 export type TypeDefUpdateReq = {
   typeId: number;
   name?: string;
   description?: string | null;
-  /** 描述显式清空（T-API-004）：true=清空 description 为 NULL；与 description 同传后端 400 */
   descriptionClear?: boolean;
   sortOrder?: number;
   extra?: string | null;
-  /** extra 不支持清空（U006 拍板：含服务端管理键，后端对任何非 null 值 400）——
-   *  类型仅为契约留档，前端不传 */
+  /** 显式清空纯展示扩展属性 extra 为 null（与 extra 同传拒绝） */
   extraClear?: boolean;
+  managedMode?: string | null;
+  syncSourceService?: string | null;
+  associationMode?: string | null;
+  associationParentTypeCodes?: string[] | null;
+  subPermChildTypeCodes?: string[] | null;
+  ownerRoleTypeCode?: string | null;
+  ownerRoleExternalId?: string | null;
 };
 
 // ========== API 函数 ==========
 
-/** 查询类型定义列表（POST /api/access/type-definition/list）。
- *  T-PERM-023 收口：服务端 typeKey/keyword 过滤 + 分页，返回 PageResp
- *  （ORDER BY sortOrder,id）；缺省分页只返回首批，完整候选仍须按 hasNext 续页。 */
 export const getTypeDefList = async (
   params: TypeDefListQuery
 ): Promise<PageResp<TypeDefResp>> => {
@@ -131,7 +125,6 @@ export const getTypeDefList = async (
   return unwrap(res);
 };
 
-/** 查询类型定义详情（POST /api/access/type-definition/detail，IdReq{id}） */
 export const getTypeDefDetail = async (id: number): Promise<TypeDefResp> => {
   const res = await http.request<R<TypeDefResp>>(
     "post",
@@ -141,7 +134,6 @@ export const getTypeDefDetail = async (id: number): Promise<TypeDefResp> => {
   return unwrap(res);
 };
 
-/** 创建类型定义（POST /api/access/type-definition/create） */
 export const createTypeDef = async (
   data: TypeDefCreateReq
 ): Promise<TypeDefResp> => {
@@ -153,7 +145,6 @@ export const createTypeDef = async (
   return unwrap(res);
 };
 
-/** 更新类型定义（POST /api/access/type-definition/update） */
 export const updateTypeDef = async (
   data: TypeDefUpdateReq
 ): Promise<TypeDefResp> => {
@@ -165,8 +156,6 @@ export const updateTypeDef = async (
   return unwrap(res);
 };
 
-/** 删除类型定义，支持批量（POST /api/access/type-definition/remove，IdsReq{ids}）。
- *  isSystem=true 的系统预置项后端跳过删除。 */
 export const removeTypeDefs = async (ids: number[]): Promise<void> => {
   unwrap(
     await http.request<R<void>>("post", "/api/access/type-definition/remove", {

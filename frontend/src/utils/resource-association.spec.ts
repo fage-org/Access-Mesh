@@ -1,73 +1,51 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyRelationMode,
-  resourceDeclaration,
-  updateResourceDeclaration
+  findForbiddenTypeExtraKeys,
+  resourceDeclaration
 } from "./resource-association";
 
-describe("资源关系声明", () => {
-  it.each([
-    "bad json",
-    "[]",
-    '{"associationMode":null}',
-    '{"associationMode":"FUTURE"}'
-  ])("未知声明不可当普通资源：%s", extra => {
-    expect(resourceDeclaration(extra).mode).toBe("UNKNOWN");
-  });
-  it("未声明保持普通类型，编辑一个字段保留所有者与来源", () => {
-    expect(resourceDeclaration(null).mode).toBe("NONE");
-    const before = {
-      grantOriginRole: { roleTypeCode: "BASIC_ROLE", roleExternalId: "owner" },
-      managedMode: "SYNC",
-      syncSourceService: "example"
-    };
-    const after = JSON.parse(
-      updateResourceDeclaration(
-        JSON.stringify(before),
-        "associationMode",
-        "EXCLUSIVE"
-      )
+describe("资源关系结构化声明", () => {
+  it("未知关联模式或维护方不可退化为普通资源", () => {
+    expect(resourceDeclaration({ associationMode: "FUTURE" }).mode).toBe(
+      "UNKNOWN"
     );
-    expect(after).toEqual({ ...before, associationMode: "EXCLUSIVE" });
-    expect(resourceDeclaration(JSON.stringify(after))).toMatchObject({
+    expect(resourceDeclaration({ managedMode: "LEGACY" }).managedMode).toBe(
+      "UNKNOWN"
+    );
+  });
+
+  it("空对象或未声明默认普通且由系统托管", () => {
+    expect(resourceDeclaration(null)).toEqual({
+      mode: "NONE",
+      managedMode: "MANAGED",
+      source: "",
+      parentTypes: []
+    });
+  });
+
+  it("正确读取专属与通用资源的结构化字段并过滤空白父类型", () => {
+    expect(
+      resourceDeclaration({
+        managedMode: "SYNC",
+        syncSourceService: "example-service",
+        associationMode: "EXCLUSIVE",
+        associationParentTypeCodes: ["DEMO_REPORT", "  "]
+      })
+    ).toEqual({
       mode: "EXCLUSIVE",
       managedMode: "SYNC",
-      source: "example"
+      source: "example-service",
+      parentTypes: ["DEMO_REPORT"]
     });
   });
-});
 
-describe("关系性质切换（T-FE-087）", () => {
-  it("从专属或通用切回普通资源时删除允许主类型键，业务键保留", () => {
-    // 旧实现写入空数组：服务端对普通资源携带允许主类型拒绝（NONE 不允许声明
-    // associationParentTypeCodes），先选专属再改回普通后无法保存
-    const after = JSON.parse(
-      applyRelationMode(
-        '{"associationMode":"EXCLUSIVE","associationParentTypeCodes":["ORDER"],"max_depth":3}',
-        "NONE"
-      )
-    );
-    expect(after).toEqual({ associationMode: "NONE", max_depth: 3 });
-  });
-
-  it("切到专属或通用资源时只写关系性质，不动其他键", () => {
-    expect(JSON.parse(applyRelationMode("{}", "SHARED"))).toEqual({
-      associationMode: "SHARED"
-    });
-    expect(JSON.parse(applyRelationMode("", "EXCLUSIVE"))).toEqual({
-      associationMode: "EXCLUSIVE"
-    });
+  it("检测纯扩展属性 extra 中禁止再写入的旧安全键", () => {
     expect(
-      JSON.parse(
-        applyRelationMode(
-          '{"max_depth":3,"associationParentTypeCodes":[]}',
-          "EXCLUSIVE"
-        )
+      findForbiddenTypeExtraKeys(
+        '{"managedMode":"SYNC","grantOriginRole":{"roleExternalId":"a"},"displayColor":"#fff"}'
       )
-    ).toEqual({
-      associationMode: "EXCLUSIVE",
-      max_depth: 3,
-      associationParentTypeCodes: []
-    });
+    ).toEqual(["managedMode", "grantOriginRole"]);
+    expect(findForbiddenTypeExtraKeys('{"displayColor":"#fff"}')).toEqual([]);
+    expect(findForbiddenTypeExtraKeys("not-json")).toEqual([]);
   });
 });

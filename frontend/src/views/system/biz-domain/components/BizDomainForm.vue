@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, reactive, computed, watch } from "vue";
+import { ref, reactive, computed, watch, onMounted } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
 import type { BizDomainResp } from "@/api/biz-domain";
+import { TYPE_KEY, type TypeDefResp } from "@/api/type-def";
+import { loadAllTypeDefs } from "@/api/type-def-options";
 import type { BizDomainFormData } from "../utils/types";
 
 defineOptions({
@@ -12,32 +14,30 @@ const props = defineProps<{
   mode: "create" | "edit";
   /** 编辑时的初始数据（来自表格行） */
   initialData?: BizDomainResp | null;
-  /** 租户下是否已存在全局域（T-PERM-046，仅 create 态消费：已存在时开关禁用+提示，
-   *  后端 20057 兜底） */
+  /** 租户下是否已存在全局域（仅 create 态消费：已存在时开关禁用+提示，后端 20057 兜底） */
   globalExists?: boolean;
 }>();
 
-/** 表单默认值 */
 const defaultFormData = (): BizDomainFormData => ({
   code: "",
   name: "",
   description: "",
-  global: false
+  global: false,
+  classificationDeclared: false,
+  resourceTypeCodes: []
 });
 
 const formData = reactive<BizDomainFormData>({ ...defaultFormData() });
-
 const formRef = ref<FormInstance>();
+const resourceTypeOptions = ref<TypeDefResp[]>([]);
+const loadingTypes = ref(false);
 
-/** 是否编辑态 */
 const isEdit = computed(() => props.mode === "edit");
-
-/** 租户下是否已存在全局域（create 开关禁用判定） */
 const globalExists = computed(() => props.globalExists === true);
+const isGlobalDomain = computed(() =>
+  isEdit.value ? props.initialData?.global === true : formData.global
+);
 
-/** 表单校验规则。
- *  code 唯一键，新建可填（大写字母开头，含大写字母/数字/下划线，最长 64，对齐 schema VARCHAR(64)），编辑只读。
- *  name 必填，最长 128（对齐 schema VARCHAR(128)）。 */
 const rules = computed<FormRules>(() => ({
   code: [
     { required: true, message: "请输入业务域编码", trigger: "blur" },
@@ -54,26 +54,53 @@ const rules = computed<FormRules>(() => ({
   ]
 }));
 
-/** 初始化表单数据 */
+async function loadResourceTypes() {
+  loadingTypes.value = true;
+  try {
+    resourceTypeOptions.value = await loadAllTypeDefs({
+      typeKey: TYPE_KEY.RESOURCE_TYPE
+    });
+  } catch {
+    resourceTypeOptions.value = [];
+  } finally {
+    loadingTypes.value = false;
+  }
+}
+
+function onGlobalChange(val: boolean) {
+  if (!val) {
+    formData.classificationDeclared = formData.resourceTypeCodes.length > 0;
+  }
+}
+
+function onDeclaredChange(val: boolean) {
+  if (!val) {
+    formData.resourceTypeCodes = [];
+  }
+}
+
 function initFormData() {
   if (props.mode === "edit" && props.initialData) {
     Object.assign(formData, {
       code: props.initialData.code,
       name: props.initialData.name,
-      description: props.initialData.description ?? ""
-      // global 不回填：创建后不可变（T-PERM-046），edit 态不展示开关也不提交
+      description: props.initialData.description ?? "",
+      global: props.initialData.global === true,
+      classificationDeclared: props.initialData.classificationDeclared === true,
+      resourceTypeCodes: [...(props.initialData.resourceTypeCodes ?? [])]
     });
   } else {
     Object.assign(formData, defaultFormData());
   }
 }
 
-/** 获取表单数据 */
 function getFormData(): BizDomainFormData {
-  return { ...formData };
+  return {
+    ...formData,
+    resourceTypeCodes: [...formData.resourceTypeCodes]
+  };
 }
 
-/** 表单校验 */
 async function validate(): Promise<boolean> {
   if (!formRef.value) return false;
   try {
@@ -84,18 +111,20 @@ async function validate(): Promise<boolean> {
   }
 }
 
-/** 重置表单 */
 function resetForm() {
   Object.assign(formData, defaultFormData());
   formRef.value?.resetFields();
 }
 
-// 监听 initialData 变化（编辑时）
 watch(
   () => props.initialData,
   () => initFormData(),
   { immediate: true }
 );
+
+onMounted(() => {
+  loadResourceTypes();
+});
 
 defineExpose({
   validate,
@@ -110,14 +139,10 @@ defineExpose({
     ref="formRef"
     :model="formData"
     :rules="rules"
-    label-width="90px"
+    label-width="108px"
     class="biz-domain-form"
   >
     <el-form-item label="域编码" prop="code">
-      <!--
-        新建可填（唯一键，建议大写下划线命名）；编辑只读：code 是唯一键（uk_biz_domain），
-        改它等于新建新域，与 type-def 稳定编码同口径。
-      -->
       <el-input
         v-if="isEdit"
         :model-value="formData.code"
@@ -151,18 +176,57 @@ defineExpose({
       />
     </el-form-item>
 
-    <!--
-      T-PERM-046：全局域创建入口——仅 create 态展示（创建后不可变，换轨=新建域）。
-      已存在全局域时禁用并提示（每租户仅一个，后端 uk_biz_domain_global + 20057 兜底）。
-    -->
     <el-form-item v-if="!isEdit" label="全局域">
       <el-switch
         v-model="formData.global"
         :disabled="globalExists"
         active-text="设为全局域"
+        @change="onGlobalChange"
       />
-      <div v-if="globalExists" class="global-exists-hint">
+      <div v-if="globalExists" class="form-hint">
         该租户已存在全局域（每租户仅一个），本次将创建普通域
+      </div>
+    </el-form-item>
+
+    <el-form-item v-if="isGlobalDomain" label="显式声明分类">
+      <el-switch
+        v-model="formData.classificationDeclared"
+        active-text="显式声明"
+        inactive-text="动态补集"
+        @change="onDeclaredChange"
+      />
+      <div class="form-hint">
+        {{
+          formData.classificationDeclared
+            ? "已开启显式声明：下方留空时表示全局域归类为空集；选择类型后仅包含所选类型。"
+            : "未开启显式声明：全局域自动承接未被任何普通域归类的全部资源类型（动态补集）。"
+        }}
+      </div>
+    </el-form-item>
+
+    <el-form-item
+      v-if="!isGlobalDomain || formData.classificationDeclared"
+      label="关联资源类型"
+      prop="resourceTypeCodes"
+    >
+      <el-select
+        v-model="formData.resourceTypeCodes"
+        multiple
+        filterable
+        clearable
+        :loading="loadingTypes"
+        placeholder="选择归属该业务域的资源类型（可多选）"
+        class="w-full!"
+      >
+        <el-option
+          v-for="item in resourceTypeOptions"
+          :key="item.typeCode"
+          :label="`${item.name}（${item.typeCode}）`"
+          :value="item.typeCode"
+        />
+      </el-select>
+      <div class="form-hint">
+        业务域仅用于分类展示，不参与鉴权判定；同一资源类型可同时归类到多个业务域。
       </div>
     </el-form-item>
   </el-form>
@@ -179,7 +243,7 @@ defineExpose({
   }
 }
 
-.global-exists-hint {
+.form-hint {
   width: 100%;
   margin-top: 4px;
   font-size: 12px;

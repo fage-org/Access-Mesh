@@ -93,7 +93,7 @@ const selectedMode = computed(() => {
   const type = props.resourceTypes.find(
     t => t.typeCode === selectedResourceType.value
   );
-  return type ? resourceDeclaration(type.extra).mode : "UNKNOWN";
+  return type ? resourceDeclaration(type).mode : "UNKNOWN";
 });
 
 const subPermDenyText = computed(() => {
@@ -101,12 +101,7 @@ const subPermDenyText = computed(() => {
   if (!policy || policy.mode !== "ALLOW_NONE") return null;
   if (policy.reason === "ASSOCIATION_NOT_AVAILABLE")
     return "当前主资源没有可用的专属类型或通用类型引用，请由业务服务发布关系后重试";
-  // P2-4 修复：按契约归并 ALLOW_NONE 文案为两类（业务不允许 / 配置异常）
-  const businessDeny = new Set(["PARENT_NOT_CONFIGURED", "CHILD_TYPES_EMPTY"]);
-  if (policy.reason != null && businessDeny.has(policy.reason)) {
-    return "该资源类型不允许配置子权限（SUB_PERM 业务配置未覆盖此父类型）";
-  }
-  return "子权限类型配置异常，请联系管理员（SUB_PERM 配置缺失/为空/格式错误）";
+  return "该资源类型未配置允许的子权限类型，请在「类型定义」中配置允许子权限类型或资源关联关系";
 });
 
 /** P2-4：策略成功（非 ALLOW_NONE）但候选类型交集为空 → 配置/数据不一致空态 */
@@ -123,17 +118,16 @@ type OpOption = {
   name: string;
 };
 
-/** 候选资源类型：按 SUB_PERM 策略过滤（ALLOW_ALL 全量 / ALLOW_LIST 交集 / ALLOW_NONE 空） */
+/** 候选资源类型：按子权限白名单策略过滤（ALLOW_LIST 交集 / ALLOW_NONE 空，已取消 ALLOW_ALL 通配） */
 const selectableTypes = computed(() => {
   const policy = subPolicy.value;
   if (!policy) return [];
   const all = new Set(props.resourceTypes.map(type => type.typeCode));
-  if (policy.mode === "ALLOW_ALL") return [...all].sort();
   if (policy.mode === "ALLOW_LIST") {
     const allowed = new Set(
-      policy.allowedChildResourceTypeCodes.map(c => c.toLowerCase())
+      policy.allowedChildResourceTypeCodes.map(c => c.toUpperCase())
     );
-    return [...all].filter(t => allowed.has(t.toLowerCase())).sort();
+    return [...all].filter(t => allowed.has(t.toUpperCase())).sort();
   }
   return []; // ALLOW_NONE
 });

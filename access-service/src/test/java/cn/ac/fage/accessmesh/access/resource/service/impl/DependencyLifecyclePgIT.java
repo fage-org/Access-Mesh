@@ -160,7 +160,7 @@ class DependencyLifecyclePgIT {
         assertThat(dirty(f)).isFalse();
         String owner="changed-"+UUID.randomUUID();
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,?,'new owner')",owner);
-        types.updateType(1L,new TypeUpdateReq(f.typeId(),null,null,null,"{\"managedMode\":\"SYNC\",\"syncSourceService\":\""+owner+"\"}", null, null),100L);
+        types.updateType(1L,new TypeUpdateReq(f.typeId(),null,null,null,null,null,null,"SYNC",owner,null,null,null,null,null),100L);
         assertThat(dirty(f)).isTrue(); assertThat(rejected(f)).isEqualTo(2); assertThat(edges(f)).isZero();
         types.deleteTypesByIds(1L,List.of(f.typeId()),100L);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM permission_dependency_declaration WHERE source_service=? AND delete_flag=0",Integer.class,f.source())).isZero();
@@ -224,7 +224,7 @@ class DependencyLifecyclePgIT {
     private Fixture fixture() {
         int type=nextType++; String code="LIFECYCLE_"+type; String source="lifecycle-"+UUID.randomUUID();
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,?,'lifecycle')",source);
-        long id=jdbc.queryForObject("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,extra) VALUES(1,'resource_type',?,?,'lifecycle',CAST(? AS jsonb)) RETURNING id",Long.class,code,type,"{\"managedMode\":\"SYNC\",\"syncSourceService\":\""+source+"\"}");
+        long id=jdbc.queryForObject("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES(1,'resource_type',?,?,'lifecycle','SYNC',?) RETURNING id",Long.class,code,type,source);
         jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(1,?,'VIEW','View',2,0)",type);
         var f=new Fixture(source,code,type,id);bind(f);
         var items=List.of("a","b","c").stream().map(c->new ResourceEntitySyncItem(c,null,c,null,null,null,null,1,null,null,null,new SyncVersionRef(AT,1L))).toList();

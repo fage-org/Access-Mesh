@@ -336,7 +336,7 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
      * 查询权限冲突规则列表
      * <p>
      * 查询租户下所有活跃的权限冲突规则。全量不分页（量小，非流水表，
-     * 对齐 T-PERM-029 condition / T-PERM-026 domain-config「量小不分页」定案），
+     * 对齐 T-PERM-029 condition / service-config「量小不分页」定案），
      * 类型/关键词过滤由前端本地完成。
      * 类型级 CONFLICT_RULE:VIEW 门禁（T-PERM-030）。
      * </p>

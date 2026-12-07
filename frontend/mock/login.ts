@@ -76,14 +76,11 @@ import { PERMISSION_GRANT_PERM_LIST } from "../src/views/perm/grant/utils/perms"
  * 7.2 权限排查页不引入独立权限码（T-PERM-033 设计定案——页面已随 T-PERM-059 删除，2026-09-10；
  * 定案留痕：原预案 PERMISSION_QUERY:VIEW 否决——权限码结构为「资源:操作」，PERMISSION_QUERY 是操作描述而非资源）。
  *
- * 5.1 业务域页涉及**两个资源类型**门禁：
+ * 5.1 业务域页涉及**两个资源类型**门禁（T-ACCESS-169 淘汰 domain-config 后直接管理业务域与域分类）：
  * - biz-domain list/detail 门禁 `DOMAIN:VIEW`（独立资源类型 DOMAIN，后端 listBizDomains/getBizDomain 校验）。
- *   种子接入已收口（T-PERM-026）：DDL CRUD 预置组已覆盖 DOMAIN VIEW（原「种子缺失」为误报），
- *   真实缺口 bootstrap 固定图已补 DOMAIN:VIEW。
  *   本矩阵为所有账号预置 DOMAIN:VIEW（业务域是基础设施，各角色均可见列表）。
- * - biz-domain create/update/remove + domain-config save/remove 门禁 `SYSTEM_CONFIG:MANAGE`（复用，与 6.2 同源）。
- * - domain-config list/detail 门禁 `SYSTEM_CONFIG:VIEW`（复用）。
- * admin 全权（含 CONFIG_SAVE=MANAGE）；sec 配置管理同源全权（CONFIG_SAVE）；hr/auditor 只读（DOMAIN:VIEW + CONFIG_VIEW）。
+ * - biz-domain create/update/remove 门禁 `SYSTEM_CONFIG:MANAGE`（复用，含分类声明与关联资源类型维护）。
+ * admin 全权（含 DOMAIN_MANAGE=MANAGE）；sec 配置管理同源全权（DOMAIN_MANAGE）；hr/auditor 只读（DOMAIN:VIEW）。
  *
  * 5.2 服务与接口映射页：
  * - `SERVICE:VIEW` 可查看服务和接口；`SERVICE:MANAGE` 可维护服务；
@@ -153,7 +150,7 @@ const ROLE_PERM_MATRIX: Record<string, readonly string[]> = {
     TP.TYPE_EDIT,
     TP.TYPE_DELETE,
     BDP.DOMAIN_VIEW,
-    BDP.CONFIG_SAVE,
+    BDP.DOMAIN_MANAGE,
     SIP.SERVICE_VIEW,
     SIP.SERVICE_MANAGE,
     SIP.SERVICE_SYNC,

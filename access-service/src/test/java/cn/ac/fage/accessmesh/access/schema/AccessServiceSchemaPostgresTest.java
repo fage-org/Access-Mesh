@@ -117,7 +117,21 @@ class AccessServiceSchemaPostgresTest {
                  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
                      + "AND table_name <> 'flyway_schema_history'")) {
             rs.next();
-            assertEquals(29, rs.getLong(1));
+            assertEquals(30, rs.getLong(1));
+        }
+        assertTrue(tableExists("resource_type_relation"), "T-ACCESS-169 新增 resource_type_relation");
+        assertTrue(tableExists("biz_domain_resource_type"), "T-ACCESS-169 新增 biz_domain_resource_type");
+    }
+
+    @Test
+    @DisplayName("全库零物理外键（T-ACCESS-169：移除 resource_association 三条物理外键）")
+    void shouldHaveZeroPhysicalForeignKeysAcrossEntireSchema() throws SQLException {
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT COUNT(*) FROM information_schema.table_constraints "
+                     + "WHERE table_schema = 'public' AND constraint_type = 'FOREIGN KEY'")) {
+            rs.next();
+            assertEquals(0L, rs.getLong(1), "全库禁止存在任何物理外键");
         }
     }
 
@@ -230,8 +244,8 @@ class AccessServiceSchemaPostgresTest {
             assertFalse(tableExists(table), "T-ACCESS-164 移除租户审计后 " + table + " 不得再出现在最终 DDL");
         }
         for (String table : java.util.List.of("sys_dict_type", "sys_dict_data", "sys_notice", "sys_user_notice",
-            "sys_file", "sys_job", "sys_job_log", "sys_task_execution", "system_config")) {
-            assertFalse(tableExists(table), "阶段一剥离非 IAM 平台杂项后 " + table + " 不得再出现在最终 DDL");
+            "sys_file", "sys_job", "sys_job_log", "sys_task_execution", "system_config", "domain_config")) {
+            assertFalse(tableExists(table), "退役表 " + table + " 不得再出现在最终 DDL");
         }
         assertTrue(tableExists("platform_audit_log"), "平台审计表保留");
     }
@@ -328,20 +342,19 @@ class AccessServiceSchemaPostgresTest {
     @Test
     @DisplayName("JSONB 列接受 String 参数绑定（PreparedStatement#setString 走 PGJDBC 绑定路径，stringtype=unspecified 生效）")
     void shouldWriteStringToJsonbColumn() throws SQLException {
-        // 使用 PreparedStatement#setString：模拟实体 String 字段经 MyBatis 绑定到 JSONB 列的真实路径
-        // （Statement 拼接字面量会被 PG 直接推断为 JSONB，不经过 PGJDBC setString，无法验证修复）
         try (PreparedStatement ps = conn.prepareStatement(
-            "INSERT INTO domain_config (tenant_id, biz_domain_id, config_type, extra) VALUES (?, ?, ?, ?)")) {
+            "INSERT INTO resource_entity (tenant_id, resource_type, code, name, extra) VALUES (?, ?, ?, ?, ?)")) {
             ps.setLong(1, 1L);
-            ps.setLong(2, 9999L);
+            ps.setInt(2, 999);
             ps.setString(3, "JSONB_ROUNDTRIP_TEST");
-            ps.setString(4, "{\"mode\":\"test\"}");
+            ps.setString(4, "jsonb-test");
+            ps.setString(5, "{\"mode\":\"test\"}");
             ps.executeUpdate();
         }
         try (PreparedStatement ps = conn.prepareStatement(
-            "SELECT extra FROM domain_config WHERE tenant_id = ? AND biz_domain_id = ? AND config_type = ?")) {
+            "SELECT extra FROM resource_entity WHERE tenant_id = ? AND resource_type = ? AND code = ?")) {
             ps.setLong(1, 1L);
-            ps.setLong(2, 9999L);
+            ps.setInt(2, 999);
             ps.setString(3, "JSONB_ROUNDTRIP_TEST");
             try (ResultSet rs = ps.executeQuery()) {
                 assertTrue(rs.next(), "插入后应能读取");
@@ -475,13 +488,49 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
-    @DisplayName("domain_config 同租户同域同配置类型唯一")
-    void shouldEnforceDomainConfigUniqueKey() throws SQLException {
-        String insert = "INSERT INTO domain_config (tenant_id, biz_domain_id, config_type, extra) VALUES (1, 1, 'CLASSIFY', '{}')";
-        try (Statement s = conn.createStatement()) {
-            s.execute(insert);
+    @DisplayName("type_definition 强约束列与两张逻辑关系表约束（T-ACCESS-169）")
+    void shouldEnforceStructuredTypeColumnsAndRelationTables() throws SQLException {
+        // 基线种子：七类系统投影资源类型写强类型列（managed_mode=SYNC, sync_source_service=access-service），不再写 extra
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT COUNT(*) FROM type_definition WHERE tenant_id = 1 AND type_key = 'resource_type' "
+                     + "AND type_code IN ('USER','ORG','MENU','ROLE','TYPE_DEFINITION','CONDITION','API') "
+                     + "AND managed_mode = 'SYNC' AND sync_source_service = 'access-service'")) {
+            rs.next();
+            assertEquals(7L, rs.getLong(1));
         }
-        assertConstraintViolation("23505", "uk_domain_config", insert);
+
+        assertConstraintViolation("23514", "ck_type_definition_managed_mode",
+            "INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, managed_mode) VALUES (1, 'resource_type', 'BAD_MODE', 901, 'bad', 'AUTO')");
+        assertConstraintViolation("23514", "ck_type_definition_sync_source",
+            "INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, managed_mode, sync_source_service) VALUES (1, 'resource_type', 'SYNC_NO_SRC', 902, 'bad', 'SYNC', NULL)");
+        assertConstraintViolation("23514", "ck_type_definition_sync_source",
+            "INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, managed_mode, sync_source_service) VALUES (1, 'resource_type', 'MANAGED_WITH_SRC', 903, 'bad', 'MANAGED', 'svc')");
+        assertConstraintViolation("23514", "ck_type_definition_association_mode",
+            "INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, association_mode) VALUES (1, 'resource_type', 'BAD_ASSOC', 904, 'bad', 'FUTURE')");
+        assertConstraintViolation("23514", "ck_type_definition_association_ownership",
+            "INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, managed_mode, association_mode) VALUES (1, 'resource_type', 'EXCL_MANAGED', 905, 'bad', 'MANAGED', 'EXCLUSIVE')");
+        assertConstraintViolation("23514", "ck_type_definition_resource_only_columns",
+            "INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, managed_mode, sync_source_service) VALUES (1, 'role_type', 'ROLE_SYNC', 906, 'bad', 'SYNC', 'svc')");
+
+        // resource_type_relation 约束
+        String insertRel = "INSERT INTO resource_type_relation (tenant_id, parent_type_id, child_type_id, relation_kind) VALUES (1, 10, 20, 'SUB_PERM_CHILD')";
+        try (Statement s = conn.createStatement()) {
+            s.execute(insertRel);
+        }
+        assertConstraintViolation("23505", "uk_resource_type_relation", insertRel);
+        assertConstraintViolation("23514", "ck_resource_type_relation_kind",
+            "INSERT INTO resource_type_relation (tenant_id, parent_type_id, child_type_id, relation_kind) VALUES (1, 10, 21, 'OTHER')");
+        assertConstraintViolation("23514", "ck_resource_type_relation_not_self",
+            "INSERT INTO resource_type_relation (tenant_id, parent_type_id, child_type_id, relation_kind) VALUES (1, 10, 10, 'SUB_PERM_CHILD')");
+
+        // biz_domain.classification_declared & biz_domain_resource_type 约束
+        assertTrue(columnExists("biz_domain", "classification_declared"));
+        String insertDomainType = "INSERT INTO biz_domain_resource_type (tenant_id, biz_domain_id, resource_type_id) VALUES (1, 10, 20)";
+        try (Statement s = conn.createStatement()) {
+            s.execute(insertDomainType);
+        }
+        assertConstraintViolation("23505", "uk_biz_domain_resource_type", insertDomainType);
     }
 
     @Test
@@ -525,15 +574,9 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
-    void shouldRejectCrossTenantAndAmbiguousAssociationTargets() throws SQLException {
+    void shouldRejectAmbiguousAndSelfAssociationTargets() throws SQLException {
         assertTrue(tableExists("resource_association"));
         associationFixtures();
-        assertConstraintViolation("23503", "fk_resource_association_primary",
-            "INSERT INTO resource_association(tenant_id,primary_resource_id,exclusive_resource_id) VALUES (2,990001,990004)");
-        assertConstraintViolation("23503", "fk_resource_association_exclusive",
-            "INSERT INTO resource_association(tenant_id,primary_resource_id,exclusive_resource_id) VALUES (1,990001,990004)");
-        assertConstraintViolation("23503", "fk_resource_association_shared",
-            "INSERT INTO resource_association(tenant_id,primary_resource_id,shared_type_id) VALUES (1,990001,990011)");
         assertConstraintViolation("23514", "ck_resource_association_target",
             "INSERT INTO resource_association(tenant_id,primary_resource_id) VALUES (1,990001)");
         assertConstraintViolation("23514", "ck_resource_association_target",

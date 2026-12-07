@@ -8,7 +8,7 @@ import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.CallerType;
 import cn.ac.fage.accessmesh.access.user.service.AbstractUserSyncAppService;
-import cn.ac.fage.accessmesh.access.domain.service.DomainConfigAppService;
+import cn.ac.fage.accessmesh.access.domain.service.BizDomainAppService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -102,7 +102,7 @@ class SecurityMatrixIT {
 
     /** 权限管理业务层 mock（矩阵验证目标为身份层放行）。 */
     @MockitoBean
-    private DomainConfigAppService domainConfigAppService;
+    private BizDomainAppService bizDomainAppService;
 
     @MockitoBean
     private cn.ac.fage.accessmesh.access.infrastructure.credential.service.domain.ServiceCredentialDomainService credentials;
@@ -348,12 +348,12 @@ class SecurityMatrixIT {
     @Test
     @DisplayName("权限管理：内部凭证 + 伪造 X-User-Id 无签名 → 403（G1：验签才绑定操作者）")
     void permManage_withInternalSecretAndForgedUserId_rejected403() throws Exception {
-        mockMvc.perform(post("/api/access/domain-config/list")
+        mockMvc.perform(post("/api/access/biz-domain/list")
                 .header("X-Tenant-Id", "1")
                 .header("X-Internal-Secret", INTERNAL_SECRET)
                 .header("X-User-Id", "999")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"domainCode\":\"HR\"}"))
+                .content("{}"))
             .andExpect(status().isForbidden());
         assertThat(AccessRequestContext.get()).isNull();
     }
@@ -363,14 +363,14 @@ class SecurityMatrixIT {
     void permManage_withInternalSecretAndVerifiedUserId_allowed() throws Exception {
         long ts = System.currentTimeMillis() / 1000;
         String sig = hmac(SIGN_SECRET, "100", "1", ts);
-        mockMvc.perform(post("/api/access/domain-config/list")
+        mockMvc.perform(post("/api/access/biz-domain/list")
                 .header("X-Tenant-Id", "1")
                 .header("X-Internal-Secret", INTERNAL_SECRET)
                 .header("X-User-Id", "100")
                 .header("X-User-Signature", sig)
                 .header("X-Signature-Timestamp", String.valueOf(ts))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"domainCode\":\"HR\"}"))
+                .content("{}"))
             .andExpect(status().isOk());
         // 上下文绑定语义（验签才绑定操作者）由 RequestContextInterceptorTest 单元覆盖；
         // perform 返回后 afterCompletion 已清理

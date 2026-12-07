@@ -1,41 +1,42 @@
 package cn.ac.fage.accessmesh.access.resource.service.domain.impl;
 
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService;
-
-import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
+import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
+import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
-import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceAssociation;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceAssociationMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService;
-import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationRuntime;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationPublication.Input;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationPublication.Plan;
-import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq;
+import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationRuntime;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ServiceConfigDomainService;
+import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionOwner;
+import cn.ac.fage.accessmesh.access.type.entity.ResourceTypeRelation;
 import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceAssociationDeclaration;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceAssociationDeclaration.Mode;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard;
+import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeRelationDomainService;
 import cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
+import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq;
 import org.springframework.stereotype.Service;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
-import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
-import java.util.Map;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -45,26 +46,27 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
     private final ResourceAssociationMapper relations;
     private final ResourceEntityMapper resources;
     private final TypeDefinitionDomainService types;
+    private final ResourceTypeRelationDomainService typeRelations;
     private final ServiceConfigDomainService services;
     private final ResourceTypeOwnershipGuard ownership;
     private final TreeWriteLockSupport locks;
-    private final ObjectMapper json;
     private final RoleResourcePermissionDomainService grants;
     private final PermissionConditionDomainService conditions;
     private final AutoGrantMaterializationDomainService autoGrants;
 
     public ResourceAssociationDomainServiceImpl(ResourceAssociationMapper relations, ResourceEntityMapper resources,
-            TypeDefinitionDomainService types, ServiceConfigDomainService services, ResourceTypeOwnershipGuard ownership,
-            TreeWriteLockSupport locks, ObjectMapper json, RoleResourcePermissionDomainService grants,
+            TypeDefinitionDomainService types, ResourceTypeRelationDomainService typeRelations,
+            ServiceConfigDomainService services, ResourceTypeOwnershipGuard ownership,
+            TreeWriteLockSupport locks, RoleResourcePermissionDomainService grants,
             PermissionConditionDomainService conditions,
             AutoGrantMaterializationDomainService autoGrants) {
         this.relations = relations;
         this.resources = resources;
         this.types = types;
+        this.typeRelations = typeRelations;
         this.services = services;
         this.ownership = ownership;
         this.locks = locks;
-        this.json = json;
         this.grants = grants;
         this.conditions = conditions;
         this.autoGrants = autoGrants;
@@ -83,22 +85,25 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
     }
 
     @Override
-    public void assertTypeChangeAllowed(Long tenantId, Long typeId, String newExtra) {
+    public void assertTypeChangeAllowed(Long tenantId, Long typeId,
+                                        ResourceTypeOwnershipGuard.Ownership nextOwnership,
+                                        ResourceAssociationDeclaration nextDeclaration) {
         locks.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         var current = types.selectValidByIds(tenantId, Set.of(typeId));
         if (current.isEmpty()) throw new BizException(AccessErrorCode.RESOURCE_TYPE_NOT_FOUND.getCode(), "类型不存在");
         TypeDefinition type = current.getFirst();
         if (!"resource_type".equals(type.getTypeKey())) return;
-        ResourceAssociationDeclaration next;
-        try { next = ResourceAssociationDeclaration.parse(json, newExtra); }
-        catch (IllegalArgumentException exception) { throw invalid(exception.getMessage()); }
-        boolean associationChanged = !declaration(type).equals(next);
-        boolean ownershipChanged = !ownership.parseOwnership(type.getExtra()).equals(ownership.parseOwnership(newExtra));
+        ResourceAssociationDeclaration currentDeclaration = declarationOf(tenantId, type);
+        boolean associationChanged = !currentDeclaration.equals(nextDeclaration);
+        boolean ownershipChanged = !ownership.ownershipOf(type).equals(nextOwnership);
         if (!associationChanged && !ownershipChanged) return;
-        if (ownershipChanged || next.mode() != Mode.NONE) {
-            for (TypeDefinition other : types.selectByTenantAndTypeKey(tenantId, "resource_type")) {
-                if (!Objects.equals(other.getId(), typeId) && declaration(other).parentTypeCodes().contains(type.getTypeCode())) {
-                    throw conflict("类型仍作为关联类型的主类型，不能改变维护来源或启用递归关系: " + other.getTypeCode());
+        if (ownershipChanged || nextDeclaration.mode() != Mode.NONE) {
+            List<String> childCodes = typeRelations.findChildTypeCodesByParentTypeIds(
+                tenantId, Set.of(typeId), ResourceTypeRelation.KIND_ASSOCIATION_PARENT)
+                .getOrDefault(typeId, List.of());
+            for (String childCode : childCodes) {
+                if (!Objects.equals(childCode, type.getTypeCode())) {
+                    throw conflict("类型仍作为关联类型的主类型，不能改变维护来源或启用递归关系: " + childCode);
                 }
             }
         }
@@ -116,15 +121,26 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         locks.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         List<TypeDefinition> targets = new ArrayList<>();
         SqlBatches.forEach(new ArrayList<>(typeIds), ids -> targets.addAll(types.selectValidByIds(tenantId, Set.copyOf(ids))));
-        Set<String> codes = targets.stream().filter(type -> "resource_type".equals(type.getTypeKey()))
-            .map(TypeDefinition::getTypeCode).collect(Collectors.toSet());
-        if (codes.isEmpty()) return;
-        SqlBatches.forEach(new ArrayList<>(typeIds), ids -> {
-            if (!relations.selectBySharedTypeIds(tenantId, ids).isEmpty()) throw conflict("通用类型仍被主资源引用，请先解除引用");
+        Set<Long> resourceTypeIds = targets.stream()
+            .filter(type -> "resource_type".equals(type.getTypeKey()))
+            .map(TypeDefinition::getId)
+            .collect(Collectors.toSet());
+        if (resourceTypeIds.isEmpty()) return;
+        SqlBatches.forEach(new ArrayList<>(resourceTypeIds), ids -> {
+            if (!relations.selectBySharedTypeIds(tenantId, ids).isEmpty()) {
+                throw conflict("通用类型仍被主资源引用，请先解除引用");
+            }
         });
-        for (TypeDefinition other : types.selectByTenantAndTypeKey(tenantId, "resource_type")) {
-            if (!typeIds.contains(other.getId()) && declaration(other).parentTypeCodes().stream().anyMatch(codes::contains)) {
-                throw conflict("类型仍被允许主类型声明引用: " + other.getTypeCode());
+        List<ResourceTypeRelation> children = typeRelations.selectByParentTypeIds(
+            tenantId, resourceTypeIds, ResourceTypeRelation.KIND_ASSOCIATION_PARENT);
+        Set<Long> externalChildIds = children.stream()
+            .map(ResourceTypeRelation::getChildTypeId)
+            .filter(childId -> !typeIds.contains(childId))
+            .collect(Collectors.toSet());
+        if (!externalChildIds.isEmpty()) {
+            List<TypeDefinition> activeChildren = types.selectValidByIds(tenantId, externalChildIds);
+            if (!activeChildren.isEmpty()) {
+                throw conflict("类型仍被允许主类型声明引用: " + activeChildren.getFirst().getTypeCode());
             }
         }
     }
@@ -144,7 +160,6 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         if (resourceIds.isEmpty()) return;
         locks.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         LocalDateTime now = LocalDateTime.now();
-        // 调用方已软删资源；仍需按原身份限定新增清理，普通 NONE 同步资源保留既有生命周期。
         List<ResourceEntity> deleted = new ArrayList<>();
         SqlBatches.forEach(new ArrayList<>(resourceIds), ids -> deleted.addAll(resources.selectIdentityHistoryByIds(tenantId, ids)));
         var relatedTypes = runtimeTypes(tenantId, deleted.stream().map(ResourceEntity::getResourceType).collect(Collectors.toSet()));
@@ -161,20 +176,26 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
 
     @Override
     public boolean isAssociationAwareType(Long tenantId, String resourceTypeCode) {
+        String normalizedCode = resourceTypeCode == null ? null : resourceTypeCode.trim().toUpperCase(Locale.ROOT);
         List<TypeDefinition> directory = types.selectByTenantAndTypeKey(tenantId, "resource_type");
-        TypeDefinition target = null;
-        for (TypeDefinition type : directory) {
-            if (Objects.equals(type.getTypeCode(), resourceTypeCode)) {
-                target = type;
-                if (declaration(type).mode() != Mode.NONE) return true;
-            }
-            if (declaration(type).parentTypeCodes().contains(resourceTypeCode)) return true;
+        TypeDefinition target = directory.stream()
+            .filter(type -> Objects.equals(type.getTypeCode(), normalizedCode))
+            .findFirst().orElse(null);
+        if (target == null) {
+            return false;
         }
-        return target != null && resources.hasSourceIdentities(tenantId, target.getTypeValue());
+        if (Mode.parseColumn(target.getAssociationMode()) != Mode.NONE) {
+            return true;
+        }
+        if (!typeRelations.selectByParentTypeIds(tenantId, Set.of(target.getId()), ResourceTypeRelation.KIND_ASSOCIATION_PARENT).isEmpty()) {
+            return true;
+        }
+        return resources.hasSourceIdentities(tenantId, target.getTypeValue());
     }
 
     private record EntityKey(Integer type, String code, String codeType) {}
     private record PublicationFacts(Map<String, TypeDefinition> typesByCode, Map<Integer, TypeDefinition> typesByValue,
+            Map<Long, ResourceAssociationDeclaration> declarationsByTypeId,
             Map<EntityKey, ResourceEntity> entities, Map<Long, ResourceEntity> entitiesById,
             Map<Long, Long> owners, Map<Long, Set<Long>> references, Map<EntityKey, Set<String>> retiredIdentities,
             boolean sourceEnabled) {}
@@ -183,9 +204,13 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
     public Map<ResourceKeyReq, Plan> preparePublications(Long tenantId, String source, List<Input> inputs) {
         if (inputs.isEmpty()) return Map.of();
         locks.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
-        Map<String, TypeDefinition> byCode = types.selectByTenantAndTypeKey(tenantId, "resource_type").stream()
+        List<TypeDefinition> allTypes = types.selectByTenantAndTypeKey(tenantId, "resource_type");
+        Map<String, TypeDefinition> byCode = allTypes.stream()
             .collect(Collectors.toMap(TypeDefinition::getTypeCode, type -> type));
-        Map<Integer, TypeDefinition> byValue = byCode.values().stream().collect(Collectors.toMap(TypeDefinition::getTypeValue, type -> type));
+        Map<Integer, TypeDefinition> byValue = allTypes.stream()
+            .collect(Collectors.toMap(TypeDefinition::getTypeValue, type -> type));
+        Map<Long, ResourceAssociationDeclaration> declarationsByTypeId = loadDeclarations(tenantId, allTypes);
+
         Set<ResourceKeyReq> keys = new HashSet<>();
         for (Input input : inputs) {
             keys.add(input.resource());
@@ -221,7 +246,7 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         }
         boolean enabled = source != null && !LocalProjectionOwner.isInternalSourceService(source)
             && ServiceConfigDomainService.isRegisteredAndEnabled(services.selectByTenantAndServiceCode(tenantId, source));
-        PublicationFacts facts = new PublicationFacts(byCode, byValue, current, byId, owners, references, retired, enabled);
+        PublicationFacts facts = new PublicationFacts(byCode, byValue, declarationsByTypeId, current, byId, owners, references, retired, enabled);
         Map<ResourceKeyReq, Plan> result = new LinkedHashMap<>();
         for (Input input : inputs) result.put(input.resource(), preparePublication(source, input, facts));
         Map<ResourceKeyReq, Long> detachedPrimaries = new HashMap<>();
@@ -245,10 +270,10 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
     private Plan preparePublication(String source, Input input, PublicationFacts facts) {
         TypeDefinition type = facts.typesByCode().get(input.resource().resourceTypeCode());
         if (type == null) return missing("RESOURCE_TYPE_NOT_FOUND");
-        if (!facts.sourceEnabled() || !ownership.parseOwnership(type.getExtra()).syncOwnedBy(source)) {
+        if (!facts.sourceEnabled() || !ownership.ownershipOf(type).syncOwnedBy(source)) {
             return Plan.failure("SECURITY_DENIED", "RESOURCE_TYPE_OWNERSHIP_DENIED");
         }
-        ResourceAssociationDeclaration declared = declaration(type);
+        ResourceAssociationDeclaration declared = facts.declarationsByTypeId().getOrDefault(type.getId(), ResourceAssociationDeclaration.NONE);
         EntityKey key = new EntityKey(type.getTypeValue(), input.resource().code(), input.resource().normalizedCodeType());
         ResourceEntity current = facts.entities().get(key);
         String identity = input.sourceEntityId();
@@ -269,8 +294,9 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
                 if (!declared.parentTypeCodes().contains(input.owner().resourceTypeCode())) return invalidPublication();
                 TypeDefinition ownerType = facts.typesByCode().get(input.owner().resourceTypeCode());
                 if (ownerType == null) return missing("ASSOCIATION_OWNER_NOT_FOUND");
-                if (declaration(ownerType).mode() != Mode.NONE || !declared.parentTypeCodes().contains(ownerType.getTypeCode())) return invalidPublication();
-                if (!ownership.parseOwnership(ownerType.getExtra()).syncOwnedBy(source)) {
+                if (Mode.parseColumn(ownerType.getAssociationMode()) != Mode.NONE
+                    || !declared.parentTypeCodes().contains(ownerType.getTypeCode())) return invalidPublication();
+                if (!ownership.ownershipOf(ownerType).syncOwnedBy(source)) {
                     return Plan.failure("SECURITY_DENIED", "RESOURCE_TYPE_OWNERSHIP_DENIED");
                 }
                 owner = facts.entities().get(new EntityKey(ownerType.getTypeValue(), input.owner().code(), input.owner().normalizedCodeType()));
@@ -283,9 +309,9 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
                 if (owner.getSourceEntityId() == null) return missing("ASSOCIATION_OWNER_NOT_READY");
             }
             TypeDefinition ownerType = facts.typesByValue().get(owner.getResourceType());
-            if (ownerType == null || declaration(ownerType).mode() != Mode.NONE
+            if (ownerType == null || Mode.parseColumn(ownerType.getAssociationMode()) != Mode.NONE
                 || !declared.parentTypeCodes().contains(ownerType.getTypeCode())) return invalidPublication();
-            if (!ownership.parseOwnership(ownerType.getExtra()).syncOwnedBy(source)) {
+            if (!ownership.ownershipOf(ownerType).syncOwnedBy(source)) {
                 return Plan.failure("SECURITY_DENIED", "RESOURCE_TYPE_OWNERSHIP_DENIED");
             }
             ownerId = owner.getId();
@@ -307,9 +333,9 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
             for (String code : input.referencedTypes()) {
                 TypeDefinition target = facts.typesByCode().get(code);
                 if (target == null) return missing("ASSOCIATION_TYPE_NOT_FOUND");
-                ResourceAssociationDeclaration targetDeclaration = declaration(target);
+                ResourceAssociationDeclaration targetDeclaration = facts.declarationsByTypeId().getOrDefault(target.getId(), ResourceAssociationDeclaration.NONE);
                 if (targetDeclaration.mode() != Mode.SHARED || !targetDeclaration.parentTypeCodes().contains(type.getTypeCode())
-                    || !ResourceTypeOwnershipGuard.MODE_MANAGED.equals(ownership.parseOwnership(target.getExtra()).managedMode())) return invalidPublication();
+                    || !ResourceTypeOwnershipGuard.MODE_MANAGED.equals(ownership.ownershipOf(target).managedMode())) return invalidPublication();
                 desired.add(target.getId());
             }
             Set<Long> previous = current == null ? Set.of() : facts.references().getOrDefault(current.getId(), Set.of());
@@ -325,6 +351,22 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         if (!plan.valid()) throw invalid("失败的关系预校验结果不可写入");
         if (!plan.identityRequired()) return;
         locks.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        // 零物理外键下由锁内应用层守卫二次兜底同租户目标存在性（防绕过 prepare 的跨租户或无效 ID 写入）
+        Set<Long> requiredResourceIds = new HashSet<>();
+        requiredResourceIds.add(resourceId);
+        if (plan.createOwnership() && plan.ownerId() != null) {
+            requiredResourceIds.add(plan.ownerId());
+        }
+        List<ResourceEntity> validResources = resources.selectValidByIds(tenantId, requiredResourceIds);
+        if (validResources.size() != requiredResourceIds.size()) {
+            throw conflict("关联写入目标资源不存在或不属于当前租户");
+        }
+        if (!plan.addedTypeIds().isEmpty()) {
+            List<TypeDefinition> validTypes = types.selectValidByIds(tenantId, plan.addedTypeIds());
+            if (validTypes.size() != plan.addedTypeIds().size()) {
+                throw conflict("关联写入目标通用类型不存在或不属于当前租户");
+            }
+        }
         LocalDateTime now = LocalDateTime.now();
         if (plan.createOwnership()) relations.insertExclusive(tenantId, plan.ownerId(), resourceId, actorId, now);
         if (!plan.removedTypeIds().isEmpty()) relations.softDeleteShared(tenantId, resourceId, plan.removedTypeIds(), actorId, now);
@@ -365,7 +407,7 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         if (primaryType == null || childType == null) throw new BizException(AccessErrorCode.RESOURCE_TYPE_NOT_FOUND.getCode(), "资源类型不存在");
         ResourceEntity primary = resources.selectByTypeCodeAndCodeType(tenantId, primaryType.getTypeValue(), parent.code(), parent.normalizedCodeType());
         requireActivePrimary(primary);
-        ResourceAssociationDeclaration child = declaration(childType);
+        ResourceAssociationDeclaration child = declarationOf(tenantId, childType);
         if (child.mode() != Mode.NONE) {
             if (!child.parentTypeCodes().contains(primaryType.getTypeCode())) throw missingAssociation("当前主类型不能使用该关联类型");
             if (primary.getSourceEntityId() == null) throw missingAssociation("主资源来源身份尚未发布");
@@ -388,7 +430,7 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         for (ResourceEntity entity : entities) {
             TypeDefinition type = definitions.get(entity.getResourceType());
             if (type == null) throw new BizException(AccessErrorCode.RESOURCE_TYPE_NOT_FOUND.getCode(), "资源所属类型不存在");
-            Mode mode = declaration(type).mode();
+            Mode mode = Mode.parseColumn(type.getAssociationMode());
             if (mode != Mode.NONE) modes.put(entity.getId(), mode);
             if (mode == Mode.EXCLUSIVE) exclusive.add(entity.getId());
         }
@@ -414,21 +456,23 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
     public DetailView describeResource(Long tenantId, ResourceEntity entity) {
         OwnerView view = describeOwners(tenantId, List.of(entity)).getOrDefault(entity.getId(), OwnerView.NONE);
         List<Long> referenceIds = relations.selectSharedTypeIds(tenantId, entity.getId());
-        List<TypeDefinition> referenced = types.selectValidByIds(tenantId, Set.copyOf(referenceIds));
+        List<TypeDefinition> referenced = referenceIds.isEmpty() ? List.of() : types.selectValidByIds(tenantId, Set.copyOf(referenceIds));
         if (referenced.size() != referenceIds.size()) throw conflict("存在指向无效类型的引用");
         List<TypeDefinition> ownTypes = types.selectResourceTypesByValues(tenantId, Set.of(entity.getResourceType()));
         if (ownTypes.isEmpty()) throw new BizException(AccessErrorCode.RESOURCE_TYPE_NOT_FOUND.getCode(), "资源所属类型不存在");
         TypeDefinition type = ownTypes.getFirst();
         return new DetailView(view, referenced.stream().map(TypeDefinition::getTypeCode).sorted().toList(),
             relations.countExclusive(tenantId, entity.getId()), view.mode() == Mode.SHARED ? relations.countReferences(tenantId, type.getId()) : 0,
-            ownership.parseOwnership(type.getExtra()).syncSourceService());
+            ownership.ownershipOf(type).syncSourceService());
     }
 
     @Override
     public TypeCandidates candidateTypes(Long tenantId, String parentTypeCode, ResourceKeyReq parent) {
+        String normalizedParentCode = parentTypeCode == null ? null : parentTypeCode.trim().toUpperCase(Locale.ROOT);
         List<TypeDefinition> directory = types.selectByTenantAndTypeKey(tenantId, "resource_type");
-        TypeDefinition primaryType = directory.stream().filter(type -> type.getTypeCode().equals(parentTypeCode)).findFirst()
+        TypeDefinition primaryType = directory.stream().filter(type -> type.getTypeCode().equals(normalizedParentCode)).findFirst()
             .orElseThrow(() -> new BizException(AccessErrorCode.RESOURCE_TYPE_NOT_FOUND.getCode(), "主类型不存在"));
+        Map<Long, ResourceAssociationDeclaration> declarations = loadDeclarations(tenantId, directory);
         Set<Long> referenced = Set.of();
         if (parent != null) {
             ResourceEntity primary = resources.selectByTypeCodeAndCodeType(tenantId, primaryType.getTypeValue(), parent.code(), parent.normalizedCodeType());
@@ -439,10 +483,12 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         Set<String> excluded = new HashSet<>();
         for (TypeDefinition type : directory) {
             known.add(type.getTypeCode());
-            ResourceAssociationDeclaration declared = declaration(type);
+            ResourceAssociationDeclaration declared = declarations.getOrDefault(type.getId(), ResourceAssociationDeclaration.NONE);
             if (declared.mode() == Mode.NONE) continue;
-            if (!declared.parentTypeCodes().contains(parentTypeCode)
-                || parent != null && declared.mode() == Mode.SHARED && !referenced.contains(type.getId())) excluded.add(type.getTypeCode());
+            if (!declared.parentTypeCodes().contains(normalizedParentCode)
+                || parent != null && declared.mode() == Mode.SHARED && !referenced.contains(type.getId())) {
+                excluded.add(type.getTypeCode());
+            }
         }
         return new TypeCandidates(Set.copyOf(known), Set.copyOf(excluded));
     }
@@ -455,14 +501,26 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
 
     @Override
     public Map<Integer, ResourceAssociationRuntime.TypeRule> runtimeTypes(Long tenantId, Set<Integer> values) {
+        if (values == null || values.isEmpty()) return Map.of();
+        List<TypeDefinition> historyTypes = new ArrayList<>();
+        SqlBatches.forEach(new ArrayList<>(values), batch ->
+            historyTypes.addAll(types.selectResourceTypeHistoryByValues(tenantId, Set.copyOf(batch))));
+        List<TypeDefinition> associatedTypes = historyTypes.stream()
+            .filter(type -> Mode.parseColumn(type.getAssociationMode()) != Mode.NONE)
+            .toList();
+        if (associatedTypes.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<String>> parentsByChild = typeRelations.findParentTypeCodesByChildTypeIds(
+            tenantId, associatedTypes.stream().map(TypeDefinition::getId).collect(Collectors.toSet()),
+            ResourceTypeRelation.KIND_ASSOCIATION_PARENT);
         Map<Integer, ResourceAssociationRuntime.TypeRule> result = new HashMap<>();
-        SqlBatches.forEach(new ArrayList<>(values), batch -> {
-            for (TypeDefinition type : types.selectResourceTypeHistoryByValues(tenantId, Set.copyOf(batch))) {
-                ResourceAssociationDeclaration declared = declaration(type);
-                if (declared.mode() != Mode.NONE) result.put(type.getTypeValue(), new ResourceAssociationRuntime.TypeRule(
-                    type.getId(), type.getTypeValue(), type.getTypeCode(), declared.mode(), declared.parentTypeCodes(), Long.valueOf(0).equals(type.getDeleteFlag())));
-            }
-        });
+        for (TypeDefinition type : associatedTypes) {
+            Mode mode = Mode.parseColumn(type.getAssociationMode());
+            Set<String> parentCodes = Set.copyOf(parentsByChild.getOrDefault(type.getId(), List.of()));
+            result.put(type.getTypeValue(), new ResourceAssociationRuntime.TypeRule(
+                type.getId(), type.getTypeValue(), type.getTypeCode(), mode, parentCodes, Long.valueOf(0).equals(type.getDeleteFlag())));
+        }
         return Map.copyOf(result);
     }
 
@@ -476,12 +534,16 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         }
         var primaryTypes = types.selectResourceTypesByValues(tenantId, Set.of(primary.getResourceType()));
         if (primaryTypes.isEmpty() || !primaryTypes.getFirst().getTypeCode().equals(parentTypeCode)
-            || declaration(primaryTypes.getFirst()).mode() != Mode.NONE) return new ResourceAssociationRuntime.Context(primaryId, rules, applicable);
+            || Mode.parseColumn(primaryTypes.getFirst().getAssociationMode()) != Mode.NONE) {
+            return new ResourceAssociationRuntime.Context(primaryId, rules, applicable);
+        }
         Set<Long> references = rules.values().stream().anyMatch(rule -> rule.mode() == Mode.SHARED)
             ? Set.copyOf(relations.selectSharedTypeIds(tenantId, primaryId)) : Set.of();
         for (var rule : rules.values()) {
             if (rule.active() && rule.parentTypes().contains(parentTypeCode)
-                && (rule.mode() == Mode.EXCLUSIVE || references.contains(rule.id()))) applicable.add(rule.value());
+                && (rule.mode() == Mode.EXCLUSIVE || references.contains(rule.id()))) {
+                applicable.add(rule.value());
+            }
         }
         return new ResourceAssociationRuntime.Context(primaryId, rules, applicable);
     }
@@ -534,11 +596,6 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         return result;
     }
 
-    private ResourceAssociationDeclaration declaration(TypeDefinition type) {
-        try { return ResourceAssociationDeclaration.parse(json, type.getExtra()); }
-        catch (IllegalArgumentException exception) { throw invalid(exception.getMessage()); }
-    }
-
     @Override
     public void validateGrantBindings(Long tenantId, List<GrantBinding> bindings) {
         if (bindings.isEmpty()) return;
@@ -564,7 +621,7 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         for (GrantBinding binding : related) {
             var rule = rules.get(binding.childType());
             var primaryType = definitions.get(binding.parentType());
-            boolean valid = rule.active() && primaryType != null && declaration(primaryType).mode() == Mode.NONE
+            boolean valid = rule.active() && primaryType != null && Mode.parseColumn(primaryType.getAssociationMode()) == Mode.NONE
                 && rule.parentTypes().contains(primaryType.getTypeCode());
             ResourceEntity primary = binding.parentId() == null ? null : entities.get(binding.parentId());
             if (binding.parentId() != null) valid &= activeSource(primary) && Objects.equals(primary.getResourceType(), binding.parentType());
@@ -582,6 +639,36 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
             }
             if (!valid) throw new BizException(AccessErrorCode.RESOURCE_ASSOCIATION_REQUIRED.getCode(), "子权限不在主资源有效归属或整类引用范围内");
         }
+    }
+
+    private ResourceAssociationDeclaration declarationOf(Long tenantId, TypeDefinition type) {
+        Mode mode = Mode.parseColumn(type.getAssociationMode());
+        if (mode == Mode.NONE) {
+            return ResourceAssociationDeclaration.NONE;
+        }
+        List<String> parents = typeRelations.findParentTypeCodesByChildTypeIds(
+            tenantId, Set.of(type.getId()), ResourceTypeRelation.KIND_ASSOCIATION_PARENT)
+            .getOrDefault(type.getId(), List.of());
+        return ResourceAssociationDeclaration.from(type, parents);
+    }
+
+    private Map<Long, ResourceAssociationDeclaration> loadDeclarations(Long tenantId, List<TypeDefinition> directory) {
+        Set<Long> associatedIds = directory.stream()
+            .filter(type -> Mode.parseColumn(type.getAssociationMode()) != Mode.NONE)
+            .map(TypeDefinition::getId)
+            .collect(Collectors.toSet());
+        if (associatedIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<String>> parentsByChild = typeRelations.findParentTypeCodesByChildTypeIds(
+            tenantId, associatedIds, ResourceTypeRelation.KIND_ASSOCIATION_PARENT);
+        Map<Long, ResourceAssociationDeclaration> result = new HashMap<>();
+        for (TypeDefinition type : directory) {
+            if (associatedIds.contains(type.getId())) {
+                result.put(type.getId(), ResourceAssociationDeclaration.from(type, parentsByChild.getOrDefault(type.getId(), List.of())));
+            }
+        }
+        return result;
     }
 
     private static boolean activeSource(ResourceEntity row) {

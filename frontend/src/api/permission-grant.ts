@@ -360,22 +360,17 @@ export const previewGrantPlan = async (
 
 // ========== v3.1 子权限类型只读契约（总册 §11.5，T-FE-040） ==========
 
-/** 子权限类型策略 mode（判定口径与写校验同源，前端不得硬编码允许集） */
-export type SubPermissionMode = "ALLOW_ALL" | "ALLOW_LIST" | "ALLOW_NONE";
+/** 子权限类型策略 mode（T-ACCESS-169 取消通配 ALLOW_ALL，仅保留显式白名单 ALLOW_LIST 与 ALLOW_NONE） */
+export type SubPermissionMode = "ALLOW_LIST" | "ALLOW_NONE";
 
-/** ALLOW_NONE 细分原因（总册 §11.5；ALLOW_ALL/ALLOW_LIST 时为 null） */
+/** ALLOW_NONE 细分原因（ALLOW_LIST 时为 null） */
 export type SubPermissionDenyReason =
-  | "CONFIG_MISSING"
-  | "CONFIG_EMPTY"
-  | "CONFIG_INVALID"
   | "PARENT_NOT_CONFIGURED"
-  | "CHILD_TYPES_EMPTY"
   | "ASSOCIATION_NOT_AVAILABLE";
 
 /**
  * 子权限类型策略（sub-perm-allowed-types 响应 data）。
- * mode=ALLOW_LIST 时 allowedChildResourceTypeCodes 为允许集（并集去重）；
- * ALLOW_ALL / ALLOW_NONE 时为空数组（前端据 mode 过滤选择器，不得硬编码允许集）。
+ * mode=ALLOW_LIST 时 allowedChildResourceTypeCodes 为允许集；ALLOW_NONE 时为空数组。
  */
 export type SubPermissionPolicy = {
   /** 回显请求父资源类型 */
