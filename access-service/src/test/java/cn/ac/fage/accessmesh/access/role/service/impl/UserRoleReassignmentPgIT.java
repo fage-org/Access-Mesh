@@ -5,23 +5,16 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.role.dto.req.UserRoleBatchAssignReq;
 import cn.ac.fage.accessmesh.access.user.service.UserManageAppService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.perm.common.dto.req.UserAssignRoleReq;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -31,28 +24,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** T-ADMIN-030：重指派的持久化、有效角色读取与整批回滚行为。 */
-@Tag("testcontainers")
-@SpringBootTest
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN"
-})
-class UserRoleReassignmentPgIT {
+class UserRoleReassignmentPgIT extends SharedPgItBase {
     private static final Long TENANT = 1L;
     private static final LocalDateTime PAST = LocalDateTime.of(2000, 1, 1, 0, 0);
     private static final LocalDateTime FUTURE = LocalDateTime.of(2090, 1, 1, 0, 0);
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, UserRoleReassignmentPgIT.class);
-    }
 
     @Autowired private UserManageAppService service;
     @Autowired private SubjectDomainService subjects;

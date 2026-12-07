@@ -4,7 +4,7 @@ import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.it.TenantTestSupport;
 import cn.ac.fage.accessmesh.access.role.dto.req.UserRoleBatchAssignReq;
 import cn.ac.fage.accessmesh.access.user.dto.req.UserCreateReq;
@@ -19,19 +19,12 @@ import cn.ac.fage.accessmesh.perm.common.dto.req.UserAssignRoleReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.UserRoleBatchRevokeReq;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -42,22 +35,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 租户保底管理员的真实写事务与交接行为。 */
-@Tag("testcontainers")
-@SpringBootTest
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false", "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false", "accessmesh.sync.scheduler.enabled=false",
-    "access.tenant.gate-repair.enabled=false", "logging.level.cn.ac.fage.accessmesh=WARN"
-})
-class TenantAdminContinuityPgIT {
+class TenantAdminContinuityPgIT extends SharedPgItBase {
     private static final AtomicLong TENANTS = new AtomicLong(8000);
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, TenantAdminContinuityPgIT.class);
-    }
     @Autowired JdbcTemplate jdbc;
     @Autowired StringRedisTemplate redis;
     @Autowired AccessBootstrapInitializer initializer;

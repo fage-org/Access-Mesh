@@ -20,6 +20,8 @@ CI 为后端单测与收口测试记录实际耗时到 job summary，失败仍�
 |---|---|---|
 | 2026-10-06，Windows / Java 21 / Docker Desktop，本计划最终修复工作树 | `mvn test -T 1C` | 2658 项，0 失败/错误/跳过；18:34 min (Wall Clock) |
 | 同次大型参数用例 | ResourcePublicationHeavyPgIT | 65540 行，约 398.7 秒；属于收口必跑项 |
+| 2026-12-07，Windows (8C16T / 63.4 GB) / Java 21 / 本地常驻测试容器，A+B 提速改造后 | `tools/test-fast.ps1 -Mode full -UseLocalInfra -Forks 3`（底层 `mvn test -T 1C -Dit.forkCount=3 -De2e.forkCount=3 -Dtest.useLocalInfra=true`） | 3140 项，0 失败/错误/跳过；12:17 min (Wall Clock)；其中 `access-service` 07:10、`e2e` 04:36、`ResourcePublicationHeavyPgIT` (65540 行) 39.89s |
+| 同日全仓非容器单测 | `tools/test-fast.ps1 -Mode unit`（`mvn test -T 1C -DskipTestcontainers=true -DskipE2E=true`） | 2423 项，0 失败/错误/跳过；169.9s (02:50 min) |
 
 证据见 [本计划验证记录](../archive/2026-10-06/tasks/evidence/usage-review-20261006/final-verification.md)。该值是本机最终改动的实测，不代表 CI runner 性能承诺。
 

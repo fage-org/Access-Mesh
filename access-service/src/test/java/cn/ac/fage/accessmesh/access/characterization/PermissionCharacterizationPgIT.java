@@ -1,22 +1,14 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.Set;
 
@@ -41,21 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  * </p>
  */
-@Tag("testcontainers")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-})
-class PermissionCharacterizationPgIT {
+class PermissionCharacterizationPgIT extends SharedPgItBase {
 
     private static final Long TENANT = 1L;
 
@@ -65,11 +43,6 @@ class PermissionCharacterizationPgIT {
     /** resource_type 种子：SERVICE = 8；operation 种子：SERVICE:VIEW binary_bit = 2 */
     private static final int RESOURCE_TYPE_SERVICE = 8;
     private static final long SERVICE_VIEW_BIT = 2L;
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, PermissionCharacterizationPgIT.class);
-    }
 
     @Autowired
     private SubjectDomainService subjectDomainService;

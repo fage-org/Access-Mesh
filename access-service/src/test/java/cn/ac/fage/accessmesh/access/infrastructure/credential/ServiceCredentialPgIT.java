@@ -9,22 +9,15 @@ import cn.ac.fage.accessmesh.access.infrastructure.ServicePrincipal;
 import cn.ac.fage.accessmesh.access.infrastructure.config.ServiceAuthArbiter;
 import cn.ac.fage.accessmesh.access.infrastructure.credential.service.domain.ServiceCredentialDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ServiceConfigDomainService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.junit.jupiter.api.Tag;
 
 import java.time.LocalDateTime;
 
@@ -36,21 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 上下文拦截器绑定 SERVICE（凭证行派生）。管理面 AppService 编排（门禁/服务注册校验）
  * 由单测锁定，本 IT 聚焦存储与认证链。
  */
-@SpringBootTest
 @org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
-@ActiveProfiles("test")
-@Tag("testcontainers")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-})
-class ServiceCredentialPgIT {
+class ServiceCredentialPgIT extends SharedPgItBase {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.data.redis.core.StringRedisTemplate tenantFixtureRedis;
     @org.junit.jupiter.api.BeforeEach
@@ -61,11 +41,6 @@ class ServiceCredentialPgIT {
 
     private static final Long TENANT = 1L;
     private static final String SERVICE_CODE = "t070-example";
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, ServiceCredentialPgIT.class);
-    }
 
     @Autowired
     private ServiceCredentialDomainService domainService;

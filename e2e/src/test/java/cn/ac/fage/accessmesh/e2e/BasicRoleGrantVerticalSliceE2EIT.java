@@ -117,7 +117,8 @@ class BasicRoleGrantVerticalSliceE2EIT {
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
         .withDatabaseName("access_db")
         .withUsername("perm")
-        .withPassword("perm");
+        .withPassword("perm")
+        .withCommand("postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off");
 
     /** 各服务 REDIS_PASSWORD 无默认必填（T-ACCESS-086 基线）；本测试自起容器固定该口令 */
     private static final String REDIS_PASSWORD = "accessmesh-dev";
@@ -159,20 +160,20 @@ class BasicRoleGrantVerticalSliceE2EIT {
         int gatewayPort = freePort();
         int gatewayMgmtPort = freePort();
 
-        // access-service：bootstrap 首启创建固定图（步骤①的空库侧）
-        accessService = startService("access-service", ACCESS_MAIN_CLASS,
-            accessServiceArgs(accessPort), accessServiceEnv(),
-            URI.create("http://localhost:" + accessPort + "/api/access/auth/captcha"), true);
+        // 并行拉起 access-service 与 Gateway（Gateway 经 SimpleDiscoveryClient 静态直连，无需等 access 先就绪）
+        var started = E2eProcessSupport.startParallel(List.of(
+            () -> startService("access-service", ACCESS_MAIN_CLASS,
+                accessServiceArgs(accessPort), accessServiceEnv(),
+                URI.create("http://localhost:" + accessPort + "/api/access/auth/captcha"), true),
+            () -> startService("gateway", GATEWAY_MAIN_CLASS,
+                gatewayArgs(gatewayPort, gatewayMgmtPort, accessPort), gatewayEnv(),
+                URI.create("http://127.0.0.1:" + gatewayMgmtPort + "/actuator/health"), false)));
+        accessService = started.get(0);
+        gatewayService = started.get(1);
 
         // bootstrap 完成前 Web 已就绪（runner 在 context refresh 后执行），轮询首管理员
         // 主体落库后再进入步骤①，避免登录与种子竞态
         waitAdminSeeded();
-
-        // Gateway：lb://access-service 经 SimpleDiscoveryClient 静态实例直连；
-        // T-GW-007 就绪探针改探管理端口 /actuator/health（主端口已无任何 /actuator/**）
-        gatewayService = startService("gateway", GATEWAY_MAIN_CLASS,
-            gatewayArgs(gatewayPort, gatewayMgmtPort, accessPort), gatewayEnv(),
-            URI.create("http://127.0.0.1:" + gatewayMgmtPort + "/actuator/health"), false);
     }
 
     @AfterAll
@@ -364,18 +365,20 @@ class BasicRoleGrantVerticalSliceE2EIT {
         int denied = postStatus(gateway() + TARGET_API_PATH, targetToken);
         assertThat(denied).as("权限服务不可用时 Gateway 必须 fail-closed 503（不误放行）").isEqualTo(503);
 
-        // 重启 access-service 与 Gateway（无人工改 DB/Redis）：授权事实以 DB/Redis 为源，重启后仍 200
+        // 并行重启 access-service 与 Gateway（无人工改 DB/Redis）：授权事实以 DB/Redis 为源，重启后仍 200
         int accessPort = accessService.port();
-        accessService = startService("access-service", ACCESS_MAIN_CLASS,
-            accessServiceArgs(accessPort), accessServiceEnv(),
-            URI.create("http://localhost:" + accessPort + "/api/access/auth/captcha"), true);
-
         int gatewayPort = gatewayService.port();
         gatewayService.destroy();
         int restartMgmtPort = freePort();
-        gatewayService = startService("gateway", GATEWAY_MAIN_CLASS,
-            gatewayArgs(gatewayPort, restartMgmtPort, accessPort), gatewayEnv(),
-            URI.create("http://127.0.0.1:" + restartMgmtPort + "/actuator/health"), false);
+        var restarted = E2eProcessSupport.startParallel(List.of(
+            () -> startService("access-service", ACCESS_MAIN_CLASS,
+                accessServiceArgs(accessPort), accessServiceEnv(),
+                URI.create("http://localhost:" + accessPort + "/api/access/auth/captcha"), true),
+            () -> startService("gateway", GATEWAY_MAIN_CLASS,
+                gatewayArgs(gatewayPort, restartMgmtPort, accessPort), gatewayEnv(),
+                URI.create("http://127.0.0.1:" + restartMgmtPort + "/actuator/health"), false)));
+        accessService = restarted.get(0);
+        gatewayService = restarted.get(1);
 
         long deadline = System.nanoTime() + STALE_WINDOW.toNanos();
         Boolean stillAllowed = null;
@@ -608,7 +611,7 @@ class BasicRoleGrantVerticalSliceE2EIT {
             } catch (IOException e) {
                 lastError = e;
             }
-            Thread.sleep(1000);
+            Thread.sleep(200);
         }
         handle.destroy();
         throw new IllegalStateException(name + " 就绪超时（最后错误：" + lastError + "），日志尾部：\n"
@@ -633,7 +636,7 @@ class BasicRoleGrantVerticalSliceE2EIT {
             } catch (java.sql.SQLException e) {
                 // 容器就绪瞬间连接抖动可容忍，下一轮重试
             }
-            Thread.sleep(1000);
+            Thread.sleep(200);
         }
         throw new IllegalStateException("平台初始管理员 2 分钟内未落库");
     }

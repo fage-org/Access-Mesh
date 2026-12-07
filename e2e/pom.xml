@@ -19,6 +19,9 @@
              ci.yml unit job（每次 push）必须同时带 -DskipTestcontainers=true -DskipE2E=true，
              否则 GitHub runner 自带 Docker 会把整条 E2E 拖进单测 job。 -->
         <skipE2E>false</skipE2E>
+        <!-- E2E 进程并行数：3 个 E2E 测试类各占独立容器与随机端口，默认本地 3 进程并行；
+             CI 2 核 runner 传 -De2e.forkCount=1 避免资源竞争 -->
+        <e2e.forkCount>3</e2e.forkCount>
     </properties>
 
     <dependencies>
@@ -121,6 +124,8 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <skip>${skipE2E}</skip>
+                    <forkCount>${e2e.forkCount}</forkCount>
+                    <reuseForks>false</reuseForks>
                     <failIfNoSpecifiedTests>false</failIfNoSpecifiedTests>
                     <systemPropertyVariables>
                         <!-- 禁用 Nacos SpringApplicationRunListener 默认日志（同 access/gateway surefire 口径：

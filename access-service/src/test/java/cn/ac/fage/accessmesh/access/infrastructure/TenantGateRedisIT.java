@@ -242,13 +242,13 @@ class TenantGateRedisIT {
 
     private static io.lettuce.core.RedisURI adminUri() {
         return io.lettuce.core.RedisURI.Builder.redis(ItInfra.redisHost(), ItInfra.redisPort())
-            .withPassword(ItInfra.REDIS_TEST_PASSWORD.toCharArray())
+            .withPassword(ItInfra.redisPassword().toCharArray())
             .withDatabase(ItInfra.redisDatabase(TenantGateRedisIT.class)).build();
     }
 
     private static RedisStandaloneConfiguration adminConfig() {
         RedisStandaloneConfiguration config = new RedisStandaloneConfiguration(ItInfra.redisHost(), ItInfra.redisPort());
-        config.setPassword(ItInfra.REDIS_TEST_PASSWORD);
+        config.setPassword(ItInfra.redisPassword());
         config.setDatabase(ItInfra.redisDatabase(TenantGateRedisIT.class));
         return config;
     }

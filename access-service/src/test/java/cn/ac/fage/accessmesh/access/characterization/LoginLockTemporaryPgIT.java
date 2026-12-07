@@ -5,27 +5,18 @@ import tools.jackson.databind.json.JsonMapper;
 import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
 
 import cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.support.LogCapture;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -45,22 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  * </p>
  */
-@Tag("testcontainers")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-})
-class LoginLockTemporaryPgIT {
+class LoginLockTemporaryPgIT extends SharedPgItBase {
     @org.junit.jupiter.api.BeforeEach
     void activeTenantFixture() {
         cn.ac.fage.accessmesh.access.it.TenantTestSupport.enableFixture(jdbc,stringRedisTemplate,1L);
@@ -68,8 +44,8 @@ class LoginLockTemporaryPgIT {
 
 
     private static final Long TENANT = 1L;
-    private static final String INTERNAL_SECRET = "test-internal-secret-for-access-service";
-    private static final String SIGN_SECRET = "test-signature-secret-for-access-service";
+    private static final String INTERNAL_SECRET = TEST_INTERNAL_SECRET;
+    private static final String SIGN_SECRET = TEST_SIGNATURE_SECRET;
 
 
     /** Gateway 转发形态身份头（T-ACCESS-042：/api/access/** 统一内部密钥边界，MockMvc 直连按 Gateway 注入形态模拟）。 */
@@ -86,11 +62,6 @@ class LoginLockTemporaryPgIT {
     private static final String PASSWORD = "Pass@123";
     /** 每用例独立用户名（UUID），避免 Redis 失败计数与租户内唯一约束跨用例冲突 */
     private static final java.util.concurrent.atomic.AtomicLong USER_SEQ = new java.util.concurrent.atomic.AtomicLong();
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, LoginLockTemporaryPgIT.class);
-    }
 
     @Autowired
     private MockMvc mockMvc;

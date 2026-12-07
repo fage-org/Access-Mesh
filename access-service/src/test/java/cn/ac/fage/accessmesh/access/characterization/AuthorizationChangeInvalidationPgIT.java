@@ -3,7 +3,7 @@ package cn.ac.fage.accessmesh.access.characterization;
 
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.engine.query.CallerContext;
 import cn.ac.fage.accessmesh.access.engine.query.Evaluation;
@@ -21,17 +21,9 @@ import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.Set;
@@ -51,24 +43,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  * </p>
  */
-@Tag("testcontainers")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
 // T-ACCESS-030 fork 并行下独占：断言缓存失效时序（L1 命中/回源）。@Isolated 串行化同 fork 内邻类，
 // 跨 fork 失效广播理论上仍可互扰（广播通道全局）——两轮并行全绿下接受现状（任务卡登记）
 @org.junit.jupiter.api.parallel.Isolated("缓存失效时序敏感")
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-})
-class AuthorizationChangeInvalidationPgIT {
+class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
 
     private static final Long TENANT = 1L;
 
@@ -79,11 +57,6 @@ class AuthorizationChangeInvalidationPgIT {
     private static final int RESOURCE_TYPE_SERVICE = 8;
     private static final long ROLE_MANAGE_BIT = 16L;
     private static final long SERVICE_VIEW_BIT = 2L;
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, AuthorizationChangeInvalidationPgIT.class);
-    }
 
     @Autowired
     private PermissionGrantAppService permissionGrantAppService;

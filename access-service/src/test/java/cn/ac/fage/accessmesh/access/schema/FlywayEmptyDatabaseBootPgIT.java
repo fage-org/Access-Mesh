@@ -147,7 +147,7 @@ class FlywayEmptyDatabaseBootPgIT {
             "--spring.datasource.driver-class-name=org.postgresql.Driver",
             "--spring.data.redis.host=" + ItInfra.redisHost(),
             "--spring.data.redis.port=" + ItInfra.redisPort(),
-            "--spring.data.redis.password=" + ItInfra.REDIS_TEST_PASSWORD,
+            "--spring.data.redis.password=" + ItInfra.redisPassword(),
             "--spring.data.redis.database=" + ItInfra.redisDatabase(FlywayEmptyDatabaseBootPgIT.class),
             // 手工实例的端口显式随机化：fail-fast 未触发时不与并行 fork 的固定端口实例抢 9100
             "--server.port=0",

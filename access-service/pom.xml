@@ -24,6 +24,16 @@
              mvn test -T 1C 不带本开关，heavy 必跑 -->
         <skipHeavyIT>false</skipHeavyIT>
         <heavyExcludedGroups></heavyExcludedGroups>
+        <!-- 本地常驻测试基础设施开关（默认 false=走 Testcontainers；true=直连本地测试 PG/Redis，跳过 Docker 探测） -->
+        <test.useLocalInfra>false</test.useLocalInfra>
+        <test.local.pg.host>127.0.0.1</test.local.pg.host>
+        <test.local.pg.port>55432</test.local.pg.port>
+        <test.local.pg.username>perm</test.local.pg.username>
+        <test.local.pg.password>perm</test.local.pg.password>
+        <test.local.pg.adminDb>it_hub</test.local.pg.adminDb>
+        <test.local.redis.host>127.0.0.1</test.local.redis.host>
+        <test.local.redis.port>56379</test.local.redis.port>
+        <test.local.redis.password>accessmesh-test</test.local.redis.password>
     </properties>
 
     <profiles>
@@ -278,6 +288,15 @@
                              Docker 29 起守护进程最低仅支持 API 1.44，未固定版本时
                              @Testcontainers(disabledWithoutDocker=true) 测试会被静默跳过。 -->
                         <api.version>1.44</api.version>
+                        <test.useLocalInfra>${test.useLocalInfra}</test.useLocalInfra>
+                        <test.local.pg.host>${test.local.pg.host}</test.local.pg.host>
+                        <test.local.pg.port>${test.local.pg.port}</test.local.pg.port>
+                        <test.local.pg.username>${test.local.pg.username}</test.local.pg.username>
+                        <test.local.pg.password>${test.local.pg.password}</test.local.pg.password>
+                        <test.local.pg.adminDb>${test.local.pg.adminDb}</test.local.pg.adminDb>
+                        <test.local.redis.host>${test.local.redis.host}</test.local.redis.host>
+                        <test.local.redis.port>${test.local.redis.port}</test.local.redis.port>
+                        <test.local.redis.password>${test.local.redis.password}</test.local.redis.password>
                     </systemPropertyVariables>
                     <!-- T-ACCESS-004 评审 P1-2（2026-08-14，用户决策 Surefire 纳入）：
                          安全矩阵 IT（SecurityMatrixIT/SyncEndpointAuthIT）必须随默认 mvn test 执行，

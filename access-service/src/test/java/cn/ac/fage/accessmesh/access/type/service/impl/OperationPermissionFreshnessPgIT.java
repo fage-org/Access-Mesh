@@ -2,7 +2,7 @@ package cn.ac.fage.accessmesh.access.type.service.impl;
 
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.type.dto.req.OperationKeyReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.OperationUpdateReq;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
@@ -10,16 +10,9 @@ import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;
 import cn.ac.fage.accessmesh.access.type.service.OperationAppService;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -41,20 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道，testing-standards §10）。
  * </p>
  */
-@Tag("testcontainers")
-@SpringBootTest
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-})
-class OperationPermissionFreshnessPgIT {
+class OperationPermissionFreshnessPgIT extends SharedPgItBase {
 
     private static final Long TENANT = 1L;
 
@@ -68,11 +48,6 @@ class OperationPermissionFreshnessPgIT {
     private static final int TYPE_OPERATION_VALUE = 12;
     private static final long OPERATION_CREATE_BIT = 1L;
     private static final long OPERATION_MANAGE_BIT = 16L;
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, OperationPermissionFreshnessPgIT.class);
-    }
 
     @Autowired
     private OperationAppService operationAppService;

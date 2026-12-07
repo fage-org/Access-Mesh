@@ -3,23 +3,15 @@ package cn.ac.fage.accessmesh.access.sync;
 import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.dev33.satoken.stp.StpUtil;
 import tools.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,18 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 已应用状态的真实 HTTP/SQL：空 FULL、租户隔离与门禁。 */
-@SpringBootTest
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
-@Tag("testcontainers")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false", "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false", "access.platform.bootstrap.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false", "logging.level.cn.ac.fage.accessmesh=WARN"
-})
-class SyncStatusPgIT {
+class SyncStatusPgIT extends SharedPgItBase {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.data.redis.core.StringRedisTemplate tenantFixtureRedis;
     @org.junit.jupiter.api.BeforeEach
@@ -46,8 +27,6 @@ class SyncStatusPgIT {
         cn.ac.fage.accessmesh.access.it.TenantTestSupport.enableFixture(jdbc,tenantFixtureRedis,1L);
     }
 
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) { ItInfra.register(registry, SyncStatusPgIT.class); }
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired AccessBootstrapInitializer bootstrap;

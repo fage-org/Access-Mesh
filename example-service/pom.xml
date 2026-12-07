@@ -17,6 +17,12 @@
         <skipTestcontainers>false</skipTestcontainers>
         <it.forkCount>2</it.forkCount>
         <heavyExcludedGroups></heavyExcludedGroups>
+        <test.useLocalInfra>false</test.useLocalInfra>
+        <test.local.pg.host>127.0.0.1</test.local.pg.host>
+        <test.local.pg.port>55432</test.local.pg.port>
+        <test.local.pg.username>perm</test.local.pg.username>
+        <test.local.pg.password>perm</test.local.pg.password>
+        <test.local.pg.adminDb>it_hub</test.local.pg.adminDb>
     </properties>
     <profiles>
         <profile>
@@ -132,6 +138,12 @@
                     <systemPropertyVariables>
                         <api.version>1.44</api.version>
                         <nacos.logging.default.config.enabled>false</nacos.logging.default.config.enabled>
+                        <test.useLocalInfra>${test.useLocalInfra}</test.useLocalInfra>
+                        <test.local.pg.host>${test.local.pg.host}</test.local.pg.host>
+                        <test.local.pg.port>${test.local.pg.port}</test.local.pg.port>
+                        <test.local.pg.username>${test.local.pg.username}</test.local.pg.username>
+                        <test.local.pg.password>${test.local.pg.password}</test.local.pg.password>
+                        <test.local.pg.adminDb>${test.local.pg.adminDb}</test.local.pg.adminDb>
                     </systemPropertyVariables>
                     <includes><include>**/*Test.java</include><include>**/*Tests.java</include><include>**/*IT.java</include></includes>
                 </configuration>

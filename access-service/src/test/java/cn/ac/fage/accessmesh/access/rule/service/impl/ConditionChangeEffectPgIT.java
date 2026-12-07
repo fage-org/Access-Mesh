@@ -6,27 +6,18 @@ import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
 
 import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -53,24 +44,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * </p>
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  */
-@Tag("testcontainers")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-    "PERM_INTERNAL_SECRET=test-internal-secret-for-cond-change",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-cond-change",
-})
-class ConditionChangeEffectPgIT {
+class ConditionChangeEffectPgIT extends SharedPgItBase {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.data.redis.core.StringRedisTemplate tenantFixtureRedis;
     @org.junit.jupiter.api.BeforeEach
@@ -81,18 +55,13 @@ class ConditionChangeEffectPgIT {
 
     private static final Long TENANT = 1L;
     private static final String ADMIN_PASSWORD = "Ext@2026";
-    private static final String INTERNAL_SECRET = "test-internal-secret-for-cond-change";
-    private static final String SIGN_SECRET = "test-signature-secret-for-cond-change";
+    private static final String INTERNAL_SECRET = TEST_INTERNAL_SECRET;
+    private static final String SIGN_SECRET = TEST_SIGNATURE_SECRET;
 
     /** 白名单改写前命中的来源 IP（10.0.0.0/8 段内）。 */
     private static final String IP_IN_FIRST_WHITELIST = "10.20.30.40";
     /** 白名单改写前不命中的来源 IP（192.168.0.0/16 段内）。 */
     private static final String IP_IN_SECOND_WHITELIST = "192.168.50.60";
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, ConditionChangeEffectPgIT.class);
-    }
 
     @Autowired
     private MockMvc mockMvc;

@@ -80,7 +80,7 @@ class DualInstanceContainerTest {
             "--spring.datasource.driver-class-name=org.postgresql.Driver",
             "--spring.data.redis.host=" + ItInfra.redisHost(),
             "--spring.data.redis.port=" + ItInfra.redisPort(),
-            "--spring.data.redis.password=" + ItInfra.REDIS_TEST_PASSWORD,
+            "--spring.data.redis.password=" + ItInfra.redisPassword(),
             // 实例 B 必须与实例 A 同 Redis 逻辑库索引：双实例共享键空间是本测试的前提
             "--spring.data.redis.database=" + ItInfra.redisDatabase(DualInstanceContainerTest.class),
             // 与实例 A 的空库通道一致：库内无迁移历史，关闭应用侧 Flyway

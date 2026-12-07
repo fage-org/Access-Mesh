@@ -2,7 +2,7 @@ package cn.ac.fage.accessmesh.access.resource.service.impl;
 
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.resource.service.PermissionManifestAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.credential.service.domain.ServiceCredentialDomainService;
 import cn.ac.fage.accessmesh.perm.common.dto.req.PermissionManifestReq;
@@ -11,21 +11,12 @@ import cn.ac.fage.accessmesh.perm.common.dto.req.PermissionManifestReq.Requireme
 import cn.ac.fage.accessmesh.perm.common.dto.req.PermissionManifestReq.ResourceKey;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.SyncResultResp;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.http.MediaType;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.UUID;
@@ -38,19 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /** 声明事务与真实编译存储；角色物化由 072 验证。 */
-@Tag("testcontainers")
-@SpringBootTest
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-        "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-        "spring.cloud.nacos.config.enabled=false",
-        "spring.cloud.nacos.config.import-check.enabled=false",
-        "spring.cloud.nacos.discovery.enabled=false"
-})
-class PermissionManifestPgIT {
+class PermissionManifestPgIT extends SharedPgItBase {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.data.redis.core.StringRedisTemplate tenantFixtureRedis;
     @org.junit.jupiter.api.BeforeEach
@@ -58,8 +37,6 @@ class PermissionManifestPgIT {
         cn.ac.fage.accessmesh.access.it.TenantTestSupport.enableFixture(jdbc,tenantFixtureRedis,1L);
     }
 
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) { ItInfra.register(registry, PermissionManifestPgIT.class); }
     private static int nextType = 930;
     @Autowired private PermissionManifestAppService service;
     @Autowired private JdbcTemplate jdbc;

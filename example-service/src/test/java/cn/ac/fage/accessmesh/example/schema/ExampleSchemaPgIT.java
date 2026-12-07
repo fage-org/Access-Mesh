@@ -29,7 +29,7 @@ class ExampleSchemaPgIT {
     @BeforeAll
     static void schema() throws Exception {
         String url = ExamplePgInfra.PG.createStandaloneDatabase("example_schema_contract");
-        connection = DriverManager.getConnection(url, PgTestInfra.USERNAME, PgTestInfra.PASSWORD);
+        connection = DriverManager.getConnection(url, PgTestInfra.username(), PgTestInfra.password());
         try (var statement = connection.createStatement()) {
             statement.execute(Files.readString(ExamplePgInfra.DDL));
         }

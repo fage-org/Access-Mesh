@@ -141,7 +141,7 @@ jobs:
         run: |
           started=$SECONDS
           status=0
-          mvn -B test -T 1C || status=$?
+          mvn -B test -T 1C -De2e.forkCount=1 || status=$?
           echo "收口测试耗时：$((SECONDS - started)) 秒" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 

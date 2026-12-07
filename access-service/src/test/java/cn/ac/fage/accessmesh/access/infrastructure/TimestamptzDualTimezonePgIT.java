@@ -2,21 +2,13 @@ package cn.ac.fage.accessmesh.access.infrastructure;
 
 import cn.ac.fage.accessmesh.access.domain.entity.BizDomain;
 import cn.ac.fage.accessmesh.access.domain.mapper.BizDomainMapper;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -44,35 +36,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 不代表允许的部署形态。
  * </p>
  */
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest
-@ActiveProfiles("test")
-@Tag("testcontainers")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-    "JWT_SECRET_KEY=test-jwt-secret-for-dual-timezone",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-dual-timezone",
-    "PERM_INTERNAL_SECRET=test-internal-secret-for-dual-timezone"
-})
-class TimestamptzDualTimezonePgIT {
+class TimestamptzDualTimezonePgIT extends SharedPgItBase {
 
     private static final Long TENANT = 1L;
 
     /** 固定墙钟标记（带纳秒位，防止秒级截断掩盖偏移） */
     private static final LocalDateTime MARKER =
         LocalDateTime.of(2026, 8, 25, 12, 34, 56, 789_000_000);
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, TimestamptzDualTimezonePgIT.class);
-    }
 
     @Autowired
     private BizDomainMapper bizDomainMapper;

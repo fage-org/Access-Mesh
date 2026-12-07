@@ -9,6 +9,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -39,6 +44,8 @@ final class E2eProcessSupport {
         command.add(javaBin);
         command.add("-Xms128m");
         command.add("-Xmx512m");
+        // Short-lived E2E subprocesses skip C2 JIT to speed up Spring Boot startup.
+        command.add("-XX:TieredStopAtLevel=1");
         command.add("-Dfile.encoding=UTF-8");
         command.addAll(entryPoint);
         command.addAll(args);
@@ -132,6 +139,54 @@ final class E2eProcessSupport {
             try { handle.destroy(); }
             catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
+        }
+    }
+
+    /**
+     * Launches independent service subprocesses concurrently and waits for every handle to become ready.
+     * If any service fails to start, every already-started handle is destroyed before rethrowing.
+     */
+    static List<ServiceHandle> startParallel(List<Callable<ServiceHandle>> launchers) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(launchers.size());
+        List<Future<ServiceHandle>> futures = new ArrayList<>(launchers.size());
+        try {
+            for (Callable<ServiceHandle> launcher : launchers) {
+                futures.add(pool.submit(launcher));
+            }
+            List<ServiceHandle> handles = new ArrayList<>(launchers.size());
+            Throwable firstFailure = null;
+            for (Future<ServiceHandle> future : futures) {
+                try {
+                    handles.add(future.get());
+                } catch (ExecutionException e) {
+                    if (firstFailure == null) {
+                        firstFailure = e.getCause();
+                    } else {
+                        firstFailure.addSuppressed(e.getCause());
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    if (firstFailure == null) {
+                        firstFailure = e;
+                    } else {
+                        firstFailure.addSuppressed(e);
+                    }
+                }
+            }
+            if (firstFailure != null) {
+                for (ServiceHandle handle : handles) {
+                    if (handle != null) {
+                        try { handle.destroy(); }
+                        catch (RuntimeException | Error cleanup) { firstFailure.addSuppressed(cleanup); }
+                    }
+                }
+                if (firstFailure instanceof Exception ex) throw ex;
+                if (firstFailure instanceof Error err) throw err;
+                throw new RuntimeException(firstFailure);
+            }
+            return handles;
+        } finally {
+            pool.shutdownNow();
         }
     }
 }

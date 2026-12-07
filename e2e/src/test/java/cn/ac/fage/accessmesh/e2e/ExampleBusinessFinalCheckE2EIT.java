@@ -102,7 +102,8 @@ class ExampleBusinessFinalCheckE2EIT {
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
         .withDatabaseName("access_db")
         .withUsername("postgres")
-        .withPassword("postgres");
+        .withPassword("postgres")
+        .withCommand("postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off");
 
     private static final String REDIS_PASSWORD = "accessmesh-dev";
 
@@ -159,11 +160,6 @@ class ExampleBusinessFinalCheckE2EIT {
         int gatewayMgmtPort = freePort();
         int examplePort = freePort();
 
-        accessService = startService("access-service", ACCESS_MAIN_CLASS,
-            accessServiceArgs(accessPort), accessServiceEnv(),
-            URI.create("http://localhost:" + accessPort + "/api/access/auth/captcha"), ACCESS_SERVICE_CLASSES_DIR);
-        waitAdminSeeded();
-
         exampleEnvironment=exampleDatabase.environment(Map.of("JWT_SECRET_KEY", JWT_SECRET,
                 "ACCESSMESH_SIGNATURE_SECRET", SIGNATURE_SECRET,
                 "SPRING_APPLICATION_JSON", JSON.writeValueAsString(Map.of("example", Map.of("permission", Map.of(
@@ -172,12 +168,21 @@ class ExampleBusinessFinalCheckE2EIT {
                         "1", Map.of("credential-id", "sc-example-e2e-1", "credential-secret", "sk-example-e2e-1"),
                         "2", Map.of("credential-id", "sc-example-e2e-2", "credential-secret", "sk-example-e2e-2"))))))));
         exampleArguments=exampleServiceArgs(examplePort,accessPort);
-        exampleService=startService("example-service",EXAMPLE_MAIN_CLASS,exampleArguments,exampleEnvironment,
-            URI.create("http://localhost:"+examplePort+"/api/example/demo/hello"),EXAMPLE_SERVICE_CLASSES_DIR);
 
-        gatewayService = startService("gateway", GATEWAY_MAIN_CLASS,
-            gatewayArgs(gatewayPort, gatewayMgmtPort, accessPort, examplePort), gatewayEnv(),
-            URI.create("http://127.0.0.1:" + gatewayMgmtPort + "/actuator/health"), null);
+        // 三服务并行拉起（均经 SimpleDiscoveryClient 静态直连，无需串行等前一个就绪），随后等首管理员落库
+        var started = E2eProcessSupport.startParallel(List.of(
+            () -> startService("access-service", ACCESS_MAIN_CLASS,
+                accessServiceArgs(accessPort), accessServiceEnv(),
+                URI.create("http://localhost:" + accessPort + "/api/access/auth/captcha"), ACCESS_SERVICE_CLASSES_DIR),
+            () -> startService("example-service", EXAMPLE_MAIN_CLASS, exampleArguments, exampleEnvironment,
+                URI.create("http://localhost:" + examplePort + "/api/example/demo/hello"), EXAMPLE_SERVICE_CLASSES_DIR),
+            () -> startService("gateway", GATEWAY_MAIN_CLASS,
+                gatewayArgs(gatewayPort, gatewayMgmtPort, accessPort, examplePort), gatewayEnv(),
+                URI.create("http://127.0.0.1:" + gatewayMgmtPort + "/actuator/health"), null)));
+        accessService = started.get(0);
+        exampleService = started.get(1);
+        gatewayService = started.get(2);
+        waitAdminSeeded();
     }
 
     @AfterAll
@@ -1049,11 +1054,12 @@ class ExampleBusinessFinalCheckE2EIT {
                 assertThat(Files.readString(output)).contains("Alpha","Beta").doesNotContain("Gamma","amount");
             } finally { if(process.isAlive()) process.destroyForcibly(); }
         }
-        // Real automatic cron dispatch, bounded by one minute and polled by its durable execution record.
+        // Real automatic cron dispatch: verify minute cron computed next_scheduled_time, then advance due time to avoid ~30-60s wall wait.
         var automatic=targetDemo("/demo-task/create",JSON.createObjectNode().put("name","minute cron").put("cron","0 * * * * *").set("selection",selection));
         long automaticId=automatic.path("taskId").asLong();
         var enabled=targetDemo("/demo-task/set-enabled",JSON.createObjectNode().put("taskId",automaticId).put("expectedVersion",automatic.path("version").asLong()).put("enabled",true));
-        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(90)).untilAsserted(()->{
+        advanceDueCronAfterVerifyingMinuteSchedule(automaticId);
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).untilAsserted(()->{
             var executions=targetDemo("/demo-execution/page",JSON.createObjectNode().put("taskId",automaticId).put("pageSize",20)).path("items");
             assertThat(executions.isEmpty()).isFalse();
             var execution=executions.get(0); assertThat(execution.path("status").asText()).isEqualTo("SUCCESS");
@@ -1104,8 +1110,9 @@ class ExampleBusinessFinalCheckE2EIT {
         var task=targetDemo("/demo-task/create",JSON.createObjectNode().put("name","joint explicit").put("cron","0 * * * * *").set("selection",explicit));
         long id=task.path("taskId").asLong();
         task=targetDemo("/demo-task/set-enabled",JSON.createObjectNode().put("taskId",id).put("expectedVersion",task.path("version").asLong()).put("enabled",true));
+        advanceDueCronAfterVerifyingMinuteSchedule(id);
         var first=new java.util.concurrent.atomic.AtomicReference<JsonNode>();
-        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(90)).untilAsserted(()->{
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).untilAsserted(()->{
             var rows=targetDemo("/demo-execution/page",JSON.createObjectNode().put("taskId",id)).path("items");
             assertThat(rows.isEmpty()).isFalse(); assertThat(rows.get(0).path("status").asText()).isEqualTo("SUCCESS"); first.set(rows.get(0));
         });
@@ -1291,6 +1298,40 @@ class ExampleBusinessFinalCheckE2EIT {
     private static JsonNode triggerAndAwait(long task,String state) throws Exception {
         var queued=targetDemo("/demo-task/trigger",JSON.createObjectNode().put("taskId",task).put("triggerKey",java.util.UUID.randomUUID().toString()));
         return awaitExecution(queued.path("executionKey").asText(),state);
+    }
+
+    /**
+     * Asserts that enabling a {@code 0 * * * * *} task computed a valid next-minute schedule,
+     * then sets {@code next_scheduled_time} to {@code now() - 1s} so the real DemoExecutionScheduler
+     * dispatches it on the next 1s tick without waiting up to 60s of wall clock time.
+     */
+    private static void advanceDueCronAfterVerifyingMinuteSchedule(long taskId) throws Exception {
+        String url = "jdbc:postgresql://" + exampleEnvironment.get("EXAMPLE_DB_HOST")
+            + ":" + exampleEnvironment.get("EXAMPLE_DB_PORT") + "/" + exampleEnvironment.get("EXAMPLE_DB_NAME");
+        try (var conn = java.sql.DriverManager.getConnection(
+                url, exampleEnvironment.get("EXAMPLE_DB_USERNAME"), exampleEnvironment.get("EXAMPLE_DB_PASSWORD"))) {
+            try (var ps = conn.prepareStatement(
+                "SELECT next_scheduled_time, now() AS db_now, EXTRACT(SECOND FROM next_scheduled_time) AS sec "
+                    + "FROM demo_task WHERE id = ? AND enabled = true AND delete_flag = 0")) {
+                ps.setLong(1, taskId);
+                try (var rs = ps.executeQuery()) {
+                    assertThat(rs.next()).as("enabled demo_task %d must exist", taskId).isTrue();
+                    var next = rs.getTimestamp("next_scheduled_time");
+                    var dbNow = rs.getTimestamp("db_now");
+                    double sec = rs.getDouble("sec");
+                    assertThat(next).as("next_scheduled_time must be populated on enable").isNotNull();
+                    assertThat(sec).as("0 * * * * * schedule must align to second 0").isEqualTo(0.0);
+                    long deltaMs = next.getTime() - dbNow.getTime();
+                    assertThat(deltaMs).as("next_scheduled_time must be within the upcoming minute (deltaMs=%d)", deltaMs)
+                        .isBetween(-1_000L, 65_000L);
+                }
+            }
+            try (var upd = conn.prepareStatement(
+                "UPDATE demo_task SET next_scheduled_time = now() - interval '1 second' WHERE id = ? AND delete_flag = 0")) {
+                upd.setLong(1, taskId);
+                assertThat(upd.executeUpdate()).isEqualTo(1);
+            }
+        }
     }
     private static void assertNoSnapshot(String key) throws IOException {
         assertThat(parseEnvelope(postEnvelope(gateway()+"/api/example/demo-execution/download",targetToken,JSON.createObjectNode().put("executionKey",key).toString())).path("code").asInt()).isEqualTo(30107);
@@ -1511,7 +1552,7 @@ class ExampleBusinessFinalCheckE2EIT {
             } catch (IOException e) {
                 lastError = e;
             }
-            sleepQuiet(1000);
+            sleepQuiet(200);
         }
         throw new AssertionError(failMessage + "（30 秒窗口耗尽；最后信封=" + last + "，最后错误=" + lastError + "）");
     }
@@ -1549,7 +1590,7 @@ class ExampleBusinessFinalCheckE2EIT {
             assertThat(tolerated.test(r.status()))
                 .as(failMessage + "（等待期状态 " + r.status() + " 超出容忍集，响应：" + r.rawBody() + "）")
                 .isTrue();
-            sleepQuiet(1000);
+            sleepQuiet(200);
         }
         throw new AssertionError(failMessage + "（30 秒窗口耗尽）");
     }
@@ -1609,6 +1650,7 @@ class ExampleBusinessFinalCheckE2EIT {
         return List.of(
             "--spring.main.web-application-type=servlet",
             "--server.port=" + port,
+            "--management.server.port=0",
             "--spring.flyway.enabled=false",
             "--spring.config.import=optional:classpath:/e2e-nope.yml",
             "--spring.cloud.nacos.config.enabled=false",
@@ -1712,7 +1754,7 @@ class ExampleBusinessFinalCheckE2EIT {
             } catch (IOException e) {
                 lastError = e;
             }
-            Thread.sleep(1000);
+            Thread.sleep(200);
         }
         handle.destroy();
         throw new IllegalStateException(name + " 就绪超时（最后错误：" + lastError + "），日志尾部：\n"

@@ -24,20 +24,12 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import cn.ac.fage.accessmesh.access.engine.query.QueryEvidenceCapture;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -73,21 +65,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 语义形态）。D02/D03/R02 修复前后语义不变。
  * </p>
  */
-@Tag("testcontainers")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-})
-class MutexSemanticsCharacterizationPgIT {
+class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
 
     /** 反例类型段（R2BaselineFixture 注记：951~954）与位值（每类型内自洽；UPDATE mask 覆盖 VIEW） */
     private static final int TYPE_D01 = 951;
@@ -100,11 +78,6 @@ class MutexSemanticsCharacterizationPgIT {
     private static final String CODE_D04 = "R2BMX4";
     private static final long VIEW_BIT = 2L;
     private static final long UPDATE_BIT = 4L;
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, MutexSemanticsCharacterizationPgIT.class);
-    }
 
     @Autowired private QueryGate queryGate;
     @Autowired private QueryExecutionEngine queryEngine;

@@ -135,16 +135,22 @@ mvn clean compile
 # 运行测试
 mvn test
 
-# 全量回归（收口形态，T-ACCESS-031）：模块并行 -T 1C + E2E 轨必跑（gateway 轻模块与
-# access-service 并行是提速来源，勿去掉 -T）
+# 分级快速测试统一入口（推荐：按 git 变更自动选测 / 极速单测 / 常规容器 / 完整全量）
+powershell -File tools/test-fast.ps1 -Mode affected
+powershell -File tools/test-fast.ps1 -Mode unit
+powershell -File tools/test-fast.ps1 -Mode standard -UseLocalInfra -Forks 3
+powershell -File tools/test-fast.ps1 -Mode full -UseLocalInfra
+
+# 全量回归（收口形态，T-ACCESS-031）：模块并行 -T 1C + E2E 轨必跑（默认 e2e.forkCount=3 并行；
+# CI 2 核 runner 传 -De2e.forkCount=1）
 mvn test -T 1C
 
-# 全量回归（日常形态，T-ACCESS-031）：再跳过 e2e 模块（两条跨服务验收垂直切片）与
+# 全量回归（日常形态，T-ACCESS-031）：再跳过 e2e 模块（三条跨服务验收垂直切片）与
 # 容器重组用例（T-PERM-079 拆档：超大规模清理用例挂 testcontainers-heavy 标签）
 mvn test -T 1C -DskipE2E=true -DskipHeavyIT=true
 
-# 仅单测轨道（跳过 access-service 容器组，日常快速反馈；T-ACCESS-030）
-mvn test -pl access-service -DskipTestcontainers=true
+# 仅单测轨道（跳过 access-service/example-service 容器组与 e2e，日常快速反馈；T-ACCESS-030）
+mvn test -T 1C -DskipTestcontainers=true -DskipE2E=true
 
 # 本地启动（需先启动 Nacos + Redis + PostgreSQL）
 mvn spring-boot:run -pl <module>
@@ -158,8 +164,10 @@ docker compose -f docker-compose.yml --profile app up -d --build
 ```
 
 > **⚠️ 测试运行纪律（T-ACCESS-030 / T-ACCESS-031）**：
-> - 日常反馈用单测轨道 `-DskipTestcontainers=true`；**全量（含容器组）只在任务收口时跑**，不在中途反复全量。
-> - 全量分两形态（T-ACCESS-031）：日常 `-T 1C -DskipE2E=true -DskipHeavyIT=true`（跳过 e2e 模块与容器 heavy 组），收口 `-T 1C`（E2E 与 heavy 必跑）——E2E 是产品验收资产（T-ACCESS-021 垂直切片），heavy 是超大规模参数上限验证（T-PERM-079 拆档），**收口不得带 -DskipE2E / -DskipHeavyIT**；ci.yml 单测 job 现行两开关（skipTestcontainers/skipE2E）不变。
+> - 日常反馈优先用 `tools/test-fast.ps1 -Mode affected`（按改动自动定轨，DDL 变更自动强制跑 Flyway/Schema PG 验收）或 `-Mode unit`；常规容器验证用 `-Mode standard`（`-DskipE2E=true -DskipHeavyIT=true`）；**完整全量（含 `heavy` 与 `e2e`）仅在重大改动、跨服务链路修改或 PR/发布前跑**（远端 CI `testcontainers` job 也会在 PR/手动触发时完整兜底）。
+> - 本地高速模式：可通过 `tools/test-fast.ps1 -InfraAction up` 启动独立端口（`55432`/`56379`）的测试专用常驻 PG/Redis 容器，并加 `-UseLocalInfra`（底层传 `-Dtest.useLocalInfra=true`）跳过 Testcontainers 的 Docker 探测，消除 Windows 并发 fork 偶发 Docker 探测抖动导致的静默 Skipped，可安全将 `-Forks` 提到 `3..4`。默认关闭，不影响标准 `mvn test` 与 CI。
+> - `access-service` 标准无 Mock 容器测试已提供 `SharedPgItBase` 共享上下文通道（同 fork 复用 1 个 Spring 上下文，类间由 `SharedPgItResetListener` 执行 `TRUNCATE ... RESTART IDENTITY CASCADE` + `initialize_tenant_baseline(1)` + Redis `FLUSHDB` 恢复初态）；需 `@MockitoBean`/`@MockitoSpyBean` 或特殊配置的类继续保持独立 `ItInfra.register(...)`。
+> - 全量分两形态（T-ACCESS-031）：日常 `-T 1C -DskipE2E=true -DskipHeavyIT=true`（跳过 e2e 模块与容器 heavy 组），收口 `-T 1C`（E2E 与 heavy 必跑；本地默认 `e2e.forkCount=3` 并行、CI 传 `-De2e.forkCount=1`）——E2E 是产品验收资产（T-ACCESS-021 垂直切片），heavy 是超大规模参数上限验证（T-PERM-079 拆档），**收口不得带 -DskipE2E / -DskipHeavyIT**；ci.yml 单测 job 现行两开关（skipTestcontainers/skipE2E）不变。
 > - e2e 模块（reactor 末位）依赖三服务 artifact，**必须随 reactor 构建**（根构建或 `-pl e2e -am`）——单独 `-pl e2e` 会从本地仓库解析三服务的 repackaged boot jar，类路径为 BOOT-INF 布局必失败。
 > - 全量回归前先停本机 9100 dev 服务（`DualInstanceContainerTest` 占真实端口，冲突即假失败）；mvn 运行期间**禁止改动源码**（并发编译快照污染会制造大面积假失败）。
 > - 全量输出**整文件落盘**再解析（管道 `grep | tail` 会截断聚合统计）；失败先**隔离复跑**定性（按测试规范核实；历史抖动不豁免新回归），再决定是否重跑全量。

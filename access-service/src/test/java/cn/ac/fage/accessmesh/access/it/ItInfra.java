@@ -15,12 +15,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Access test facade: caller-owned IAM schema/seed and fork-isolated Redis databases.
- * PG lifecycle and fork allocation are shared with example; each test class still owns its context.
- * The IAM template is built by the same Flyway migration the application runs at startup
- * (T-ACCESS-163); template clones carry {@code flyway_schema_history}, so a booting context only
- * validates the checksum. Redis indexes wrap within the fork segment, so completed contexts must not
- * write in the background. Pub/sub remains global across logical databases; existing isolated-test
- * boundaries still apply.
+ *
+ * <p>Supports two context modes per fork:
+ * <ul>
+ *   <li>Isolated mode ({@link #register(DynamicPropertyRegistry, Class)}): dedicated cloned PG DB
+ *       and dedicated Redis logical DB index (from {@code REDIS_INDEX_BASE + 1 .. REDIS_INDEX_MAX}).</li>
+ *   <li>Shared-context mode ({@link #registerShared(DynamicPropertyRegistry)}): one shared PG DB and
+ *       one reserved Redis logical DB ({@code REDIS_INDEX_BASE}) per fork; state is reset between test
+ *       classes via {@link #resetSharedState()} without restarting the Spring context.</li>
+ * </ul>
+ *
+ * <p>When {@code -Dtest.useLocalInfra=true} is set, connects directly to a local persistent test
+ * PostgreSQL and Redis instance instead of initializing Testcontainers per fork.
  */
 public final class ItInfra {
     public static final String REDIS_TEST_PASSWORD = "accessmesh-test";
@@ -28,13 +34,14 @@ public final class ItInfra {
     public static final String PG_PASSWORD = PgTestInfra.PASSWORD;
     private static final PgTestInfra PG = new PgTestInfra("access", ItInfra::migrate,
         "SELECT initialize_tenant_baseline(1)");
-    private static final int REDIS_INDEX_BASE = (TestForkSlot.number() - 1) * 16 + 1;
+    private static final int REDIS_SHARED_INDEX = (TestForkSlot.number() - 1) * 16 + 1;
+    private static final int REDIS_ISOLATED_BASE = REDIS_SHARED_INDEX + 1;
     private static final int REDIS_INDEX_MAX = TestForkSlot.number() * 16 - 1;
-    private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine")
-        .withCommand("redis-server", "--requirepass", REDIS_TEST_PASSWORD, "--databases", "64")
-        .withExposedPorts(6379).withReuse(true);
+    private static final Object REDIS_LOCK = new Object();
+    private static volatile GenericContainer<?> redisContainer;
     private static final AtomicInteger REDIS_INDEX_SEQ = new AtomicInteger();
     private static final Map<Class<?>, Integer> REDIS_BINDINGS = new HashMap<>();
+    private static boolean sharedRedisPrepared;
 
     private ItInfra() {}
 
@@ -63,10 +70,46 @@ public final class ItInfra {
         registerRedis(registry, testClass);
     }
 
+    /**
+     * 共享 Spring 上下文通道：同 fork 内多个标准容器测试类共用固定 PG 库与保留 Redis 逻辑库，
+     * 通过类间 {@link #resetSharedState()} 恢复到与模板克隆库一致的初态，消除重复冷启动。
+     */
+    public static void registerShared(DynamicPropertyRegistry registry) {
+        prepareShared();
+        PG.registerShared(registry);
+        registry.add("spring.data.redis.host", ItInfra::redisHost);
+        registry.add("spring.data.redis.port", ItInfra::redisPort);
+        registry.add("spring.data.redis.password", ItInfra::redisPassword);
+        registry.add("spring.data.redis.database", ItInfra::sharedRedisDatabase);
+    }
+
+    public static synchronized void prepareShared() {
+        PG.prepareShared();
+        startRedis();
+        if (!sharedRedisPrepared) {
+            flushRedisDatabase(REDIS_SHARED_INDEX);
+            sharedRedisPrepared = true;
+        }
+    }
+
+    public static synchronized void resetSharedState() {
+        prepareShared();
+        PG.resetShared();
+        flushRedisDatabase(REDIS_SHARED_INDEX);
+    }
+
+    public static String sharedJdbcUrl() {
+        return PG.sharedJdbcUrl();
+    }
+
+    public static int sharedRedisDatabase() {
+        return REDIS_SHARED_INDEX;
+    }
+
     private static void registerRedis(DynamicPropertyRegistry registry, Class<?> testClass) {
-        registry.add("spring.data.redis.host", REDIS::getHost);
-        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
-        registry.add("spring.data.redis.password", () -> REDIS_TEST_PASSWORD);
+        registry.add("spring.data.redis.host", ItInfra::redisHost);
+        registry.add("spring.data.redis.port", ItInfra::redisPort);
+        registry.add("spring.data.redis.password", ItInfra::redisPassword);
         registry.add("spring.data.redis.database", () -> redisDatabase(testClass));
     }
 
@@ -77,10 +120,25 @@ public final class ItInfra {
     }
 
     public static String jdbcUrl(Class<?> testClass) { return PG.jdbcUrl(testClass); }
-    public static String username() { return PG_USERNAME; }
-    public static String password() { return PG_PASSWORD; }
-    public static String redisHost() { return REDIS.getHost(); }
-    public static int redisPort() { return REDIS.getMappedPort(6379); }
+    public static String username() { return PgTestInfra.username(); }
+    public static String password() { return PgTestInfra.password(); }
+    public static String redisHost() {
+        if (PgTestInfra.useLocalInfra()) {
+            return prop("test.local.redis.host", "127.0.0.1");
+        }
+        return ensureRedisContainer().getHost();
+    }
+    public static int redisPort() {
+        if (PgTestInfra.useLocalInfra()) {
+            return Integer.parseInt(prop("test.local.redis.port", "56379"));
+        }
+        return ensureRedisContainer().getMappedPort(6379);
+    }
+    public static String redisPassword() {
+        return PgTestInfra.useLocalInfra()
+            ? prop("test.local.redis.password", REDIS_TEST_PASSWORD)
+            : REDIS_TEST_PASSWORD;
+    }
 
     public static synchronized int redisDatabase(Class<?> testClass) {
         Integer database = REDIS_BINDINGS.get(testClass);
@@ -100,25 +158,55 @@ public final class ItInfra {
      * @return 本次实际执行的迁移数（空库首跑为 1，已迁移库校验通过为 0）
      */
     public static int migrate(String jdbcUrl) {
-        return Flyway.configure().dataSource(jdbcUrl, PG_USERNAME, PG_PASSWORD).load().migrate()
+        return Flyway.configure().dataSource(jdbcUrl, username(), password()).load().migrate()
             .migrationsExecuted;
     }
 
+    private static GenericContainer<?> ensureRedisContainer() {
+        GenericContainer<?> container = redisContainer;
+        if (container != null && container.isRunning()) {
+            return container;
+        }
+        synchronized (REDIS_LOCK) {
+            if (redisContainer == null) {
+                redisContainer = new GenericContainer<>("redis:7-alpine")
+                    .withCommand("redis-server", "--requirepass", REDIS_TEST_PASSWORD, "--databases", "64")
+                    .withExposedPorts(6379)
+                    .withReuse(true);
+            }
+            if (!redisContainer.isRunning()) {
+                redisContainer.start();
+            }
+            return redisContainer;
+        }
+    }
+
     private static void startRedis() {
-        if (!REDIS.isRunning()) REDIS.start();
+        if (!PgTestInfra.useLocalInfra()) {
+            ensureRedisContainer();
+        }
     }
 
     private static int acquireRedisDatabase() {
         int index = REDIS_INDEX_SEQ.updateAndGet(
-            i -> (i >= REDIS_INDEX_MAX || i < REDIS_INDEX_BASE) ? REDIS_INDEX_BASE : i + 1);
-        RedisURI uri = RedisURI.builder().withHost(REDIS.getHost()).withPort(REDIS.getMappedPort(6379))
-            .withPassword(REDIS_TEST_PASSWORD.toCharArray()).withDatabase(index).build();
+            i -> (i >= REDIS_INDEX_MAX || i < REDIS_ISOLATED_BASE) ? REDIS_ISOLATED_BASE : i + 1);
+        flushRedisDatabase(index);
+        return index;
+    }
+
+    private static void flushRedisDatabase(int index) {
+        RedisURI uri = RedisURI.builder().withHost(redisHost()).withPort(redisPort())
+            .withPassword(redisPassword().toCharArray()).withDatabase(index).build();
         RedisClient client = RedisClient.create(uri);
         try (StatefulRedisConnection<String, String> connection = client.connect()) {
             connection.sync().flushdb();
         } finally {
             client.shutdown();
         }
-        return index;
+    }
+
+    private static String prop(String key, String fallback) {
+        String value = System.getProperty(key);
+        return (value == null || value.isBlank()) ? fallback : value.trim();
     }
 }

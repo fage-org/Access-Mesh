@@ -1,20 +1,12 @@
 package cn.ac.fage.accessmesh.access.architecture;
 
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.menu.mapper.UserMenuQueryMapper;
 import cn.ac.fage.accessmesh.access.org.mapper.OrgVisibilityQueryMapper;
 import cn.ac.fage.accessmesh.access.role.mapper.UserRoleQueryMapper;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -23,19 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
 /** 真实 QueryMapper XML：租户、有效期、LEFT JOIN 与批量空集合；每个场景独立租户。 */
-@SpringBootTest
-@ActiveProfiles("test")
-@Tag("testcontainers")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false"
-})
-class QueryMapperPgIT {
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) { ItInfra.register(registry, QueryMapperPgIT.class); }
+class QueryMapperPgIT extends SharedPgItBase {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRoleQueryMapper roles;

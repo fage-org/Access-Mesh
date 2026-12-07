@@ -111,7 +111,8 @@ class ExampleProtectedApiE2EIT {
     static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine")
         .withDatabaseName("access_db")
         .withUsername("perm")
-        .withPassword("perm");
+        .withPassword("perm")
+        .withCommand("postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off");
 
     private static final String REDIS_PASSWORD = "accessmesh-dev";
 
@@ -162,22 +163,25 @@ class ExampleProtectedApiE2EIT {
         int gatewayMgmtPort = freePort();
         int examplePort = freePort();
 
-        accessService = startService("access-service", ACCESS_MAIN_CLASS,
-            accessServiceArgs(accessPort), accessServiceEnv(),
-            URI.create("http://localhost:" + accessPort + "/api/access/auth/captcha"), ACCESS_SERVICE_CLASSES_DIR);
+        // 三服务并行拉起（均走 SimpleDiscoveryClient 静态直连，互不阻塞启动），就绪后等首管理员落库
+        var started = E2eProcessSupport.startParallel(List.of(
+            () -> startService("access-service", ACCESS_MAIN_CLASS,
+                accessServiceArgs(accessPort), accessServiceEnv(),
+                URI.create("http://localhost:" + accessPort + "/api/access/auth/captcha"), ACCESS_SERVICE_CLASSES_DIR),
+            // ACCESSMESH_SIGNATURE_SECRET 与 Gateway 同源：example 的 GatewaySignatureFilter
+            // 复算 Gateway 注入的 X-User-Signature（身份信任链示例）
+            () -> startService("example-service", EXAMPLE_MAIN_CLASS,
+                exampleServiceArgs(examplePort), exampleDatabase.environment(Map.of("JWT_SECRET_KEY", JWT_SECRET,
+                    "ACCESSMESH_SIGNATURE_SECRET", SIGNATURE_SECRET)),
+                URI.create("http://localhost:" + examplePort + "/api/example/demo/hello"),
+                EXAMPLE_SERVICE_CLASSES_DIR),
+            () -> startService("gateway", GATEWAY_MAIN_CLASS,
+                gatewayArgs(gatewayPort, gatewayMgmtPort, accessPort, examplePort), gatewayEnv(),
+                URI.create("http://127.0.0.1:" + gatewayMgmtPort + "/actuator/health"), null)));
+        accessService = started.get(0);
+        exampleService = started.get(1);
+        gatewayService = started.get(2);
         waitAdminSeeded();
-
-        // ACCESSMESH_SIGNATURE_SECRET 与 Gateway 同源：example 的 GatewaySignatureFilter
-        // 复算 Gateway 注入的 X-User-Signature（身份信任链示例）
-        exampleService = startService("example-service", EXAMPLE_MAIN_CLASS,
-            exampleServiceArgs(examplePort), exampleDatabase.environment(Map.of("JWT_SECRET_KEY", JWT_SECRET,
-                "ACCESSMESH_SIGNATURE_SECRET", SIGNATURE_SECRET)),
-            URI.create("http://localhost:" + examplePort + "/api/example/demo/hello"),
-            EXAMPLE_SERVICE_CLASSES_DIR);
-
-        gatewayService = startService("gateway", GATEWAY_MAIN_CLASS,
-            gatewayArgs(gatewayPort, gatewayMgmtPort, accessPort, examplePort), gatewayEnv(),
-            URI.create("http://127.0.0.1:" + gatewayMgmtPort + "/actuator/health"), null);
     }
 
     @AfterAll
@@ -753,6 +757,7 @@ class ExampleProtectedApiE2EIT {
         return List.of(
             "--spring.main.web-application-type=servlet",
             "--server.port=" + port,
+            "--management.server.port=0",
             "--spring.flyway.enabled=false",
             "--spring.config.import=optional:classpath:/e2e-nope.yml",
             "--spring.cloud.nacos.config.enabled=false",
@@ -861,7 +866,7 @@ class ExampleProtectedApiE2EIT {
             } catch (IOException e) {
                 lastError = e;
             }
-            Thread.sleep(1000);
+            Thread.sleep(200);
         }
         handle.destroy();
         throw new IllegalStateException(name + " 就绪超时（最后错误：" + lastError + "），日志尾部：\n"

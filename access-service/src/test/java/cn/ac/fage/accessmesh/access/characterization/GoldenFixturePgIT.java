@@ -2,22 +2,14 @@ package cn.ac.fage.accessmesh.access.characterization;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -44,21 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * WRITE 由 rec bits=6 直接覆盖、期望格不受该差异影响；VIEW 不在该用例覆盖列内）。
  * </p>
  */
-@Tag("testcontainers")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-})
-class GoldenFixturePgIT {
+class GoldenFixturePgIT extends SharedPgItBase {
 
     private static final Long TENANT = 1L;
     private static final Path FIXTURES_PATH = Path.of(
@@ -73,11 +51,6 @@ class GoldenFixturePgIT {
     private static final long SUBJECT_ID_BASE = 9_610_000L;
     /** 新种资源类型 type_value 基数（避开 DDL 终值分配表） */
     private static final int TYPE_VALUE_BASE = 901;
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, GoldenFixturePgIT.class);
-    }
 
     @Autowired
     private QueryGate permQueryEngine;

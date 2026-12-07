@@ -2,7 +2,7 @@ package cn.ac.fage.accessmesh.access.sync;
 
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.resource.service.ResourceEntitySyncAppService;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntityFullSyncReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntitySyncItem;
@@ -12,14 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.UUID;
@@ -34,21 +27,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 收口形态 {@code mvn test -T 1C} 必跑（拆档机制见 .claude/rules/testing-standards.md §10）。
  * </p>
  */
-@Tag("testcontainers")
 @Tag("testcontainers-heavy")
-@SpringBootTest
-@ActiveProfiles("test")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-        "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-        "spring.cloud.nacos.config.enabled=false",
-        "spring.cloud.nacos.config.import-check.enabled=false",
-        "spring.cloud.nacos.discovery.enabled=false"
-})
-class ResourcePublicationHeavyPgIT {
+class ResourcePublicationHeavyPgIT extends SharedPgItBase {
     private static int nextType = 1300;
-    @DynamicPropertySource static void configure(DynamicPropertyRegistry registry) { ItInfra.register(registry, ResourcePublicationHeavyPgIT.class); }
     @Autowired private ResourceEntitySyncAppService service;
     @Autowired private JdbcTemplate jdbc;
     @AfterEach void clear() { AccessRequestContext.clear(); }

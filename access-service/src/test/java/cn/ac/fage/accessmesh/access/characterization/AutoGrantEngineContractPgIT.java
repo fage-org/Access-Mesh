@@ -1,23 +1,15 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
 import cn.ac.fage.accessmesh.access.engine.query.QueryEvidenceCapture;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionCheckAppService;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionViewAppService;
 import cn.ac.fage.accessmesh.perm.common.dto.req.AuthCheckReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.BatchAuthCheckReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.UserEffectivePermissionCodesReq;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.Map;
@@ -32,18 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code PermissionViewAppService}（GRANT_LIST＋EVALUATE/ENFORCE）。
  * </p>
  */
-@Tag("testcontainers")
-@SpringBootTest
-@ActiveProfiles("test")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-        "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-        "spring.cloud.nacos.config.enabled=false",
-        "spring.cloud.nacos.config.import-check.enabled=false",
-        "spring.cloud.nacos.discovery.enabled=false"
-})
-class AutoGrantEngineContractPgIT {
+class AutoGrantEngineContractPgIT extends SharedPgItBase {
     private static final long TENANT = 1L;
     /** type_definition 终值分配表（schema 头部）：role_type BASIC_ROLE=6。 */
     private static final int ROLE_TYPE_BASIC_ROLE = 6;
@@ -61,11 +42,6 @@ class AutoGrantEngineContractPgIT {
     private static final long BIT_UPDATE = 4L;
     private static final long BIT_EXPORT = 8L;
     private static int nextType = CUSTOM_TYPE_VALUE_BASE;
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, AutoGrantEngineContractPgIT.class);
-    }
 
     @Autowired private PermissionCheckAppService appService;
     @Autowired private PermissionViewAppService viewAppService;

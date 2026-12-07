@@ -16,22 +16,13 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -41,7 +32,7 @@ import tools.jackson.databind.node.ObjectNode;
 import cn.ac.fage.accessmesh.access.auth.service.impl.OAuth2AppServiceImpl;
 import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition;
-import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.it.TenantTestSupport;
 import cn.ac.fage.accessmesh.access.support.OAuth2CredentialFixtures;
 import cn.dev33.satoken.secure.BCrypt;
@@ -56,38 +47,15 @@ import cn.dev33.satoken.secure.BCrypt;
  * 收到数据库错误而非成功。Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  * </p>
  */
-@Tag("testcontainers")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
-@AutoConfigureMockMvc
-@ActiveProfiles("test")
-@Testcontainers(disabledWithoutDocker = true)
-@TestPropertySource(properties = {
-    "spring.config.import=optional:classpath:/test-nacos-dummy.yml",
-    "spring.cloud.nacos.config.enabled=false",
-    "spring.cloud.nacos.config.import-check.enabled=false",
-    "spring.cloud.nacos.discovery.enabled=false",
-    "accessmesh.sync.scheduler.enabled=false", "access.tenant.gate-repair.enabled=false",
-    "mybatis-flex.configuration.map-underscore-to-camel-case=true",
-    "logging.level.cn.ac.fage.accessmesh=WARN",
-    "PERM_INTERNAL_SECRET=test-internal-secret-for-oauth2-uniq",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-oauth2-uniq",
-    "JWT_SECRET_KEY=test-jwt-secret-for-oauth2-tenant-uniq",
-})
-class Oauth2ClientTenantUniquenessPgIT {
+class Oauth2ClientTenantUniquenessPgIT extends SharedPgItBase {
 
-    private static final String JWT_SECRET = "test-jwt-secret-for-oauth2-tenant-uniq";
-    private static final String INTERNAL_SECRET = "test-internal-secret-for-oauth2-uniq";
-    private static final String SIGN_SECRET = "test-signature-secret-for-oauth2-uniq";
+    private static final String JWT_SECRET = TEST_JWT_SECRET;
+    private static final String INTERNAL_SECRET = TEST_INTERNAL_SECRET;
+    private static final String SIGN_SECRET = TEST_SIGNATURE_SECRET;
     private static final String ADMIN_PASSWORD = "Ext@2026";
     private static final long TENANT_1 = 1L;
     private static final long TENANT_2 = 2L;
     private static final String REDIRECT_URI = "https://app.example/callback";
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        ItInfra.register(registry, Oauth2ClientTenantUniquenessPgIT.class);
-    }
 
     @Autowired
     private MockMvc mockMvc;
