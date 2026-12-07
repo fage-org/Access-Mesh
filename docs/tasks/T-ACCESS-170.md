@@ -35,17 +35,17 @@ last_updated: 2026-12-07
 |---|---|
 | `V1__init_schema.sql` | `sys_user_org` 增加 `tree_config_id BIGINT NOT NULL` 与默认树 `is_primary = true` 唯一部分索引；`sys_org.org_type` 改为 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`；删除 `sys_org.path` 列及 `idx_org_path` 索引；移除 `GROUP_ROLE` 种子与约束残留。 |
 | `access-service`（`menu`/`projection`/`infrastructure`） | 移除 `resource_entity(MENU)` 逐行投影写入与自举菜单投影种子；`SYS_MENU` 树写锁保留为只保护菜单树自身的单表锁（跨库锁序收敛为 `SYS_ORG → ABSTRACT_ROLE → 主体事务锁 → RESOURCE_ENTITY`）；菜单接口与菜单派生逻辑统一按类型级 `MENU:*` 执行门禁。 |
-| `access-service`（`projection`/`user`/`org`/`role`） | 新建 `ProjectionCleanupDomainService`，统一 `USER`/`ORG`/`ROLE` 软删投影与关联授权/绑定清理；`UserWriteAppServiceImpl` 停用与删除用户提交后 `StpUtil.logout(userId)`；`sys_user_org` 读写与 `single_assoc`/`is_primary` 校验切至 `(tenant_id, user_id, tree_config_id)` 维度（非默认树不写 `is_primary = true`）；消除 `org_type` 字符串/数字混判；删除 `GROUP_ROLE` 全仓残留并冻结 `PERSONAL` 手工创建入口。 |
+| `access-service`（`projection`/`user`/`org`/`role`） | 新建 `ProjectionCleanupDomainService`，统一 `USER`/`ORG`/`ROLE` 软删投影与关联授权/绑定清理（外部主体删除 `UserManageAppServiceImpl.deleteUsers` 同样接入，外评处置）；`UserWriteAppServiceImpl` 停用与删除用户提交后 `StpUtil.logout(userId)`；`sys_user_org` 读写与 `single_assoc`/`is_primary` 校验切至 `(tenant_id, user_id, tree_config_id)` 维度（非默认树不写 `is_primary = true`）；消除 `org_type` 字符串/数字混判；删除 `GROUP_ROLE` 全仓残留并冻结 `PERSONAL` 手工创建入口。 |
 | `access-service`（`org` 树配置写入口） | 成员归属快照守卫：非默认树配置改根后被移出范围内存在成员关系、或删除树下存在成员关系的非默认配置时拒绝（11019 `ORG_TREE_MEMBERS_EXIST`）。 |
-| 锁序与行锁安全 | 修正 `RoleManageAppServiceImpl.deleteRoles`，在一切 `resource_entity` 写操作之前（紧随 `ABSTRACT_ROLE` 锁与主体事务锁之后）获取 `RESOURCE_ENTITY` 锁；核查并补齐全部批量 `FOR UPDATE` Mapper 查询的 `ORDER BY id`。 |
+| 锁序与行锁安全 | 修正 `RoleManageAppServiceImpl.deleteRoles`，在一切 `resource_entity` 写操作之前（紧随 `ABSTRACT_ROLE` 锁与主体事务锁之后）获取 `RESOURCE_ENTITY` 锁；`UserWriteAppServiceImpl.deleteUser` 与 `UserManageAppServiceImpl.deleteUsers` 经统一清理回收目标侧授权，在主体事务锁之后、入口内首次读取之前取 `RESOURCE_ENTITY` 锁（外评处置）；核查并补齐全部批量 `FOR UPDATE` Mapper 查询的 `ORDER BY id`。 |
 | 前端与 SDK 注释 | `role-manage.ts` 类型码/标签表、冲突规则与授权页主体树、用户详情角色候选去掉分组角色；`perm-common` 两个请求 DTO 注释同步（无字段变更）。 |
 
 ## 当前口径
 
-- **跨存储锁序**：严格保持 `SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENTITY`，仅获取各入口所需子集；已持有 `RESOURCE_ENTITY` 锁的入口不得反向申请更高序锁或更新低序表行。
+- **跨存储锁序**：严格保持 `SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENTITY`，仅获取各入口所需子集；已持有 `RESOURCE_ENTITY` 锁的入口不得反向申请更高序锁，写低序表（`abstract_role`、`sys_org`）须在取锁阶段已按序持有对应树写锁。
 - **`SYS_MENU` 树写锁保留（2026-12-07 用户拍板）**：原范围与验收为取消该锁；拍板后保留，只保护菜单树自身。菜单写事务只持这一把锁、不与其他树锁同事务，因此不在跨库锁序内，验收①按此口径落实。
 - **菜单访问控制**：不在 `resource_entity` 维护菜单实例投影，管理入口（`menu/create|update|delete`）与菜单可见性统一按类型级 `MENU:*` 授权判断（`update`/`delete` 门禁由实例级改为类型级；声明式 `visibility_rules` 归阶段四 §9.1，不在本卡实现）。
-- **统一投影清理**：`ProjectionCleanupDomainService` 的 `cleanupUserProjections` / `cleanupOrgProjection` / `cleanupRoleProjections` 分别由 `deleteUser`、`deleteOrg`、`deleteRoles`（最终级联删除集）调用，事务与锁由调用方声明。顺序固定为：盘点受影响角色/服务/授权行 → 回收被删角色（组织为容器角色）持有的授权 → 软删目标侧授权行及其 `depend_on` 子权限 → 按引用归零回收内联条件 → 软删投影行 → 删角色时同事务软删 `user_role` 绑定行；盘点与软删行数不一致抛 `PERMISSION_NOT_FOUND` 整体回滚。缓存失效经 `PermissionChangeContext` 登记。
+- **统一投影清理**：`ProjectionCleanupDomainService` 的 `cleanupUserProjections` / `cleanupSubjectUserProjections` / `cleanupOrgProjection` / `cleanupRoleProjections` 分别由 `deleteUser`（本地租户用户）、`deleteUsers`（外部主体：主体行与 `user_role` 绑定行由调用方软删，本服务回收目标侧授权并软删 USER 投影行）、`deleteOrg`、`deleteRoles`（最终级联删除集）调用，事务与锁由调用方声明：先取主体事务锁、再取 `RESOURCE_ENTITY` 锁，且都先于入口内首次读取（2026-12-07 外评处置）。顺序固定为：盘点受影响角色/服务/授权行 → 回收被删角色（组织为容器角色）持有的授权 → 软删目标侧授权行及其 `depend_on` 子权限 → 按引用归零回收内联条件 → 软删投影行 → 删角色时同事务软删 `user_role` 绑定行；盘点与软删行数不一致抛 `PERMISSION_NOT_FOUND` 整体回滚。缓存失效经 `PermissionChangeContext` 登记。
 - **成员关系树维度**：`sys_user_org.tree_config_id` 在关系写入时解析为组织所属树配置（游离组织整批拒绝 11002）；`is_primary` 仅默认组织树生效，非默认树关系行恒为 false；`assign` 的 `primaryOrgId` 须落在 `orgIds` 或用户已有关系内（否则 11015）；`set-primary` 无默认树返回 11001、目标组织不在默认树返回 11014。
 - **`single_assoc` 按树真正限制（2026-12-07 用户拍板）**：请求命中的 `single_assoc=true` 的树内，用户「已有组织归属数 + 本次新增数」超过 1 整批拒绝 10106，岗位关系不计入。
 - **成员归属快照守卫（2026-12-07 用户拍板按建议修复）**：`tree_config_id` 是关系写入时的快照，组织移出树后关系行仍指向原树。非默认树配置改根后被移出范围（旧根子树 − 新根子树）上存在任一成员关系、或树配置树下存在成员关系时拒绝 11019（判定收敛于 `OrgTreeConfigDomainService.findUsersInRemovedRange`，只看被移出范围上是否存在关系行，不看用户是否在保留范围内另有归属；安全扩围放行）。默认树改根不走本守卫，仍按身份目录归属损失判定。
@@ -57,7 +57,7 @@ last_updated: 2026-12-07
 ## 验收对照
 
 - [x] 取消 `resource_entity(MENU)` 逐行投影，菜单管理与访问控制统一走类型级 `MENU:*` 门禁；`SYS_MENU` 树写锁保留为只保护菜单树自身的单表锁，退出跨库锁序。锁定：`MenuWriteAppServiceTest`、`MenuWritePostgresIT`（菜单写入不产生 MENU 资源行）、`AccessBootstrapPgIT`（固定图零 MENU 投影）。
-- [x] 建立 `ProjectionCleanupDomainService` 统一承接 `USER`/`ORG`/`ROLE` 本地投影实体软删时的级联清理；停用与删除租户用户后提交后立即 `StpUtil.logout(userId)`。锁定：`ProjectionCleanupDomainServiceImplTest`、`ProjectionCleanupPgIT`、`UserSessionRevocationRegistrationTest`、`UserWriteSessionRevocationPgIT`。
+- [x] 建立 `ProjectionCleanupDomainService` 统一承接 `USER`/`ORG`/`ROLE` 本地投影实体软删时的级联清理；停用与删除租户用户后提交后立即 `StpUtil.logout(userId)`。锁定：`ProjectionCleanupDomainServiceImplTest`、`ProjectionCleanupPgIT`、`UserSessionRevocationRegistrationTest`、`UserWriteSessionRevocationPgIT`；外部主体删除接入统一清理与两条删除路径的取锁顺序（外评处置）锁定：`UserWriteAppServiceDeleteLockTest`、`UserManageAppServiceImplTest`（取锁顺序）、`ProjectionCleanupPgIT.deleteExternalUserShouldCleanupTargetGrants`。
 - [x] 完成组织与角色表结构规范化。锁定：`AccessServiceSchemaPostgresTest.shouldNormalizeOrgAndUserOrgStructure`、`UserOrgTreeDimensionPgIT`、`UserOrgWriteAppServiceTest`、`UserOrgAppServiceTest`、`OrgTreeConfigDomainServiceResolveTest`、`RoleManageAppServiceImplTest`（PERSONAL 创建拒绝，去掉拒绝分支后两个用例失败的实证已做）。
 - [x] 成员归属快照守卫：非默认树改根收窄与删除树下有成员的非默认树配置拒绝 11019。锁定：`OrgTreeConfigAppServiceImplTest`、`OrgTreeConfigDomainServiceMemberGuardTest`、`DefaultTreeDirectoryGuardPgIT`（守卫用例在退化实现下红跑后转绿）。
 - [x] 修正 `RoleManageAppServiceImpl.deleteRoles` 锁序，全部批量 `FOR UPDATE` 查询补齐 `ORDER BY id`。锁定：`RoleManageAppServiceImplTest`（取锁顺序）、`RowLockQueryOrderTest`。
@@ -66,11 +66,14 @@ last_updated: 2026-12-07
 
 - **后端收口全量**：`mvn test -T 1C`（含容器组、E2E 与重型用例）→ `BUILD SUCCESS`（Wall Clock 26 分 39 秒）；全仓 surefire 报告合计 3140 项，Failures 0 / Errors 0 / Skipped 0（access-service 2504 项=单测轨 1913 + 容器组 591，e2e 41 项；重型用例 `InterfaceAdmissionHeavyPgIT`、`ResourcePublicationHeavyPgIT` 已执行）。
 - **成员归属快照守卫红跑**：领域方法先落恒返回空集的退化实现，此时 `OrgTreeConfigDomainServiceMemberGuardTest`（`Tests run: 5, Failures: 3, Errors: 1`）、`OrgTreeConfigAppServiceImplTest` 的守卫嵌套类（`Tests run: 6, Failures: 4`）、`DefaultTreeDirectoryGuardPgIT`（`Tests run: 16, Failures: 3`）均因「应拒绝却放行」失败；换真实实现后三类分别为 5、22、16 项全绿。
+- **外评处置红跑（2026-12-07，claude 首轮评审 P2 一项、P3 五项）**：先落只加接线、不改行为的中间态，`UserWriteAppServiceDeleteLockTest`（`Tests run: 1, Failures: 1`）、`UserManageAppServiceImplTest`（`Tests run: 23, Failures: 3`）、`ProjectionCleanupDomainServiceImplTest`（`Tests run: 10, Failures: 2, Errors: 1`）均因「应发生的取锁、统一清理或授权回收没有发生」失败，`ProjectionCleanupPgIT` 的外部主体删除用例因目标侧授权残留失败（期望 0 行、实际 2 行）；落修复后全仓单测轨道（`mvn test -T 1C -DskipTestcontainers=true -DskipE2E=true`）`BUILD SUCCESS`。收口全量 `mvn test -T 1C`（含容器组、E2E 与重型用例）`BUILD SUCCESS`（Wall Clock 11 分 49 秒），全仓 surefire 报告合计 3148 项，Failures 0 / Errors 0 / Skipped 0（access-service 2512 项=单测轨 1917 + 容器组 595，e2e 41 项；`InterfaceAdmissionHeavyPgIT`、`ResourcePublicationHeavyPgIT` 已执行）。
+- **外评处置配套验证（2026-12-07）**：`SyncMetadataMapperPgIT` 做变异核查——临时去掉 `invalidateResourceTargets` 的租户过滤与 `markResourcesDeleted` 的 scope 过滤后 `Tests run: 3, Failures: 2`（期望 2 行、实际 3 行），随后按字节恢复 Mapper；`TestForkSlot` 的槽位有界等待用占满 4 个槽位的探针验证——多出的 fork 打印等待提示后等待，放行后用例通过，提示每 30 秒至多一次；`tools/test-fast.ps1 -Mode affected` 对未映射到测试步骤的变更的兜底经四个场景空跑验证（仅未映射路径→告警并回退 unit；仅文档→回退 unit；可映射与未映射并存→告警并执行规划步骤；工作区干净→回退 unit）。
 - **前端五项门禁**：`frontend/` 依次执行 `pnpm typecheck`、`pnpm lint:check`、`pnpm test`（58 文件 / 692 项通过）、`pnpm contracts:check`（42 组通过）、`pnpm build` 全部通过。
 
 ## 非目标 / 遗留
 
 - 不在本卡引入声明式 `sys_menu.visibility_rules`（归阶段四 §9.1）。
 - 不在本卡新增 `role_grant_version` 表与 `ResourceDeletionDomainService`（归 [T-ACCESS-171](T-ACCESS-171.md)）。
+- 外部同步通道删除主体（`abstract-user/sync` 的 DELETE、`abstract-user/full-sync` 的缺失差异校准）只软删 `abstract_user` 行，不经统一清理：经管理入口建过 USER 投影行的主体被同步删除时，投影行、`user_role` 绑定与目标侧授权不随之回收（既有行为，本卡未改；2026-12-07 外评处置中识别，是否接入统一清理待用户确认）。
 - 默认树改根不追加成员归属快照守卫：`single_assoc=false` 的默认树收窄时，同时挂在保留范围与被移出范围的用户会在被移出范围的组织上留下指向默认树的关系行，是否加严待拍板（[Q-094](../pending-problems.md#q-094)）。
 - 设计回写范围含不在本卡 `design_refs` 内的活文档（引擎三册、扩展指南、闭环方案、默认树恢复手册、全量同步手册、前端设计与根 README）：这些文档把已删除的 `GROUP_ROLE`、菜单逐行投影与 `SYS_MENU` 联合锁序当作现行机制描述，随本卡行为变更一并改写，不属于 [T-ACCESS-169](T-ACCESS-169.md) 遗留的存量漂移移交范围。

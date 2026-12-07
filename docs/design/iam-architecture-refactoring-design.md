@@ -3,7 +3,7 @@ doc_type: design
 title: AccessMesh 通用 IAM 架构重构方案
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-07（§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
+last_reviewed: 2026-12-07（§4.1 补外部主体删除入口与调用方取锁要求，§4.3 澄清持 RESOURCE_ENTITY 锁后写低序表的前提；§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
 ---
 
 # AccessMesh 通用 IAM 架构重构方案
@@ -151,7 +151,7 @@ last_reviewed: 2026-12-07（§4 落地口径回写：菜单去投影与 SYS_MENU
 
 落地口径（T-ACCESS-170）：
 
-- 清理入口为 `ProjectionCleanupDomainService` 的 `cleanupUserProjections` / `cleanupOrgProjection` / `cleanupRoleProjections`，调用方分别为 `UserWriteAppServiceImpl.deleteUser`、`OrgWriteAppServiceImpl.deleteOrg`、`RoleManageAppServiceImpl.deleteRoles`（最终级联删除集），事务与锁由调用方声明。目标侧回收按固定顺序执行：按投影行 id 盘点受影响角色、服务与授权行 → 回收被删角色（组织为容器角色）持有的授权行 → 软删指向投影行的授权行及其 `depend_on` 子权限（子权限只能挂在顶层主权限下，展开一层即完整）→ 按引用归零回收行上内联条件 → 软删投影行 → 删角色时同事务软删指向它的 `user_role` 绑定行；盘点与软删行数不一致抛 `PERMISSION_NOT_FOUND` 整体回滚。缓存失效经 `PermissionChangeContext` 登记，由 `@PermissionChange` 切面在提交后执行。外部同步通道不产生本地投影行，不经该服务。
+- 清理入口为 `ProjectionCleanupDomainService` 的 `cleanupUserProjections` / `cleanupSubjectUserProjections` / `cleanupOrgProjection` / `cleanupRoleProjections`，调用方分别为 `UserWriteAppServiceImpl.deleteUser`（本地租户用户）、`UserManageAppServiceImpl.deleteUsers`（外部主体：主体行与 `user_role` 绑定行由调用方软删，本服务回收目标侧授权并软删 USER 投影行）、`OrgWriteAppServiceImpl.deleteOrg`、`RoleManageAppServiceImpl.deleteRoles`（最终级联删除集），事务与锁由调用方声明：回收目标侧授权的调用方先取主体事务锁、再取 `RESOURCE_ENTITY` 锁，两把锁都先于入口内首次读取，与授权写入口（`PermissionGrantAppServiceImpl`）互斥。目标侧回收按固定顺序执行：按投影行 id 盘点受影响角色、服务与授权行 → 回收被删角色（组织为容器角色）持有的授权行 → 软删指向投影行的授权行及其 `depend_on` 子权限（子权限只能挂在顶层主权限下，展开一层即完整）→ 按引用归零回收行上内联条件 → 软删投影行 → 删角色时同事务软删指向它的 `user_role` 绑定行；盘点与软删行数不一致抛 `PERMISSION_NOT_FOUND` 整体回滚。缓存失效经 `PermissionChangeContext` 登记，由 `@PermissionChange` 切面在提交后执行。外部同步通道（`abstract-user/sync` 与 `abstract-user/full-sync`）不产生本地投影行，其删除只软删 `abstract_user` 行、不经该服务：经管理入口建过 USER 投影行的主体被同步删除时，投影行、`user_role` 绑定与目标侧授权不随之回收（[T-ACCESS-170](../tasks/T-ACCESS-170.md) 遗留）。
 - 会话吊销经 `PermissionChangeContext.markLogoutUsers` 登记，`@PermissionChange` 切面在事务提交后逐个调用 `StpUtil.logout`；事务回滚不登出，单个用户登出失败只告警、不阻断其余用户登出与缓存失效。经 `updateUser` 资料编辑入口把状态改为停用同样登记。
 
 ### 4.2 组织与角色模型规范化
@@ -177,7 +177,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 ```
 
 - 每个写入口仅获取自身所需子集，且必须严格遵守上述相对顺序；
-- 凡已持有 `RESOURCE_ENTITY` 锁的入口，禁止反向申请更高序锁或更新 `abstract_role`、`sys_org` 等低序表行（授权乐观锁版本迁入独立表 `role_grant_version`，见 [§6.1](#s6-1-grant-version)）；
+- 凡已持有 `RESOURCE_ENTITY` 锁的入口，禁止反向申请更高序锁；对 `abstract_role`、`sys_org` 等低序表的写入须以取锁阶段已按序持有对应树写锁为前提——先取 `ABSTRACT_ROLE` 再取 `RESOURCE_ENTITY` 的 `deleteRoles` 在持锁期间软删 `abstract_role` 合规，只持 `RESOURCE_ENTITY` 的授权写入口不得更新低序表行（授权乐观锁版本迁入独立表 `role_grant_version`，见 [§6.1](#s6-1-grant-version)）；
 - 全部批量 `FOR UPDATE` 查询必须带 `ORDER BY id` 防止同表行锁死锁；
 - 修正 `RoleManageAppServiceImpl.deleteRoles`：将 `RESOURCE_ENTITY` 锁的获取位置移动到 `softDeleteRoleResources` 等一切 `resource_entity` 写操作之前（紧随 `ABSTRACT_ROLE` 锁与主体事务锁之后），消除跨系统死锁环。
 

@@ -282,6 +282,9 @@ public class UserWriteAppServiceImpl implements UserWriteAppService {
     public void deleteUser(IdsReq req) {
         var adminBefore = tenantAdminContinuity.begin(TenantContextHolder.getTenantId());
         Long tenantId = TenantContextHolder.getTenantId();
+        // 统一清理会软删指向 USER 投影行的目标侧授权：授权写入口（PermissionGrantAppServiceImpl）持
+        // RESOURCE_ENTITY，须用同一把锁互斥；主体事务锁之后、入口内任何读取之前取（锁序见重构方案 §4.3）
+        treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         long currentUserId = currentOperatorId();
         for (Long id : req.ids()) {
             if (id.equals(currentUserId)) {

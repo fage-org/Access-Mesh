@@ -9,11 +9,13 @@ import cn.ac.fage.accessmesh.access.user.dto.req.AbstractUserUpdateReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.UserRoleBatchRevokeReq;
 import cn.ac.fage.accessmesh.access.user.entity.AbstractUser;
 import cn.ac.fage.accessmesh.access.role.entity.UserRole;
+import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.user.mapper.AbstractUserMapper;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
+import cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
@@ -36,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -51,6 +54,8 @@ class UserManageAppServiceImplTest {
     @Mock private LocalProjectionDomainService localProjectionDomainService;
     @Mock private QueryGate engine;
     @Mock private PermissionConflictDomainService permissionConflictDomainService;
+    @Mock private TreeWriteLockSupport treeWriteLockSupport;
+    @Mock private ProjectionCleanupDomainService projectionCleanupDomainService;
 
     private UserManageAppServiceImpl service;
 
@@ -64,8 +69,10 @@ class UserManageAppServiceImplTest {
             new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(),
             localProjectionDomainService,
             engine,
-            permissionConflictDomainService
-        , org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class));
+            permissionConflictDomainService,
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.user.service.domain.TenantAdminContinuityDomainService.class),
+            treeWriteLockSupport,
+            projectionCleanupDomainService);
     }
 
     @Test
@@ -364,7 +371,10 @@ class UserManageAppServiceImplTest {
         verify(localProjectionDomainService).upsertUserResource(1L, 77L, "新名", false);
     }
 
-    /** T-ACCESS-019：deleteUsers 同事务批量软删 USER 投影（门禁按 T-ACCESS-034 换绑 USER:DELETE）。 */
+    /**
+     * T-ACCESS-019：deleteUsers 同事务批量软删 USER 投影（门禁按 T-ACCESS-034 换绑 USER:DELETE）。
+     * T-ACCESS-170 外评处置：经统一清理服务回收目标侧授权并软删投影行，应用服务不再直删。
+     */
     @Test
     void shouldSoftDeleteUserResourcesOnRemove() {
         AbstractUser existing = new AbstractUser();
@@ -385,7 +395,8 @@ class UserManageAppServiceImplTest {
             service.deleteUsers(1L, List.of(77L));
         }
 
-        verify(localProjectionDomainService).softDeleteUserResources(1L, Set.of(77L));
+        verify(projectionCleanupDomainService).cleanupSubjectUserProjections(1L, Set.of(77L));
+        verify(localProjectionDomainService, never()).softDeleteUserResources(anyLong(), any());
     }
 
     /** T-PERM-067（Q-002 收窄）：删除不豁免——门禁查全量 existing ids 含操作者自身，
@@ -407,7 +418,7 @@ class UserManageAppServiceImplTest {
 
         verify(engine).getDeniedResourceCodes(eq(1L), eq(100L), eq(ResourceTypeCode.USER),
             eq(Set.of("100", "77")), eq(OperationCode.DELETE));
-        verify(localProjectionDomainService).softDeleteUserResources(1L, Set.of(100L, 77L));
+        verify(projectionCleanupDomainService).cleanupSubjectUserProjections(1L, Set.of(100L, 77L));
     }
 
     /** T-PERM-067（Q-002 收窄）：自身 DELETE 被拒 → 整批拒绝（旧实现自身被剔出门禁集随批量软删，本用例必红）。 */
@@ -424,7 +435,39 @@ class UserManageAppServiceImplTest {
             assertThrows(SecurityException.class, () -> service.deleteUsers(1L, List.of(100L, 77L)));
         }
         verify(abstractUserMapper, org.mockito.Mockito.never()).softDeleteBatch(anyLong(), any(), any());
-        verify(localProjectionDomainService, org.mockito.Mockito.never()).softDeleteUserResources(anyLong(), any());
+        verify(projectionCleanupDomainService, never()).cleanupSubjectUserProjections(anyLong(), any());
+    }
+
+    /**
+     * T-ACCESS-170（claude 外评 P3）：deleteUsers 经统一清理软删指向 USER 投影行的目标侧授权，授权写入口
+     * （PermissionGrantAppServiceImpl）持的是 RESOURCE_ENTITY 树写锁——两段写入须用同一把锁互斥。
+     * 契约锁序：主体事务锁 → RESOURCE_ENTITY，且都先于入口内首次读取。旧实现（仅主体事务锁）下取锁断言必红。
+     */
+    @Test
+    void shouldAcquireResourceEntityLockAfterSubjectTxnLock_beforeFirstReadOnRemove() {
+        when(abstractUserMapper.selectValidByIds(eq(1L), eq(Set.of(77L))))
+            .thenReturn(List.of(externalUser(77L)));
+        when(engine.getDeniedResourceCodes(eq(1L), eq(100L), eq(ResourceTypeCode.USER),
+            eq(Set.of("77")), eq(OperationCode.DELETE))).thenReturn(Set.of());
+        when(subjectDomainService.selectValidUserRolesByUserIds(eq(1L), eq(Set.of(77L))))
+            .thenReturn(List.<UserRole>of());
+
+        try (MockedStatic<OperatorContext> operatorContext = org.mockito.Mockito.mockStatic(OperatorContext.class)) {
+            operatorContext.when(OperatorContext::getOperatorId).thenReturn(100L);
+
+            service.deleteUsers(1L, List.of(77L));
+        }
+
+        org.mockito.InOrder order = inOrder(subjectDomainService, treeWriteLockSupport,
+            abstractUserMapper, projectionCleanupDomainService);
+        order.verify(subjectDomainService).lockUserWrites(1L);
+        order.verify(treeWriteLockSupport).lockTreeWrites(1L, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        order.verify(abstractUserMapper).selectValidByIds(1L, Set.of(77L));
+        order.verify(projectionCleanupDomainService).cleanupSubjectUserProjections(1L, Set.of(77L));
+        // 不涉及组织/角色结构：不取更高序树锁
+        verify(treeWriteLockSupport, never()).lockTreeWrites(any(), eq(TreeWriteLockSupport.TreeLockTarget.SYS_ORG));
+        verify(treeWriteLockSupport, never()).lockTreeWrites(
+            any(), eq(TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE));
     }
 
     /** 装配 assignRole 公共依赖：用户/角色解析、门禁放行、无既有关系。 */

@@ -5,6 +5,7 @@ import cn.ac.fage.accessmesh.perm.common.util.BusinessKeyUtil;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
+import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import cn.ac.fage.accessmesh.perm.common.dto.req.UserAssignRoleReq;
@@ -26,6 +27,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
+import cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
@@ -83,6 +85,8 @@ public class UserManageAppServiceImpl implements UserManageAppService {
     private final LocalProjectionDomainService localProjectionDomainService;
     private final QueryGate queryGate;
     private final PermissionConflictDomainService permissionConflictDomainService;
+    private final TreeWriteLockSupport treeWriteLockSupport;
+    private final ProjectionCleanupDomainService projectionCleanupDomainService;
 
     /**
      * Feature flag：是否启用 ORG/POSITION 角色的 domainCode 必填校验。
@@ -108,7 +112,9 @@ public class UserManageAppServiceImpl implements UserManageAppService {
                                  LocalProjectionDomainService localProjectionDomainService,
                                  QueryGate queryGate,
                                  PermissionConflictDomainService permissionConflictDomainService,
-                                 TenantAdminContinuityDomainService tenantAdminContinuity) {
+                                 TenantAdminContinuityDomainService tenantAdminContinuity,
+                                 TreeWriteLockSupport treeWriteLockSupport,
+                                 ProjectionCleanupDomainService projectionCleanupDomainService) {
         this.tenantAdminContinuity = tenantAdminContinuity;
         this.abstractUserMapper = abstractUserMapper;
         this.subjectDomainService = subjectDomainService;
@@ -118,6 +124,8 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         this.localProjectionDomainService = localProjectionDomainService;
         this.queryGate = queryGate;
         this.permissionConflictDomainService = permissionConflictDomainService;
+        this.treeWriteLockSupport = treeWriteLockSupport;
+        this.projectionCleanupDomainService = projectionCleanupDomainService;
     }
 
     /**
@@ -314,6 +322,9 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         }
 
         subjectDomainService.lockUserWrites(tenantId);
+        // 统一清理会软删指向 USER 投影行的目标侧授权：授权写入口（PermissionGrantAppServiceImpl）持
+        // RESOURCE_ENTITY，须用同一把锁互斥；主体事务锁之后、首次读取之前取（锁序见重构方案 §4.3）
+        treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         Long operatorId = OperatorContext.getOperatorId();
         LocalDateTime now = LocalDateTime.now();
 
@@ -349,8 +360,10 @@ public class UserManageAppServiceImpl implements UserManageAppService {
             subjectDomainService.softDeleteUserRolesBatch(tenantId, userRoleIds, now);
         }
 
-        // T-ACCESS-019：USER 资源投影同事务软删，实例授权目标随之不可解析（fail-closed）
-        localProjectionDomainService.softDeleteUserResources(tenantId, existingUserIds);
+        // T-ACCESS-019：USER 资源投影同事务软删，实例授权目标随之不可解析（fail-closed）。
+        // T-ACCESS-170：经统一清理先回收指向投影行的目标侧授权（含 depend_on 子权限与内联条件），
+        // 不再留指向已删主体的授权行
+        projectionCleanupDomainService.cleanupSubjectUserProjections(tenantId, existingUserIds);
 
         // 登记受影响用户，afterCommit 失效与广播由 @PermissionChange AOP 统一处理（铁律 P1-B）
         PermissionChangeContext.markUsers(tenantId, existingUserIds);

@@ -6,9 +6,14 @@ import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.concurrent.TimeUnit;
 
 /** Cross-process test slot; the channel and lock remain reachable until this JVM exits. */
 public final class TestForkSlot {
+    /** Longest wait for a free slot when every slot is taken; {@code -Dit.slotWaitMillis=0} restores fail-fast. */
+    private static final long SLOT_WAIT_MILLIS = Long.getLong("it.slotWaitMillis", 900_000L);
+    private static final long POLL_MILLIS = 500L;
+    private static final long NOTICE_INTERVAL_SECONDS = 30L;
     private static FileChannel channel;
     private static FileLock lock;
     private static final int NUMBER = acquire();
@@ -33,10 +38,35 @@ public final class TestForkSlot {
             }
             return value;
         }
-        for (int slot = 1; slot <= 4; slot++) {
-            if (tryAcquire(slot)) return slot;
+        // Module-parallel builds (mvn -T 1C) can start two container executions at once, so the number of
+        // fork JVMs may exceed the slot count (e.g. -Dit.forkCount=3 on two modules = 6 JVMs for 4 slots).
+        // The surplus forks wait for a slot released by another module's exiting fork instead of failing;
+        // only a wait longer than the bound is an error (typically another build holding every slot).
+        long waitNanos = TimeUnit.MILLISECONDS.toNanos(SLOT_WAIT_MILLIS);
+        long deadline = System.nanoTime() + waitNanos;
+        long nextNotice = 0L;
+        while (true) {
+            for (int slot = 1; slot <= 4; slot++) {
+                if (tryAcquire(slot)) return slot;
+            }
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) {
+                throw new IllegalStateException("All test fork slots 1..4 are still occupied after waiting "
+                    + SLOT_WAIT_MILLIS + " ms; wait for the other build or raise -Dit.slotWaitMillis");
+            }
+            // Notice once on entering the wait, then at a low cadence: polling every 500 ms must not flood the build log
+            if (System.nanoTime() >= nextNotice) {
+                System.err.println("All 4 test fork slots are occupied; waiting up to "
+                    + TimeUnit.NANOSECONDS.toSeconds(remaining) + "s for a free slot (-Dit.slotWaitMillis to tune)...");
+                nextNotice = System.nanoTime() + TimeUnit.SECONDS.toNanos(NOTICE_INTERVAL_SECONDS);
+            }
+            try {
+                Thread.sleep(Math.min(POLL_MILLIS, TimeUnit.NANOSECONDS.toMillis(remaining)));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting for a test fork slot", e);
+            }
         }
-        throw new IllegalStateException("All test fork slots 1..4 are occupied; wait for the other build");
     }
 
     private static boolean tryAcquire(int slot) {

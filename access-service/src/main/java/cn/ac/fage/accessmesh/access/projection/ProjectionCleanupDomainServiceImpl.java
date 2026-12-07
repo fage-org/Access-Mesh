@@ -21,7 +21,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 本地投影实体软删的统一级联清理实现（T-ACCESS-170）。
+ * 投影实体软删的统一级联清理实现（T-ACCESS-170）：本地投影实体，以及外部主体的 USER 投影行。
  * <p>
  * 投影行、绑定行与授权行的写入复用各能力的既有领域入口；本类只负责把删除入口上分散的
  * 「删投影行 + 回收授权 + 登记失效」收敛为同一事务内的固定顺序。
@@ -56,11 +56,17 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
         if (sysUserIds == null || sysUserIds.isEmpty()) {
             return;
         }
-        // 授权行以 resource_entity.id 定位：投影行软删前先取 id
-        List<Long> resourceIds = localProjectionDomainService.findProjectionResourceIds(
-            tenantId, ResourceTypeCode.USER, codes(sysUserIds));
-        recycleTargetGrants(tenantId, resourceIds);
+        recycleUserTargetGrants(tenantId, sysUserIds);
         localProjectionDomainService.batchDeleteAdminUsers(tenantId, sysUserIds);
+    }
+
+    @Override
+    public void cleanupSubjectUserProjections(Long tenantId, Set<Long> subjectUserIds) {
+        if (subjectUserIds == null || subjectUserIds.isEmpty()) {
+            return;
+        }
+        recycleUserTargetGrants(tenantId, subjectUserIds);
+        localProjectionDomainService.softDeleteUserResources(tenantId, subjectUserIds);
     }
 
     @Override
@@ -99,6 +105,15 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
         localProjectionDomainService.softDeleteRoleResources(tenantId, roleIds);
         PermissionChangeContext.markUsers(tenantId, affectedUserIds);
         PermissionChangeContext.markRoleSnapshots(tenantId, roleIds);
+    }
+
+    /**
+     * USER 投影行的目标侧授权级联：投影行 code 为主体 ID（本地用户 sys_user.id 与外部主体
+     * abstract_user.id 同值），授权行以 resource_entity.id 定位，须在投影行软删前取 id。
+     */
+    private void recycleUserTargetGrants(Long tenantId, Set<Long> subjectUserIds) {
+        recycleTargetGrants(tenantId, localProjectionDomainService.findProjectionResourceIds(
+            tenantId, ResourceTypeCode.USER, codes(subjectUserIds)));
     }
 
     /**

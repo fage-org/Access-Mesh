@@ -6,7 +6,7 @@ domain: cross-service
 supersedes:
   - docs/design/permission-center/api-contract.md
   - docs/design/services/admin-service-api-contract.md
-last_reviewed: 2026-12-07（T-ACCESS-170：菜单去投影与写接口门禁改类型级、成员关系 tree_config_id/single_assoc/主组织口径、GROUP_ROLE 退役与 PERSONAL 创建冻结、用户停用删除吊销会话）；此前 2026-12-07（T-ACCESS-169：类型强约束列、resource_type_relation、biz_domain_resource_type 与去物理外键，含停用来源非所有权更新放行、biz-domain update 成对校验与 type extraClear 允许清空定案）；此前 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
+last_reviewed: 2026-12-07（T-ACCESS-170：abstract-user/remove 同事务回收目标侧授权；菜单去投影与写接口门禁改类型级、成员关系 tree_config_id/single_assoc/主组织口径、GROUP_ROLE 退役与 PERSONAL 创建冻结、用户停用删除吊销会话）；此前 2026-12-07（T-ACCESS-169：类型强约束列、resource_type_relation、biz_domain_resource_type 与去物理外键，含停用来源非所有权更新放行、biz-domain update 成对校验与 type extraClear 允许清空定案）；此前 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
 ---
 
 # access-service API 契约总册
@@ -836,7 +836,7 @@ name、phone、email 长度上限分别为 128、32、128；null 保留原值，
 |---|---|---|
 | `abstract-user/create` | `USER:CREATE` 类型级 | 保留主体类型守卫（LOCAL_USER 等保留键拒绝） |
 | `abstract-user/update` | **字段分档实例级**（`resource_entity(USER).code = subjectId`）：name/extra 变更查 `USER:UPDATE`、`enabled != null` 查 `USER:ENABLE` | 组合字段须同时通过全部涉及的操作码（防 UPDATE 绕过启停分权）；自身档案字段豁免保留、`enabled` 变更不豁免（自身也须持 `USER:ENABLE`——T-PERM-067 Q-002 收窄；生产面操作者==目标必被 LOCAL_USER 投影守卫先拒，该分支为死分支语义统一）；空 patch（仅 userId 无任何业务字段）经 Bean Validation 拒绝 **90001**（HTTP 400，`@AssertTrue` 至少一个业务字段——堵无门禁落点的无条件写副作用；extraClear=true 是合法业务载荷计入，T-API-004）；extra 补 `extraClear` 显式清空（T-API-004，§2.7 统一协议——空白拒绝 400、与 extra 同传拒绝、true 经 UpdateEntity 真实落 NULL） |
-| `abstract-user/remove` | `USER:DELETE` 实例级批量（getDeniedResourceCodes，任一拒绝整批拒绝） | 全量目标走门禁（含操作者自身——T-PERM-067 删除 nonSelfUserIds 静默剔除特例，对齐 admin 轨 CANNOT_DELETE_SELF 硬禁口径）；LOCAL_USER 目标拒绝（投影守卫，生产面批量含自身必被先拒） |
+| `abstract-user/remove` | `USER:DELETE` 实例级批量（getDeniedResourceCodes，任一拒绝整批拒绝） | 全量目标走门禁（含操作者自身——T-PERM-067 删除 nonSelfUserIds 静默剔除特例，对齐 admin 轨 CANNOT_DELETE_SELF 硬禁口径）；LOCAL_USER 目标拒绝（投影守卫，生产面批量含自身必被先拒）；软删主体行与 `user_role` 绑定后，经 `ProjectionCleanupDomainService.cleanupSubjectUserProjections` 同事务回收指向被删主体 USER 投影行的目标侧授权行及其 `depend_on` 子权限（按引用归零回收内联条件），再软删投影行（T-ACCESS-170；此前只软删投影行、授权行残留）；取锁顺序为主体事务锁 → RESOURCE_ENTITY，均先于入口内首次读取 |
 
 > USER:MANAGE 操作位已退役（DDL 种子删除、位 16 空闲不复用）。bootstrap 固定图 USER 段本无 MANAGE 位——旧实现下空库首管理员经 update/remove 恒拒（死锁），换绑后**由拒转放行是预期行为变化**（FirstAdminUserTrackPgIT 正向锁）。粗细统一仅 USER 一处；ROLE/RESOURCE 等类型的 MANAGE 惯例维持。
 

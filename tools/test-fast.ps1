@@ -5,7 +5,8 @@
 .DESCRIPTION
     提供四档执行模式，并支持一键启停测试专用常驻 PG/Redis 容器（独立端口 55432/56379，不触碰开发库）：
       - unit      : 仅全仓非容器单测与架构测试（跳过 Testcontainers 与 E2E）
-      - affected  : 按 git 变更自动选择受影响模块/测试类（DDL 变更自动强制纳入 Flyway/Schema PG 验收）
+      - affected  : 按 git 变更自动选择受影响模块/测试类（DDL 变更自动强制纳入 Flyway/Schema PG 验收；
+                     未映射到任何测试步骤的变更会告警并回退 unit 兜底，不会静默零测试通过）
       - standard  : 全仓单测 + 常规 PG/Redis 容器测试（跳过 E2E 与 heavy）
       - full      : 完整全量回归（mvn test -T 1C，含 heavy 与 E2E）
 
@@ -159,6 +160,7 @@ function Resolve-AffectedPlan {
         RunE2E          = $false
         FrontendTouched = $false
         DocsOnly        = $true
+        Unmapped        = New-Object System.Collections.Generic.HashSet[string]
     }
 
     foreach ($p in $Changed) {
@@ -229,6 +231,9 @@ function Resolve-AffectedPlan {
             }
             continue
         }
+        # 走到这里说明路径不属于上面任何分支（如 .github/、tools/、CHANGELOG.md、根目录文件）：
+        # 无法判断受影响的测试范围，登记后由调用方告警并兜底，不得静默零测试通过
+        [void]$plan.Unmapped.Add($p)
     }
 
     if ($IncludeE2E) { $plan.RunE2E = $true }
@@ -328,8 +333,13 @@ try {
             if ($plan.FrontendTouched) {
                 Write-Host '提示：检测到 frontend/ 变更，前端验证请单独在 frontend 目录运行 pnpm test:run / pnpm typecheck / pnpm build。'
             }
-            if ($changed.Count -eq 0 -or ($plan.DocsOnly -and -not $plan.RunE2E)) {
-                Write-Host '未检测到后端源码/测试变更，自动执行快速单测兜底（unit 模式）。'
+            $hasBackendStep = ($plan.Modules.Count -gt 0 -or $plan.RunAllAccessPg -or $plan.AccessPgTests.Count -gt 0 -or $plan.RunAllExamplePg -or $plan.ExamplePgTests.Count -gt 0 -or $plan.RunE2E)
+            if ($plan.Unmapped.Count -gt 0) {
+                $unmappedList = ($plan.Unmapped | Sort-Object) -join ', '
+                Write-Warning ("有 {0} 个变更文件未映射到任何测试步骤，无法判断受影响的测试范围：{1}" -f $plan.Unmapped.Count, $unmappedList)
+            }
+            if ($changed.Count -eq 0 -or -not $hasBackendStep) {
+                Write-Host '未检测到可映射到测试步骤的后端源码/测试变更，自动执行快速单测兜底（unit 模式）。'
                 $exitCode = Invoke-MavenStep -Label '全仓非容器单测' `
                     -Arguments @('test', '-T', '1C', '-DskipTestcontainers=true', '-DskipE2E=true') `
                     -LogPath $logFile

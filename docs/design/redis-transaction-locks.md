@@ -3,7 +3,7 @@ doc_type: design
 title: 公共 Redis 事务锁与后端并发接入规范
 status: adopted
 domain: common
-last_reviewed: 2026-12-07（T-ACCESS-170：SYS_MENU 退出联合锁序；deleteRoles 的 RESOURCE_ENTITY 锁先于一切 resource_entity 写）；此前 2026-12-06
+last_reviewed: 2026-12-07（T-ACCESS-170：SYS_MENU 退出联合锁序；deleteRoles 的 RESOURCE_ENTITY 锁先于一切 resource_entity 写；用户删除两条路径的取锁要求）；此前 2026-12-06
 ---
 
 # 公共 Redis 事务锁与后端并发接入规范
@@ -136,7 +136,7 @@ OAuth2 客户端、条件、互斥规则、域配置以及类型编辑，在更�
 
 2026-11-30 用户确认维持租户级主体锁（T-PERM-117）：主体、角色、成员三个通道的全量同步是低频的对账与初始化动作，真实对接出现排队问题再立项细化，不以现有串行直接认定为吞吐缺陷。执行期间的排队表现与单次条目数上限见[运维手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)。
 
-联合锁序为 **SYS_ORG → ABSTRACT_ROLE → 主体事务锁 → RESOURCE_ENTITY**，只获取入口需要的部分（SYS_MENU 只保护菜单树自身，不在联合锁序内，T-ACCESS-170）。已有角色删除/sync 的角色树→主体事务锁→资源树顺序保持；角色批量删除（`RoleManageAppServiceImpl.deleteRoles`）的 RESOURCE_ENTITY 锁先于一切 resource_entity 写与授权引用读取，紧随 ABSTRACT_ROLE 锁与主体事务锁之后（T-ACCESS-170 修正）。原生创建带组织时先取 SYS_ORG，再取得主体锁，不得先写主体再等待组织锁；已持有 RESOURCE_ENTITY 的新入口不得首次反向请求主体锁。
+联合锁序为 **SYS_ORG → ABSTRACT_ROLE → 主体事务锁 → RESOURCE_ENTITY**，只获取入口需要的部分（SYS_MENU 只保护菜单树自身，不在联合锁序内，T-ACCESS-170）。已有角色删除/sync 的角色树→主体事务锁→资源树顺序保持；角色批量删除（`RoleManageAppServiceImpl.deleteRoles`）的 RESOURCE_ENTITY 锁先于一切 resource_entity 写与授权引用读取，紧随 ABSTRACT_ROLE 锁与主体事务锁之后（T-ACCESS-170 修正）。用户删除的两条路径（本地租户用户 `UserWriteAppServiceImpl.deleteUser`、外部主体 `UserManageAppServiceImpl.deleteUsers`）经统一清理回收目标侧授权，同样在主体事务锁之后、入口内首次读取之前取 RESOURCE_ENTITY 锁，与持该锁的授权写入口互斥（T-ACCESS-170）。原生创建带组织时先取 SYS_ORG，再取得主体锁，不得先写主体再等待组织锁；已持有 RESOURCE_ENTITY 的新入口不得首次反向请求主体锁。
 
 ### 字典父子生命周期
 

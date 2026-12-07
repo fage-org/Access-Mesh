@@ -5,7 +5,8 @@ import java.util.Set;
 /**
  * 本地投影实体软删的统一级联清理（T-ACCESS-170，重构方案 §4.1）。
  * <p>
- * 凡软删 {@code USER}、{@code ORG}、{@code ROLE} 本地投影实体，调用方在同一事务内、持有入口所需的
+ * 凡软删 {@code USER}、{@code ORG}、{@code ROLE} 投影实体（本地投影实体，以及外部主体的 USER 投影行），
+ * 调用方在同一事务内、持有入口所需的
  * 树写锁（含 RESOURCE_ENTITY——回收授权行前取得）后调用本服务，统一执行：
  * </p>
  * <ol>
@@ -29,6 +30,16 @@ public interface ProjectionCleanupDomainService {
      * @param sysUserIds 被删的 sys_user.id 集合
      */
     void cleanupUserProjections(Long tenantId, Set<Long> sysUserIds);
+
+    /**
+     * 软删外部主体（非 LOCAL_USER 的 {@code abstract_user}，经管理入口或外部同步写入）的 USER 投影：
+     * 回收指向 {@code resource_entity(USER)} 行的授权，再软删投影行。主体行与 {@code user_role} 绑定行
+     * 的软删由调用方负责（同 {@link #cleanupRoleProjections} 的分工）。
+     *
+     * @param tenantId       租户ID
+     * @param subjectUserIds 被删的 abstract_user.id 集合（USER 投影行 code 与之同值）
+     */
+    void cleanupSubjectUserProjections(Long tenantId, Set<Long> subjectUserIds);
 
     /**
      * 软删组织投影：回收容器角色（ORG/POSITION）持有的授权与指向 {@code resource_entity(ORG)} 行的授权，

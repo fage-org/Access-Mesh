@@ -527,7 +527,7 @@ class SpecialSomethingPgIT {
 - 标准无 Mock/无特殊属性的容器测试优先继承 `SharedPgItBase`（同 fork 复用 Spring 上下文，减少重复冷启动）；确需 `@MockitoBean`、`@MockitoSpyBean`、独立连接池/配置覆盖或空库启动的类保留独立 `@DynamicPropertySource`。
 - 测试用 PG 容器启用 `fsync=off, synchronous_commit=off, full_page_writes=off`（仅测试容器），本地还可通过 `-Dtest.useLocalInfra=true`（配合 `tools/test-fast.ps1 -InfraAction up` 的 `55432`/`56379` 独立测试容器）跳过 Testcontainers 探测。
 - 独立上下文类内裸 JDBC 用 `ItInfra.jdbcUrl(X.class)` / `username()` / `password()` / `redisPassword()` / `redisDatabase(X.class)` 访问器，禁自行拼接容器地址或硬编码静态密码常量。
-- fork 并行（默认 `it.forkCount=2`，`useLocalInfra` 下可安全提至 `3..4`；`e2e` 默认 `e2e.forkCount=3`，CI 传 `-De2e.forkCount=1`）与库/索引隔离由 ItInfra + pom 承担，测试作者不需要也不得干预。
+- fork 并行（默认 `it.forkCount=2`，`useLocalInfra` 下可安全提至 `3..4`——槽位最多 4 个，模块并行下两个模块的容器组重叠、fork 总数超过槽位时，多出的 fork 有界等待其他模块释放槽位（`-Dit.slotWaitMillis`，默认 15 分钟，设 0 恢复立即失败）；`e2e` 默认 `e2e.forkCount=3`，CI 传 `-De2e.forkCount=1`）与库/索引隔离由 ItInfra + pom 承担，测试作者不需要也不得干预。
 - 定向或全量跑容器组后核 `Skipped: 0` 并与 surefire XML 交叉：fork 并行下单个 fork 的 Docker 探测偶发失败（`Could not find a valid Docker environment`）时，该 fork 分到的 `@Testcontainers(disabledWithoutDocker = true)` 类整体 Skipped 且仍 BUILD SUCCESS（2026-11-30 T-PERM-126、2026-12-05 T-ACCESS-166 两次实证，配置齐全也会抖）。出现即以 `-Dit.forkCount=1` 串行复跑定性，该次结果不得记为通过。
 
 进程隔离是约束：SaManager 的 JVM 静态状态使线程级测试类并行不可用，不改成 JUnit 线程并行。fork 槽位由 user.home 文件锁分配，Redis 按槽位独占逻辑库段；具体布局以 ItInfra 为准，不恢复共享/奇偶分段。默认 forkCount=2，必要时 `-Dit.forkCount=1` 串行。Docker 客户端 `api.version=1.44` 兼容配置沿 access-service/e2e pom 保留，缺失可能使 Docker 29+ 的容器轨被误判不可用而跳过；升级客户端时再复核。[来源](../../docs/archive/2026-09-26/decision-registry-before.md)（原第 51、52 行）。

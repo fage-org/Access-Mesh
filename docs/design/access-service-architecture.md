@@ -4,7 +4,7 @@ title: access-service 目标架构与归并约束
 status: adopted
 domain: cross-service
 supersedes: docs/archive/2026-08-15/admin-permission-sync.md
-last_reviewed: 2026-12-07（T-ACCESS-170：菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
+last_reviewed: 2026-12-07（T-ACCESS-170：外部主体删除接入统一投影清理与调用方取锁要求；菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
 ---
 
 # access-service 目标架构与归并约束
@@ -126,7 +126,7 @@ cn.ac.fage.accessmesh.access
 - 本地投影通过稳定外部键关联，例如本地用户投影的 `external_id = sys_user.id.toString()`。
 - 权限投影必须具有明确的来源/所有权标识，AccessMesh 本地投影统一标记为 `access-service` 管理。
 - 能力写编排层（原 access.application，现为 user/org 能力包 Write AppService）在同一 PostgreSQL 事务内更新管理事实与权限投影；任一步骤失败，全部回滚。菜单能力只维护 `sys_menu`，不做资源投影（T-ACCESS-170）。
-- **投影软删级联统一入口（T-ACCESS-170）**：`ProjectionCleanupDomainService` 承接 USER/ORG/ROLE 本地投影实体软删的级联清理——按投影行 id 盘点受影响角色、服务与授权行，回收被删角色（组织为容器角色）持有的授权行，软删指向投影行的授权行及其 `depend_on` 子权限，按引用归零回收行上内联条件，再软删投影行；删角色同事务软删指向它的 `user_role` 绑定行；盘点与软删行数不一致抛 `PERMISSION_NOT_FOUND` 整体回滚。调用方为 `UserWriteAppServiceImpl.deleteUser`、`OrgWriteAppServiceImpl.deleteOrg`、`RoleManageAppServiceImpl.deleteRoles`，事务与锁由调用方声明，缓存失效经 `PermissionChangeContext` 登记。
+- **投影软删级联统一入口（T-ACCESS-170）**：`ProjectionCleanupDomainService` 承接 USER/ORG/ROLE 本地投影实体软删的级联清理——按投影行 id 盘点受影响角色、服务与授权行，回收被删角色（组织为容器角色）持有的授权行，软删指向投影行的授权行及其 `depend_on` 子权限，按引用归零回收行上内联条件，再软删投影行；删角色同事务软删指向它的 `user_role` 绑定行；盘点与软删行数不一致抛 `PERMISSION_NOT_FOUND` 整体回滚。调用方为 `UserWriteAppServiceImpl.deleteUser`、`UserManageAppServiceImpl.deleteUsers`（外部主体：只回收目标侧授权并软删 USER 投影行，主体行与 `user_role` 绑定行由调用方软删）、`OrgWriteAppServiceImpl.deleteOrg`、`RoleManageAppServiceImpl.deleteRoles`，事务与锁由调用方声明——回收目标侧授权的调用方先取主体事务锁、再取 RESOURCE_ENTITY 锁，且都先于入口内首次读取；缓存失效经 `PermissionChangeContext` 登记。
 - **停用/删除用户吊销原生会话（T-ACCESS-170）**：停用（含经资料编辑入口改为停用）与删除登记 `markLogoutUsers`，`@PermissionChange` 切面在事务提交后逐个 `StpUtil.logout`；事务回滚不登出，单个登出失败只告警、不阻断缓存失效。
 - 内部投影不写 `sync_metadata`。`sync_metadata` 仅保留给外部服务的增量/全量同步。
 - **门禁主体（两套 ID 空间 → 已由 §12 终态取代）**：本段为统一前过渡态口径。登录会话 / 签名代理主体持有的操作者 ID 是 admin 域 `sys_user.id`；权限引擎按 `abstract_user.id` 匹配 `user_role.abstract_user_id`；所有 engine 门禁（`hasPermission` / `validateBatch` / `getDeniedIds`）与投影空间自查逻辑，操作者 ID 必须先经 `OperatorSubjectResolver.requireSubjectId(tenantId, operatorId, engine)` 转换为投影主体；转换失败（投影不存在）fail-closed 抛 `SecurityException`。非门禁用途（createdBy 戳记、审计 `ChangeLogContext`、日志消息）保留 `sys_user.id`。**终态（T-ACCESS-016 定稿，T-ORG-001 已实施）**：`sys_user.id = abstract_user.id`（§12.2 唯一 ID 源），操作者 ID 即主体 ID，`OperatorSubjectResolver`/`resolveOperatorSubjectId` 已删除，上述转换与"非门禁用途保留 sys_user.id"的区分整体消失——本段仅为统一前过渡口径的历史记录。

@@ -12,8 +12,11 @@ import cn.ac.fage.accessmesh.access.org.service.OrgWriteAppService;
 import cn.ac.fage.accessmesh.access.org.service.UserOrgWriteAppService;
 import cn.ac.fage.accessmesh.access.role.dto.resp.RoleResp;
 import cn.ac.fage.accessmesh.access.role.service.RoleManageAppService;
+import cn.ac.fage.accessmesh.access.user.dto.req.AbstractUserCreateReq;
 import cn.ac.fage.accessmesh.access.user.dto.req.UserCreateReq;
+import cn.ac.fage.accessmesh.access.user.dto.resp.AbstractUserResp;
 import cn.ac.fage.accessmesh.access.user.dto.resp.UserCreateResp;
+import cn.ac.fage.accessmesh.access.user.service.UserManageAppService;
 import cn.ac.fage.accessmesh.access.user.service.UserWriteAppService;
 import cn.ac.fage.accessmesh.perm.common.dto.req.RoleCreateReq;
 import org.junit.jupiter.api.AfterEach;
@@ -47,8 +50,8 @@ import static org.mockito.Mockito.verify;
  * T-ACCESS-170 统一投影清理（{@code ProjectionCleanupDomainService}）的真实级联回归锁
  * （真实 PostgreSQL + Redis，Testcontainers；Docker 不可用时自动跳过）。
  * <p>
- * 经生产写入口（{@code deleteUser}/{@code deleteOrg}/{@code deleteRoles}，带真实事务代理与
- * {@code @PermissionChange} 切面）删除 USER/ORG/ROLE 本地投影实体，断言同一事务内：
+ * 经生产写入口（{@code deleteUser}/{@code deleteUsers}/{@code deleteOrg}/{@code deleteRoles}，带真实事务代理与
+ * {@code @PermissionChange} 切面）删除 USER（本地租户用户与外部主体）/ORG/ROLE 投影实体，断言同一事务内：
  * 投影行（abstract_user / abstract_role / resource_entity）软删；指向投影资源行的目标侧授权行
  * 及其 {@code depend_on} 子权限软删；行上内联条件按引用归零回收；角色持有的授权行回收；
  * {@code user_role} 绑定行软删；级联删除的子孙角色同样清理；无关授权行不受影响；
@@ -90,6 +93,7 @@ class ProjectionCleanupPgIT {
     private static final int RESOURCE_TYPE_ORG = 29;
     private static final long VIEW_BIT = 2L;
     private static final long CREATE_BIT = 1L;
+    private static final long DELETE_BIT = 8L;
     private static final long MANAGE_BIT = 16L;
 
     @DynamicPropertySource
@@ -99,6 +103,8 @@ class ProjectionCleanupPgIT {
 
     @Autowired
     private UserWriteAppService userWriteAppService;
+    @Autowired
+    private UserManageAppService userManageAppService;
     @Autowired
     private UserOrgWriteAppService userOrgWriteAppService;
     @Autowired
@@ -175,6 +181,46 @@ class ProjectionCleanupPgIT {
         ArgumentCaptor<Set<Long>> userIds = ArgumentCaptor.forClass(Set.class);
         verify(publisher, atLeastOnce()).publish(eq(TENANT), anySet(), userIds.capture(), anySet());
         assertThat(userIds.getValue()).contains(abstractUserId);
+    }
+
+    @Test
+    @DisplayName("deleteUsers（外部主体）：USER 投影行与目标侧授权（含 depend_on 子权限与内联条件）同事务清理，无关授权不受影响")
+    void deleteExternalUserShouldCleanupTargetGrants() {
+        // 外部主体经生产入口创建（USER 投影行 code=subjectId，code_type=default）
+        Long operator = insertSubject("t170-ext-operator");
+        Long operatorRole = insertBasicRole("t170-ext-operator-role");
+        insertUserRole(operator, operatorRole);
+        // MANUAL 授权行 DDL CHECK 限单操作位：CREATE/DELETE 分两行授予
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_USER, CREATE_BIT);
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_USER, DELETE_BIT);
+        bindOperator(operator);
+        AbstractUserResp target = userManageAppService.createUser(
+            TENANT, new AbstractUserCreateReq("USER", "t170-ext-target", "外部用户", true, null));
+        Long userResourceId = resourceId("USER", String.valueOf(target.id()));
+        assertThat(userResourceId).isNotNull();
+
+        Long holderRole = insertBasicRole("t170-holder-ext-user");
+        Long memberRole = insertBasicRole("t170-ext-member-role");
+        insertUserRole(target.id(), memberRole);
+        Long apiResource = insertApiResource("t170-ext-child-api");
+        Long parentCondition = insertInlineCondition("t170-ext-cond-parent");
+        Long bystanderCondition = insertInlineCondition("t170-ext-cond-bystander");
+        Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, VIEW_BIT, null, parentCondition);
+        Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, VIEW_BIT, parentGrant, null);
+        Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, CREATE_BIT, null, bystanderCondition);
+
+        userManageAppService.deleteUsers(TENANT, List.of(target.id()));
+
+        assertThat(deleteFlag("abstract_user", target.id())).isNotZero();
+        assertThat(deleteFlag("resource_entity", userResourceId)).isNotZero();
+        // 旧实现（只软删投影行、不回收目标侧授权）下 parentGrant/childGrant 残留，本断言必红
+        assertThat(validGrantCount(parentGrant, childGrant)).isZero();
+        assertThat(validGrantCount(bystanderGrant)).isEqualTo(1);
+        assertThat(deleteFlag("permission_condition", parentCondition)).isNotZero();
+        assertThat(deleteFlag("permission_condition", bystanderCondition)).isZero();
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM user_role WHERE tenant_id = ? AND abstract_user_id = ? AND delete_flag = 0",
+            Long.class, TENANT, target.id())).isZero();
     }
 
     // ==================== ORG ====================

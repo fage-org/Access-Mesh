@@ -114,6 +114,46 @@ class ProjectionCleanupDomainServiceImplTest {
     }
 
     @Test
+    void shouldRecycleTargetGrantsThenSoftDeleteResources_whenSubjectUserProjectionDeleted() {
+        when(localProjectionDomainService.findProjectionResourceIds(1L, ResourceTypeCode.USER, Set.of("7")))
+            .thenReturn(List.of(900L));
+        when(roleResourcePermissionDomainService.selectRoleIdsByResourceIds(1L, List.of(900L)))
+            .thenReturn(Set.of(50L));
+        when(apiMappingDomainService.selectByResourceEntityIds(1L, Set.of(900L))).thenReturn(List.of());
+        when(roleResourcePermissionDomainService.selectValidPermIdsByResourceIds(1L, List.of(900L)))
+            .thenReturn(List.of(1000L));
+        when(roleResourcePermissionDomainService.selectValidChildPermIdsByDependOnIds(1L, List.of(1000L)))
+            .thenReturn(List.of(1001L));
+        when(roleResourcePermissionDomainService.selectConditionIdsByPermIds(1L, List.of(1000L, 1001L)))
+            .thenReturn(Set.of(77L));
+        when(roleResourcePermissionDomainService.softDeleteBatch(eq(1L), anyList(), any())).thenReturn(2);
+
+        // 外部主体删除（UserManageAppServiceImpl.deleteUsers）：主体行与 user_role 绑定行由调用方软删
+        service.cleanupSubjectUserProjections(1L, Set.of(7L));
+
+        InOrder inOrder = Mockito.inOrder(roleResourcePermissionDomainService, conditionDomainService,
+            localProjectionDomainService);
+        inOrder.verify(roleResourcePermissionDomainService).softDeleteBatch(
+            eq(1L), eq(List.of(1000L, 1001L)), any(LocalDateTime.class));
+        inOrder.verify(conditionDomainService).recycleOrphanInlineConditions(1L, Set.of(77L));
+        inOrder.verify(localProjectionDomainService).softDeleteUserResources(1L, Set.of(7L));
+        // 不触发本地投影主体删除（那条路径另删主体行与绑定行）
+        verify(localProjectionDomainService, never()).batchDeleteAdminUsers(any(), any());
+        assertThat(PermissionChangeContext.snapshot().roleIds()).containsExactly(50L);
+    }
+
+    @Test
+    void shouldOnlySoftDeleteResources_whenSubjectUserHasNoProjectionRow() {
+        when(localProjectionDomainService.findProjectionResourceIds(1L, ResourceTypeCode.USER, Set.of("7")))
+            .thenReturn(List.of());
+
+        service.cleanupSubjectUserProjections(1L, Set.of(7L));
+
+        verifyNoInteractions(roleResourcePermissionDomainService);
+        verify(localProjectionDomainService).softDeleteUserResources(1L, Set.of(7L));
+    }
+
+    @Test
     void shouldRegisterServiceCodes_whenProjectionResourceHasApiMappings() {
         ResourceApiMapping mapping = new ResourceApiMapping();
         mapping.setServiceCode("access-service");
@@ -178,6 +218,7 @@ class ProjectionCleanupDomainServiceImplTest {
     @Test
     void shouldDoNothing_whenInputIsEmpty() {
         service.cleanupUserProjections(1L, Set.of());
+        service.cleanupSubjectUserProjections(1L, Set.of());
         service.cleanupRoleProjections(1L, Set.of());
         service.cleanupOrgProjection(1L, null, 1);
 
