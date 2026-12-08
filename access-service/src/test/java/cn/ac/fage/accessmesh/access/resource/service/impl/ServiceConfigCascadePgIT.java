@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.resource.service.impl;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
@@ -340,11 +341,11 @@ class ServiceConfigCascadePgIT extends SharedPgItBase {
                 RETURNING id
                 """, Long.class, "pgit27-" + java.util.UUID.randomUUID());
         return jdbc.queryForObject("""
-                INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,
+                INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,
                     scope_all,can_grant,grant_source)
-                VALUES(1,?,?,3,2,false,false,'MANUAL')
+                VALUES(1,?,?,3,?,false,false,'MANUAL')
                 RETURNING id
-                """, Long.class, roleId, resourceId);
+                """, Long.class, roleId, resourceId, OperationFixtures.operationId(jdbc, 1L, 3, "VIEW"));
     }
 
     private boolean grantAlive(long grantId) {

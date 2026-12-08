@@ -3,7 +3,7 @@ doc_type: ops
 title: 生产部署基线
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
+last_reviewed: 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
 ---
 
 # 生产部署基线（Deployment Baseline）
@@ -178,7 +178,7 @@ java --class-path "$HOME/.m2/repository/cn/dev33/sa-token-core/1.46.0/sa-token-c
 
 ## 10. 授权墓碑恢复
 
-误删固定图授权时，先按 §8 备份、停应用写入，再人工核对 `role_resource_permission` 的租户、角色、资源类型/实例、操作位和墓碑 ID。这只是恢复已存在的同身份授权，不为新版本固定图补行，也不改变其他授权属性。
+误删固定图授权时，先按 §8 备份、停应用写入，再人工核对 `role_resource_permission` 的租户、角色、资源类型/实例、操作 ID 和墓碑 ID。这只是恢复已存在的同身份授权，不为新版本固定图补行，也不改变其他授权属性。
 
 ```sql
 \prompt '租户 ID: ' recovery_tenant_id

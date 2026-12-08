@@ -75,7 +75,7 @@ public final class BusinessKeyUtil {
 
     /**
      * 操作编码键（类型码轨）：{@code resourceTypeCode:operationCode}。
-     * <p>类型解析缓存、AccessBootstrapInitializer 固定图 bits 映射等；不做大小写归一。</p>
+     * <p>类型解析缓存、AccessBootstrapInitializer 固定图操作 ID 映射等；不做大小写归一。</p>
      */
     public static String operationCodeKey(String resourceTypeCode, String operationCode) {
         return resourceTypeCode + ":" + operationCode;
@@ -90,13 +90,8 @@ public final class BusinessKeyUtil {
         return resourceTypeValue + ":" + operationCode;
     }
 
-    /**
-     * 操作位键：{@code resourceTypeValue:binaryBit}（resourceTypeValue 为 null 时拼 {@code "NULL"}）。
-     * <p>OperationPermissionUtils 位掩码配对、授权域 grantedBits 分组。</p>
-     */
-    public static String operationBitKey(Integer resourceTypeValue, Long binaryBit) {
-        return (resourceTypeValue == null ? "NULL" : String.valueOf(resourceTypeValue)) + ":" + binaryBit;
-    }
+    // 注：操作位键 operationBitKey（resourceTypeValue:binaryBit）已随 T-ACCESS-172 去位掩码退役——
+    // 授权行直接存 operation_permission_id，操作身份不再经位值间接定位。
 
     /**
      * 对外权限串：{@code resourceTypeCode:operationCode}（如 {@code USER:VIEW}）。
@@ -176,11 +171,12 @@ public final class BusinessKeyUtil {
     }
 
     /**
-     * 资源依赖 diff 去重键：{@code sourceId:targetId:sourceBits|0}（sourceBits 为 null 拼 0）。
+     * 资源依赖 diff 去重键：{@code sourceId:targetId:sourceOperationId|0}（sourceOperationId 为 null 表示
+     * 任意操作触发，拼 0）。
      * <p>DependencyAppServiceImpl diff 快照聚合去重。</p>
      */
-    public static String dependencyDiffKey(Long sourceEntityId, Long dependsOnEntityId, Long sourceBits) {
-        return sourceEntityId + ":" + dependsOnEntityId + ":" + (sourceBits == null ? 0L : sourceBits);
+    public static String dependencyDiffKey(Long sourceEntityId, Long dependsOnEntityId, Long sourceOperationId) {
+        return sourceEntityId + ":" + dependsOnEntityId + ":" + (sourceOperationId == null ? 0L : sourceOperationId);
     }
 
     /**

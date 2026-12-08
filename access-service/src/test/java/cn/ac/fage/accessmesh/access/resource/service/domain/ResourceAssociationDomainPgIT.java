@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.resource.service.domain;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceAssociationDeclaration;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard;
@@ -413,7 +414,10 @@ class ResourceAssociationDomainPgIT {
     void shouldBlockModeChangesForBusinessGrantsButNotAuthorityRoots() {
         jdbc.update("DELETE FROM resource_entity WHERE id=991005");
         jdbc.update("INSERT INTO abstract_role(id,tenant_id,role_type,external_id,name) VALUES (991020,1,1,'association-role','role')");
-        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,991020,993,1,true,true,'AUTHORITY_ROOT')");
+        // 授权行按操作 ID 引用定义：测试自建类型段先登记 CREATE 操作（T-ACCESS-172）
+        long createOperationId = OperationFixtures.insertOperation(jdbc, 1L, 993, "CREATE");
+        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_type,operation_permission_id,"
+            + "scope_all,can_grant,grant_source) VALUES (1,991020,993,?,true,true,'AUTHORITY_ROOT')", createOperationId);
         tx.executeWithoutResult(s -> associations.assertTypeChangeAllowed(
             1L, 991012L, ResourceTypeOwnershipGuard.Ownership.MANAGED, ResourceAssociationDeclaration.NONE));
         jdbc.update("UPDATE role_resource_permission SET delete_flag=id WHERE abstract_role_id=991020");

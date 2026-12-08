@@ -794,7 +794,7 @@ class BasicRoleGrantVerticalSliceE2EIT {
             "SELECT 'user' t, id, user_type::text, external_id, enabled::text, delete_flag FROM abstract_user WHERE id=" + targetUserId,
             "SELECT 'role' t, id, role_type::text, external_id, status::text, delete_flag FROM abstract_role WHERE external_id='" + ROLE_EXTERNAL_ID + "'",
             "SELECT 'user_role' t, id, abstract_user_id, target_id, relation_id, delete_flag FROM user_role WHERE abstract_user_id=" + targetUserId,
-            "SELECT 'grant' t, id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, condition_id, delete_flag"
+            "SELECT 'grant' t, id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, condition_id, delete_flag"
                 + " FROM role_resource_permission WHERE abstract_role_id=(SELECT id FROM abstract_role WHERE external_id='" + ROLE_EXTERNAL_ID + "')",
             "SELECT 'mapping' t, id, resource_entity_id, service_code, http_method, path_pattern, match_order, enabled, delete_flag"
                 + " FROM resource_api_mapping WHERE path_pattern='" + TARGET_API_PATH + "'",

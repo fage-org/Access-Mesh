@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
 /**
  * /user/reset-password 门禁与凭据代次单测（T-PERM-067 Q-002 收窄定案 + T-ACCESS-167）：
  * 自身路径为自助改密通道——免 RESET_PASSWORD 门禁与默认树边界（豁免显式定位保留）；
- * 非自身为管理员重置，须持 USER:RESET_PASSWORD 实例级操作位。密码写入同时把凭据代次 +1，
+ * 非自身为管理员重置，须持 USER:RESET_PASSWORD 实例级操作授权。密码写入同时把凭据代次 +1，
  * 并统一登出目标用户全部旧会话（自助改密、强制改密与管理员重置同口径，方案 A）。
  */
 @ExtendWith(MockitoExtension.class)

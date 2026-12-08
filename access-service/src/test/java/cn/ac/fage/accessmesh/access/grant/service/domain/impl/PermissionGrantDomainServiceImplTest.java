@@ -81,8 +81,8 @@ class PermissionGrantDomainServiceImplTest {
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("MENU")))
             .thenReturn(Map.of("MENU", 1));
 
-        OperationPermission viewOp = operation(101L, 1, "VIEW", 1L, 0L);
-        OperationPermission manageOp = operation(102L, 1, "MANAGE", 8L, 1L);
+        OperationPermission viewOp = operation(101L, 1, "VIEW");
+        OperationPermission manageOp = operation(102L, 1, "MANAGE", 101L);
 
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(1), Set.of("VIEW")))
             .thenReturn(List.of(viewOp));
@@ -90,11 +90,10 @@ class PermissionGrantDomainServiceImplTest {
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "sys:user", PermConstants.CodeType.DEFAULT, null), 100L));
 
         // T-PERM-091 迁新 execute：授权事实来自引擎 GRANT_LIST（PRESERVE+SKIP）保留事实
-        // （MANAGE 授予行 canGrant=true，经 inheritMask 覆盖 VIEW 目标操作）；授予目录领域自查
-        GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 8L, false, true, null, false, null, "MANUAL");
+        // （MANAGE 授予行 canGrant=true，经蕴含边覆盖 VIEW 目标操作）；授予目录领域自查
+        GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 102L, false, true, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(grantedEntry));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(1)))
-            .thenReturn(List.of(viewOp, manageOp));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp, manageOp));
 
         boolean allowed = service.canGrantPermission(1L, 10L, "MENU", "sys:user", PermConstants.CodeType.DEFAULT, "VIEW", false, null);
 
@@ -106,17 +105,16 @@ class PermissionGrantDomainServiceImplTest {
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("MENU")))
             .thenReturn(Map.of("MENU", 1));
 
-        OperationPermission viewOp = operation(101L, 1, "VIEW", 1L, 0L);
+        OperationPermission viewOp = operation(101L, 1, "VIEW");
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(1), Set.of("VIEW")))
             .thenReturn(List.of(viewOp));
         // 请求 codeType=ID 解析到不同实体（200），与授予行实体（100）不匹配 → 拒绝
         when(typeResolutionService.batchResolveResourceIds(any(), any()))
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "sys:user", "ID", null), 200L));
 
-        GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 1L, false, true, null, false, null, "MANUAL");
+        GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 101L, false, true, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(grantedEntry));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(1)))
-            .thenReturn(List.of(viewOp));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp));
 
         boolean allowed = service.canGrantPermission(1L, 10L, "MENU", "sys:user", "ID", "VIEW", false, null);
 
@@ -144,14 +142,16 @@ class PermissionGrantDomainServiceImplTest {
             List.of(removed, autoDependency), List.of(replacement), Set.of(501L)));
     }
 
+    /** 授权行只引用一个操作：未带操作 ID 的 MANUAL 行在校验入口拒绝（旧「复合位」拒绝面随去位掩码退役）。 */
     @Test
-    void shouldRejectCombinationBitsForNewManualGrant() {
-        RoleResourcePermission combination = permission(null, "MANUAL", null, 6L);
+    void shouldRejectManualGrantWithoutOperation() {
+        RoleResourcePermission missing = permission(null, "MANUAL", null, null);
 
         BizException exception = assertThrows(BizException.class, () ->
-            service.validateSingleManualGrants(List.of(), List.of(combination), Set.of()));
+            service.validateSingleManualGrants(List.of(), List.of(missing), Set.of()));
 
-        assertEquals(20027, exception.getErrorCode());
+        assertEquals(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.VALIDATION_FAILED.getCode(),
+            exception.getErrorCode());
     }
 
     @Test
@@ -203,15 +203,14 @@ class PermissionGrantDomainServiceImplTest {
     void t01CanGrantShouldReadGrantsFromDatabaseWithPreserveSkipEvaluation() {
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("MENU")))
             .thenReturn(Map.of("MENU", 1));
-        OperationPermission viewOp = operation(101L, 1, "VIEW", 1L, 0L);
+        OperationPermission viewOp = operation(101L, 1, "VIEW");
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(1), Set.of("VIEW")))
             .thenReturn(List.of(viewOp));
         when(typeResolutionService.batchResolveResourceIds(any(), any()))
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "sys:user", PermConstants.CodeType.DEFAULT, null), 100L));
-        GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 1L, false, true, null, false, null, "MANUAL");
+        GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 101L, false, true, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(grantedEntry));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(1)))
-            .thenReturn(List.of(viewOp));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp));
 
         service.canGrantPermission(1L, 10L, "MENU", "sys:user", PermConstants.CodeType.DEFAULT, "VIEW", false, null);
 
@@ -236,19 +235,18 @@ class PermissionGrantDomainServiceImplTest {
     void t02CanGrantShouldNotCombineCoverageRowWithUnrelatedGrantRightRow() {
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("MENU")))
             .thenReturn(Map.of("MENU", 1));
-        OperationPermission viewOp = operation(101L, 1, "VIEW", 1L, 0L);
-        OperationPermission manageOp = operation(102L, 1, "MANAGE", 8L, 1L);
-        OperationPermission syncOp = operation(103L, 1, "SYNC", 4L, 0L);
+        OperationPermission viewOp = operation(101L, 1, "VIEW");
+        OperationPermission manageOp = operation(102L, 1, "MANAGE", 101L);
+        OperationPermission syncOp = operation(103L, 1, "SYNC");
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(1), Set.of("VIEW")))
             .thenReturn(List.of(viewOp));
         when(typeResolutionService.batchResolveResourceIds(any(), any()))
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "sys:user", PermConstants.CodeType.DEFAULT, null), 100L));
         // 行 A：MANAGE（覆盖 VIEW）但 canGrant=false；行 B：SYNC（不覆盖 VIEW）canGrant=true
-        GrantFact coveringRow = fact(500L, 20L, 1, 100L, 8L, false, false, null, false, null, "MANUAL");
-        GrantFact grantRightRow = fact(501L, 21L, 1, 100L, 4L, false, true, null, false, null, "MANUAL");
+        GrantFact coveringRow = fact(500L, 20L, 1, 100L, 102L, false, false, null, false, null, "MANUAL");
+        GrantFact grantRightRow = fact(501L, 21L, 1, 100L, 103L, false, true, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(coveringRow, grantRightRow));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(1)))
-            .thenReturn(List.of(viewOp, manageOp, syncOp));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp, manageOp, syncOp));
 
         Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results = service.checkCanGrant(
             1L, 10L, Set.of(new GrantCheckKey("MENU", "sys:user", PermConstants.CodeType.DEFAULT, "VIEW", false)), null);
@@ -265,17 +263,16 @@ class PermissionGrantDomainServiceImplTest {
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("MENU")))
             .thenReturn(Map.of("MENU", 1));
         // 目标操作存在（类型 1 的 VIEW 定义可解析）
-        OperationPermission viewOp = operation(101L, 1, "VIEW", 1L, 0L);
+        OperationPermission viewOp = operation(101L, 1, "VIEW");
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(1), Set.of("VIEW")))
             .thenReturn(List.of(viewOp));
         when(typeResolutionService.batchResolveResourceIds(any(), any()))
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "sys:user", PermConstants.CodeType.DEFAULT, null), 100L));
         // 操作者仅持类型 5 的授权行（无类型 1 任何行）——有角色有授权行，对目标类型零覆盖
-        OperationPermission otherView = operation(202L, 5, "VIEW", 1L, 0L);
-        GrantFact otherEntry = fact(500L, 20L, 5, null, 1L, true, false, null, false, null, "MANUAL");
+        OperationPermission otherView = operation(202L, 5, "VIEW");
+        GrantFact otherEntry = fact(500L, 20L, 5, null, 202L, true, false, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(otherEntry));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(5)))
-            .thenReturn(List.of(otherView));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(5))).thenReturn(catalogs(otherView));
 
         Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results = service.checkCanGrant(
             1L, 10L, Set.of(new GrantCheckKey("MENU", "sys:user", PermConstants.CodeType.DEFAULT, "VIEW", false)), null);
@@ -292,17 +289,16 @@ class PermissionGrantDomainServiceImplTest {
     void t04CanGrantShouldNotExtendDelegationThroughRuntimeAncestor() {
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("MENU")))
             .thenReturn(Map.of("MENU", 1));
-        OperationPermission viewOp = operation(101L, 1, "VIEW", 1L, 0L);
-        OperationPermission manageOp = operation(102L, 1, "MANAGE", 8L, 1L);
+        OperationPermission viewOp = operation(101L, 1, "VIEW");
+        OperationPermission manageOp = operation(102L, 1, "MANAGE", 101L);
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(1), Set.of("VIEW")))
             .thenReturn(List.of(viewOp));
         // 目标解析为子资源 200；操作者授权行在父资源 300（类型一致、canGrant=true、覆盖 VIEW）
         when(typeResolutionService.batchResolveResourceIds(any(), any()))
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "child", PermConstants.CodeType.DEFAULT, null), 200L));
-        GrantFact parentRow = fact(500L, 20L, 1, 300L, 8L, false, true, null, false, null, "MANUAL");
+        GrantFact parentRow = fact(500L, 20L, 1, 300L, 102L, false, true, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(parentRow));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(1)))
-            .thenReturn(List.of(viewOp, manageOp));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp, manageOp));
 
         Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results = service.checkCanGrant(
             1L, 10L, Set.of(new GrantCheckKey("MENU", "child", PermConstants.CodeType.DEFAULT, "VIEW", false)), null);
@@ -324,7 +320,7 @@ class PermissionGrantDomainServiceImplTest {
     void t05CheckCanGrantShouldDistinguishSeparatorCollisionPairs() {
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("MENU")))
             .thenReturn(Map.of("MENU", 1));
-        OperationPermission viewOp = operation(101L, 1, "VIEW", 1L, 0L);
+        OperationPermission viewOp = operation(101L, 1, "VIEW");
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(1), Set.of("VIEW")))
             .thenReturn(List.of(viewOp));
         // 碰撞对各自解析到不同实体：("a:b","c")→100、("a","b:c")→200
@@ -333,10 +329,9 @@ class PermissionGrantDomainServiceImplTest {
                 new ResourceResolveKey("MENU", "a:b", "c", null), 100L,
                 new ResourceResolveKey("MENU", "a", "b:c", null), 200L));
         // 操作者仅持实体 100 的可转授 VIEW 行
-        GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 1L, false, true, null, false, null, "MANUAL");
+        GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 101L, false, true, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(grantedEntry));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(1)))
-            .thenReturn(List.of(viewOp));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp));
         // refine 分支：MENU 为内置类型，不参与 TYPE_GRANT_ORIGIN_MISSING 细分（候选行零查询）
         cn.ac.fage.accessmesh.access.type.entity.TypeDefinition builtinMenu = customTypeRow(1);
         builtinMenu.setIsSystem(true);
@@ -365,20 +360,18 @@ class PermissionGrantDomainServiceImplTest {
         // TYPE_GRANT_ORIGIN_MISSING（旧实现无细分，本用例必红）
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("ORDER")))
             .thenReturn(Map.of("ORDER", 12));
-        OperationPermission orderView = operation(201L, 12, "VIEW", 2L, 0L);
+        OperationPermission orderView = operation(201L, 12, "VIEW");
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(12), Set.of("VIEW")))
             .thenReturn(List.of(orderView));
         // 操作者持有另一类型（typeValue=5）的条目：有角色有授权行，但对目标类型零覆盖 → 主路径 NO_PERMISSION
-        OperationPermission otherView = operation(202L, 5, "VIEW", 1L, 0L);
-        GrantFact otherEntry = fact(500L, 20L, 5, null, 1L, true, false, null, false, null, "MANUAL");
+        OperationPermission otherView = operation(202L, 5, "VIEW");
+        GrantFact otherEntry = fact(500L, 20L, 5, null, 202L, true, false, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(otherEntry));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(5)))
-            .thenReturn(List.of(otherView));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(5))).thenReturn(catalogs(otherView));
         when(typeDefinitionMapper.selectValidByTenant(1L)).thenReturn(List.of(customTypeRow(12)));
         when(roleResourcePermissionMapper.selectGrantableCoveringCandidates(eq(1L), eq(Set.of(12)), any()))
             .thenReturn(List.of());
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(12)))
-            .thenReturn(List.of(orderView));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(12))).thenReturn(catalogs(orderView));
 
         Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results = service.checkCanGrant(
             1L, 10L, Set.of(new GrantCheckKey("ORDER", null, null, "VIEW", true)), null);
@@ -392,23 +385,21 @@ class PermissionGrantDomainServiceImplTest {
         // 候选行存在（任意角色持有覆盖可转授行）→ 授权根在，操作者持有面不够维持 NO_PERMISSION
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("ORDER")))
             .thenReturn(Map.of("ORDER", 12));
-        OperationPermission orderView = operation(201L, 12, "VIEW", 2L, 0L);
+        OperationPermission orderView = operation(201L, 12, "VIEW");
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(12), Set.of("VIEW")))
             .thenReturn(List.of(orderView));
-        OperationPermission otherView = operation(202L, 5, "VIEW", 1L, 0L);
-        GrantFact otherEntry = fact(500L, 20L, 5, null, 1L, true, false, null, false, null, "MANUAL");
+        OperationPermission otherView = operation(202L, 5, "VIEW");
+        GrantFact otherEntry = fact(500L, 20L, 5, null, 202L, true, false, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(otherEntry));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(5)))
-            .thenReturn(List.of(otherView));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(5))).thenReturn(catalogs(otherView));
         when(typeDefinitionMapper.selectValidByTenant(1L)).thenReturn(List.of(customTypeRow(12)));
-        RoleResourcePermission originRow = permission(900L, "AUTHORITY_ROOT", null, 2L);
+        RoleResourcePermission originRow = permission(900L, "AUTHORITY_ROOT", null, 201L);
         originRow.setResourceType(12);
         originRow.setScopeAll(true);
         originRow.setCanGrant(true);
         when(roleResourcePermissionMapper.selectGrantableCoveringCandidates(eq(1L), eq(Set.of(12)), any()))
             .thenReturn(List.of(originRow));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(12)))
-            .thenReturn(List.of(orderView));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(12))).thenReturn(catalogs(orderView));
 
         Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results = service.checkCanGrant(
             1L, 10L, Set.of(new GrantCheckKey("ORDER", null, null, "VIEW", true)), null);
@@ -425,11 +416,10 @@ class PermissionGrantDomainServiceImplTest {
         OperationPermission serviceView = operation(203L, 4, "VIEW", 2L, 0L);
         when(operationPermissionMapper.selectByTenantResourceTypesAndOpCodes(1L, Set.of(4), Set.of("VIEW")))
             .thenReturn(List.of(serviceView));
-        OperationPermission otherView = operation(202L, 5, "VIEW", 1L, 0L);
-        GrantFact otherEntry = fact(500L, 20L, 5, null, 1L, true, false, null, false, null, "MANUAL");
+        OperationPermission otherView = operation(202L, 5, "VIEW");
+        GrantFact otherEntry = fact(500L, 20L, 5, null, 202L, true, false, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(otherEntry));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(1L, Set.of(5)))
-            .thenReturn(List.of(otherView));
+        when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(5))).thenReturn(catalogs(otherView));
         cn.ac.fage.accessmesh.access.type.entity.TypeDefinition builtin = customTypeRow(4);
         builtin.setIsSystem(true);
         when(typeDefinitionMapper.selectValidByTenant(1L)).thenReturn(List.of(builtin));
@@ -459,9 +449,9 @@ class PermissionGrantDomainServiceImplTest {
     }
 
     private GrantFact fact(Long permissionId, Long roleId, Integer resourceType, Long resourceEntityId,
-                           Long grantedBits, boolean scopeAll, boolean canGrant, Long conditionId,
+                           Long operationId, boolean scopeAll, boolean canGrant, Long conditionId,
                            boolean hasCondition, Long dependOn, String grantSource) {
-        return new GrantFact(permissionId, roleId, resourceType, resourceEntityId, grantedBits,
+        return new GrantFact(permissionId, roleId, resourceType, resourceEntityId, operationId,
             scopeAll, canGrant, conditionId, hasCondition, dependOn, grantSource);
     }
 
@@ -476,14 +466,14 @@ class PermissionGrantDomainServiceImplTest {
         return row;
     }
 
-    private RoleResourcePermission permission(Long id, String source, Long conditionId, Long bits) {
+    private RoleResourcePermission permission(Long id, String source, Long conditionId, Long operationId) {
         RoleResourcePermission permission = new RoleResourcePermission();
         permission.setId(id);
         permission.setTenantId(1L);
         permission.setAbstractRoleId(20L);
         permission.setResourceEntityId(100L);
         permission.setResourceType(1);
-        permission.setGrantedBits(bits);
+        permission.setOperationPermissionId(operationId);
         permission.setDependOn(null);
         permission.setScopeAll(false);
         permission.setConditionId(conditionId);
@@ -491,14 +481,25 @@ class PermissionGrantDomainServiceImplTest {
         return permission;
     }
 
-    private OperationPermission operation(Long id, Integer resourceType, String code, Long binaryBit, Long inheritMask) {
+    /** 每个测试实例独立的蕴含边登记（覆盖方操作 ID → 被覆盖操作 ID 集合）。 */
+    private final Map<Long, Set<Long>> implied = new java.util.HashMap<>();
+
+    private OperationPermission operation(Long id, Integer resourceType, String code, Long... impliedIds) {
         OperationPermission operationPermission = new OperationPermission();
         operationPermission.setId(id);
         operationPermission.setResourceType(resourceType);
         operationPermission.setCode(code);
-        operationPermission.setBinaryBit(binaryBit);
-        operationPermission.setInheritMask(inheritMask);
         operationPermission.setDeleteFlag(0L);
+        implied.put(id, Set.copyOf(java.util.Arrays.asList(impliedIds)));
         return operationPermission;
+    }
+
+    /** 由操作行与登记的蕴含边构造类型目录（模拟目录读取的返回值）。 */
+    private Map<Integer, cn.ac.fage.accessmesh.access.engine.query.OperationCatalog> catalogs(
+            OperationPermission... operations) {
+        return cn.ac.fage.accessmesh.access.engine.query.OperationCatalog.byType(java.util.Arrays.stream(operations)
+            .map(operation -> cn.ac.fage.accessmesh.access.engine.query.OperationDefinition.of(
+                operation, implied.getOrDefault(operation.getId(), Set.of())))
+            .toList());
     }
 }

@@ -199,14 +199,14 @@ class PermViewAssemblerTest {
             false, false, null, false, null, "MANUAL");
     }
 
-    /** 有效操作投影行：授予位 2=UPDATE（覆盖位 1=VIEW），effectiveBits=3。 */
+    /** 有效操作投影行：授予 UPDATE（操作 2，经蕴含边覆盖 VIEW=操作 1）。 */
     private static cn.ac.fage.accessmesh.access.engine.query.ResultDetails.EffectiveOperationEntry eff(
             Long sourcePermissionId, Long displayedEntityId,
             cn.ac.fage.accessmesh.access.engine.query.PresentationEntry.Derivation derivation,
-            String grantedOperationCode, String operationCode, Long operationBinaryBit) {
+            String grantedOperationCode, String operationCode, Long coveredOperationId) {
         return new cn.ac.fage.accessmesh.access.engine.query.ResultDetails.EffectiveOperationEntry(
             sourcePermissionId, 20L, displayedEntityId, derivation, 1, 2L,
-            grantedOperationCode, 3L, operationCode, operationBinaryBit);
+            grantedOperationCode, operationCode, coveredOperationId);
     }
 
     private static ResourceDescription resource(Long id, Integer resourceType, String code) {

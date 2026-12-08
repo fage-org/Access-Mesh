@@ -3,6 +3,7 @@ package cn.ac.fage.accessmesh.access.characterization;
 import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -31,9 +32,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 覆盖列内无 cell → 引擎 denied——验证「前端自算来源链语义 == 运行时引擎语义」。
  * </p>
  * <p>
- * 种子口径：REPORT 未预置、干净种入；DATA 复用预置 type_value=4 并补种 READ/WRITE
- * （预置 DELETE inherit_mask=2 与 fixtures 的 4 不同，但 combination-bits 用例的
- * WRITE 由 rec bits=6 直接覆盖、期望格不受该差异影响；VIEW 不在该用例覆盖列内）。
+ * 种子口径：REPORT 未预置、干净种入；DATA 复用预置 type_value=4 并补种 READ/WRITE。
+ * </p>
+ * <p>
+ * T-ACCESS-172 词汇转换（fixtures 仍以位掩码描述，前端授权页随 T-ACCESS-174 迁移）：种入时把
+ * operation 的 inheritMask 每个置位转成一条「本操作覆盖独占该位的同类型操作」的蕴含边，把
+ * record 的 grantedBits 每个置位转成一条引用对应操作的授权行（组合位按 AUTO_DEP 落多行，
+ * 与旧「组合位记录以 AUTO_DEP 落库」口径等价）。期望格不受转换影响。
  * </p>
  */
 class GoldenFixturePgIT extends SharedPgItBase {
@@ -60,6 +65,14 @@ class GoldenFixturePgIT extends SharedPgItBase {
     private final ObjectMapper objectMapper = JsonMapper.builder().configureForJackson2().build();
     private int nextTypeValue = TYPE_VALUE_BASE;
     private long nextSubjectId = SUBJECT_ID_BASE;
+    /** 类型编码 → type_value（预种阶段写入） */
+    private final Map<String, Integer> typeValuesByCode = new HashMap<>();
+    /** 类型编码 →（fixtures 位值 → 操作码），授权记录拆行时把 grantedBits 映射到操作 */
+    private final Map<String, Map<Long, String>> codeByBit = new HashMap<>();
+    /** 已登记的蕴含边（类型值 + 覆盖方 + 被覆盖方）：跨用例共享同一类型/操作时不重复插边 */
+    private final java.util.Set<String> impliedEdges = new java.util.HashSet<>();
+    /** 已落库的授权行（角色 + 资源 + 操作 + 范围 + 来源）：组合位记录拆行时去重 */
+    private final java.util.Set<String> insertedGrants = new java.util.HashSet<>();
 
     @Test
     @DisplayName("Golden fixtures 5 用例：引擎逐（资源×操作）评估与 expected.cells 等价（组合位/ALL/资源继承/操作继承/两段组合来源）")
@@ -87,24 +100,39 @@ class GoldenFixturePgIT extends SharedPgItBase {
         }
     }
 
-    private Map<String, Integer> seedTypesAndOperations(JsonNode caseNode) {
-        Map<String, Integer> typeValuesByCode = new HashMap<>();
+    private void seedTypesAndOperations(JsonNode caseNode) {
         for (JsonNode operation : caseNode.path("operations")) {
             // 全局操作概念已退役：操作定义必属某类型（fixtures 权威用例集已同步收口）
             String typeCode = operation.path("resourceTypeCode").asText();
             Integer typeValue = ensureResourceType(typeCode);
             typeValuesByCode.put(typeCode, typeValue);
-            ensureOperation(typeValue, operation.path("code").asText(),
-                operation.path("binaryBit").asLong(), operation.path("inheritMask").asLong());
+            codeByBit.computeIfAbsent(typeCode, ignored -> new HashMap<>())
+                .put(operation.path("binaryBit").asLong(), operation.path("code").asText());
+            ensureOperation(typeValue, operation.path("code").asText());
         }
-        return typeValuesByCode;
+        // inheritMask 词汇 → 蕴含边：掩码中每个置位对应同类型独占该位的操作
+        for (JsonNode operation : caseNode.path("operations")) {
+            String typeCode = operation.path("resourceTypeCode").asText();
+            long inheritMask = operation.path("inheritMask").asLong();
+            for (Map.Entry<Long, String> implied : codeByBit.get(typeCode).entrySet()) {
+                if ((inheritMask & implied.getKey()) != 0) {
+                    ensureImplication(typeValuesByCode.get(typeCode),
+                        operation.path("code").asText(), implied.getValue());
+                }
+            }
+        }
+    }
+
+    private void ensureImplication(Integer typeValue, String parentCode, String impliedCode) {
+        if (impliedEdges.add(typeValue + ":" + parentCode + ">" + impliedCode)) {
+            OperationFixtures.imply(jdbc, TENANT, typeValue, parentCode, impliedCode);
+        }
     }
 
     private void runCase(JsonNode caseNode, int index) {
         String caseName = caseNode.path("name").asText();
 
-        // ---- 类型与操作种入（幂等：预种已覆盖，此处取回类型值映射）----
-        Map<String, Integer> typeValuesByCode = seedTypesAndOperations(caseNode);
+        // ---- 类型与操作映射：预种阶段已写入实例字段（见类注释）----
 
         // ---- 资源种入（显式 ID 重映射，parentId 同步重映射）----
         Map<Long, Long> entityIdByFixtureId = new HashMap<>();
@@ -149,13 +177,28 @@ class GoldenFixturePgIT extends SharedPgItBase {
             // 组合位属「读取异常/内部来源记录的防御性展示」语义（AUTO_DEP 参与聚合不受限，
             // 引擎评估不区分 grantSource，语义等价）
             boolean singleBit = grantedBits > 0 && (grantedBits & (grantedBits - 1)) == 0;
-            jdbc.update(
-                "INSERT INTO role_resource_permission "
-                    + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                TENANT, roleId, resourceEntityId, grantedBits,
-                typeValuesByCode.get(record.path("resourceTypeCode").asText()), scopeAll,
-                singleBit ? record.path("grantSource").asText() : "AUTO_DEP");
+            // 授权行一行一个操作：grantedBits 每个置位落一条引用该位对应操作的行
+            String typeCode = record.path("resourceTypeCode").asText();
+            String grantSource = singleBit ? record.path("grantSource").asText() : "AUTO_DEP";
+            for (Map.Entry<Long, String> granted : codeByBit.get(typeCode).entrySet()) {
+                if ((grantedBits & granted.getKey()) == 0) {
+                    continue;
+                }
+                long operationId = OperationFixtures.operationId(jdbc, TENANT, typeValuesByCode.get(typeCode),
+                    granted.getValue());
+                // 组合位记录拆行后同一操作可由多条记录同时命中（如 6 与 10 共享 READ）：授权行一行一个操作，
+                // 重复命中只落一行（评估结果不依赖重复行）
+                if (!insertedGrants.add(roleId + ":" + resourceEntityId + ":" + operationId + ":" + scopeAll + ":"
+                    + grantSource)) {
+                    continue;
+                }
+                jdbc.update(
+                    "INSERT INTO role_resource_permission "
+                        + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, "
+                        + "scope_all, grant_source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    TENANT, roleId, resourceEntityId, operationId,
+                    typeValuesByCode.get(typeCode), scopeAll, grantSource);
+            }
         }
 
         // ---- 引擎逐（资源×操作）评估，与 expected.cells 等价比对 ----
@@ -233,25 +276,18 @@ class GoldenFixturePgIT extends SharedPgItBase {
         return allocated;
     }
 
-    private void ensureOperation(Integer resourceTypeValue, String code, long binaryBit, long inheritMask) {
+    /** 操作按（类型, 编码）幂等种入；预置的同码操作直接复用（位值不再是身份，无「同位异码让位」）。 */
+    private void ensureOperation(Integer resourceTypeValue, String code) {
         Long existing = jdbc.query(
-            "SELECT id FROM operation_permission WHERE tenant_id = ? AND resource_type IS NOT DISTINCT FROM ? "
-                + "AND code = ? AND delete_flag = 0",
+            "SELECT id FROM operation_permission WHERE tenant_id = ? AND resource_type = ? AND code = ? AND delete_flag = 0",
             (rs, i) -> Long.valueOf(rs.getLong("id")), TENANT, resourceTypeValue, code)
             .stream().findFirst().orElse(null);
         if (existing != null) {
-            // 预置定义保留（专属优先同码同位；mask 差异见类注释，不影响期望格）
             return;
         }
-        // 释放同位异码的预置操作（uk (tenant, type, bit) 一位一操作；本容器库为类私有，
-        // 软删不影响其他用例——如预置 DATA VIEW=2 让位 fixtures 的 READ=2）
         jdbc.update(
-            "UPDATE operation_permission SET delete_flag = id WHERE tenant_id = ? AND resource_type IS NOT DISTINCT FROM ? "
-                + "AND binary_bit = ? AND code <> ? AND delete_flag = 0",
-            TENANT, resourceTypeValue, binaryBit, code);
-        jdbc.update(
-            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, delete_flag) "
-                + "VALUES (?, ?, ?, ?, ?, ?, 0)",
-            TENANT, resourceTypeValue, code, "golden-" + code, binaryBit, inheritMask);
+            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, delete_flag) "
+                + "VALUES (?, ?, ?, ?, 0)",
+            TENANT, resourceTypeValue, code, "golden-" + code);
     }
 }

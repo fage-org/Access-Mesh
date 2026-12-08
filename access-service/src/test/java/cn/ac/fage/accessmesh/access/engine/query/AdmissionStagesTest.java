@@ -68,15 +68,15 @@ class AdmissionStagesTest {
     @BeforeEach
     void setup() {
         when(types.batchResolveTypeValues(eq(1L), eq("resource_type"), anySet())).thenReturn(Map.of("REPORT", 1));
-        when(operations.selectByTenantAndResourceTypes(eq(1L), anySet())).thenReturn(List.of(
-            QueryStagesTest.op(11, 1, "VIEW", 2, 0), QueryStagesTest.op(12, 1, "UPDATE", 4, 2)));
-        when(grants.selectAdmissionCandidatesByTypeMasks(eq(1L), anySet(), anyList()))
+        CatalogFixture.stub(operations, CatalogFixture.definition(11, 1, "VIEW"),
+            CatalogFixture.definition(12, 1, "UPDATE", 11L)); // UPDATE 覆盖 VIEW
+        when(grants.selectAdmissionCandidatesByTypeOperations(eq(1L), anySet(), anyList()))
             .thenAnswer(i -> List.copyOf(candidates));
         when(grants.selectAdmissionParentsByIds(eq(1L), anySet())).thenAnswer(i -> List.copyOf(parents));
         ObjectMapper json = JsonMapper.builder().configureForJackson2().build();
         var conditionService = new PermissionConditionDomainServiceImpl(conditionRows,
             mock(RoleResourcePermissionDomainService.class), json, cache);
-        var conflictService = new PermissionConflictDomainServiceImpl(rules, cache, json, operations, subjects);
+        var conflictService = new PermissionConflictDomainServiceImpl(rules, cache, json, subjects);
         engine = new QueryExecutionEngine(Clock.fixed(Instant.parse("2004-01-02T02:00:00Z"), ZoneOffset.UTC),
             new QueryReadSupport(types, operations, mock(ResourceEntityDomainService.class),
                 mock(AbstractRoleMapper.class), grants, cache, new RolePermEntryMapper(), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class)),
@@ -114,8 +114,13 @@ class AdmissionStagesTest {
         return details.stageFacts().getFirst().retainedAfterEvaluation();
     }
 
-    static RoleResourcePermission row(long id, Long entity, long bit) {
-        return QueryStagesTest.grant(id, 1, entity, bit);
+    /** 候选授权行夹具：操作列存 REPORT 类型的操作 ID（VIEW=11、UPDATE=12）。 */
+    static RoleResourcePermission row(long id, Long entity, long operationId) {
+        RoleResourcePermission row = new RoleResourcePermission();
+        row.setId(id); row.setTenantId(1L); row.setAbstractRoleId(10L); row.setResourceType(1);
+        row.setResourceEntityId(entity); row.setOperationPermissionId(operationId);
+        row.setScopeAll(entity == null); row.setCanGrant(true); row.setGrantSource("MANUAL");
+        return row;
     }
 
     static PermissionCondition condition(long id, boolean enabled, String rules) {
@@ -126,7 +131,7 @@ class AdmissionStagesTest {
 
     @Test
     void should_allowInstanceCandidateWithoutGrantingTypeLevel_whenOnlyInstanceIsGranted() {
-        candidates.add(row(101, 100L, 2));
+        candidates.add(row(101, 100L, 11L));
         assertThat(admission().outcome()).isEqualTo(AdmissionResult.Admission.MAY_ENTER);
         var finalType = (DecisionResult) execute(QueryItem.decision("type", new TypeLevel(List.of(VIEW)),
             OutputSpec.minimal())).orderedResults().getFirst();
@@ -136,7 +141,7 @@ class AdmissionStagesTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void should_deferPermissionMutex_whenConflictingGrantsAreOnSameOrDifferentInstances(boolean sameInstance) {
-        candidates.add(row(101, 100L, 2)); candidates.add(row(102, sameInstance ? 100L : 200L, 4));
+        candidates.add(row(101, 100L, 11L)); candidates.add(row(102, sameInstance ? 100L : 200L, 12L));
         PermissionConflictRule rule = new PermissionConflictRule();
         rule.setId(90L); rule.setFirstOperationPermissionId(11L); rule.setSecondOperationPermissionId(12L);
         when(rules.selectByConflictType(1L, "PERM_MUTEX")).thenReturn(List.of(rule));
@@ -152,9 +157,9 @@ class AdmissionStagesTest {
 
     @Test
     void should_retainContextDeferredWithoutEvaluatingParentCondition_whenChildHasValidParent() {
-        RoleResourcePermission child = row(101, 100L, 2);
+        RoleResourcePermission child = row(101, 100L, 11L);
         child.setDependOn(200L); child.setCanGrant(false);
-        RoleResourcePermission parent = row(200, 300L, 4);
+        RoleResourcePermission parent = row(200, 300L, 12L);
         parent.setConditionId(900L);
         candidates.add(child); parents.add(parent);
         AdmissionResult result = admission();
@@ -170,9 +175,9 @@ class AdmissionStagesTest {
     @ParameterizedTest
     @ValueSource(strings = {"missing", "otherRole", "nested", "childCanGrant", "childCondition"})
     void should_excludeInvalidChild_whenParentStructureIsNotLegal(String invalid) {
-        RoleResourcePermission child = row(101, 100L, 2);
+        RoleResourcePermission child = row(101, 100L, 11L);
         child.setDependOn(200L); child.setCanGrant(false);
-        RoleResourcePermission parent = row(200, 300L, 4);
+        RoleResourcePermission parent = row(200, 300L, 12L);
         if (invalid.equals("otherRole")) parent.setAbstractRoleId(99L);
         if (invalid.equals("nested")) parent.setDependOn(300L);
         if (invalid.equals("childCanGrant")) child.setCanGrant(true);
@@ -186,23 +191,23 @@ class AdmissionStagesTest {
 
     @Test
     void should_keepSourcesIndependentWithoutPrivileges_whenFactsContainManualAutoDepAndRoot() {
-        RoleResourcePermission manual = row(101, 100L, 2); manual.setGrantSource("MANUAL");
-        RoleResourcePermission automatic = row(102, 100L, 4); automatic.setGrantSource("AUTO_DEP");
-        RoleResourcePermission root = row(103, null, 8); root.setGrantSource("AUTHORITY_ROOT");
+        RoleResourcePermission manual = row(101, 100L, 11L); manual.setGrantSource("MANUAL");
+        RoleResourcePermission automatic = row(102, 100L, 12L); automatic.setGrantSource("AUTO_DEP");
+        RoleResourcePermission root = row(103, null, 13L); root.setGrantSource("AUTHORITY_ROOT");
         candidates.addAll(List.of(manual, automatic, root));
         assertThat(kept(facts())).extracting(GrantFact::permissionId).containsExactly(101L, 102L);
         candidates.remove(manual);
         assertThat(admission().outcome()).isEqualTo(AdmissionResult.Admission.MAY_ENTER);
         candidates.remove(automatic);
         assertThat(admission().reason()).isEqualTo(AdmissionResult.Reason.NO_CANDIDATE);
-        root.setGrantedBits(2L);
+        root.setOperationPermissionId(11L);
         assertThat(kept(facts()).getFirst().admissionCandidateKind()).isEqualTo(GrantFact.AdmissionCandidateKind.ALL);
     }
 
     @Test
     void should_preserveFailingAndUnconditionalBranchesInFacts_whenCurrentTimeRejectsOneBranch() {
-        RoleResourcePermission conditional = row(101, 100L, 2); conditional.setConditionId(900L);
-        candidates.add(conditional); candidates.add(row(102, 100L, 2));
+        RoleResourcePermission conditional = row(101, 100L, 11L); conditional.setConditionId(900L);
+        candidates.add(conditional); candidates.add(row(102, 100L, 11L));
         when(conditionRows.selectValidByIds(1L, Set.of(900L))).thenReturn(List.of(condition(900, true,
             "{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":{\"start\":\"2099-01-01\",\"end\":\"2099-12-31\"}}]}")));
         var snapshot = facts();
@@ -219,7 +224,7 @@ class AdmissionStagesTest {
     @ParameterizedTest
     @ValueSource(strings = {"missing", "disabled", "brokenJson", "brokenShape", "nullLogic"})
     void should_excludeBadConditionWithoutTurningItUnconditional_whenConditionIsUnavailable(String invalid) {
-        RoleResourcePermission conditional = row(101, 100L, 2); conditional.setConditionId(900L);
+        RoleResourcePermission conditional = row(101, 100L, 11L); conditional.setConditionId(900L);
         candidates.add(conditional);
         if (!invalid.equals("missing")) {
             String json = invalid.equals("brokenJson") ? "{" : invalid.equals("brokenShape") ? "{}"
@@ -233,7 +238,7 @@ class AdmissionStagesTest {
 
     @Test
     void should_failWholeExecution_whenConditionReadFails() {
-        RoleResourcePermission conditional = row(101, 100L, 2); conditional.setConditionId(900L);
+        RoleResourcePermission conditional = row(101, 100L, 11L); conditional.setConditionId(900L);
         candidates.add(conditional);
         RuntimeException failure = new IllegalStateException("database unavailable");
         when(conditionRows.selectValidByIds(1L, Set.of(900L))).thenThrow(failure);
@@ -241,67 +246,46 @@ class AdmissionStagesTest {
         assertThatThrownBy(this::admission).isInstanceOf(QueryExecutionException.class).hasCause(failure);
     }
 
-    /** T-PERM-113：准入与普通判定同口径走请求内新鲜目录（掩码缓存已退役）；重复/多键要求共享装载。 */
+    /** T-PERM-113：准入与普通判定同口径走请求内新鲜目录；重复/多键要求共享装载，候选按覆盖操作 ID 集合取行。 */
     @Test
     void should_useFreshCoveringDefinitionAndShareLoads_whenRepeatedRequirementsHaveDistinctKeys() {
-        candidates.add(row(101, 100L, 4));
+        candidates.add(row(101, 100L, 12L));
         var result = execute(QueryItem.admission("first", VIEW, OutputSpec.kept()),
             QueryItem.admission("duplicate", VIEW, OutputSpec.kept()),
             QueryItem.admission("update", new TypeOperation("REPORT", "UPDATE"), OutputSpec.kept()));
         assertThat(result.orderedResults()).extracting(ItemResult::key).containsExactly("first", "duplicate", "update");
         assertThat(result.orderedResults()).allSatisfy(r ->
             assertThat(((AdmissionResult) r).outcome()).isEqualTo(AdmissionResult.Admission.MAY_ENTER));
-        verify(grants).selectAdmissionCandidatesByTypeMasks(eq(1L), eq(Set.of(10L)),
-            eq(List.of(new RoleResourcePermissionMapper.BitMaskEntry(1, 6L))));
-        verify(operations).selectByTenantAndResourceTypes(1L, Set.of(1));
+        // VIEW 与 UPDATE 两个要求的覆盖集合合并：VIEW←{VIEW, UPDATE}、UPDATE←{UPDATE}
+        verify(grants).selectAdmissionCandidatesByTypeOperations(eq(1L), eq(Set.of(10L)),
+            eq(List.of(new RoleResourcePermissionMapper.OperationSetEntry(1, Set.of(11L, 12L)))));
+        verify(operations).selectCatalogsByResourceTypes(1L, Set.of(1));
         verify(grants, never()).selectValidByRoleIds(anyLong(), anySet());
     }
 
     @Test
-    void should_raiseConfigurationFault_whenRequestedOperationIsUnknownOrDamaged() {
+    void should_raiseConfigurationFault_whenRequestedOperationIsUnknown() {
         assertThatThrownBy(() -> execute(QueryItem.admission("bad", new TypeOperation("REPORT", "MISSING"), OutputSpec.minimal())))
             .isInstanceOf(AdmissionConfigurationException.class);
-        when(operations.selectByTenantAndResourceTypes(eq(1L), anySet()))
-            .thenReturn(List.of(QueryStagesTest.op(11, 1, "VIEW", 0, 0)));
+        // 目标操作已从目录撤销：已解析的要求同样按准入配置故障处理，不读授权行
+        when(operations.selectCatalogsByResourceTypes(eq(1L), anySet())).thenReturn(Map.of());
         assertThatThrownBy(this::admission).isInstanceOf(AdmissionConfigurationException.class);
         verifyNoInteractions(grants);
     }
 
-    @ParameterizedTest
-    @ValueSource(longs = {-1L, Long.MIN_VALUE})
-    void should_useBitsWithoutSignRestriction_whenInheritanceMaskIsNegative(long mask) {
-        when(operations.selectByTenantAndResourceTypes(eq(1L), anySet())).thenReturn(List.of(
-            QueryStagesTest.op(11, 1, "VIEW", 2, 0), QueryStagesTest.op(12, 1, "UPDATE", 4, mask)));
-        candidates.add(row(101, 100L, 4));
-        boolean coversView = (mask & 2L) != 0;
-        assertThat(admission().outcome()).isEqualTo(coversView
-            ? AdmissionResult.Admission.MAY_ENTER : AdmissionResult.Admission.DENY);
-        assertThat(kept(facts())).hasSize(coversView ? 1 : 0);
-        verify(grants, times(2)).selectAdmissionCandidatesByTypeMasks(eq(1L), eq(Set.of(10L)),
-            eq(List.of(new RoleResourcePermissionMapper.BitMaskEntry(1, coversView ? 6L : 2L))));
-    }
-
-    @ParameterizedTest
-    @ValueSource(longs = {0L, 12L})
-    void should_ignoreUnrelatedDamagedOperation_whenItCannotCoverRequirement(long bit) {
-        when(operations.selectByTenantAndResourceTypes(eq(1L), anySet())).thenReturn(List.of(
-            QueryStagesTest.op(11, 1, "VIEW", 2, 0), QueryStagesTest.op(12, 1, "UPDATE", bit, 0)));
-        candidates.add(row(101, 100L, 2));
+    /** 蕴含边传递覆盖：MANAGE → UPDATE → VIEW，持有 MANAGE 即满足 VIEW 准入；候选按覆盖集合（含自身）精确取行。 */
+    @Test
+    void should_admitByTransitiveCoverage_whenGrantedOperationImpliesRequirementThroughChain() {
+        CatalogFixture.stub(operations, CatalogFixture.definition(11, 1, "VIEW"),
+            CatalogFixture.definition(12, 1, "UPDATE", 11L), CatalogFixture.definition(13, 1, "MANAGE", 12L));
+        candidates.add(row(101, 100L, 13L));
         assertThat(admission().outcome()).isEqualTo(AdmissionResult.Admission.MAY_ENTER);
-        assertThat(kept(facts())).extracting(GrantFact::permissionId).containsExactly(101L);
-        verify(grants, times(2)).selectAdmissionCandidatesByTypeMasks(eq(1L), eq(Set.of(10L)),
-            eq(List.of(new RoleResourcePermissionMapper.BitMaskEntry(1, 2L))));
+        verify(grants).selectAdmissionCandidatesByTypeOperations(eq(1L), eq(Set.of(10L)),
+            eq(List.of(new RoleResourcePermissionMapper.OperationSetEntry(1, Set.of(11L, 12L, 13L)))));
     }
 
-    @ParameterizedTest
-    @ValueSource(longs = {0L, 3L})
-    void should_raiseConfigurationFault_whenDamagedOperationCoversRequirement(long bit) {
-        when(operations.selectByTenantAndResourceTypes(eq(1L), anySet())).thenReturn(List.of(
-            QueryStagesTest.op(11, 1, "VIEW", 2, 0), QueryStagesTest.op(12, 1, "UPDATE", bit, 2)));
-        assertThatThrownBy(this::admission).isInstanceOf(AdmissionConfigurationException.class);
-        assertThatThrownBy(this::facts).isInstanceOf(AdmissionConfigurationException.class);
-        verifyNoInteractions(grants);
-    }
+    // 注：位值损坏类用例（bit=0、负掩码、掩码覆盖坏行 → 准入配置故障）已随 T-ACCESS-172 去位掩码退役：
+    // 操作以主键 ID 表达，不存在位值损坏形态；覆盖关系由蕴含边表达且写时禁环（写入口禁环锁见 OperationImplicationDomainServiceImplTest）。
 
     @Test
     void should_rejectMixedRequestsAndTreeExpansionBeforeReads_whenAdmissionSelectionIsUsed() {
@@ -324,13 +308,13 @@ class AdmissionStagesTest {
         assertThat(((AdmissionResult) result.orderedResults().getFirst()).reason()).isEqualTo(AdmissionResult.Reason.NO_ROLE);
         assertThat(evidenceLines()).singleElement().asString().contains("authorizationStage=OPERATION_ADMISSION", "Role mutex evidence")
             .doesNotContain("Perm conflict evidence");
-        verify(grants, never()).selectAdmissionCandidatesByTypeMasks(anyLong(), anySet(), anyList());
+        verify(grants, never()).selectAdmissionCandidatesByTypeOperations(anyLong(), anySet(), anyList());
     }
 
     @Test
     void should_tryLaterConditionAndPreserveBothIdentities_whenFirstBranchFails() {
-        RoleResourcePermission first = row(101, 100L, 2); first.setConditionId(900L);
-        RoleResourcePermission second = row(102, 100L, 2); second.setConditionId(901L);
+        RoleResourcePermission first = row(101, 100L, 11L); first.setConditionId(900L);
+        RoleResourcePermission second = row(102, 100L, 11L); second.setConditionId(901L);
         candidates.addAll(List.of(first, second));
         when(conditionRows.selectValidByIds(1L, Set.of(900L, 901L))).thenReturn(List.of(
             condition(900, true, "{\"logic\":\"OR\",\"items\":[]}"),
@@ -342,10 +326,10 @@ class AdmissionStagesTest {
     @Test
     void should_mergeAllSqlChunksBeforeFactsProjection_whenRoleSetExceedsBatchSize() {
         Set<Long> roles = java.util.stream.LongStream.rangeClosed(1, 501).boxed().collect(java.util.stream.Collectors.toSet());
-        when(grants.selectAdmissionCandidatesByTypeMasks(eq(1L), anySet(), anyList())).thenAnswer(i -> {
+        when(grants.selectAdmissionCandidatesByTypeOperations(eq(1L), anySet(), anyList())).thenAnswer(i -> {
             Set<Long> batch = i.getArgument(1);
             return batch.stream().sorted().map(role -> {
-                RoleResourcePermission grant = row(1000 + role, 100L, 2);
+                RoleResourcePermission grant = row(1000 + role, 100L, 11L);
                 grant.setAbstractRoleId(role);
                 return grant;
             }).toList();
@@ -355,7 +339,7 @@ class AdmissionStagesTest {
             .orderedResults().getFirst();
         assertThat(kept(result)).hasSize(501);
         assertThat(result.coverage().requestedSelectionComplete()).isTrue();
-        verify(grants, times(2)).selectAdmissionCandidatesByTypeMasks(eq(1L), anySet(), anyList());
+        verify(grants, times(2)).selectAdmissionCandidatesByTypeOperations(eq(1L), anySet(), anyList());
     }
 
     @Test

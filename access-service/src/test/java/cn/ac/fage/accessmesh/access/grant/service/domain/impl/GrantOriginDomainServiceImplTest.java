@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * 类型授权根领域服务单测（T-ACCESS-169：全面切换至结构化列 {@code type_definition.grant_origin_role_id}；
- * T-ACCESS-171：授权根行软删统一经授权事实门面）。
+ * T-ACCESS-171：授权根行软删统一经授权事实门面；T-ACCESS-172：操作以 operation_permission.id 表达）。
  */
 @ExtendWith(MockitoExtension.class)
 class GrantOriginDomainServiceImplTest {
@@ -166,11 +166,11 @@ class GrantOriginDomainServiceImplTest {
             assertEquals(0L, grant.getDeleteFlag());
         }
         assertEquals(Set.of(1L, 2L, 4L, 8L),
-            grants.stream().map(RoleResourcePermission::getGrantedBits).collect(java.util.stream.Collectors.toSet()));
+            grants.stream().map(RoleResourcePermission::getOperationPermissionId).collect(java.util.stream.Collectors.toSet()));
     }
 
     @Test
-    void shouldSkipSeedingWhenNoBits() {
+    void shouldSkipSeedingWhenNoOperations() {
         service.seedAuthorityRootGrants(1L, 55L, 12, List.of(), 100L);
         verify(permissionGrantPlanDomainService, never()).seedGrants(anyLong(), anyLong(), any());
     }
@@ -178,7 +178,7 @@ class GrantOriginDomainServiceImplTest {
     // ===== 所有者变更迁移 =====
 
     @Test
-    void shouldRematerializeByClearingAndReseedingAllOperationBits() {
+    void shouldRematerializeByClearingAndReseedingAllOperations() {
         RoleResourcePermission staleRow = new RoleResourcePermission();
         staleRow.setId(900L);
         staleRow.setAbstractRoleId(66L);
@@ -197,7 +197,7 @@ class GrantOriginDomainServiceImplTest {
         ArgumentCaptor<List<RoleResourcePermission>> captor = ArgumentCaptor.forClass(List.class);
         verify(permissionGrantPlanDomainService).seedGrants(eq(1L), eq(77L), captor.capture());
         assertEquals(Set.of(16L, 32L),
-            captor.getValue().stream().map(RoleResourcePermission::getGrantedBits)
+            captor.getValue().stream().map(RoleResourcePermission::getOperationPermissionId)
                 .collect(java.util.stream.Collectors.toSet()));
     }
 
@@ -215,42 +215,21 @@ class GrantOriginDomainServiceImplTest {
         verify(permissionGrantPlanDomainService).seedGrants(eq(1L), eq(77L), any());
     }
 
-    @Test
-    void shouldMigrateOperationSeedOnBitChange() {
-        RoleResourcePermission oldBitRow = new RoleResourcePermission();
-        oldBitRow.setId(900L);
-        oldBitRow.setAbstractRoleId(66L);
-        oldBitRow.setResourceType(12);
-        oldBitRow.setGrantedBits(16L);
-        RoleResourcePermission otherBitRow = new RoleResourcePermission();
-        otherBitRow.setId(901L);
-        otherBitRow.setAbstractRoleId(66L);
-        otherBitRow.setResourceType(12);
-        otherBitRow.setGrantedBits(2L);
-        when(roleResourcePermissionMapper.selectValidAuthorityRootsByTypes(1L, Set.of(12)))
-            .thenReturn(List.of(oldBitRow, otherBitRow));
-
-        Set<Long> affected = service.migrateOperationAuthorityRootGrants(1L, 77L, 12, 16L, 32L, 100L);
-
-        assertEquals(Set.of(66L), affected);
-        // 授权根行的软删经授权事实门面（归属角色授权版本同事务递增），不再直写 mapper
-        verify(roleResourcePermissionDomainService).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
-        verify(roleResourcePermissionMapper, never()).softDeleteBatch(anyLong(), any(), any());
-        verify(permissionGrantPlanDomainService).seedGrants(eq(1L), eq(77L), any());
-    }
+    // 注：操作「位变更迁移授权根种子」用例已随 T-ACCESS-172 去位掩码退役——操作以主键 ID 表达，
+    // 名称修改不改身份，不存在位值变更；追加操作的种子由类型所有者变更重物化路径覆盖。
 
     @Test
-    void shouldRemoveOperationSeedsByBitsMapOnly() {
+    void shouldRemoveOperationSeedsByTypeAndOperationOnly() {
         RoleResourcePermission target = new RoleResourcePermission();
         target.setId(900L);
         target.setAbstractRoleId(66L);
         target.setResourceType(12);
-        target.setGrantedBits(16L);
+        target.setOperationPermissionId(16L);
         RoleResourcePermission otherType = new RoleResourcePermission();
         otherType.setId(901L);
         otherType.setAbstractRoleId(66L);
         otherType.setResourceType(5);
-        otherType.setGrantedBits(16L);
+        otherType.setOperationPermissionId(16L);
         when(roleResourcePermissionMapper.selectValidAuthorityRootsByTypes(1L, Set.of(12)))
             .thenReturn(List.of(target, otherType));
 
@@ -315,10 +294,10 @@ class GrantOriginDomainServiceImplTest {
         return role;
     }
 
-    private OperationPermission operation(Long bit) {
+    private OperationPermission operation(Long id) {
         OperationPermission op = new OperationPermission();
+        op.setId(id);
         op.setResourceType(12);
-        op.setBinaryBit(bit);
         return op;
     }
 

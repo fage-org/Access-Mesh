@@ -1,11 +1,13 @@
 package cn.ac.fage.accessmesh.access.grant.service.domain;
 
+import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.query.OperationDefinition;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.DependencyEdge;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.Fact;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.Result;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -15,8 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 自动授权共享推导核心单测（T-PERM-072，用例对照设计 §6.3.1「推导与撤销的可检验预期」全表）。
  * <p>
- * 约定：资源 ID 101/102/103/104/105（A/B/C/D/X），类型值 910；操作位 VIEW=1、READ=2、WRITE=4、
- * EXPORT=8；条件身份 C1=11L、C2=12L。
+ * 约定：资源 ID 101/102/103/104/105（A/B/C/D/X），类型值 910；操作 ID VIEW=1、READ=2、WRITE=4、
+ * EXPORT=8、MANAGE=16（覆盖关系经蕴含边表达，T-ACCESS-172）；条件身份 C1=11L、C2=12L。
  * </p>
  */
 class AutoGrantDerivationTest {
@@ -32,23 +34,27 @@ class AutoGrantDerivationTest {
     private static final long READ = 2L;
     private static final long WRITE = 4L;
     private static final long EXPORT = 8L;
+    private static final long MANAGE = 16L;
     private static final Long C1 = 11L;
     private static final Long C2 = 12L;
 
-    private static Fact fact(long resource, long bit, Long condition) {
-        return new Fact(resource, bit, condition);
+    private static Fact fact(long resource, long operation, Long condition) {
+        return new Fact(resource, operation, condition);
     }
 
     private static DependencyEdge edge(long source, long target, Long trigger, long required) {
         return new DependencyEdge(source, target, trigger, required);
     }
 
-    private static OperationPermission op(long bit, long inheritMask) {
-        OperationPermission operation = new OperationPermission();
-        operation.setResourceType(910);
-        operation.setBinaryBit(bit);
-        operation.setInheritMask(inheritMask);
-        return operation;
+    /** 操作定义（类型 910）；impliedIds 为它直接覆盖的操作 ID。 */
+    private static OperationDefinition op(long id, String code, Long... impliedIds) {
+        return new OperationDefinition(id, 910, code, code, 1L, null, null, null, null, null, null, 0L,
+            Set.copyOf(Arrays.asList(impliedIds)));
+    }
+
+    /** 互不覆盖的四个操作（无蕴含边）。 */
+    private static Map<Integer, OperationCatalog> flatCatalog() {
+        return OperationCatalog.byType(List.of(op(VIEW, "VIEW"), op(READ, "READ"), op(WRITE, "WRITE"), op(EXPORT, "EXPORT")));
     }
 
     private static final Map<Long, Integer> TYPES = Map.of(
@@ -59,13 +65,13 @@ class AutoGrantDerivationTest {
     void shouldYieldIdenticalResultViaPreparedGraph() {
         List<DependencyEdge> edges = List.of(
             edge(A, B, VIEW, READ),
-            edge(B, C, READ, READ | WRITE),
+            edge(B, C, READ, READ),
+            edge(B, C, READ, WRITE),
             edge(D, B, VIEW, READ));
         List<Fact> seeds = List.of(fact(A, VIEW, C1), fact(A, VIEW, null));
-        List<OperationPermission> operations = List.of(op(VIEW, 0), op(READ, 0));
 
-        Result direct = derivation.derive(seeds, TYPES, edges, operations);
-        Result prepared = derivation.derive(seeds, TYPES, derivation.prepareGraph(edges, operations));
+        Result direct = derivation.derive(seeds, TYPES, edges, flatCatalog(), List.of());
+        Result prepared = derivation.derive(seeds, TYPES, derivation.prepareGraph(edges, flatCatalog(), List.of()));
 
         assertThat(prepared.desiredFacts()).isEqualTo(direct.desiredFacts());
         assertThat(prepared.directPredecessors()).isEqualTo(direct.directPredecessors());
@@ -81,7 +87,7 @@ class AutoGrantDerivationTest {
 
         Result result = derivation.derive(
             List.of(fact(A, VIEW, C1), fact(D, VIEW, null)),
-            TYPES, edges, List.of(op(VIEW, 0), op(READ, 0)));
+            TYPES, edges, flatCatalog(), List.of());
 
         assertThat(result.desiredFacts()).containsExactlyInAnyOrder(
             fact(B, READ, C1), fact(C, VIEW, C1), fact(B, READ, null), fact(C, VIEW, null));
@@ -96,7 +102,7 @@ class AutoGrantDerivationTest {
 
         Result result = derivation.derive(
             List.of(fact(A, VIEW, C1), fact(D, VIEW, C1)),
-            TYPES, edges, List.of(op(VIEW, 0), op(READ, 0)));
+            TYPES, edges, flatCatalog(), List.of());
 
         assertThat(result.desiredFacts()).containsExactly(fact(B, READ, C1));
         assertThat(result.directPredecessors().get(fact(B, READ, C1)))
@@ -112,7 +118,7 @@ class AutoGrantDerivationTest {
 
         Result result = derivation.derive(
             List.of(fact(A, VIEW, C1), fact(D, VIEW, C2)),
-            TYPES, edges, List.of(op(VIEW, 0), op(READ, 0)));
+            TYPES, edges, flatCatalog(), List.of());
 
         assertThat(result.desiredFacts()).containsExactlyInAnyOrder(fact(B, READ, C1), fact(B, READ, C2));
     }
@@ -124,7 +130,7 @@ class AutoGrantDerivationTest {
 
         Result result = derivation.derive(
             List.of(fact(A, VIEW, null), fact(A, EXPORT, C1)),
-            TYPES, edges, List.of(op(VIEW, 0), op(READ, 0), op(EXPORT, 0)));
+            TYPES, edges, flatCatalog(), List.of());
 
         assertThat(result.desiredFacts()).containsExactly(fact(B, READ, C1));
     }
@@ -136,7 +142,7 @@ class AutoGrantDerivationTest {
 
         Result result = derivation.derive(
             List.of(fact(X, VIEW, C1), fact(A, VIEW, C1)),
-            TYPES, edges, List.of(op(VIEW, 0)));
+            TYPES, edges, flatCatalog(), List.of());
 
         assertThat(result.desiredFacts()).containsExactly(fact(A, VIEW, C1));
         assertThat(result.directPredecessors().get(fact(A, VIEW, C1)))
@@ -152,66 +158,118 @@ class AutoGrantDerivationTest {
 
         Result result = derivation.derive(
             List.of(fact(A, VIEW, C1)),
-            TYPES, edges, List.of(op(VIEW, 0), op(READ, 0)));
+            TYPES, edges, flatCatalog(), List.of());
 
         assertThat(result.desiredFacts()).containsExactlyInAnyOrder(fact(B, READ, C1), fact(C, VIEW, C1));
     }
 
-    /** NULL 触发=任意有效操作；目标操作集合多位展开为多条事实、条件直传。 */
+    /** NULL 触发=任意有效操作；目标操作按每条目标操作一行的边展开为多条事实、条件直传。 */
     @Test
-    void shouldTriggerOnAnyOperationAndExpandRequiredBits_whenSourceBitsNull() {
-        List<DependencyEdge> edges = List.of(edge(A, B, null, READ | WRITE));
+    void shouldTriggerOnAnyOperationAndExpandPerRequiredOperation_whenSourceOperationNull() {
+        List<DependencyEdge> edges = List.of(edge(A, B, null, READ), edge(A, B, null, WRITE));
 
         Result result = derivation.derive(
             List.of(fact(A, EXPORT, C2)),
-            TYPES, edges, List.of(op(VIEW, 0), op(READ, 0), op(WRITE, 0), op(EXPORT, 0)));
+            TYPES, edges, flatCatalog(), List.of());
 
         assertThat(result.desiredFacts()).containsExactlyInAnyOrder(fact(B, READ, C2), fact(B, WRITE, C2));
     }
 
-    /** 触发判定用有效位（binaryBit|inheritMask）：VIEW 继承 EXPORT 时按 EXPORT 触发边命中。 */
+    /** 覆盖触发：EXPORT 覆盖 VIEW 时，持有 EXPORT 命中以 VIEW 为触发条件的边。 */
     @Test
-    void shouldTriggerViaInheritedEffectiveBits() {
-        List<DependencyEdge> edges = List.of(edge(A, B, EXPORT, READ));
+    void shouldTriggerViaCoveredOperation() {
+        List<DependencyEdge> edges = List.of(edge(A, B, VIEW, READ));
 
         Result result = derivation.derive(
-            List.of(fact(A, VIEW, C1)),
-            TYPES, edges, List.of(op(VIEW, EXPORT), op(READ, 0)));
+            List.of(fact(A, EXPORT, C1)),
+            TYPES, edges, OperationCatalog.byType(List.of(op(VIEW, "VIEW"), op(EXPORT, "EXPORT", VIEW), op(READ, "READ"))),
+            List.of());
 
         assertThat(result.desiredFacts()).containsExactly(fact(B, READ, C1));
     }
 
-    /** 触发位未被有效位覆盖（无继承）时不推导——操作覆盖不跨位借用。 */
+    /** DAG 传递覆盖触发：MANAGE → EXPORT → VIEW，持有 MANAGE 即命中 VIEW 触发边（非传递覆盖下不命中）。 */
     @Test
-    void shouldNotTrigger_whenTriggerBitNotCovered() {
+    void shouldTriggerViaTransitiveCoverage_whenOperationImpliesTriggerThroughChain() {
+        List<DependencyEdge> edges = List.of(edge(A, B, VIEW, READ));
+
+        Result result = derivation.derive(
+            List.of(fact(A, MANAGE, C1)),
+            TYPES, edges, OperationCatalog.byType(List.of(
+                op(VIEW, "VIEW"), op(MANAGE, "MANAGE", EXPORT), op(EXPORT, "EXPORT", VIEW), op(READ, "READ"))),
+            List.of());
+
+        assertThat(result.desiredFacts()).containsExactly(fact(B, READ, C1));
+    }
+
+    /** 触发操作不在持有操作的覆盖集合内（反向：VIEW 不覆盖 EXPORT）时不推导——覆盖不跨操作借用。 */
+    @Test
+    void shouldNotTrigger_whenTriggerOperationNotCovered() {
         List<DependencyEdge> edges = List.of(edge(A, B, EXPORT, READ));
 
         Result result = derivation.derive(
             List.of(fact(A, VIEW, null)),
-            TYPES, edges, List.of(op(VIEW, 0), op(READ, 0), op(EXPORT, 0)));
+            TYPES, edges, OperationCatalog.byType(List.of(op(EXPORT, "EXPORT", VIEW), op(VIEW, "VIEW"), op(READ, "READ"))),
+            List.of());
 
         assertThat(result.desiredFacts()).isEmpty();
     }
 
-    /** 操作定义缺失（防御面）回退裸位判定，不放大继承。 */
+    /** 操作定义缺失（防御面）回退同操作精确匹配，不放大覆盖。 */
     @Test
-    void shouldFallBackToBareBit_whenOperationDefinitionMissing() {
+    void shouldFallBackToExactOperation_whenOperationDefinitionMissing() {
         List<DependencyEdge> edges = List.of(edge(999L, B, EXPORT, READ));
 
         Result result = derivation.derive(
-            List.of(fact(999L, EXPORT, C1)),
-            TYPES, edges, List.of(op(VIEW, 0), op(READ, 0)));
+            List.of(fact(999L, EXPORT, C1), fact(999L, VIEW, C1)),
+            TYPES, edges, OperationCatalog.byType(List.of(op(VIEW, "VIEW"), op(READ, "READ"))), List.of());
 
+        // EXPORT 不在目录内：按同操作精确匹配命中触发边；目录内的 VIEW 不覆盖 EXPORT（触发操作不在目录，也不放大）
         assertThat(result.desiredFacts()).containsExactly(fact(B, READ, C1));
+    }
+
+    /** 停用资源暂停作为传播节点：其上的种子不沿出边传播。 */
+    @Test
+    void shouldPausePropagation_whenSeedResourceIsDisabled() {
+        List<DependencyEdge> edges = List.of(edge(A, B, VIEW, READ), edge(B, C, READ, VIEW));
+
+        Result result = derivation.derive(
+            List.of(fact(A, VIEW, C1)), TYPES, edges, flatCatalog(), List.of(A));
+
+        assertThat(result.desiredFacts()).isEmpty();
+    }
+
+    /** 停用资源暂停作为传播节点：指向它的边被跳过，下游不因经过它而得到事实；其余路径照常传播。 */
+    @Test
+    void shouldSkipEdgesIntoDisabledResource_andKeepOtherPaths() {
+        List<DependencyEdge> edges = List.of(edge(A, B, VIEW, READ), edge(B, C, READ, VIEW), edge(A, D, VIEW, READ));
+
+        Result result = derivation.derive(
+            List.of(fact(A, VIEW, C1)), TYPES, edges, flatCatalog(), List.of(B));
+
+        assertThat(result.desiredFacts()).containsExactly(fact(D, READ, C1));
+    }
+
+    /** 同一张预构建图在暂停集合下可复用：不同角色逐个推导结果一致。 */
+    @Test
+    void shouldReusePreparedGraphAcrossRoles() {
+        List<DependencyEdge> edges = List.of(edge(A, B, VIEW, READ));
+        var graph = derivation.prepareGraph(edges, flatCatalog(), List.of());
+
+        Result first = derivation.derive(List.of(fact(A, VIEW, C1)), TYPES, graph);
+        Result second = derivation.derive(List.of(fact(D, VIEW, C2)), TYPES, graph);
+
+        assertThat(first.desiredFacts()).containsExactly(fact(B, READ, C1));
+        assertThat(second.desiredFacts()).isEmpty();
     }
 
     /** 空图 / 无种子：desired 为空（物化器据此短路）。 */
     @Test
     void shouldReturnEmptyDesired_whenGraphOrSeedsEmpty() {
-        assertThat(derivation.derive(List.of(fact(A, VIEW, C1)), TYPES, List.of(), List.of())
+        assertThat(derivation.derive(List.of(fact(A, VIEW, C1)), TYPES, List.of(), flatCatalog(), List.of())
             .desiredFacts()).isEmpty();
         assertThat(derivation.derive(List.of(), TYPES,
-                List.of(edge(A, B, VIEW, READ)), List.of(op(VIEW, 0), op(READ, 0)))
+                List.of(edge(A, B, VIEW, READ)), flatCatalog(), List.of())
             .desiredFacts()).isEmpty();
     }
 }

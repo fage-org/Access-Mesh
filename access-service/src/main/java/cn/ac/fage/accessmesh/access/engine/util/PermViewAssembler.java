@@ -11,7 +11,6 @@ import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.EffectiveOperatio
 import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.ResourceDescription;
 import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.RoleDescription;
 import cn.ac.fage.accessmesh.access.domain.entity.BizDomain;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.domain.enums.DomainQueryMode;
 import cn.ac.fage.accessmesh.access.domain.mapper.BizDomainMapper;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
@@ -64,7 +63,7 @@ public class PermViewAssembler {
             .flatMap(stage -> stage.retainedAfterEvaluation().stream()).toList();
         List<EffectiveOperationEntry> effectiveOperationEntries = details.effectiveOperations();
         Map<Long, ResourceDescription> resourceMap = details.descriptions().resources();
-        Map<Long, OperationPermission> operationMap = toOperationMap(details.descriptions().operations());
+        Map<Long, OperationDefinition> operationMap = details.descriptions().operations();
         Map<Long, RoleDescription> roleMap = details.descriptions().roles();
 
         if (filter == null) {
@@ -108,13 +107,6 @@ public class PermViewAssembler {
             sourceRoleMap, resTypeCodeMap, domainCodeMap);
     }
 
-    /** 操作定义快照转位运算实体索引（OperationDefinition.toCacheRow 公开复用，T-PERM-090 起）。 */
-    private static Map<Long, OperationPermission> toOperationMap(Map<Long, OperationDefinition> operations) {
-        Map<Long, OperationPermission> operationMap = new LinkedHashMap<>();
-        operations.values().forEach(op -> operationMap.put(op.id(), op.toCacheRow()));
-        return operationMap;
-    }
-
     // ===== 过滤方法 =====
 
     private List<GrantFact> filterByScopePermissions(List<GrantFact> entries, PermViewFilter filter) {
@@ -127,7 +119,7 @@ public class PermViewAssembler {
     }
 
     private List<GrantFact> filterByOperationCodes(List<GrantFact> entries, PermViewFilter filter,
-                                                   Map<Long, OperationPermission> operationMap,
+                                                   Map<Long, OperationDefinition> operationMap,
                                                    List<EffectiveOperationEntry> effectiveOperationEntries) {
         if (filter.getOperationCodes() == null || filter.getOperationCodes().isEmpty()
             || (operationMap.isEmpty() && effectiveOperationEntries.isEmpty())) {
@@ -145,12 +137,9 @@ public class PermViewAssembler {
         }
         return entries.stream()
             .filter(e -> {
-                if (e.grantedBits() == null || e.resourceType() == null) {
-                    return false;
-                }
-                OperationPermission op = OperationPermissionUtils.findByResourceTypeAndBinaryBit(
-                    operationMap, e.resourceType(), e.grantedBits());
-                return op != null && op.getCode() != null && codes.contains(op.getCode());
+                // 无有效操作投影时按授权行直接授予的操作码精确匹配（不展开覆盖）
+                OperationDefinition granted = operationMap.get(e.operationPermissionId());
+                return granted != null && granted.code() != null && codes.contains(granted.code());
             })
             .collect(Collectors.toList());
     }
@@ -378,7 +367,7 @@ public class PermViewAssembler {
 
     private PermViewResult paginate(
         List<GrantFact> entries, List<EffectiveOperationEntry> effectiveOperationEntries, PermViewFilter filter,
-        Map<Long, ResourceDescription> resourceMap, Map<Long, OperationPermission> operationMap,
+        Map<Long, ResourceDescription> resourceMap, Map<Long, OperationDefinition> operationMap,
         Map<Long, RoleDescription> roleMap, Map<Long, RoleInfo> sourceRoleMap,
         Map<Long, String> resourceTypeCodeMap, Map<Long, String> domainCodeMap) {
         long totalCount = entries.size();

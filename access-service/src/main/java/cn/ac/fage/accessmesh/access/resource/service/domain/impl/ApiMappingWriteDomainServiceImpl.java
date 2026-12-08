@@ -100,14 +100,12 @@ public class ApiMappingWriteDomainServiceImpl implements ApiMappingWriteDomainSe
             OperationPermission op = write.requiredPermission() == null
                 ? (row.getRequiredOperationId() == null ? null : retained.get(row.getRequiredOperationId()))
                 : byRequirement.get(write.requiredPermission());
-            if (op == null || op.getBinaryBit() == null || op.getBinaryBit() <= 0
-                    || Long.bitCount(op.getBinaryBit()) != 1 || op.getInheritMask() == null
-                    || !typeCodes.containsKey(op.getResourceType())
+            if (op == null || !typeCodes.containsKey(op.getResourceType())
                     || Objects.equals(op.getResourceType(), typeValues.get("API"))) {
                 // T-ACCESS-062 后 API 授权全灭：API 类型任何操作作准入要求都恒无候选（死配置），
                 // API 类型仅用于接口登记，准入要求一律绑定业务类型操作（2026-09-28 拍板收窄，
                 // 旧口径仅拒 API:ACCESS 组合）
-                throw invalid("业务准入操作不存在、损坏或为 API 类型操作");
+                throw invalid("业务准入操作不存在或为 API 类型操作");
             }
             row.setRequiredOperationId(op.getId());
             row.setMaintainSource(source.name());

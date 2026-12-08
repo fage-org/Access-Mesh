@@ -61,9 +61,9 @@ final class CandidateSelector {
             Map<Long, List<Row>> type = index.get(clause.type());
             if (type == null) continue;
             if (stage == Stage.INSTANCE) {
-                for (Long entity : clause.closure()) collect(type.get(entity), clause.mask(), matching);
+                for (Long entity : clause.closure()) collect(type.get(entity), clause.operationIds(), matching);
             } else {
-                collect(type.get(null), clause.mask(), matching);
+                collect(type.get(null), clause.operationIds(), matching);
             }
         }
         // 以输入位置归并；不能按实体/授权 ID 排序，否则会改变 first 来源。
@@ -73,18 +73,22 @@ final class CandidateSelector {
         return List.copyOf(selected.values());
     }
 
-    private void collect(List<Row> bucket, long mask, List<Row> matching) {
+    private void collect(List<Row> bucket, Set<Long> operationIds, List<Row> matching) {
         if (bucket == null) return;
         for (Row row : bucket) {
-            Long bits = row.fact().grantedBits();
-            if (bits != null && (bits & mask) != 0) matching.add(row);
+            Long operationId = row.fact().operationPermissionId();
+            if (operationId != null && operationIds.contains(operationId)) matching.add(row);
         }
     }
 
     private record Row(int position, GrantFact fact) {}
 
-    record Clause(int type, long mask, Set<Long> closure) {
-        Clause { closure = Set.copyOf(closure); }
+    /**
+     * 类型—操作—目标配对：operationIds 为能命中目标操作的授权操作 ID 集合（按蕴含边闭包展开，含目标自身），
+     * closure 为该配对下的资源实体闭包。
+     */
+    record Clause(int type, Set<Long> operationIds, Set<Long> closure) {
+        Clause { operationIds = Set.copyOf(operationIds); closure = Set.copyOf(closure); }
     }
 
     static List<GrantFact> select(List<GrantFact> loaded, List<Clause> clauses, Stage stage) {
@@ -92,8 +96,8 @@ final class CandidateSelector {
         for (GrantFact fact : loaded) {
             if (!matchesStage(fact, stage)) continue;
             for (Clause clause : clauses) {
-                if (Objects.equals(fact.resourceType(), clause.type()) && fact.grantedBits() != null
-                    && (fact.grantedBits() & clause.mask()) != 0
+                if (Objects.equals(fact.resourceType(), clause.type()) && fact.operationPermissionId() != null
+                    && clause.operationIds().contains(fact.operationPermissionId())
                     && (stage == Stage.TYPE_GRANT || stage == Stage.ADMISSION_CANDIDATES
                         || clause.closure().contains(fact.resourceEntityId()))) {
                     selected.putIfAbsent(fact.permissionId(), fact);

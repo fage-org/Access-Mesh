@@ -9,6 +9,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.resource.service.PermissionManifestAppService;
 import cn.ac.fage.accessmesh.access.resource.service.ResourceEntitySyncAppService;
 import cn.ac.fage.accessmesh.access.resource.service.ResourceManageAppService;
@@ -81,8 +82,6 @@ import static org.mockito.Mockito.doReturn;
 })
 class RoleGrantVersionPgIT {
     private static final LocalDateTime AT = LocalDateTime.of(2026, 12, 7, 0, 0);
-    private static final long VIEW = 2L;
-    private static final long READ = 4L;
     private static int nextType = 2100;
 
     /** 快照用例的并发注入只触发一次：并发线程自身收尾读版本时不得再次触发。 */
@@ -319,12 +318,15 @@ class RoleGrantVersionPgIT {
                 WHERE p.tenant_id=1 AND p.abstract_role_id=? AND r.resource_type=? AND r.code=? AND p.delete_flag=0
                 """, Long.class, role.id(), f.type(), parentResourceCode);
         return jdbc.queryForObject("""
-                INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,
+                INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,
                     depend_on,scope_all,can_grant,grant_source)
-                SELECT 1,?,r.id,r.resource_type,?,?,false,false,'MANUAL' FROM resource_entity r
+                SELECT 1,?,r.id,r.resource_type,
+                    (SELECT op.id FROM operation_permission op
+                     WHERE op.tenant_id=1 AND op.resource_type=r.resource_type AND op.code='READ' AND op.delete_flag=0),
+                    ?,false,false,'MANUAL' FROM resource_entity r
                 WHERE r.tenant_id=1 AND r.resource_type=? AND r.code=? AND r.delete_flag=0
                 RETURNING id
-                """, Long.class, role.id(), READ, parent, f.type(), childResourceCode);
+                """, Long.class, role.id(), parent, f.type(), childResourceCode);
     }
 
     private List<Long> validGrantIds(Role role) {
@@ -335,8 +337,10 @@ class RoleGrantVersionPgIT {
 
     private List<String> autoDepFacts(Role role) {
         return jdbc.queryForList("""
-                SELECT r.code || ':' || CASE p.granted_bits WHEN 2 THEN 'VIEW' WHEN 4 THEN 'READ' ELSE p.granted_bits::text END
-                FROM role_resource_permission p JOIN resource_entity r ON r.id = p.resource_entity_id
+                SELECT r.code || ':' || op.code
+                FROM role_resource_permission p
+                JOIN resource_entity r ON r.id = p.resource_entity_id
+                JOIN operation_permission op ON op.id = p.operation_permission_id
                 WHERE p.tenant_id=1 AND p.abstract_role_id=? AND p.delete_flag=0 AND p.grant_source='AUTO_DEP' ORDER BY r.code
                 """, String.class, role.id());
     }
@@ -373,14 +377,15 @@ class RoleGrantVersionPgIT {
     private void insertType(int type, String code, String mode, String source) {
         jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES(1,'resource_type',?,?,'grantver',?,?)",
             code, type, mode, source);
-        jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(1,?,'VIEW','View',2,0),(1,?,'READ','Read',4,0)", type, type);
+        OperationFixtures.insertOperation(jdbc, 1L, type, "VIEW");
+        OperationFixtures.insertOperation(jdbc, 1L, type, "READ");
         // 操作者（bootstrap-admin）对该类型的类型级 canGrant 覆盖行：100L 绑定 bootstrap-admin，
         // 使 checkCanGrant 真实装载操作者授权事实（引擎真实查询）
         long operatorRoleId = jdbc.queryForObject("SELECT id FROM abstract_role WHERE tenant_id=1 AND role_type=6 AND external_id='bootstrap-admin' AND delete_flag=0", Long.class);
         jdbc.update("INSERT INTO user_role(tenant_id,abstract_user_id,target_type,target_id) VALUES (1,100,'ROLE',?) ON CONFLICT DO NOTHING", operatorRoleId);
-        for (long bit : new long[] {VIEW, READ}) {
-            jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,?,NULL,?,?,true,true,'MANUAL')",
-                operatorRoleId, type, bit);
+        for (String operationCode : List.of("VIEW", "READ")) {
+            jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,grant_source) VALUES (1,?,NULL,?,?,true,true,'MANUAL')",
+                operatorRoleId, type, OperationFixtures.operationId(jdbc, 1L, type, operationCode));
         }
     }
 
@@ -424,8 +429,10 @@ class RoleGrantVersionPgIT {
 
     private List<String> facts(Role role) {
         return jdbc.queryForList("""
-                SELECT r.code || ':' || CASE p.granted_bits WHEN 2 THEN 'VIEW' WHEN 4 THEN 'READ' ELSE p.granted_bits::text END
-                FROM role_resource_permission p JOIN resource_entity r ON r.id = p.resource_entity_id
+                SELECT r.code || ':' || op.code
+                FROM role_resource_permission p
+                JOIN resource_entity r ON r.id = p.resource_entity_id
+                JOIN operation_permission op ON op.id = p.operation_permission_id
                 WHERE p.tenant_id=1 AND p.abstract_role_id=? AND p.delete_flag=0
                   AND COALESCE(p.grant_source,'MANUAL')='MANUAL' ORDER BY r.code
                 """, String.class, role.id());

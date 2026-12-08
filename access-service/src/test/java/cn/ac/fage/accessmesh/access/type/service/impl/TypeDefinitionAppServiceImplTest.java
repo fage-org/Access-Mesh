@@ -60,6 +60,7 @@ class TypeDefinitionAppServiceImplTest {
     @Mock private cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport treeWriteLockSupport;
     @Mock private cn.ac.fage.accessmesh.common.cache.CacheService cacheService;
     @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService;
+    @Mock private cn.ac.fage.accessmesh.access.type.service.domain.OperationImplicationDomainService operationImplicationDomainService;
 
     private TypeDefinitionAppServiceImpl service;
 
@@ -73,6 +74,10 @@ class TypeDefinitionAppServiceImplTest {
             .thenReturn(java.util.Map.of());
         org.mockito.Mockito.lenient().when(subjectDomainService.selectValidRolesByIds(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
             .thenReturn(java.util.List.of());
+        // 预置 CRUD 批量插入不回填自增主键：模拟插入后按类型与编码读回（ID = typeValue*100 + 序号）
+        org.mockito.Mockito.lenient().when(operationPermissionMapper.selectByResourceTypeAndCodes(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyInt(), any()))
+            .thenAnswer(call -> presetOperations(call.getArgument(1)));
 
         cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard ownershipGuard =
             new cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard(
@@ -85,7 +90,7 @@ class TypeDefinitionAppServiceImplTest {
             resourceEntityDomainService, localProjectionDomainService, subjectDomainService,
             typeResolutionService,
             rolePermMapper, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.class), apiMappingMapper, treeWriteLockSupport, cacheService,
-            grantOriginDomainService,
+            grantOriginDomainService, operationImplicationDomainService,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
@@ -294,7 +299,8 @@ class TypeDefinitionAppServiceImplTest {
 
     @Test
     void shouldPresetCrudOperationsWhenCreatingResourceType() {
-        // T-PERM-028：resource_type 新类型联动预置 CRUD 四操作位（DDL 预置组模板同款）
+        // T-PERM-028：resource_type 新类型联动预置 CRUD 四操作（T-ACCESS-172：预置组不再占位，
+        // 覆盖关系以 UPDATE/DELETE → VIEW 蕴含边种入，与 initialize_tenant_baseline 静态类型种子同口径）
         when(engine.hasPermissionByCode(anyLong(), anyLong(), any(), any(), any()))
             .thenReturn(true);
         when(grantOriginDomainService.resolveOwnerRoleIdByBusinessKey(eq(1L), any(), any())).thenReturn(55L);
@@ -306,15 +312,28 @@ class TypeDefinitionAppServiceImplTest {
             ArgumentCaptor.forClass(List.class);
         verify(operationPermissionMapper).insertBatch(opCaptor.capture());
         List<cn.ac.fage.accessmesh.access.type.entity.OperationPermission> preset = opCaptor.getValue();
-        // 模板对齐 DDL 预置组：CREATE(1,0)/VIEW(2,0)/UPDATE(4,2)/DELETE(8,2)，resource_type=新 typeValue
-        String[][] expected = {{"CREATE", "1", "0"}, {"VIEW", "2", "0"}, {"UPDATE", "4", "2"}, {"DELETE", "8", "2"}};
-        for (int i = 0; i < 4; i++) {
-            assertEquals(expected[i][0], preset.get(i).getCode(), "第 " + i + " 条操作码");
-            assertEquals(Long.parseLong(expected[i][1]), preset.get(i).getBinaryBit());
-            assertEquals(Long.parseLong(expected[i][2]), preset.get(i).getInheritMask());
-            assertEquals(10, preset.get(i).getResourceType());
-            assertEquals(1L, preset.get(i).getTenantId());
+        assertEquals(List.of("CREATE", "VIEW", "UPDATE", "DELETE"),
+            preset.stream().map(cn.ac.fage.accessmesh.access.type.entity.OperationPermission::getCode).toList());
+        for (cn.ac.fage.accessmesh.access.type.entity.OperationPermission op : preset) {
+            assertEquals(10, op.getResourceType());
+            assertEquals(1L, op.getTenantId());
         }
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<cn.ac.fage.accessmesh.access.type.entity.OperationImplication>> edgeCaptor = ArgumentCaptor.forClass(List.class);
+        verify(operationImplicationDomainService).insertImplications(edgeCaptor.capture());
+        List<cn.ac.fage.accessmesh.access.type.entity.OperationImplication> edges = edgeCaptor.getValue();
+        // 读回的预置操作 ID：CREATE=1001 / VIEW=1002 / UPDATE=1003 / DELETE=1004
+        assertEquals(List.of(1003L, 1004L),
+            edges.stream().map(cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getParentOpId).toList());
+        assertEquals(List.of(1002L, 1002L),
+            edges.stream().map(cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getImpliedOpId).toList());
+        for (cn.ac.fage.accessmesh.access.type.entity.OperationImplication edge : edges) {
+            assertEquals(10, edge.getResourceType());
+            assertEquals(1L, edge.getTenantId());
+        }
+        // 授权根补种以读回的操作 ID 表达（CREATE/VIEW/UPDATE/DELETE 顺序）
+        verify(grantOriginDomainService).seedAuthorityRootGrants(eq(1L), eq(55L), eq(10),
+            eq(List.of(1001L, 1002L, 1003L, 1004L)), eq(100L));
     }
 
     @Test
@@ -1019,7 +1038,7 @@ class TypeDefinitionAppServiceImplTest {
 
     @Test
     void shouldCascadeOperationsAndTypeLevelGrantsOnResourceTypeDelete() {
-        // 2026-09-09 定案级联：类型软删同事务级联该类型操作定义行（含预置四操作位）+ 类型级
+        // 2026-09-09 定案级联：类型软删同事务级联该类型操作定义行（含预置四操作）+ 类型级
         // 授权行；旧实现（零级联）下两条 softDeleteBatch 均不会被触达，本用例必红
         when(engine.getDeniedResourceCodes(anyLong(), anyLong(), any(), any(), any()))
             .thenReturn(java.util.Set.of());
@@ -1047,11 +1066,13 @@ class TypeDefinitionAppServiceImplTest {
 
         service.deleteTypesByIds(1L, java.util.List.of(9L), 100L);
 
-        // 同事务软删顺序：类型行 → 操作行 → 类型级授权行（含跨类型 depend_on 子权限）
+        // 同事务软删顺序：类型行 → 操作行 → 蕴含边 → 类型级授权行（含跨类型 depend_on 子权限）
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(
-            typeDefinitionMapper, operationPermissionMapper, rolePermMapper);
+            typeDefinitionMapper, operationPermissionMapper, operationImplicationDomainService, rolePermMapper);
         order.verify(typeDefinitionMapper).softDeleteBatch(eq(1L), any(), any());
         order.verify(operationPermissionMapper).softDeleteBatch(eq(1L), eq(java.util.List.of(31L)), any());
+        // 两端操作随类型下线：该类型蕴含边物理删除（T-ACCESS-172）
+        order.verify(operationImplicationDomainService).removeByResourceTypes(1L, java.util.Set.of(5));
         order.verify(rolePermMapper).softDeleteBatch(eq(1L), eq(java.util.List.of(77L, 78L)), any());
         // 受影响角色与授权行均按被删类型值批量定位（循环单查违反 §8.4.8）
         verify(rolePermMapper).selectRoleIdsByResourceTypes(1L, java.util.Set.of(5));
@@ -1086,6 +1107,7 @@ class TypeDefinitionAppServiceImplTest {
         verify(rolePermMapper, never()).selectRoleIdsByResourceTypes(anyLong(), any());
         verify(rolePermMapper, never()).selectValidPermIdsByResourceTypes(anyLong(), any());
         verify(subjectDomainService, never()).findRoleTypesWithValidRows(anyLong(), any());
+        verify(operationImplicationDomainService, never()).removeByResourceTypes(anyLong(), any());
     }
 
     @Test
@@ -1265,7 +1287,7 @@ class TypeDefinitionAppServiceImplTest {
         verify(typeDefinitionMapper).insert(captor.capture());
         assertEquals(55L, captor.getValue().getGrantOriginRoleId());
         verify(grantOriginDomainService).seedAuthorityRootGrants(eq(1L), eq(55L), eq(10),
-            eq(List.of(1L, 2L, 4L, 8L)), eq(100L));
+            eq(List.of(1001L, 1002L, 1003L, 1004L)), eq(100L));
     }
 
     @Test
@@ -1561,5 +1583,20 @@ class TypeDefinitionAppServiceImplTest {
             new TypeUpdateReq(12L, null, null, null, null, null, null,
                 "SYNC", "disabled-other", null, null, null, null, null), 100L));
         assertEquals(AccessErrorCode.PERM_INVALID_PARAM.getCode(), ex.getErrorCode());
+    }
+    /** 模拟预置 CRUD 插入后的读回：ID = typeValue*100 + 序号（CREATE/VIEW/UPDATE/DELETE = 1..4）。 */
+    private static List<cn.ac.fage.accessmesh.access.type.entity.OperationPermission> presetOperations(int typeValue) {
+        List<cn.ac.fage.accessmesh.access.type.entity.OperationPermission> readBack = new java.util.ArrayList<>();
+        String[][] preset = {{"CREATE", "创建"}, {"VIEW", "查看"}, {"UPDATE", "更新"}, {"DELETE", "删除"}};
+        for (int i = 0; i < preset.length; i++) {
+            cn.ac.fage.accessmesh.access.type.entity.OperationPermission op = new cn.ac.fage.accessmesh.access.type.entity.OperationPermission();
+            op.setId(typeValue * 100L + i + 1);
+            op.setTenantId(1L);
+            op.setResourceType(typeValue);
+            op.setCode(preset[i][0]);
+            op.setName(preset[i][1]);
+            readBack.add(op);
+        }
+        return readBack;
     }
 }

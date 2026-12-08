@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.ac.fage.accessmesh.access.type.mapper.OperationImplicationMapper">
+
+    <!-- 锁内判环与目录新鲜读取：显式清理 MyBatis 会话一级缓存，避免命中锁前查询旧快照 -->
+    <select id="selectByTenantAndResourceTypes" flushCache="true" resultType="cn.ac.fage.accessmesh.access.type.entity.OperationImplication">
+        SELECT * FROM operation_implication
+        WHERE tenant_id = #{tenantId}
+          AND resource_type IN
+        <foreach collection="resourceTypes" item="rt" open="(" separator="," close=")">
+            #{rt}
+        </foreach>
+        ORDER BY id
+    </select>
+
+    <!-- 覆盖关系列表不带类型过滤：直接取全租户的边，类型码由调用方从边回填 -->
+    <select id="selectByTenantId" resultType="cn.ac.fage.accessmesh.access.type.entity.OperationImplication">
+        SELECT * FROM operation_implication
+        WHERE tenant_id = #{tenantId}
+        ORDER BY id
+    </select>
+
+    <!-- 操作删除引用守卫：以候选操作为任意一端的边（锁内新鲜读取，避开会话一级缓存） -->
+    <select id="selectByOperationIds" flushCache="true" resultType="cn.ac.fage.accessmesh.access.type.entity.OperationImplication">
+        SELECT * FROM operation_implication
+        WHERE tenant_id = #{tenantId}
+          AND (parent_op_id IN
+        <foreach collection="operationIds" item="opId" open="(" separator="," close=")">
+            #{opId}
+        </foreach>
+          OR implied_op_id IN
+        <foreach collection="operationIds" item="opId" open="(" separator="," close=")">
+            #{opId}
+        </foreach>
+        )
+    </select>
+
+    <!-- 移除单条有向蕴含边：按唯一键精确删除，影响行数 0 表示边不存在 -->
+    <delete id="deleteEdge">
+        DELETE FROM operation_implication
+        WHERE tenant_id = #{tenantId}
+          AND resource_type = #{resourceType}
+          AND parent_op_id = #{parentOpId}
+          AND implied_op_id = #{impliedOpId}
+    </delete>
+
+    <!-- 类型删除级联：连同两端操作一并下线的边 -->
+    <delete id="deleteByResourceTypes">
+        DELETE FROM operation_implication
+        WHERE tenant_id = #{tenantId}
+          AND resource_type IN
+        <foreach collection="resourceTypes" item="rt" open="(" separator="," close=")">
+            #{rt}
+        </foreach>
+    </delete>
+</mapper>

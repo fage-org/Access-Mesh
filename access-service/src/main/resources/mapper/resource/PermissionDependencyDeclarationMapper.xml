@@ -37,13 +37,14 @@
     <update id="saveAll">
         INSERT INTO permission_dependency_declaration
         (tenant_id,source_service,declaration_key,business_key,business_key_hash,declaration_payload,semantic_hash,
-         compile_status,reject_reason,source_resource_id,target_resource_id,source_operation_bits,required_operation_bits,
+         compile_status,reject_reason,source_resource_id,target_resource_id,source_operation_id,required_operation_ids,
          created_at,updated_at,delete_flag)
         VALUES
         <foreach collection="rows" item="r" separator=",">
             (#{r.tenantId},#{r.sourceService},#{r.declarationKey},#{r.businessKey},#{r.businessKeyHash},
              CAST(#{r.declarationPayload} AS jsonb),#{r.semanticHash},#{r.compileStatus},#{r.rejectReason},
-             #{r.sourceResourceId},#{r.targetResourceId},#{r.sourceOperationBits},#{r.requiredOperationBits},
+             #{r.sourceResourceId},#{r.targetResourceId},#{r.sourceOperationId},
+             COALESCE(CAST(#{r.requiredOperationIds} AS jsonb),'[]'::jsonb),
              #{r.createdAt},#{r.updatedAt},0)
         </foreach>
         ON CONFLICT (tenant_id,source_service,business_key_hash) WHERE delete_flag=0
@@ -51,7 +52,7 @@
           declaration_payload=EXCLUDED.declaration_payload,semantic_hash=EXCLUDED.semantic_hash,
           compile_status=EXCLUDED.compile_status,reject_reason=EXCLUDED.reject_reason,
           source_resource_id=EXCLUDED.source_resource_id,target_resource_id=EXCLUDED.target_resource_id,
-          source_operation_bits=EXCLUDED.source_operation_bits,required_operation_bits=EXCLUDED.required_operation_bits,
+          source_operation_id=EXCLUDED.source_operation_id,required_operation_ids=EXCLUDED.required_operation_ids,
           updated_at=EXCLUDED.updated_at
     </update>
     <update id="softDeleteIds">

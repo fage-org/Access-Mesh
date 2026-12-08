@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.rule.service.impl;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
@@ -76,12 +77,9 @@ class ConditionProjectionDualTrackPgIT {
 
     private static final Long TENANT = 1L;
 
-    /** resource_type 种子：CONDITION=13（操作位 CREATE=1/VIEW=2/UPDATE=4/DELETE=8）；ROLE=5（MANAGE=16） */
+    /** resource_type 种子：CONDITION=13（操作 CRUD 预置）；ROLE=5（扩展操作 MANAGE） */
     private static final int RESOURCE_TYPE_CONDITION = 13;
     private static final int RESOURCE_TYPE_ROLE = 5;
-    private static final long CONDITION_UPDATE_BIT = 4L;
-    private static final long CONDITION_VIEW_BIT = 2L;
-    private static final long ROLE_MANAGE_BIT = 16L;
 
     private static final String RULES_IP =
         "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"10.0.0.0/8\"]}}]}";
@@ -149,9 +147,9 @@ class ConditionProjectionDualTrackPgIT {
         Long creator = insertSubject("t048-op-proj", "投影操作者");
         Long creatorRole = insertBasicRole("t048-role-proj", "投影角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_CONDITION, 1L); // CONDITION:CREATE 类型级
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_CONDITION, CONDITION_UPDATE_BIT);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_CONDITION, 8L); // DELETE（remove 用）
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_CONDITION, "CREATE"); // CONDITION:CREATE 类型级
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_CONDITION, "UPDATE");
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_CONDITION, "DELETE"); // DELETE（remove 用）
         bindOperator(creator);
 
         ConditionResp created = conditionAppService.createCondition(TENANT,
@@ -192,8 +190,8 @@ class ConditionProjectionDualTrackPgIT {
         Long admin = insertSubject("t048-op-scope", "scope管理员");
         Long adminRole = insertBasicRole("t048-role-scope", "scope角色");
         insertUserRole(admin, adminRole);
-        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_CONDITION, CONDITION_UPDATE_BIT);
-        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_CONDITION, 1L); // CREATE（建条件用）
+        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_CONDITION, "UPDATE");
+        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_CONDITION, "CREATE"); // CREATE（建条件用）
         bindOperator(admin);
         conditionAppService.createCondition(TENANT,
             new ConditionCreateReq("t048-gate-a", "门禁A", RULES_IP, true, false, null), admin);
@@ -209,7 +207,7 @@ class ConditionProjectionDualTrackPgIT {
         Long scopedRole = insertBasicRole("t048-role-inst", "实例角色");
         insertUserRole(scoped, scopedRole);
         long gateAProjectionId = conditionProjectionId("t048-gate-a");
-        insertInstanceRolePerm(scopedRole, RESOURCE_TYPE_CONDITION, CONDITION_UPDATE_BIT, gateAProjectionId);
+        insertInstanceRolePerm(scopedRole, RESOURCE_TYPE_CONDITION, "UPDATE", gateAProjectionId);
         bindOperator(scoped);
         conditionAppService.updateCondition(TENANT,
             new ConditionUpdateReq("t048-gate-a", "实例改名", null, null, null, null, null), scoped);
@@ -233,8 +231,8 @@ class ConditionProjectionDualTrackPgIT {
         Long manager = insertSubject("t048-op-del", "删除操作者");
         Long managerRole = insertBasicRole("t048-role-del", "删除角色");
         insertUserRole(manager, managerRole);
-        insertScopeAllRolePerm(managerRole, RESOURCE_TYPE_CONDITION, 8L); // CONDITION:DELETE 类型级
-        insertScopeAllRolePerm(managerRole, RESOURCE_TYPE_CONDITION, 1L); // CREATE（建条件用）
+        insertScopeAllRolePerm(managerRole, RESOURCE_TYPE_CONDITION, "DELETE"); // CONDITION:DELETE 类型级
+        insertScopeAllRolePerm(managerRole, RESOURCE_TYPE_CONDITION, "CREATE"); // CREATE（建条件用）
         bindOperator(manager);
         conditionAppService.createCondition(TENANT,
             new ConditionCreateReq("t048-guard-1", "守卫一", RULES_IP, true, false, null), manager);
@@ -246,8 +244,9 @@ class ConditionProjectionDualTrackPgIT {
         // 守卫①：condition_id 挂靠引用（挂该条件的授权行评估 fail-close——静默删除=授权静默失效）
         Long holderRole = insertBasicRole("t048-role-holder", "挂靠角色");
         jdbc.update("INSERT INTO role_resource_permission "
-            + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source, condition_id) "
-            + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL', ?)", TENANT, holderRole, CONDITION_VIEW_BIT,
+            + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source, condition_id) "
+            + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL', ?)", TENANT, holderRole,
+                operationId(RESOURCE_TYPE_CONDITION, "VIEW"),
             RESOURCE_TYPE_CONDITION, guard1Id);
         assertThatThrownBy(() -> conditionAppService.deleteConditionsByCodes(TENANT, List.of("t048-guard-1"), manager))
             .isInstanceOf(BizException.class)
@@ -256,7 +255,7 @@ class ConditionProjectionDualTrackPgIT {
 
         // 守卫②：投影行下实例授权引用（CONDITION:VIEW@guard-2 实例级授权行悬空防护）
         Long instanceViewerRole = insertBasicRole("t048-role-instview", "实例查看角色");
-        insertInstanceRolePerm(instanceViewerRole, RESOURCE_TYPE_CONDITION, CONDITION_VIEW_BIT, guard2ProjectionId);
+        insertInstanceRolePerm(instanceViewerRole, RESOURCE_TYPE_CONDITION, "VIEW", guard2ProjectionId);
         assertThatThrownBy(() -> conditionAppService.deleteConditionsByCodes(TENANT, List.of("t048-guard-2"), manager))
             .isInstanceOf(BizException.class)
             .hasMessageContaining("t048-guard-2");
@@ -367,8 +366,8 @@ class ConditionProjectionDualTrackPgIT {
         Long manager = insertSubject("t048-op-mgr", "管理面操作者");
         Long managerRole = insertBasicRole("t048-role-mgr", "管理面角色");
         insertUserRole(manager, managerRole);
-        insertScopeAllRolePerm(managerRole, RESOURCE_TYPE_CONDITION, CONDITION_UPDATE_BIT);
-        insertScopeAllRolePerm(managerRole, RESOURCE_TYPE_CONDITION, 8L);
+        insertScopeAllRolePerm(managerRole, RESOURCE_TYPE_CONDITION, "UPDATE");
+        insertScopeAllRolePerm(managerRole, RESOURCE_TYPE_CONDITION, "DELETE");
         bindOperator(manager);
 
         // 三面：update / remove / detail
@@ -404,8 +403,8 @@ class ConditionProjectionDualTrackPgIT {
         Long operator = insertSubject(tag + "-op", tag + "操作者");
         Long operatorRole = insertBasicRole(tag + "-oprole", tag + "操作者角色");
         insertUserRole(operator, operatorRole);
-        enableCanGrant(insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_ROLE, ROLE_MANAGE_BIT));
-        enableCanGrant(insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONDITION, CONDITION_VIEW_BIT));
+        enableCanGrant(insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_ROLE, "MANAGE"));
+        enableCanGrant(insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONDITION, "VIEW"));
 
         String targetExternal = tag + "-target";
         Long targetRole = insertBasicRole(targetExternal, tag + "目标角色");
@@ -444,20 +443,20 @@ class ConditionProjectionDualTrackPgIT {
             TENANT, abstractUserId, targetRoleId);
     }
 
-    private long insertScopeAllRolePerm(Long roleId, int resourceType, long grantedBits) {
+    private long insertScopeAllRolePerm(Long roleId, int resourceType, String operationCode) {
         return jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL') RETURNING id",
-            Long.class, TENANT, roleId, grantedBits, resourceType);
+            Long.class, TENANT, roleId, operationId(resourceType, operationCode), resourceType);
     }
 
-    private void insertInstanceRolePerm(Long roleId, int resourceType, long grantedBits, long resourceEntityId) {
+    private void insertInstanceRolePerm(Long roleId, int resourceType, String operationCode, long resourceEntityId) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, false, 'MANUAL')",
-            TENANT, roleId, resourceEntityId, grantedBits, resourceType);
+            TENANT, roleId, resourceEntityId, operationId(resourceType, operationCode), resourceType);
     }
 
     private Map<String, Object> conditionProjectionRow(String conditionCode) {
@@ -494,5 +493,10 @@ class ConditionProjectionDualTrackPgIT {
     private long grantVersion(String roleTypeCode, String roleExternalId) {
         return roleGrantVersionDomainService.currentVersion(TENANT,
             grantVersionTypeResolution.resolveRoleId(TENANT, roleTypeCode, roleExternalId, null));
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
     }
 }

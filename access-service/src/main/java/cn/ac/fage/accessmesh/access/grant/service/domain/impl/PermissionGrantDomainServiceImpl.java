@@ -27,7 +27,7 @@ import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
+import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -238,29 +238,27 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
             resourceEntityIdByKey.put(ResourceTripleKey.of(key.resourceTypeCode(), key.resourceCode(), key.codeType()), entry.getValue());
         }
 
-        // 4. 授权条目按（类型值×操作码）与（类型值×操作码×实体）索引（位覆盖语义：授予操作覆盖目标操作即匹配）
+        // 4. 授权条目按（类型值×操作码）与（类型值×操作码×实体）索引（传递覆盖语义：授予操作的覆盖闭包含目标操作即匹配）
         //    授予目录领域自查（T-PERM-091 拍板 B：引擎仅回事实，操作定义装载留领域侧——目标操作与
-        //    授予目录都不经引擎描述块，写路径 I/O 与旧形态持平）
+        //    授予目录都不经引擎描述块，目录装载在操作定义之外多读一次蕴含边）；覆盖闭包按蕴含边计算（T-ACCESS-172）
         Set<Integer> operatorEntryTypes = operatorEntries.stream()
             .map(GrantFact::resourceType).filter(Objects::nonNull)
             .collect(Collectors.toCollection(LinkedHashSet::new));
-        Map<String, OperationPermission> grantedOpIndex = OperationPermissionUtils
-            .indexByResourceTypeAndBinaryBit(operationPermissionDomainService
-                .selectByTenantAndResourceTypes(tenantId, operatorEntryTypes));
+        Map<Integer, OperationCatalog> catalogs = operationPermissionDomainService
+            .selectCatalogsByResourceTypes(tenantId, operatorEntryTypes);
         Map<String, List<GrantFact>> entriesByOpKey = new HashMap<>();
         Map<String, List<GrantFact>> entriesByOpAndEntity = new HashMap<>();
         for (GrantFact perm : operatorEntries) {
-            if (perm.resourceType() == null || perm.grantedBits() == null) {
+            if (perm.resourceType() == null || perm.operationPermissionId() == null) {
                 continue;
             }
-            OperationPermission grantedOp = grantedOpIndex.get(
-                BusinessKeyUtil.operationBitKey(perm.resourceType(), perm.grantedBits()));
-            if (grantedOp == null) {
+            OperationCatalog catalog = catalogs.get(perm.resourceType());
+            if (catalog == null) {
                 continue;
             }
             for (OperationPermission targetOp : targetOpByKey.values()) {
                 if (!Objects.equals(targetOp.getResourceType(), perm.resourceType())
-                    || !OperationPermissionUtils.covers(grantedOp, targetOp)) {
+                    || !catalog.covers(perm.operationPermissionId(), targetOp.getId())) {
                     continue;
                 }
                 String opKey = BusinessKeyUtil.operationCodeKey(perm.resourceType(), targetOp.getCode());
@@ -315,9 +313,9 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
                 continue;
             }
             validateGrantAttributes(permission);
-            if (!isSingleOperationBit(permission.getGrantedBits())) {
+            if (permission.getOperationPermissionId() == null) {
                 throw new BizException(AccessErrorCode.VALIDATION_FAILED.getCode(),
-                    "MANUAL permission must contain exactly one operation bit");
+                    "MANUAL permission must reference exactly one operation");
             }
             if (!occupied.add(ManualGrantKey.of(permission))) {
                 throw new BizException(AccessErrorCode.DIRECT_PERMISSION_CONFLICT.getCode(),
@@ -410,7 +408,7 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
      * <p>
      * 仅失败路径触发（成功键零额外查询）；内置类型不参与（零可转授行是 T-PERM-027 转授链
      * 收窄的设计状态，非种子缺失）。覆盖/范围匹配语义与 {@link #evaluateGrantPermission}
-     * 逐分支镜像（scopeAll 键只认 scopeAll 行；实例键认 scopeAll 行或同实例行；位覆盖 covers）。
+     * 逐分支镜像（scopeAll 键只认 scopeAll 行；实例键认 scopeAll 行或同实例行；传递覆盖 covers）。
      * </p>
      */
     private void refineGrantOriginMissing(Long tenantId, Map<GrantCheckKey, GrantCheckResult> results,
@@ -436,7 +434,7 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
         if (customTypeValues.isEmpty()) {
             return;
         }
-        // 候选行（租户级任意角色）+ 失败类型操作定义索引（覆盖判定）
+        // 候选行（租户级任意角色）+ 失败类型操作目录（覆盖闭包判定）
         Set<Long> failedInstanceEntityIds = delegationFailedKeys.keySet().stream()
             .filter(key -> !key.scopeAll() && key.resourceCode() != null && !key.resourceCode().isBlank())
             .map(key -> resourceEntityIdByKey.get(
@@ -445,9 +443,8 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
             .collect(Collectors.toCollection(LinkedHashSet::new));
         List<RoleResourcePermission> candidates = roleResourcePermissionMapper
             .selectGrantableCoveringCandidates(tenantId, customTypeValues, failedInstanceEntityIds);
-        Map<String, OperationPermission> candidateOpsByBit = OperationPermissionUtils
-            .indexByResourceTypeAndBinaryBit(operationPermissionDomainService
-                .selectByTenantAndResourceTypes(tenantId, customTypeValues));
+        Map<Integer, OperationCatalog> customCatalogs = operationPermissionDomainService
+            .selectCatalogsByResourceTypes(tenantId, customTypeValues);
         for (Map.Entry<GrantCheckKey, GrantCheckResult> entry : delegationFailedKeys.entrySet()) {
             GrantCheckKey key = entry.getKey();
             Integer typeValue = resourceTypeByCode.get(key.resourceTypeCode());
@@ -462,17 +459,16 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
             Long keyEntityId = key.scopeAll() ? null : resourceEntityIdByKey.get(
                 ResourceTripleKey.of(key.resourceTypeCode(), key.resourceCode(), key.codeType()));
             boolean originExists = candidates.stream().anyMatch(row -> grantableRowCovers(
-                row, targetOp, candidateOpsByBit, key.scopeAll(), keyEntityId));
+                row, targetOp, customCatalogs.get(typeValue), key.scopeAll(), keyEntityId));
             if (!originExists) {
                 results.put(key, new GrantCheckResult(false, "TYPE_GRANT_ORIGIN_MISSING"));
             }
         }
     }
 
-    /** 候选行是否构成键的授权根（范围匹配 + 位覆盖，与 evaluateGrantPermission 同口径镜像） */
+    /** 候选行是否构成键的授权根（范围匹配 + 传递覆盖，与 evaluateGrantPermission 同口径镜像） */
     private boolean grantableRowCovers(RoleResourcePermission row, OperationPermission targetOp,
-                                       Map<String, OperationPermission> opsByBit,
-                                       boolean keyScopeAll, Long keyEntityId) {
+                                       OperationCatalog catalog, boolean keyScopeAll, Long keyEntityId) {
         if (keyScopeAll && !Boolean.TRUE.equals(row.getScopeAll())) {
             return false;
         }
@@ -480,9 +476,8 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
                 && !Objects.equals(row.getResourceEntityId(), keyEntityId)) {
             return false;
         }
-        OperationPermission grantedOp = opsByBit.get(
-            BusinessKeyUtil.operationBitKey(row.getResourceType(), row.getGrantedBits()));
-        return grantedOp != null && OperationPermissionUtils.covers(grantedOp, targetOp);
+        return catalog != null && row.getOperationPermissionId() != null
+            && catalog.covers(row.getOperationPermissionId(), targetOp.getId());
     }
 
     /**
@@ -504,16 +499,12 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
             || GrantSource.MANUAL.getValue().equals(permission.getGrantSource()));
     }
 
-    private boolean isSingleOperationBit(Long grantedBits) {
-        return grantedBits != null && grantedBits > 0 && (grantedBits & (grantedBits - 1)) == 0;
-    }
-
     private record ManualGrantKey(
         Long tenantId,
         Long roleId,
         Long resourceEntityId,
         Integer resourceType,
-        Long grantedBits,
+        Long operationPermissionId,
         Long dependOn,
         boolean scopeAll
     ) {
@@ -523,7 +514,7 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
                 permission.getAbstractRoleId(),
                 permission.getResourceEntityId(),
                 permission.getResourceType(),
-                permission.getGrantedBits(),
+                permission.getOperationPermissionId(),
                 permission.getDependOn(),
                 Boolean.TRUE.equals(permission.getScopeAll())
             );

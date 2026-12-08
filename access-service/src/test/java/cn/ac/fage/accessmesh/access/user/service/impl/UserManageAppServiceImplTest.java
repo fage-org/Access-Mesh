@@ -328,7 +328,7 @@ class UserManageAppServiceImplTest {
         verify(abstractUserMapper).update(any(AbstractUser.class));
     }
 
-    /** T-PERM-067（Q-002 收窄）：自身 enabled 变更不豁免——零 USER:ENABLE 操作位被拒
+    /** T-PERM-067（Q-002 收窄）：自身 enabled 变更不豁免——零 USER:ENABLE 授权被拒
      * （旧实现自身整段跳过门禁，本用例必红）。 */
     @Test
     void shouldRejectSelfEnabledChangeWithoutEnableBit() {

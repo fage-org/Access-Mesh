@@ -46,8 +46,8 @@ public final class AutoGrantFacts {
         return GrantSource.AUTHORITY_ROOT.getValue().equals(row.getGrantSource());
     }
 
-    /** 完整事实键（资源实体 + canonical 操作位 + 条件身份；conditionId=null 为无条件变体）。 */
+    /** 完整事实键（资源实体 + 操作 ID + 条件身份；conditionId=null 为无条件变体）。 */
     public static AutoGrantDerivation.Fact factOf(RoleResourcePermission row) {
-        return new AutoGrantDerivation.Fact(row.getResourceEntityId(), row.getGrantedBits(), row.getConditionId());
+        return new AutoGrantDerivation.Fact(row.getResourceEntityId(), row.getOperationPermissionId(), row.getConditionId());
     }
 }

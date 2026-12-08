@@ -13,14 +13,17 @@ import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomai
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard;
 import cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainService;
+import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.common.exception.SystemException;
 import cn.ac.fage.accessmesh.perm.common.dto.req.PermissionManifestReq.ResourceKey;
+import cn.ac.fage.accessmesh.perm.common.util.BusinessKeyUtil;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -100,7 +103,7 @@ public class DependencyCompilationDomainService {
         List<DependencyCompiler.Edge> retained = input.existingEdges().stream()
                 .filter(e -> !service.equals(e.getOwnerServiceCode()))
                 .map(e -> new DependencyCompiler.Edge(e.getResourceEntityId(), e.getDependsOnResourceEntityId(),
-                        e.getSourceOperationBits(), e.getRequiredOperationBits())).toList();
+                        e.getSourceOperationId(), e.getRequiredOperationId())).toList();
         Set<String> stable = declarations.stream().filter(d -> {
             var row = old.get(d.businessKey());
             return row != null && PermissionDependencyDeclaration.COMPILE_STATUS_RESOLVED.equals(row.getCompileStatus())
@@ -110,13 +113,16 @@ public class DependencyCompilationDomainService {
                 input.operations(), retained, stable);
     }
 
-    private record EdgeKey(String service, Long source, Long target, Long trigger) {}
+    /** 边↔诊断声明对账键：服务 + 源/目标资源 + 触发操作 + 目标操作（与编译边唯一索引同维度）。 */
+    private record EdgeKey(String service, Long source, Long target, Long trigger, Long required) {}
     public void replaceGraphs(Long tenantId, Map<String, List<DependencyCompiler.Edge>> graphs, LocalDateTime now) {
         Map<EdgeKey, Long> diagnosticIds = new HashMap<>();
         for (var row : loadScopes(tenantId, graphs.keySet())) {
             if (PermissionDependencyDeclaration.COMPILE_STATUS_RESOLVED.equals(row.getCompileStatus())) {
-                diagnosticIds.putIfAbsent(new EdgeKey(row.getSourceService(),
-                        row.getSourceResourceId(), row.getTargetResourceId(), row.getSourceOperationBits()), row.getId());
+                for (Long required : DependencyOperationIds.parse(row.getRequiredOperationIds())) {
+                    diagnosticIds.putIfAbsent(new EdgeKey(row.getSourceService(), row.getSourceResourceId(),
+                            row.getTargetResourceId(), row.getSourceOperationId(), required), row.getId());
+                }
             }
         }
         List<String> services = new ArrayList<>(graphs.keySet());
@@ -129,9 +135,10 @@ public class DependencyCompilationDomainService {
                 row.setTenantId(tenantId);
                 row.setResourceEntityId(edge.sourceId());
                 row.setDependsOnResourceEntityId(edge.targetId());
-                row.setSourceOperationBits(edge.sourceOperationBits());
-                row.setRequiredOperationBits(edge.requiredOperationBits());
-                row.setDeclarationId(diagnosticIds.get(new EdgeKey(service, edge.sourceId(), edge.targetId(), edge.sourceOperationBits())));
+                row.setSourceOperationId(edge.sourceOperationId());
+                row.setRequiredOperationId(edge.requiredOperationId());
+                row.setDeclarationId(diagnosticIds.get(new EdgeKey(service, edge.sourceId(), edge.targetId(),
+                        edge.sourceOperationId(), edge.requiredOperationId())));
                 row.setOwnerServiceCode(service);
                 row.setMaintainSource(ResourceDependency.MAINTAIN_SOURCE_MANIFEST);
                 row.setCreatedAt(now);
@@ -158,7 +165,7 @@ public class DependencyCompilationDomainService {
     public List<DependencyCompiler.Edge> loadCompiledEdges(Long tenantId) {
         return edgeMapper.selectByTenantId(tenantId).stream()
                 .map(e -> new DependencyCompiler.Edge(e.getResourceEntityId(), e.getDependsOnResourceEntityId(),
-                        e.getSourceOperationBits(), e.getRequiredOperationBits())).toList();
+                        e.getSourceOperationId(), e.getRequiredOperationId())).toList();
     }
 
     /**
@@ -166,11 +173,88 @@ public class DependencyCompilationDomainService {
      * <p>
      * 与 {@link #loadCompiledEdges} 同口径：无缓存直读、不声明独立事务，grant 能力包经
      * 本方法读取（跨包不互读 mapper）。REJECTED 行含 rejectReason 供诊断；RESOLVED 行
-     * 携带编译键（source/target/触发位）供边↔声明对账。
+     * 携带编译键（source/target/触发操作 ID 与目标操作 ID 集合）供边↔声明对账。
      * </p>
      */
     public List<PermissionDependencyDeclaration> loadDeclarations(Long tenantId) {
         return declarationMapper.selectByTenantId(tenantId);
+    }
+
+    /**
+     * 操作删除引用守卫（T-ACCESS-172）：任一候选操作被有效依赖声明或编译边引用时整批拒绝。
+     * 编译边与 RESOLVED 声明按操作 ID 匹配；降级为 REJECTED 的声明没有解析后的操作 ID
+     * （触发操作列为 NULL、目标操作集合为空数组），按声明原文的操作码匹配候选操作的业务键
+     * （类型码:操作码），与类型删除按声明原文回收同口径。声明行量小，在内存比对；
+     * 调用方持有资源树锁。
+     */
+    public void assertOperationsUnreferenced(Long tenantId, Set<Long> operationIds) {
+        if (operationIds == null || operationIds.isEmpty()) return;
+        List<PermissionDependencyDeclaration> declarations = declarationMapper.selectByTenantId(tenantId);
+        // 业务键要读类型定义与操作行：只在存在未解析声明时才取
+        Set<String> operationKeys = declarations.stream().anyMatch(DependencyCompilationDomainService::unresolved)
+                ? operationKeys(tenantId, operationIds) : Set.of();
+        List<Long> referencingDeclarations = declarations.stream()
+                .filter(row -> references(row.getSourceOperationId(), operationIds)
+                        || DependencyOperationIds.parse(row.getRequiredOperationIds()).stream().anyMatch(operationIds::contains)
+                        || (unresolved(row) && !operationKeys.isEmpty() && namesAnyOperation(row, operationKeys)))
+                .map(PermissionDependencyDeclaration::getId).sorted().toList();
+        List<Long> referencingEdges = edgeMapper.selectByTenantId(tenantId).stream()
+                .filter(edge -> references(edge.getSourceOperationId(), operationIds)
+                        || references(edge.getRequiredOperationId(), operationIds))
+                .map(ResourceDependency::getId).sorted().toList();
+        if (!referencingDeclarations.isEmpty() || !referencingEdges.isEmpty()) {
+            throw new BizException(AccessErrorCode.OPERATION_REFERENCED.getCode(),
+                    AccessErrorCode.OPERATION_REFERENCED.getMessage() + " (dependency declarations="
+                            + referencingDeclarations + ", compiled edges=" + referencingEdges + ")");
+        }
+    }
+
+    /** 未解析出操作 ID 的声明行（降级为 REJECTED）：操作引用只能按声明原文判定。 */
+    private static boolean unresolved(PermissionDependencyDeclaration row) {
+        return !PermissionDependencyDeclaration.COMPILE_STATUS_RESOLVED.equals(row.getCompileStatus());
+    }
+
+    /** 声明原文是否点名候选操作：源资源的触发操作码或目标资源的要求操作码（各按自己的资源类型码）。 */
+    private boolean namesAnyOperation(PermissionDependencyDeclaration row, Set<String> operationKeys) {
+        DependencyCompiler.Declaration declaration = normalizer.readDeclaration(row.getDeclarationPayload());
+        boolean trigger = declaration.source() != null && declaration.sourceOperationCode() != null
+                && operationKeys.contains(BusinessKeyUtil.operationCodeKey(
+                    declaration.source().resourceTypeCode(), declaration.sourceOperationCode()));
+        return trigger || (declaration.target() != null && declaration.requiredOperationCodes().stream().anyMatch(code ->
+                operationKeys.contains(BusinessKeyUtil.operationCodeKey(declaration.target().resourceTypeCode(), code))));
+    }
+
+    /** 候选操作的业务键集合（类型码:操作码）；类型定义已不存在时该操作无法被声明原文按类型码命中。 */
+    private Set<String> operationKeys(Long tenantId, Set<Long> operationIds) {
+        Map<Integer, String> typeCodeByValue = new HashMap<>();
+        for (var type : types.selectByTenantAndTypeKey(tenantId, "resource_type")) {
+            typeCodeByValue.put(type.getTypeValue(), type.getTypeCode());
+        }
+        Set<String> keys = new HashSet<>();
+        for (OperationPermission operation : operations.selectValidByIds(tenantId, operationIds)) {
+            String typeCode = typeCodeByValue.get(operation.getResourceType());
+            if (typeCode != null && operation.getCode() != null) {
+                keys.add(BusinessKeyUtil.operationCodeKey(typeCode, operation.getCode()));
+            }
+        }
+        return keys;
+    }
+
+    private static boolean references(Long operationId, Set<Long> operationIds) {
+        return operationId != null && operationIds.contains(operationId);
+    }
+
+    /**
+     * 只读判环：在租户现有编译图上追加 source→target 是否成环，与编译判环同一实现
+     * （{@link IncrementalTopologicalOrder} 迭代式增量拓扑序）。不取写锁，读到的是调用时刻的图。
+     */
+    public boolean wouldFormCycle(Long tenantId, Long sourceId, Long targetId) {
+        Map<Long, Set<Long>> adjacency = new HashMap<>();
+        for (ResourceDependency edge : edgeMapper.selectByTenantId(tenantId)) {
+            adjacency.computeIfAbsent(edge.getResourceEntityId(), ignored -> new HashSet<>())
+                    .add(edge.getDependsOnResourceEntityId());
+        }
+        return IncrementalTopologicalOrder.of(adjacency).wouldFormCycle(sourceId, targetId);
     }
 
     public PermissionDependencyDeclaration toRow(Long tenantId, String service, DependencyCompiler.Resolution resolution, LocalDateTime now) {        var d = resolution.declaration();
@@ -186,11 +270,14 @@ public class DependencyCompilationDomainService {
                 ? PermissionDependencyDeclaration.COMPILE_STATUS_RESOLVED
                 : PermissionDependencyDeclaration.COMPILE_STATUS_REJECTED);
         row.setRejectReason(resolution.reason());
-        if (resolution.edge() != null) {
-            row.setSourceResourceId(resolution.edge().sourceId());
-            row.setTargetResourceId(resolution.edge().targetId());
-            row.setSourceOperationBits(resolution.edge().sourceOperationBits());
-            row.setRequiredOperationBits(resolution.edge().requiredOperationBits());
+        // 目标操作集合恒写非空 jsonb（列 NOT NULL）：REJECTED 行落空数组，RESOLVED 行为声明展开的目标操作
+        row.setRequiredOperationIds(DependencyOperationIds.format(resolution.edges().stream()
+                .map(DependencyCompiler.Edge::requiredOperationId).toList()));
+        if (!resolution.edges().isEmpty()) {
+            DependencyCompiler.Edge edge = resolution.edges().getFirst();
+            row.setSourceResourceId(edge.sourceId());
+            row.setTargetResourceId(edge.targetId());
+            row.setSourceOperationId(edge.sourceOperationId());
         }
         row.setCreatedAt(now);
         row.setUpdatedAt(now);
@@ -240,6 +327,16 @@ public class DependencyCompilationDomainService {
             stateMapper.softDeleteByServices(tenantId, batch, now);
         });
         return affected;
+    }
+
+    /**
+     * 操作蕴含边增删定位面（T-ACCESS-172）：蕴含边变更不改变依赖声明的编译状态与编译边，
+     * 仅改变该类型源资源触发出边时的操作覆盖判定。直接返回编译图中源资源属于该类型的实体集合，
+     * 供调用方定向重算受影响角色 AUTO_DEP，不重写编译图、不标记 service_manifest_sync.is_dirty。
+     */
+    public Set<Long> selectAffectedEntitiesForImplicationChange(Long tenantId, Integer resourceType) {
+        if (resourceType == null) return Set.of();
+        return new LinkedHashSet<>(edgeMapper.selectSourceEntityIdsBySourceResourceType(tenantId, resourceType));
     }
 
     /**

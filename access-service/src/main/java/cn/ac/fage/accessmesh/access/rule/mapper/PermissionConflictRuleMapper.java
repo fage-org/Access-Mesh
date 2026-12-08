@@ -84,4 +84,14 @@ public interface PermissionConflictRuleMapper extends BaseMapper<PermissionConfl
      */
     List<PermissionConflictRule> selectValidByIds(@Param("tenantId") Long tenantId,
                                                    @Param("ids") java.util.Set<Long> ids);
+
+    /**
+     * 查询以候选操作为任意一端的有效 PERM_MUTEX 规则（操作删除引用守卫；operationIds 不可为空）
+     *
+     * @param tenantId     租户ID
+     * @param operationIds 操作 ID 集合
+     * @return 冲突规则列表
+     */
+    List<PermissionConflictRule> selectPermMutexByOperationIds(@Param("tenantId") Long tenantId,
+                                                                @Param("operationIds") java.util.Set<Long> operationIds);
 }

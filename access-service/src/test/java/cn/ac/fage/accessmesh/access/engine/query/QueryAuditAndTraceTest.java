@@ -72,7 +72,8 @@ class QueryAuditAndTraceTest {
     private final SubjectDomainService subjects = mock(SubjectDomainService.class);
     private final CacheService cache = mock(CacheService.class);
     private final RecordingMetrics metrics = new RecordingMetrics();
-    private final List<OperationPermission> definitions = new ArrayList<>();
+    /** 操作目录夹具（定义 + 蕴含边）；每用例 setup 重建。 */
+    private final CatalogFixture catalog = new CatalogFixture();
     private final List<RoleResourcePermission> scopeRows = new ArrayList<>();
     private final List<RoleResourcePermission> instanceRows = new ArrayList<>();
     private final Clock clock = Clock.fixed(Instant.parse("2026-09-26T02:00:00Z"), ZoneOffset.UTC);
@@ -80,21 +81,19 @@ class QueryAuditAndTraceTest {
 
     @BeforeEach
     void setup() {
-        definitions.add(operation(11, 1, "VIEW", 2, 0));
-        definitions.add(operation(12, 1, "UPDATE", 4, 2));
-        definitions.add(operation(21, 2, "VIEW", 2, 0));
-        definitions.add(operation(22, 2, "UPDATE", 4, 0));
+        catalog.clear();
+        catalog.add(11, 1, "VIEW");
+        catalog.add(12, 1, "UPDATE", 11L); // UPDATE 覆盖 VIEW
+        catalog.add(21, 2, "VIEW");
+        catalog.add(22, 2, "UPDATE");
         when(types.batchResolveTypeValues(eq(1L), eq("resource_type"), anySet())).thenAnswer(i -> {
             Set<String> requested = i.getArgument(2);
             return Map.of("REPORT", 1, "USER", 2).entrySet().stream().filter(e -> requested.contains(e.getKey()))
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
         });
-        when(operations.selectByTenantAndResourceTypes(eq(1L), anySet())).thenAnswer(i -> {
-            Set<Integer> requested = i.getArgument(1);
-            return definitions.stream().filter(op -> requested.contains(op.getResourceType())).toList();
-        });
-        when(grants.selectScopeAllPermsByBitsBatch(eq(1L), anySet(), anyList())).thenAnswer(i -> List.copyOf(scopeRows));
-        when(grants.selectInstancePermsByBitsBatch(eq(1L), anySet(), anySet(), anyList())).thenAnswer(i -> {
+        catalog.stub(operations);
+        when(grants.selectScopeAllPermsByOperationsBatch(eq(1L), anySet(), anyList())).thenAnswer(i -> List.copyOf(scopeRows));
+        when(grants.selectInstancePermsByOperationsBatch(eq(1L), anySet(), anySet(), anyList())).thenAnswer(i -> {
             Set<Long> ids = i.getArgument(2);
             return instanceRows.stream().filter(r -> ids.contains(r.getResourceEntityId())).toList();
         });
@@ -111,7 +110,7 @@ class QueryAuditAndTraceTest {
         var conditions = new PermissionConditionDomainServiceImpl(conditionMapper,
             mock(RoleResourcePermissionDomainService.class), JsonMapper.builder().configureForJackson2().build(), cache);
         var conflicts = new PermissionConflictDomainServiceImpl(rules, cache,
-            JsonMapper.builder().configureForJackson2().build(), operations, subjects);
+            JsonMapper.builder().configureForJackson2().build(), subjects);
         return new QueryExecutionEngine(clock,
             new QueryReadSupport(types, operations, resources, roleMapper, grants, cache, new RolePermEntryMapper(), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class)),
             subjects, conditions, conflicts, resourceMapper, new QueryAuditCollector(),
@@ -121,22 +120,15 @@ class QueryAuditAndTraceTest {
     /** 新核心直连的互斥评估器（describeRules 契约锁用）。 */
     cn.ac.fage.accessmesh.access.engine.core.BatchPermMutexEvaluator mutexEvaluator() {
         var conflicts = new PermissionConflictDomainServiceImpl(rules, cache,
-            JsonMapper.builder().configureForJackson2().build(), operations, subjects);
-        return conflicts.openBatchMutexEvaluator(1L, requested -> definitions.stream()
-            .filter(op -> requested.contains(op.getResourceType())).toList());
+            JsonMapper.builder().configureForJackson2().build(), subjects);
+        return conflicts.openBatchMutexEvaluator(1L);
     }
 
-    static OperationPermission operation(long id, int type, String code, long bit, long inherit) {
-        OperationPermission op = new OperationPermission();
-        op.setId(id); op.setTenantId(1L); op.setResourceType(type); op.setCode(code);
-        op.setBinaryBit(bit); op.setInheritMask(inherit);
-        return op;
-    }
-
-    static RoleResourcePermission grant(long id, int type, Long entity, long bits) {
+    /** 授权行夹具：操作列存目录中（类型, 操作码）对应的操作 ID。 */
+    RoleResourcePermission grant(long id, int type, Long entity, String operationCode) {
         RoleResourcePermission row = new RoleResourcePermission();
         row.setId(id); row.setTenantId(1L); row.setAbstractRoleId(10L); row.setResourceType(type);
-        row.setResourceEntityId(entity); row.setGrantedBits(bits);
+        row.setResourceEntityId(entity); row.setOperationPermissionId(catalog.operationId(type, operationCode));
         row.setScopeAll(entity == null); row.setCanGrant(false); row.setGrantSource("MANUAL");
         return row;
     }
@@ -205,8 +197,8 @@ class QueryAuditAndTraceTest {
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     void should_logJudgementSubjectInEvidenceLine(boolean userSubject) {
         permMutexRules(permRule(90L, 11L, 12L));
-        instanceRows.add(grant(101, 1, 100L, 2));
-        instanceRows.add(grant(102, 1, 100L, 4));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
+        instanceRows.add(grant(102, 1, 100L, "UPDATE"));
         if (userSubject) when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L));
         var item = QueryItem.decision("a", target(clause(100)), OutputSpec.minimal());
         var evidence = executeWithEvidence(() -> userSubject ? executeAsUser(500L, item) : execute(item));
@@ -218,8 +210,8 @@ class QueryAuditAndTraceTest {
     @Test
     void should_collectOnlyTriggeredRules_whenMultipleRulesLoadedButOneEndAbsent() {
         permMutexRules(permRule(90L, 11L, 12L), permRule(91L, 11L, 21L));
-        instanceRows.add(grant(101, 1, 100L, 2));
-        instanceRows.add(grant(102, 1, 100L, 4));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
+        instanceRows.add(grant(102, 1, 100L, "UPDATE"));
         var evidence = executeWithEvidence(() -> execute(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())));
         assertThat(((DecisionResult) evidence.result().orderedResults().get(0)).outcome())
             .isEqualTo(DecisionResult.Decision.DENY);
@@ -234,10 +226,10 @@ class QueryAuditAndTraceTest {
     @Test
     void should_keepItemAndStageDimensions_whenDuplicateKeysAndBothStagesHitSameRule() {
         permMutexRules(permRule(90L, 11L, 12L));
-        scopeRows.add(grant(103, 1, null, 2));
-        scopeRows.add(grant(104, 1, null, 4));
-        instanceRows.add(grant(101, 1, 100L, 2));
-        instanceRows.add(grant(102, 1, 100L, 4));
+        scopeRows.add(grant(103, 1, null, "VIEW"));
+        scopeRows.add(grant(104, 1, null, "UPDATE"));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
+        instanceRows.add(grant(102, 1, 100L, "UPDATE"));
         var fallback = new TargetSet(List.of(clause(100)), Inheritance.SELF, TypeFallback.ALLOW, null);
         var evidence = executeWithEvidence(() -> execute(QueryItem.decision("key-a", fallback, OutputSpec.minimal()),
             QueryItem.decision("key-b", fallback, OutputSpec.minimal())));
@@ -257,15 +249,16 @@ class QueryAuditAndTraceTest {
         permMutexRules(permRule(90L, 11L, 12L));
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
-        // 父 900 行 bits6=VIEW+UPDATE 复合位（互斥精确查表排除）＝父判定幸存者；
+        // 父 900 行授 MANAGE（经蕴含边覆盖 VIEW 与 UPDATE；不是互斥规则端点）＝父判定幸存者；
         // 102/103 为父场景互斥两端 → 父 INSTANCE 阶段命中规则 90（一条父证据关联根项）。
-        instanceRows.add(grant(900, 1, 900L, 6));
-        instanceRows.add(grant(102, 1, 900L, 2));
-        instanceRows.add(grant(103, 1, 900L, 4));
+        catalog.add(13, 1, "MANAGE", 12L); // MANAGE → UPDATE → VIEW
+        instanceRows.add(grant(900, 1, 900L, "MANAGE"));
+        instanceRows.add(grant(102, 1, 900L, "VIEW"));
+        instanceRows.add(grant(103, 1, 900L, "UPDATE"));
         // 子：101 依赖父命中权限 900（绑定保留）、105 独立主行 → 子阶段两端同场命中规则 90。
-        instanceRows.add(grant(101, 1, 100L, 2));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
         instanceRows.get(3).setDependOn(900L);
-        instanceRows.add(grant(105, 1, 100L, 4));
+        instanceRows.add(grant(105, 1, 100L, "UPDATE"));
         var parent = new ParentRequirement("REPORT", new ByEntityId(900L), Set.of("VIEW", "UPDATE"));
         var evidence = executeWithEvidence(() -> executeAsUser(500L, QueryItem.decision("root",
             new TargetSet(List.of(clause(100)), Inheritance.SELF, TypeFallback.DISALLOW, parent),
@@ -286,10 +279,10 @@ class QueryAuditAndTraceTest {
     @Test
     void should_keepTechnicalFailureAndMarkEvidenceIncomplete_whenLaterLoadFails() {
         permMutexRules(permRule(90L, 11L, 12L));
-        scopeRows.add(grant(103, 1, null, 2));
-        scopeRows.add(grant(104, 1, null, 4));
-        instanceRows.add(grant(101, 1, 100L, 2));
-        when(grants.selectInstancePermsByBitsBatch(eq(1L), anySet(), anySet(), anyList()))
+        scopeRows.add(grant(103, 1, null, "VIEW"));
+        scopeRows.add(grant(104, 1, null, "UPDATE"));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
+        when(grants.selectInstancePermsByOperationsBatch(eq(1L), anySet(), anySet(), anyList()))
             .thenThrow(new IllegalStateException("instance database down"));
         var fallback = new TargetSet(List.of(clause(100)), Inheritance.SELF, TypeFallback.ALLOW, null);
         try (var logs = LogCapture.warn(QueryAuditCollector.class)) {
@@ -310,7 +303,7 @@ class QueryAuditAndTraceTest {
     @Test
     void should_wrapRuleLoadingFailureAsTechnicalException_notPlainDenyOrEmptyList() {
         when(rules.selectByConflictType(eq(1L), eq("PERM_MUTEX"))).thenThrow(new IllegalStateException("rule db down"));
-        instanceRows.add(grant(101, 1, 100L, 2));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
         try (var logs = LogCapture.warn(QueryAuditCollector.class)) {
             assertThatThrownBy(() -> execute(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())))
                 .as("X01：规则装载故障=技术异常，不是 DENY")
@@ -325,7 +318,7 @@ class QueryAuditAndTraceTest {
 
     @Test
     void should_notReturnPartialFacts_whenLateProjectionLoadFails() {
-        instanceRows.add(grant(101, 1, 100L, 2));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
         when(resources.selectValidByIds(eq(1L), anySet())).thenThrow(new IllegalStateException("budget exceeded"));
         var output = new OutputSpec(FactDetail.KEPT, true, true, false, PresentationExpansion.NONE, Set.of(), false);
         var item = QueryItem.facts("a", target(clause(100)), Evaluation.full(), output);
@@ -362,7 +355,7 @@ class QueryAuditAndTraceTest {
     void should_emitSingleDebugSummaryPerExecution_whenNoThresholdCrossed() {
         var appender = attachSummaryAppender();
         try {
-            scopeRows.add(grant(101, 1, null, 2));
+            scopeRows.add(grant(101, 1, null, "VIEW"));
             execute(QueryItem.decision("a", new TargetSet(List.of(clause(100)), Inheritance.SELF,
                 TypeFallback.ALLOW, null), OutputSpec.minimal()));
             var summaries = appender.events().stream().filter(e -> e.getLevel() == Level.DEBUG
@@ -382,8 +375,8 @@ class QueryAuditAndTraceTest {
         engine = newEngine(metrics, new EngineLimits(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, java.time.Duration.ZERO));
         var appender = attachSummaryAppender();
         try {
-            scopeRows.add(grant(101, 1, null, 2));
-            scopeRows.add(grant(102, 1, null, 4));
+            scopeRows.add(grant(101, 1, null, "VIEW"));
+            scopeRows.add(grant(102, 1, null, "UPDATE"));
             // 授权读取量 2 跨过观测线 1：继续完整执行，同次仅一条 WARN（不再 DEBUG、不再失败）
             execute(QueryItem.decision("a", new TargetSet(List.of(clause(100)), Inheritance.SELF,
                 TypeFallback.ALLOW, null), OutputSpec.minimal()));
@@ -439,8 +432,8 @@ class QueryAuditAndTraceTest {
         permMutexRules(permRule(90L, 11L, 12L));
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
-        instanceRows.add(grant(101, 1, 100L, 2));
-        instanceRows.add(grant(102, 1, 100L, 4));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
+        instanceRows.add(grant(102, 1, 100L, "UPDATE"));
         var request = new QueryRequest(1L, new User(500L), CallerContext.of(null), ReadOptions.defaults(),
             List.of(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())));
         assertThat(executeWithEvidence(() -> engine.execute(request)).lines()).hasSize(2)
@@ -457,7 +450,7 @@ class QueryAuditAndTraceTest {
     void should_resubmitRolePairEvidence_withinDedupWindow_afterOutputFailureRolledBackMark() {
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
-        instanceRows.add(grant(101, 1, 100L, 2));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
         var recorder = new RecordingAppender();
         var failing = new FailingAppender(1);
         attachEvidenceAppenders(recorder, failing);
@@ -505,8 +498,8 @@ class QueryAuditAndTraceTest {
     @Test
     void should_isolateEvidenceOutputFailure_fromQueryOutcome() {
         permMutexRules(permRule(90L, 11L, 12L));
-        instanceRows.add(grant(101, 1, 100L, 2));
-        instanceRows.add(grant(102, 1, 100L, 4));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
+        instanceRows.add(grant(102, 1, 100L, "UPDATE"));
         var recorder = new RecordingAppender();
         // 仅证据 WARN 那一次输出失败：后续 ERROR 技术日志可正常落到记录器（日志后端自身故障的
         // 兜底隔离由收集器内层 try 保证，不在此构造）
@@ -533,8 +526,8 @@ class QueryAuditAndTraceTest {
         permMutexRules(permRule(90L, 11L, 12L));
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
-        instanceRows.add(grant(101, 1, 100L, 2));
-        instanceRows.add(grant(102, 1, 100L, 4));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
+        instanceRows.add(grant(102, 1, 100L, "UPDATE"));
         var output = new OutputSpec(FactDetail.NONE, false, false, false, PresentationExpansion.NONE, Set.of(), true);
         var result = engine.execute(new QueryRequest(1L, new User(500L), CallerContext.of(null),
             ReadOptions.defaults(), List.of(QueryItem.decision("a", target(clause(100)), output))));
@@ -611,7 +604,7 @@ class QueryAuditAndTraceTest {
             }
         };
         var safeEngine = newEngine(throwing);
-        instanceRows.add(grant(101, 1, 100L, 2));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
         var evidence = executeWithEvidence(() -> safeEngine.execute(new QueryRequest(1L, new Roles(Set.of(10L)),
             CallerContext.of(null), ReadOptions.defaults(),
             List.of(QueryItem.decision("a", target(clause(100)), OutputSpec.minimal())))));
@@ -631,9 +624,9 @@ class QueryAuditAndTraceTest {
         var evaluator = mutexEvaluator();
         // 先经 compute 触发规则装载（VIEW+UPDATE 两端在场触发规则 90；97 端点缺失不满足 AND 判定）
         var view = new cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry(101L, 10L, 100L, null,
-            1, 2L, null, null, "MANUAL", true, null, false, null, false);
+            1, 11L, null, "MANUAL", true, null, false, null, false);
         var update = new cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry(102L, 10L, 100L, null,
-            1, 4L, null, null, "MANUAL", true, null, false, null, false);
+            1, 12L, null, "MANUAL", true, null, false, null, false);
         assertThat(evaluator.compute(List.of(view, update)).triggeredRuleIds()).containsExactly(90L);
         assertThat(evaluator.describeRules(Set.of(97L)))
             .as("端点缺失规则不进规则引用（MutexRuleRef 组件为 long，null 拆箱 NPE）")
@@ -646,7 +639,7 @@ class QueryAuditAndTraceTest {
     void should_keepAllAffectedKeysInSummary_whenMoreThanEightRootItemsShareRolePair() {
         roleMutexRules(roleRule(80L, 10L, 20L));
         when(subjects.resolveEffectiveRoles(1L, 500L)).thenReturn(Set.of(10L, 20L, 30L));
-        instanceRows.add(grant(101, 1, 100L, 2));
+        instanceRows.add(grant(101, 1, 100L, "VIEW"));
         var items = new ArrayList<QueryItem>();
         for (int i = 1; i <= 9; i++) {
             items.add(QueryItem.decision("key-" + i, target(clause(100)), OutputSpec.minimal()));

@@ -67,7 +67,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
 
-    /** 反例类型段（R2BaselineFixture 注记：951~954）与位值（每类型内自洽；UPDATE mask 覆盖 VIEW） */
+    /** 反例类型段（R2BaselineFixture 注记：951~954）与覆盖关系（每类型内自洽；UPDATE 经蕴含边覆盖 VIEW） */
     private static final int TYPE_D01 = 951;
     private static final int TYPE_D02 = 952;
     private static final int TYPE_D03 = 953;
@@ -76,8 +76,6 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
     private static final String CODE_D02 = "R2BMX2";
     private static final String CODE_D03 = "R2BMX3";
     private static final String CODE_D04 = "R2BMX4";
-    private static final long VIEW_BIT = 2L;
-    private static final long UPDATE_BIT = 4L;
 
     @Autowired private QueryGate queryGate;
     @Autowired private QueryExecutionEngine queryEngine;
@@ -103,16 +101,16 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
     void shouldOverDenyAcrossItemsInGetDeniedWhileQueryBatchAllowsPerItem() {
         R2BaselineFixture fx = fixture();
         fx.newType(TYPE_D01, CODE_D01);
-        long viewOp = fx.insertOperation(TYPE_D01, "VIEW", VIEW_BIT, 0L);
-        long updateOp = fx.insertOperation(TYPE_D01, "UPDATE", UPDATE_BIT, VIEW_BIT);
+        long viewOp = fx.insertOperation(TYPE_D01, "VIEW");
+        long updateOp = fx.insertOperation(TYPE_D01, "UPDATE", "VIEW");
         fx.insertPermMutexRule(viewOp, updateOp);
         long roleX = fx.insertRoleRow(R2BaselineFixture.TENANT, "d01-x");
         long roleY = fx.insertRoleRow(R2BaselineFixture.TENANT, "d01-y");
         long user = fx.insertUserWithRoles(R2BaselineFixture.TENANT, "d01", roleX, roleY);
         long entityX = fx.insertResourceRow(TYPE_D01, "r2b-mx-x");
         long entityY = fx.insertResourceRow(TYPE_D01, "r2b-mx-y");
-        fx.insertPermRow(roleX, TYPE_D01, entityX, VIEW_BIT, false, null);
-        fx.insertPermRow(roleY, TYPE_D01, entityY, UPDATE_BIT, false, null);
+        fx.insertPermRow(roleX, TYPE_D01, entityX, viewOp, false, null);
+        fx.insertPermRow(roleY, TYPE_D01, entityY, updateOp, false, null);
 
         // 对照极：batchCheck 逐 item 评估（服务面＝生产消费者）——各 item 候选集内仅单端在场，不构成冲突
         BatchAuthCheckResp resp = checkAppService.batchCheck(R2BaselineFixture.TENANT, new BatchAuthCheckReq(
@@ -149,16 +147,16 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
     void shouldDenyAsCommonSetWhenBothEndsInOneTargetSetQuery() {
         R2BaselineFixture fx = fixture();
         fx.newType(TYPE_D02, CODE_D02);
-        long viewOp = fx.insertOperation(TYPE_D02, "VIEW", VIEW_BIT, 0L);
-        long updateOp = fx.insertOperation(TYPE_D02, "UPDATE", UPDATE_BIT, VIEW_BIT);
+        long viewOp = fx.insertOperation(TYPE_D02, "VIEW");
+        long updateOp = fx.insertOperation(TYPE_D02, "UPDATE", "VIEW");
         fx.insertPermMutexRule(viewOp, updateOp);
         long roleX = fx.insertRoleRow(R2BaselineFixture.TENANT, "d02-x");
         long roleY = fx.insertRoleRow(R2BaselineFixture.TENANT, "d02-y");
         long user = fx.insertUserWithRoles(R2BaselineFixture.TENANT, "d02", roleX, roleY);
         long entityX = fx.insertResourceRow(TYPE_D02, "r2b-mx-x");
         long entityY = fx.insertResourceRow(TYPE_D02, "r2b-mx-y");
-        fx.insertPermRow(roleX, TYPE_D02, entityX, VIEW_BIT, false, null);
-        fx.insertPermRow(roleY, TYPE_D02, entityY, UPDATE_BIT, false, null);
+        fx.insertPermRow(roleX, TYPE_D02, entityX, viewOp, false, null);
+        fx.insertPermRow(roleY, TYPE_D02, entityY, updateOp, false, null);
 
         // 新核心形态：单 item 的 TARGET_SET 多 clause＝一个共同候选集合（设计 §2.4——
         // check 族多编码目标的共同集合语义；checkInterface〔T-PERM-090〕
@@ -185,14 +183,14 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
     void shouldDenyWhenSingleTargetHoldsBothMutexEnds() {
         R2BaselineFixture fx = fixture();
         fx.newType(TYPE_D03, CODE_D03);
-        long viewOp = fx.insertOperation(TYPE_D03, "VIEW", VIEW_BIT, 0L);
-        long updateOp = fx.insertOperation(TYPE_D03, "UPDATE", UPDATE_BIT, VIEW_BIT);
+        long viewOp = fx.insertOperation(TYPE_D03, "VIEW");
+        long updateOp = fx.insertOperation(TYPE_D03, "UPDATE", "VIEW");
         fx.insertPermMutexRule(viewOp, updateOp);
         long role = fx.insertRoleRow(R2BaselineFixture.TENANT, "d03");
         long user = fx.insertUserWithRoles(R2BaselineFixture.TENANT, "d03", role);
         long entityZ = fx.insertResourceRow(TYPE_D03, "r2b-mx-z");
-        fx.insertPermRow(role, TYPE_D03, entityZ, VIEW_BIT, false, null);
-        fx.insertPermRow(role, TYPE_D03, entityZ, UPDATE_BIT, false, null);
+        fx.insertPermRow(role, TYPE_D03, entityZ, viewOp, false, null);
+        fx.insertPermRow(role, TYPE_D03, entityZ, updateOp, false, null);
 
         // 单点（服务面 check）：不能第一条授权提前返回——互斥两端同目标必须拒绝
         var single = checkAppService.check(R2BaselineFixture.TENANT, new AuthCheckReq(
@@ -225,21 +223,21 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
     void getDeniedMutexAuditMustAggregatePerRuleAcrossTargets() {
         R2BaselineFixture fx = fixture();
         fx.newType(TYPE_D04, CODE_D04);
-        long viewOp = fx.insertOperation(TYPE_D04, "VIEW", VIEW_BIT, 0L);
-        long updateOp = fx.insertOperation(TYPE_D04, "UPDATE", UPDATE_BIT, VIEW_BIT);
+        long viewOp = fx.insertOperation(TYPE_D04, "VIEW");
+        long updateOp = fx.insertOperation(TYPE_D04, "UPDATE", "VIEW");
         long triggeredRuleId = fx.insertPermMutexRule(viewOp, updateOp);
         // 未触发规则端点：同类型 NEVER 位（无任何条目持有 → 两端不同场，永不触发）
-        long neverOp = fx.insertOperation(TYPE_D04, "NEVER", 64L, 0L);
+        long neverOp = fx.insertOperation(TYPE_D04, "NEVER");
         long untriggeredRuleId = fx.insertPermMutexRule(neverOp, viewOp);
         long role = fx.insertRoleRow(R2BaselineFixture.TENANT, "d04");
         long user = fx.insertUserWithRoles(R2BaselineFixture.TENANT, "d04", role);
         long entityA = fx.insertResourceRow(TYPE_D04, "r2b-mx-a");
         long entityB = fx.insertResourceRow(TYPE_D04, "r2b-mx-b");
         // 两目标各挂双行（各自判定集合内两端同场 → 同规则冲突，D03 语义×2）
-        fx.insertPermRow(role, TYPE_D04, entityA, VIEW_BIT, false, null);
-        fx.insertPermRow(role, TYPE_D04, entityA, UPDATE_BIT, false, null);
-        fx.insertPermRow(role, TYPE_D04, entityB, VIEW_BIT, false, null);
-        fx.insertPermRow(role, TYPE_D04, entityB, UPDATE_BIT, false, null);
+        fx.insertPermRow(role, TYPE_D04, entityA, viewOp, false, null);
+        fx.insertPermRow(role, TYPE_D04, entityA, updateOp, false, null);
+        fx.insertPermRow(role, TYPE_D04, entityB, viewOp, false, null);
+        fx.insertPermRow(role, TYPE_D04, entityB, updateOp, false, null);
 
         AtomicReference<Set<Long>> deniedRef = new AtomicReference<>();
         List<String> summaries = evidenceOf(() -> deniedRef.set(queryGate.getDeniedEntityIds(R2BaselineFixture.TENANT, user, CODE_D04,

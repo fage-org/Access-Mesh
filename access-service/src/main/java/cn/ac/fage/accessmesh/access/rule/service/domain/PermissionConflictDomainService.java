@@ -164,9 +164,9 @@ public interface PermissionConflictDomainService {
     /**
      * 创建请求级批量互斥评估器（T-PERM-061 A+ 形态：计算与通知解耦 + 静态数据共享装载）。
      * <p>
-     * 批量判定路径消费——per-request 实例经方法参数传递；规则请求级一次、操作索引按
-     * distinct 类型惰性扩，计算按传入条目集合（不共享计算）；命中证据由新引擎按
-     * ConflictEvidence 受控输出 WARN 日志（T-PERM-088）。见 {@link BatchPermMutexEvaluator}。
+     * 批量判定路径消费——per-request 实例经方法参数传递；规则请求级一次，计算按传入条目集合
+     * （不共享计算）；命中证据由新引擎按 ConflictEvidence 受控输出 WARN 日志（T-PERM-088）。
+     * 见 {@link BatchPermMutexEvaluator}。条目直接携带操作 ID，评估不读取操作目录；空规则租户零装载。
      * </p>
      *
      * @param tenantId 租户ID
@@ -174,8 +174,12 @@ public interface PermissionConflictDomainService {
      */
     BatchPermMutexEvaluator openBatchMutexEvaluator(Long tenantId);
 
-    /** 新执行器提供同请求的新鲜定义读取入口；复用纯互斥算法，空规则不触发目录读取。 */
-    BatchPermMutexEvaluator openBatchMutexEvaluator(Long tenantId,
-        java.util.function.Function<Set<Integer>, List<cn.ac.fage.accessmesh.access.type.entity.OperationPermission>> operationReader);
+    /**
+     * 操作删除引用守卫（T-ACCESS-172）：任一候选操作是有效 PERM_MUTEX 规则的端点时整批拒绝。
+     *
+     * @param tenantId     租户ID
+     * @param operationIds 待删除的操作 ID 集合（不可为空）
+     */
+    void assertOperationsUnreferenced(Long tenantId, java.util.Set<Long> operationIds);
 
 }

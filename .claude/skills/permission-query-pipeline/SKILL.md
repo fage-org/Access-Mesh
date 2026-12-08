@@ -133,7 +133,7 @@ execute(QueryRequest)
 （完整设计：docs/design/r2-unified-query-and-admission.md §4；实现：docs/design/engine/implementation.md）
 ```
 
-操作准入用 `QueryItem.admission/admissionFacts` 构造独立请求（T-ACCESS-057）：新鲜完整操作目录先核查要求，再按合并 type-mask 批量读 ALL/实例候选；配置故障优先于 NO_ROLE。子行只批量核父结构，标 CONTEXT_DEFERRED，不评父条件；PERM_MUTEX 固定延后业务。在线评本行条件并可存在性短路，FACTS 核条件可用状态、排除坏条件、完整保留有效条件身份而不按当前环境过滤。禁止从旧 GRANT_LIST 结果推导（原对照的长 TTL 操作掩码缓存已随 T-PERM-113 退役）；AdmissionResult 恒要求最终检查。端点已随 T-ACCESS-059 落地：`POST /api/access/auth/interface-admission`（在线判定，PermissionAdmissionAppService）与 `interface-admission-snapshot`（快照构建，InterfaceAdmissionSnapshotAssembler＋configGeneration 自一致校验）；网关消费新链（InterfaceAdmissionMatcher 四态），旧 check-interface/interface-snapshot、专用 DTO 与装配器已删除（T-ACCESS-062）；服务不再提供模式配置，API 类型只登记、不授权。
+操作准入用 `QueryItem.admission/admissionFacts` 构造独立请求（T-ACCESS-057）：新鲜完整操作目录先核查要求，再按「类型 → 覆盖当前要求的操作 ID 集」（`OperationCatalog.covering`，蕴含边传递闭包）批量读 ALL/实例候选（T-ACCESS-172 去位掩码）；配置故障优先于 NO_ROLE。子行只批量核父结构，标 CONTEXT_DEFERRED，不评父条件；PERM_MUTEX 固定延后业务。在线评本行条件并可存在性短路，FACTS 核条件可用状态、排除坏条件、完整保留有效条件身份而不按当前环境过滤。禁止从旧 GRANT_LIST 结果推导（原对照的长 TTL 操作目录缓存已随 T-PERM-113 退役）；AdmissionResult 恒要求最终检查。端点已随 T-ACCESS-059 落地：`POST /api/access/auth/interface-admission`（在线判定，PermissionAdmissionAppService）与 `interface-admission-snapshot`（快照构建，InterfaceAdmissionSnapshotAssembler＋configGeneration 自一致校验）；网关消费新链（InterfaceAdmissionMatcher 四态），旧 check-interface/interface-snapshot、专用 DTO 与装配器已删除（T-ACCESS-062）；服务不再提供模式配置，API 类型只登记、不授权。
 
 **判定/展示两语义拆分**：判定面继承（`Inheritance.SELF_AND_ANCESTORS`，查询前目标∪同类型祖先链，
 改变 allowed/denied）≠ 展示面展开（`PresentationExpansion`，查询后克隆 `grantSource=INHERITED`，
@@ -146,9 +146,9 @@ execute(QueryRequest)
 | 工具类 | 方法 | 用途 |
 |--------|------|------|
 | `PermResultUtils` | `toAuthCheckResp(DecisionResult)` | 新单项判定→AuthCheckResp（纯转换，T-PERM-089） |
-| `OperationPermissionUtils` | `effectiveBits()` | 有效位计算 |
-| `OperationPermissionUtils` | `covers(granted,target)` | 操作覆盖检查 |
-| `OperationPermissionUtils` | `coveredOperations()` | 按位掩码取覆盖操作集 |
+| `OperationCatalog`（engine.query） | `covers(grantedId, targetId)` | 操作覆盖检查：沿同类型蕴含边传递闭包（T-ACCESS-172 取代位掩码 `OperationPermissionUtils`） |
+| `OperationCatalog` | `covering(targetId)` | 能命中目标操作的全部操作 ID（含自身），按操作 ID 精确查授权行 |
+| `OperationCatalog` | `byType` / `of` | 按资源类型在请求内装载目录（不缓存）；出边目标不在目录内时该边不参与闭包 |
 | `ConditionEvalUtils` | `evalDateRange()` | 日期评估 |
 | `ConditionEvalUtils` | `evalTimeRange()` | 时间评估 |
 | `ConditionEvalUtils` | `ipMatchesCidr()` | IP/CIDR匹配 |
@@ -201,7 +201,7 @@ ResourceTypeCode.API               // API接口
 | `engine/util/PermResultUtils.java` | 新结果→外部响应纯转换 |
 | `engine/constant/OperationCode.java` | 操作码常量 |
 | `type/enums/ResourceTypeCode.java` | 资源类型常量 |
-| `engine/util/OperationPermissionUtils.java` | 位运算 |
+| `engine/query/OperationCatalog.java` | 蕴含边闭包（covers/covering；写入口禁环复用 `wouldFormCycle`） |
 | `perm-common` 的 `cn.ac.fage.accessmesh.perm.common.util.ConditionEvalUtils` | 条件评估 |
 | `engine/util/RolePermEntryMapper.java` | 实体→VO（ROLE_PERM_SNAPSHOT 缓存载荷例外保留对象） |
 | `engine/service/impl/PermissionAdmissionAppServiceImpl.java` | interface-admission 族两端点（T-ACCESS-059） |

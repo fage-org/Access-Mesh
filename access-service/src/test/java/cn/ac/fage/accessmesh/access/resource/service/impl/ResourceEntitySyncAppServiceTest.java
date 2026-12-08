@@ -69,21 +69,25 @@ class ResourceEntitySyncAppServiceTest {
     private cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport treeWriteLockSupport;
     @Mock
     private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletion;
+    @Mock
+    private cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrants;
     @org.junit.jupiter.api.AfterEach
     void tearDown() {
         AccessRequestContext.clear();
+        cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.clear();
     }
 
     private ResourceEntitySyncAppServiceImpl service;
 
     @BeforeEach
     void setUp() {
+        cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.bindIfAbsent();
         service = new ResourceEntitySyncAppServiceImpl(syncMetadataDomainService, syncMetadataMapper,
                 typeResolutionService, resourceEntityMapper, JsonMapper.builder().configureForJackson2().build(),
                 new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(),
                 resourceTypeOwnershipGuard,
                 resourceEntityDomainService, treeWriteLockSupport, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.sync.metadata.ResourcePublicationDomainService.class),
-            resourceDeletion, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
+            resourceDeletion, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class), autoGrants);
         // 默认桩：类型门禁放行（SYNC+来源匹配+服务注册启用，T-PERM-052；评审 P1 后门禁含
         // service_config 状态校验）；拒绝态用例按需覆盖为 false
         lenient().when(resourceTypeOwnershipGuard.isSyncEntranceAllowed(anyLong(), anyString(), anyString()))
@@ -785,6 +789,122 @@ class ResourceEntitySyncAppServiceTest {
         assertThat(updates).containsKey("parentId");
         assertThat(updates.get("parentId")).isNull();
         assertThat(captor.getValue().getId()).isEqualTo(5L);
+    }
+
+    /** 既有资源夹具（指定 id 与状态）。 */
+    private ResourceEntity resource(long id, int status) {
+        ResourceEntity existing = new ResourceEntity();
+        existing.setId(id);
+        existing.setTenantId(TENANT_ID);
+        existing.setResourceType(0);
+        existing.setCode("menu-" + id);
+        existing.setCodeType("default");
+        existing.setStatus(status);
+        return existing;
+    }
+
+    /** 单条同步按业务键命中该既有资源。 */
+    private ResourceEntity existingResource(long id, int status) {
+        ResourceEntity existing = resource(id, status);
+        when(resourceEntityMapper.selectByTypeCodeAndCodeType(TENANT_ID, 0, "menu-" + id, "default"))
+                .thenReturn(existing);
+        return existing;
+    }
+
+    private void stubVersionApplied() {
+        when(syncMetadataDomainService.applyVersion(eq(TENANT_ID), eq("RESOURCE_ENTITY"),
+                eq(SOURCE_SERVICE), anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyString(), any(), anyLong()))
+                .thenReturn(SyncMetadataDomainService.ApplyVersionResult.APPLIED);
+    }
+
+    @Test
+    void shouldRecomputeAutoGrants_whenDisableChangesResourceStatus() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "resource_type", "MENU")).thenReturn(0);
+        existingResource(5L, 1);
+        stubVersionApplied();
+        when(autoGrants.recomputeForResourceStatusChange(TENANT_ID, java.util.Set.of(5L)))
+                .thenReturn(java.util.Set.of(66L));
+
+        // 资源停用（重构方案 §5.3）：停用资源暂停作为 AUTO_DEP 传播节点，状态变化同事务重算受影响角色
+        SyncResultResp resp = service.sync(TENANT_ID, new ResourceEntitySyncReq("DISABLE", "MENU", "menu-5", "default",
+                null, null, null, null, null, null, null,
+                SOURCE_SERVICE, "menu", "menu-5", new SyncVersionRef(OCCURRED_AT, 1L)), httpRequest);
+
+        assertThat(resp.applied()).isTrue();
+        verify(autoGrants).recomputeForResourceStatusChange(TENANT_ID, java.util.Set.of(5L));
+        assertThat(cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.snapshot().roleIds())
+                .containsExactly(66L);
+    }
+
+    @Test
+    void shouldRecomputeAutoGrants_whenUpsertChangesStatusOfExistingResource() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "resource_type", "MENU")).thenReturn(0);
+        existingResource(5L, 0);
+        stubVersionApplied();
+        when(autoGrants.recomputeForResourceStatusChange(TENANT_ID, java.util.Set.of(5L)))
+                .thenReturn(java.util.Set.of(66L, 77L));
+
+        // 既有资源由停用恢复启用（UPSERT 携带 status=1）：状态变化同事务重算受影响角色
+        ResourceEntitySyncReq enable = new ResourceEntitySyncReq("UPSERT", "MENU", "menu-5", "default",
+                "Five", null, null, null, null, 1, null,
+                SOURCE_SERVICE, "menu", "menu-5", new SyncVersionRef(OCCURRED_AT, 2L));
+        assertThat(service.sync(TENANT_ID, enable, httpRequest).applied()).isTrue();
+        verify(autoGrants).recomputeForResourceStatusChange(TENANT_ID, java.util.Set.of(5L));
+        assertThat(cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.snapshot().roleIds())
+                .containsExactlyInAnyOrder(66L, 77L);
+    }
+
+    @Test
+    void shouldNotTouchAutoGrants_whenUpsertKeepsStatusOrCreatesResource() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "resource_type", "MENU")).thenReturn(0);
+        existingResource(5L, 1);
+        stubVersionApplied();
+
+        // 既有行、状态同为 1（仅改名）：状态未变不触发
+        ResourceEntitySyncReq rename = new ResourceEntitySyncReq("UPSERT", "MENU", "menu-5", "default",
+                "Renamed", null, null, null, null, 1, null,
+                SOURCE_SERVICE, "menu", "menu-5", new SyncVersionRef(OCCURRED_AT, 1L));
+        assertThat(service.sync(TENANT_ID, rename, httpRequest).applied()).isTrue();
+        verify(autoGrants, org.mockito.Mockito.never())
+                .recomputeForResourceStatusChange(anyLong(), any());
+
+        // 新建行即使带 status=0 也不触发：新资源上没有授权行，也没有编译边指向它
+        when(resourceEntityMapper.selectByTypeCodeAndCodeType(TENANT_ID, 0, "menu-new", "default")).thenReturn(null);
+        ResourceEntitySyncReq created = new ResourceEntitySyncReq("UPSERT", "MENU", "menu-new", "default",
+                "New", null, null, null, null, 0, null,
+                SOURCE_SERVICE, "menu", "menu-new", new SyncVersionRef(OCCURRED_AT, 1L));
+        assertThat(service.sync(TENANT_ID, created, httpRequest).applied()).isTrue();
+        org.mockito.Mockito.verifyNoInteractions(autoGrants);
+    }
+
+    @Test
+    void fullSyncRecomputesAutoGrantsOnce_afterAllItemsApplied() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "resource_type", "MENU")).thenReturn(0);
+        when(resourceEntityMapper.selectByTypeAndCodesAndCodeTypes(
+                org.mockito.ArgumentMatchers.eq(TENANT_ID), org.mockito.ArgumentMatchers.eq(0),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(resource(5L, 1), resource(6L, 1)));
+        stubVersionApplied();
+        when(syncMetadataDomainService.listScopeForFullSync(eq(TENANT_ID), eq("RESOURCE_ENTITY"),
+                eq(SOURCE_SERVICE), anyString())).thenReturn(java.util.List.of());
+
+        // 两项既有资源同批停用：整批应用完后只触发一次重算（不逐项装载编译图）
+        SyncResultResp resp = service.fullSync(TENANT_ID, new ResourceEntityFullSyncReq(
+                new ResourceEntitySyncScope(SOURCE_SERVICE, "MENU"),
+                java.util.List.of(
+                        new ResourceEntitySyncItem("menu-5", "default", "Five", null, null, null, null, 0,
+                                null, null, null, new SyncVersionRef(OCCURRED_AT, 1L)),
+                        new ResourceEntitySyncItem("menu-6", "default", "Six", null, null, null, null, 0,
+                                null, null, null, new SyncVersionRef(OCCURRED_AT, 1L))), "1"), httpRequest);
+
+        assertThat(resp.detail().appliedCount()).isEqualTo(2);
+        verify(autoGrants, org.mockito.Mockito.times(1))
+                .recomputeForResourceStatusChange(TENANT_ID, java.util.Set.of(5L, 6L));
     }
 
     @Test

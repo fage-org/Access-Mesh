@@ -402,18 +402,23 @@ Map<Long, Set<SubjectDomainService.RawHolding>> rawBatch =
 userRoleMapper.selectListByQuery(...)
 ```
 
-## 12. OperationPermission 位运算
+## 12. 操作覆盖（OperationCatalog 蕴含边闭包）
 
-**MUST** 使用 `OperationPermissionUtils` 静态方法。
+**MUST** 使用 `engine.query.OperationCatalog`（T-ACCESS-172 去位掩码；`OperationPermissionUtils` 位运算方法族已删除，勿引用）。
 
 ```java
-// ✅ 正确
-long bits = OperationPermissionUtils.effectiveBits(op);
-boolean ok = OperationPermissionUtils.covers(granted, target);
-// 全量方法族见 OperationPermissionUtils：effectiveBits / covers / computeCoveringBitMask /
-// coveredOperations / indexByResourceTypeAndBinaryBit / findIndexedByResourceTypeAndBinaryBit /
-// findByResourceTypeAndBinaryBit（filterByOperation 等旧方法不存在，勿引用）
+// ✅ 正确：按资源类型在请求内装载目录（QueryReadSupport.catalogs /
+// OperationPermissionDomainService.selectCatalogsByResourceTypes），不缓存
+OperationCatalog catalog = catalogs.get(resourceType);
+boolean ok = catalog.covers(grantedOperationId, targetOperationId); // 沿同类型蕴含边传递覆盖
+Set<Long> coveringIds = catalog.covering(targetOperationId);        // 能命中目标的全部操作 ID（含自身）
+
+// ❌ 禁止 — 位值/掩码运算、跨类型混用同码定义、在调用点自算闭包或缓存目录
+long bits = granted | mask;
 ```
+
+- 写入口判环复用同一份边遍历：`OperationCatalog.wouldFormCycle(directEdges, parent, implied)`（自环与双向互相覆盖恒 true）；新增蕴含边经 `OperationImplicationDomainService.addImplication`，禁止直写 `operation_implication`。
+- 授权行只存 `operation_permission_id`；按操作筛授权行一律用操作 ID（`covering` 的结果集），禁止按类型全量拉取后在内存筛选。
 
 ## 13. RolePermEntry 构造
 
@@ -496,7 +501,7 @@ engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), 
 
 ### AccessCacheCatalog（缓存目录）
 
-**MUST** 使用单册 `infrastructure.cache.AccessCacheCatalog`（T-ACCESS-039 目录合一；T-PERM-113 退役操作掩码目录、T-ACCESS-165 随字典能力移除 `DICT_TYPES`，条目全集由 `AccessCacheCatalogBoundaryTest` 反射精确集锁定），禁止使用已删除的 `AdminCacheCatalog` / `PermCacheCatalog`、禁止业务侧新建目录册；操作定义不进缓存（判定面每请求新鲜库读，T-PERM-113）。
+**MUST** 使用单册 `infrastructure.cache.AccessCacheCatalog`（T-ACCESS-039 目录合一；T-PERM-113 退役操作目录缓存、T-ACCESS-165 随字典能力移除 `DICT_TYPES`，条目全集由 `AccessCacheCatalogBoundaryTest` 反射精确集锁定），禁止使用已删除的 `AdminCacheCatalog` / `PermCacheCatalog`、禁止业务侧新建目录册；操作定义不进缓存（判定面每请求新鲜库读，T-PERM-113）。
 
 ## 17. 已删除的类（禁止引用）
 
@@ -514,6 +519,7 @@ engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), 
 | `DomainPermissionStrategy`                        | 无需替代                                                     |
 | `TypeDefPermissionStrategy`                       | 直接查询实体检查                                             |
 | `PermissionCheckUtils`                            | 使用 `QueryGate` 或 `PermResultUtils`                        |
+| `OperationPermissionUtils`                        | 使用 `engine.query.OperationCatalog`（T-ACCESS-172 去位掩码删除） |
 | `AuthorizationService`                            | 已删除（Phase 3），授权校验已合并到各 AppService             |
 | `PermQueryEngine` / `ResolveContext`              | 使用 `QueryGate` / `QueryExecutionEngine.execute`（T-PERM-092 删除） |
 | `PermQuery` / `PermResult` / `PermBatchQuery` / `PermBatchResult` | 新请求/结果模型（`QueryRequest`/`QueryItem`/`DecisionResult`/`GrantSetResult`）；`inheritMode` 解析收编 `PermissionCheckAppServiceImpl.inheritClosureOf`（T-PERM-092 删除） |

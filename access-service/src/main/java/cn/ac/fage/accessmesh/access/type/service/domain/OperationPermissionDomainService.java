@@ -1,8 +1,10 @@
 package cn.ac.fage.accessmesh.access.type.service.domain;
 
+import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -47,4 +49,15 @@ public interface OperationPermissionDomainService {
      * @return 操作定义列表
      */
     List<OperationPermission> selectValidByIds(Long tenantId, Set<Long> ids);
+
+    /**
+     * 按资源类型值集合装载操作目录：操作定义 + 蕴含边传递闭包（T-ACCESS-172）。
+     * 每次调用新鲜读库、不缓存；引擎判定面、自动授权推导与授权写校验共用同一装载口径。
+     * 空集短路返回空映射；没有操作的类型不出现在结果中。
+     *
+     * @param tenantId      租户ID
+     * @param resourceTypes 资源类型值集合
+     * @return 资源类型值 → 操作目录
+     */
+    Map<Integer, OperationCatalog> selectCatalogsByResourceTypes(Long tenantId, Set<Integer> resourceTypes);
 }

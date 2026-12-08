@@ -173,19 +173,18 @@
         </foreach>
     </select>
 
-    <!-- T-PERM-072 操作生命周期守卫：候选操作位被有效 MANUAL/AUTO_DEP/BOOTSTRAP_SEED 行直接引用（granted_bits 等值，
-         单 canonical 位行；AUTHORITY_ROOT 基座不算用户引用） -->
-    <select id="selectReferencedOperationBits" resultType="java.lang.Long">
-        SELECT DISTINCT p.granted_bits
+    <!-- 操作生命周期守卫：候选操作 ID 被有效 MANUAL/AUTO_DEP/BOOTSTRAP_SEED 行直接引用
+         （AUTHORITY_ROOT 基座不算用户引用） -->
+    <select id="selectReferencedOperationIds" resultType="java.lang.Long">
+        SELECT DISTINCT p.operation_permission_id
         FROM role_resource_permission p
         JOIN abstract_role r ON r.id = p.abstract_role_id AND r.tenant_id = p.tenant_id AND r.delete_flag = 0
         WHERE p.tenant_id = #{tenantId}
           AND p.delete_flag = 0
-          AND p.resource_type = #{resourceType}
           AND COALESCE(p.grant_source, 'MANUAL') IN ('MANUAL', 'AUTO_DEP', 'BOOTSTRAP_SEED')
-          AND p.granted_bits IN
-            <foreach collection="operationBits" item="bit" open="(" separator="," close=")">
-                #{bit}
+          AND p.operation_permission_id IN
+            <foreach collection="operationIds" item="opId" open="(" separator="," close=")">
+                #{opId}
             </foreach>
     </select>
 
@@ -259,17 +258,23 @@
           AND delete_flag = 0
     </select>
 
-    <select id="selectAdmissionCandidatesByTypeMasks" resultType="cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission">
+    <sql id="operationSetFilter">
+        <foreach collection="operations" item="entry" separator=" OR ">
+            (resource_type = #{entry.resourceType} AND operation_permission_id IN
+            <foreach collection="entry.operationIds" item="opId" open="(" separator="," close=")">#{opId}</foreach>
+            )
+        </foreach>
+    </sql>
+
+    <select id="selectAdmissionCandidatesByTypeOperations" resultType="cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission">
         SELECT * FROM role_resource_permission
         WHERE tenant_id = #{tenantId} AND delete_flag = 0
         <choose>
-            <when test="roleIds != null and !roleIds.isEmpty() and bitMasks != null and !bitMasks.isEmpty()">
+            <when test="roleIds != null and !roleIds.isEmpty() and operations != null and !operations.isEmpty()">
                 AND abstract_role_id IN
                 <foreach collection="roleIds" item="rid" open="(" separator="," close=")">#{rid}</foreach>
                 AND (
-                <foreach collection="bitMasks" item="entry" separator=" OR ">
-                    (resource_type = #{entry.resourceType} AND (granted_bits &amp; #{entry.bitMask}) != 0)
-                </foreach>
+                <include refid="operationSetFilter"/>
                 )
             </when>
             <otherwise>AND 1 = 0</otherwise>
@@ -289,7 +294,7 @@
         </choose>
     </select>
 
-    <select id="selectScopeAllPermsByBitsBatch" resultType="cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission">
+    <select id="selectScopeAllPermsByOperationsBatch" resultType="cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission">
         SELECT * FROM role_resource_permission
         WHERE tenant_id = #{tenantId}
           AND abstract_role_id IN
@@ -298,16 +303,14 @@
           </foreach>
           AND scope_all = true
           AND delete_flag = 0
-          <if test="bitMasks != null and !bitMasks.isEmpty()">
+          <if test="operations != null and !operations.isEmpty()">
           AND (
-            <foreach collection="bitMasks" item="entry" separator=" OR">
-              (resource_type = #{entry.resourceType} AND (granted_bits &amp; #{entry.bitMask}) != 0)
-            </foreach>
+            <include refid="operationSetFilter"/>
           )
           </if>
     </select>
 
-    <select id="selectInstancePermsByBitsBatch" resultType="cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission">
+    <select id="selectInstancePermsByOperationsBatch" resultType="cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission">
         SELECT * FROM role_resource_permission
         WHERE tenant_id = #{tenantId}
           AND abstract_role_id IN
@@ -322,11 +325,9 @@
               #{eid}
           </foreach>
           </if>
-          <if test="bitMasks != null and !bitMasks.isEmpty()">
+          <if test="operations != null and !operations.isEmpty()">
           AND (
-            <foreach collection="bitMasks" item="entry" separator=" OR">
-              (resource_type = #{entry.resourceType} AND (granted_bits &amp; #{entry.bitMask}) != 0)
-            </foreach>
+            <include refid="operationSetFilter"/>
           )
           </if>
     </select>

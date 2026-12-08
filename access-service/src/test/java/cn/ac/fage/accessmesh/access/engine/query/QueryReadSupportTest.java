@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** I02～I06 读取部件验收；execute 接线验收归 085/087。 */
+/** I02～I06 读取部件验收；execute 接线验收归 085/087。操作目录以操作 ID + 蕴含边闭包表达（T-ACCESS-172）。 */
 class QueryReadSupportTest {
     private final TypeResolutionService types = mock(TypeResolutionService.class);
     private final OperationPermissionDomainService operations = mock(OperationPermissionDomainService.class);
@@ -49,28 +49,52 @@ class QueryReadSupportTest {
             new ReadOptions(source), List.of()), Clock.systemUTC());
     }
 
-    static OperationPermission operation(long id, int type, String code, long bit) {
+    static OperationPermission operation(long id, int type, String code) {
         OperationPermission row = new OperationPermission();
         row.setId(id); row.setTenantId(1L); row.setResourceType(type); row.setCode(code);
-        row.setName(code); row.setBinaryBit(bit); row.setInheritMask(0L);
+        row.setName(code);
         return row;
     }
 
+    /** 由操作行与其直接覆盖的操作构造类型目录（模拟目录读取的返回值）。 */
+    static Map<Integer, OperationCatalog> catalogs(OperationPermission... rows) {
+        return OperationCatalog.byType(java.util.Arrays.stream(rows)
+            .map(row -> OperationDefinition.of(row, Set.of())).toList());
+    }
+
+    /** scopeAll 授权行：REPORT:VIEW（操作 11）。 */
     static RoleResourcePermission grant(long id, long role) {
         RoleResourcePermission row = new RoleResourcePermission();
         row.setId(id); row.setTenantId(1L); row.setAbstractRoleId(role); row.setResourceType(1);
-        row.setGrantedBits(2L); row.setScopeAll(true); row.setCanGrant(false); row.setGrantSource("MANUAL");
+        row.setOperationPermissionId(CatalogFixture.REPORT_VIEW); row.setScopeAll(true); row.setCanGrant(false);
+        row.setGrantSource("MANUAL");
         return row;
     }
 
     @Test
     void should_readTwentyTypesTogetherAndRememberEmptyBuckets_whenFreshDefinitionsRequested() {
         Set<Integer> requested = IntStream.rangeClosed(1, 20).boxed().collect(Collectors.toSet());
-        when(operations.selectByTenantAndResourceTypes(1L, requested)).thenReturn(List.of(operation(11, 1, "VIEW", 2)));
+        when(operations.selectCatalogsByResourceTypes(1L, requested)).thenReturn(catalogs(operation(11, 1, "VIEW")));
         RunState run = run(ListGrantRead.DATABASE);
         assertThat(reads.freshOperations(run, requested)).hasSize(20).containsEntry(20, List.of());
         assertThat(reads.freshOperations(run, Set.of(1, 20)).get(1)).extracting(OperationDefinition::id).containsExactly(11L);
-        verify(operations, times(1)).selectByTenantAndResourceTypes(anyLong(), anySet());
+        verify(operations, times(1)).selectCatalogsByResourceTypes(anyLong(), anySet());
+    }
+
+    /** 蕴含边闭包随目录装载：持有 UPDATE（经 VIEW 蕴含边）能命中 VIEW，反向命中集合含目标自身。 */
+    @Test
+    void should_exposeTransitiveCoverage_whenCatalogCarriesImplicationEdges() {
+        when(operations.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(CatalogFixture.ofDefinitions(
+            CatalogFixture.definition(11, 1, "VIEW"), CatalogFixture.definition(12, 1, "UPDATE", 11L),
+            CatalogFixture.definition(13, 1, "MANAGE", 12L)));
+        RunState run = run(ListGrantRead.DATABASE);
+        OperationCatalog catalog = reads.catalogs(run, Set.of(1)).get(1);
+        assertThat(catalog.covering(11L)).containsExactlyInAnyOrder(11L, 12L, 13L);
+        assertThat(catalog.covers(13L, 11L)).isTrue();
+        assertThat(catalog.covers(11L, 13L)).isFalse();
+        // 同请求同类型只读一次
+        reads.catalogs(run, Set.of(1));
+        verify(operations, times(1)).selectCatalogsByResourceTypes(1L, Set.of(1));
     }
 
     @Test
@@ -86,7 +110,7 @@ class QueryReadSupportTest {
     @Test
     void should_loadExtraTargetDefinition_whenNoGrantsOfThatTypeExist() {
         when(types.batchResolveTypeValues(1L, "resource_type", Set.of("REPORT"))).thenReturn(Map.of("REPORT", 1));
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(operation(11, 1, "VIEW", 2)));
+        when(operations.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(operation(11, 1, "VIEW")));
         OutputSpec output = new OutputSpec(FactDetail.KEPT, false, true, false, PresentationExpansion.NONE,
             Set.of(new TypeOperation("REPORT", "VIEW")), false);
         assertThat(reads.outputOperations(run(ListGrantRead.DATABASE), output, Set.of()).get(1))
@@ -102,42 +126,24 @@ class QueryReadSupportTest {
         assertThat(reads.resolveOperations(run, keys)).isEmpty();
         assertThat(reads.resolveOperations(run, keys)).isEmpty();
         verify(types, times(1)).batchResolveTypeValues(anyLong(), anyString(), anySet());
-        verify(operations, times(1)).selectByTenantAndResourceTypes(1L, Set.of(1));
+        verify(operations, times(1)).selectCatalogsByResourceTypes(1L, Set.of(1));
     }
 
-    /** T-PERM-113：操作定义只走请求内新鲜目录——快照与源行隔离、新请求重新装载、对缓存零调用。 */
+    /** T-PERM-113：操作目录只走请求内新鲜装载——快照与源行隔离、新请求重新装载、对缓存零调用。 */
     @Test
     void should_snapshotDefinitionsPerRun_withoutCacheInteraction() {
-        OperationPermission row = operation(11, 1, "VIEW", 4);
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(row));
+        OperationPermission row = operation(11, 1, "VIEW");
+        when(operations.selectCatalogsByResourceTypes(1L, Set.of(1))).thenAnswer(invocation -> catalogs(row));
         RunState run = run(ListGrantRead.DATABASE);
-        assertThat(reads.freshOperations(run, Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(4);
-        row.setBinaryBit(16L);
+        assertThat(reads.freshOperations(run, Set.of(1)).get(1).getFirst().name()).isEqualTo("VIEW");
+        row.setName("renamed after load");
         // 请求内快照与源行隔离：装载后的行突变不污染本请求既有记忆
-        assertThat(reads.freshOperations(run, Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(4);
+        assertThat(reads.freshOperations(run, Set.of(1)).get(1).getFirst().name()).isEqualTo("VIEW");
         // 新请求重新装载，按当前库值
-        assertThat(reads.freshOperations(run(ListGrantRead.DATABASE), Set.of(1)).get(1).getFirst().binaryBit()).isEqualTo(16);
-        verify(operations, times(2)).selectByTenantAndResourceTypes(1L, Set.of(1));
+        assertThat(reads.freshOperations(run(ListGrantRead.DATABASE), Set.of(1)).get(1).getFirst().name())
+            .isEqualTo("renamed after load");
+        verify(operations, times(2)).selectCatalogsByResourceTypes(1L, Set.of(1));
         verifyNoInteractions(cache);
-    }
-
-    @Test
-    void should_notTreatPartialIdReadAsFullType_whenTypeIsLoadedLater() {
-        when(operations.selectValidByIds(1L, Set.of(11L))).thenReturn(List.of(operation(11, 1, "VIEW", 2)));
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(
-            operation(11, 1, "VIEW", 8), operation(12, 1, "UPDATE", 4)));
-        RunState run = run(ListGrantRead.DATABASE);
-        reads.freshOperationsByIds(run, Set.of(11L));
-        assertThat(reads.freshOperations(run, Set.of(1)).get(1)).extracting(OperationDefinition::binaryBit).containsExactly(2L, 4L);
-        verify(operations).selectByTenantAndResourceTypes(1L, Set.of(1));
-    }
-
-    @Test
-    void should_notReadMissingOperationIdAgain_whenRequestedTwice() {
-        RunState run = run(ListGrantRead.DATABASE);
-        assertThat(reads.freshOperationsByIds(run, Set.of(99L))).isEmpty();
-        assertThat(reads.freshOperationsByIds(run, Set.of(99L))).isEmpty();
-        verify(operations, times(1)).selectValidByIds(1L, Set.of(99L));
     }
 
     @Test
@@ -176,12 +182,34 @@ class QueryReadSupportTest {
     @Test
     void should_neverQueryUnboundedGrants_whenAnyRequiredDimensionIsEmpty() {
         RunState run = run(ListGrantRead.DATABASE);
-        assertThat(reads.scopeGrants(run, Set.of(), Map.of(1, 2L))).isEmpty();
+        assertThat(reads.scopeGrants(run, Set.of(), Map.of(1, Set.of(2L)))).isEmpty();
         assertThat(reads.scopeGrants(run, Set.of(10L), Map.of())).isEmpty();
-        assertThat(reads.instanceGrants(run, Set.of(10L), Set.of(), Map.of(1, 2L))).isEmpty();
-        assertThat(reads.instanceGrants(run, Set.of(10L), Set.of(100L), Map.of(1, 0L))).isEmpty();
+        assertThat(reads.instanceGrants(run, Set.of(10L), Set.of(), Map.of(1, Set.of(2L)))).isEmpty();
+        assertThat(reads.instanceGrants(run, Set.of(10L), Set.of(100L), Map.of(1, Set.of()))).isEmpty();
         assertThat(reads.listGrants(run, Set.of())).isEmpty();
         verifyNoInteractions(grants, cache);
+    }
+
+    /** 覆盖操作 ID 集合按绑定参数预算分批：单条 SQL 的操作 ID 数不超过批上限，同一请求内同键装载只读一次。 */
+    @Test
+    void should_chunkCoveringOperationIdsPerSql_andMemoizeIdenticalLoad() {
+        RunState run = run(ListGrantRead.DATABASE);
+        int size = cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches.BATCH_SIZE;
+        Set<Long> covering = java.util.stream.LongStream.rangeClosed(1, size + 1).boxed().collect(Collectors.toCollection(HashSet::new));
+        Map<Integer, Set<Long>> operationsByType = Map.of(1, covering);
+        when(grants.selectScopeAllPermsByOperationsBatch(eq(1L), eq(Set.of(10L)), anyList()))
+            .thenReturn(List.of(grant(100, 10)));
+        assertThat(reads.scopeGrants(run, Set.of(10L), operationsByType)).extracting(GrantFact::permissionId).containsExactly(100L);
+        reads.scopeGrants(run, Set.of(10L), operationsByType);
+        var batches = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(grants, times(2)).selectScopeAllPermsByOperationsBatch(eq(1L), eq(Set.of(10L)), batches.capture());
+        // 首次装载两条 SQL，各带一条条目（500 + 1 个操作 ID）；二次装载命中请求内记忆不再查库
+        assertThat(batches.getAllValues()).hasSize(2);
+        assertThat(batches.getAllValues().get(0)).containsExactly(
+            new RoleResourcePermissionMapper.OperationSetEntry(1,
+                java.util.stream.LongStream.rangeClosed(1, size).boxed().collect(java.util.stream.Collectors.toSet())));
+        assertThat(batches.getAllValues().get(1)).containsExactly(
+            new RoleResourcePermissionMapper.OperationSetEntry(1, java.util.Set.of((long) size + 1)));
     }
 
     @Test
@@ -199,18 +227,18 @@ class QueryReadSupportTest {
         Set<Integer> requested = IntStream.rangeClosed(1, 501).boxed().collect(Collectors.toCollection(HashSet::new));
         requested.add(null);
         assertThat(reads.freshOperations(run(ListGrantRead.DATABASE), requested)).hasSize(501);
-        verify(operations, times(2)).selectByTenantAndResourceTypes(eq(1L), anySet());
+        verify(operations, times(2)).selectCatalogsByResourceTypes(eq(1L), anySet());
     }
 
     @Test
     void should_retryAfterTechnicalFailureAndRereadInNewRun_whenReadDidNotSucceed() {
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1)))
-            .thenThrow(new IllegalStateException("DB unavailable")).thenReturn(List.of(operation(11, 1, "VIEW", 2)));
+        when(operations.selectCatalogsByResourceTypes(1L, Set.of(1)))
+            .thenThrow(new IllegalStateException("DB unavailable")).thenReturn(catalogs(operation(11, 1, "VIEW")));
         RunState run = run(ListGrantRead.DATABASE);
         assertThatThrownBy(() -> reads.freshOperations(run, Set.of(1))).hasMessage("DB unavailable");
         assertThat(reads.freshOperations(run, Set.of(1)).get(1)).hasSize(1);
         reads.freshOperations(run(ListGrantRead.DATABASE), Set.of(1));
-        verify(operations, times(3)).selectByTenantAndResourceTypes(1L, Set.of(1));
+        verify(operations, times(3)).selectCatalogsByResourceTypes(1L, Set.of(1));
     }
 
     @Test
@@ -254,14 +282,14 @@ class QueryReadSupportTest {
     void should_keepDatabaseTargetsIndependent_whenRoleSnapshotContainsDifferentFacts() {
         when(cache.getBatch(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, 1L, Set.of(10L)))
             .thenReturn(Map.of(10L, List.of(new RolePermEntryMapper().toEntry(grant(100, 10)))));
-        when(grants.selectScopeAllPermsByBitsBatch(eq(1L), eq(Set.of(10L)), anyList()))
+        when(grants.selectScopeAllPermsByOperationsBatch(eq(1L), eq(Set.of(10L)), anyList()))
             .thenReturn(List.of(grant(200, 10)));
         RunState run = run(ListGrantRead.ROLE_SNAPSHOT);
         assertThat(reads.listGrants(run, Set.of(10L))).extracting(GrantFact::permissionId).containsExactly(100L);
-        assertThat(reads.scopeGrants(run, Set.of(10L), Map.of(1, 2L))).extracting(GrantFact::permissionId).containsExactly(200L);
-        reads.scopeGrants(run, Set.of(10L), Map.of(1, 2L));
-        verify(grants, times(1)).selectScopeAllPermsByBitsBatch(eq(1L), eq(Set.of(10L)), anyList());
-        assertThatThrownBy(() -> reads.scopeGrants(run, Set.of(10L), Map.of(1, 2L)).clear())
+        assertThat(reads.scopeGrants(run, Set.of(10L), Map.of(1, Set.of(11L)))).extracting(GrantFact::permissionId).containsExactly(200L);
+        reads.scopeGrants(run, Set.of(10L), Map.of(1, Set.of(11L)));
+        verify(grants, times(1)).selectScopeAllPermsByOperationsBatch(eq(1L), eq(Set.of(10L)), anyList());
+        assertThatThrownBy(() -> reads.scopeGrants(run, Set.of(10L), Map.of(1, Set.of(11L))).clear())
             .isInstanceOf(UnsupportedOperationException.class);
     }
 
@@ -269,9 +297,9 @@ class QueryReadSupportTest {
     void should_notMixTypeOperationPairs_whenBothTypesDefineBothCodes() {
         when(types.batchResolveTypeValues(1L, "resource_type", Set.of("REPORT", "USER")))
             .thenReturn(Map.of("REPORT", 1, "USER", 2));
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1, 2))).thenReturn(List.of(
-            operation(11, 1, "VIEW", 2), operation(12, 1, "UPDATE", 4),
-            operation(21, 2, "VIEW", 2), operation(22, 2, "UPDATE", 4)));
+        when(operations.selectCatalogsByResourceTypes(1L, Set.of(1, 2))).thenReturn(catalogs(
+            operation(11, 1, "VIEW"), operation(12, 1, "UPDATE"),
+            operation(21, 2, "VIEW"), operation(22, 2, "UPDATE")));
         TypeOperation reportView = new TypeOperation("REPORT", "VIEW");
         TypeOperation userUpdate = new TypeOperation("USER", "UPDATE");
         assertThat(reads.resolveOperations(run(ListGrantRead.DATABASE), Set.of(reportView, userUpdate)).values())
@@ -326,36 +354,23 @@ class QueryReadSupportTest {
         verifyNoInteractions(types);
     }
 
-    /** T-PERM-113 确定性闸门：首请求装载旧目录（inheritMask=2）后写提交改为 0，再新建的请求按新目录装载；
+    /** T-PERM-113 确定性闸门：首请求装载含覆盖边的目录后，写提交撤销蕴含边，再新建的请求按新目录装载；
      *  旧请求的记忆保留其装载时点值（不承诺在途请求与后续提交线性化），且全程无共享缓存可被迟到回填污染。 */
     @Test
     void should_loadNewDefinitionsInNewRun_whenWriteCommitsBetweenRuns() {
-        OperationPermission before = operation(12, 1, "UPDATE", 4);
-        before.setInheritMask(2L);
-        OperationPermission after = operation(12, 1, "UPDATE", 4);
-        after.setInheritMask(0L);
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(before), List.of(after));
+        Map<Integer, OperationCatalog> covering = CatalogFixture.ofDefinitions(CatalogFixture.definition(11, 1, "VIEW"),
+            CatalogFixture.definition(12, 1, "UPDATE", 11L));
+        Map<Integer, OperationCatalog> notCovering = CatalogFixture.ofDefinitions(CatalogFixture.definition(11, 1, "VIEW"),
+            CatalogFixture.definition(12, 1, "UPDATE"));
+        when(operations.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(covering, notCovering);
         RunState first = run(ListGrantRead.DATABASE);
-        assertThat(reads.freshOperations(first, Set.of(1)).get(1).getFirst().inheritMask()).isEqualTo(2);
-        // 此后管理员提交 inheritMask=0（VIEW.bit=2、UPDATE.bit=4 的旧覆盖关系不再恢复）
+        assertThat(reads.catalogs(first, Set.of(1)).get(1).covers(12L, 11L)).isTrue();
+        // 此后管理员删除蕴含边 UPDATE→VIEW（UPDATE 不再覆盖 VIEW）
         RunState second = run(ListGrantRead.DATABASE);
-        assertThat(reads.freshOperations(second, Set.of(1)).get(1).getFirst().inheritMask()).isZero();
-        assertThat(reads.freshOperations(first, Set.of(1)).get(1).getFirst().inheritMask()).isEqualTo(2);
-        verify(operations, times(2)).selectByTenantAndResourceTypes(1L, Set.of(1));
+        assertThat(reads.catalogs(second, Set.of(1)).get(1).covers(12L, 11L)).isFalse();
+        assertThat(reads.catalogs(first, Set.of(1)).get(1).covers(12L, 11L)).isTrue();
+        verify(operations, times(2)).selectCatalogsByResourceTypes(1L, Set.of(1));
         verifyNoInteractions(cache);
-    }
-
-    @Test
-    void should_notTurnIdMissIntoDirectoryRow_andReloadInNewRun() {
-        when(operations.selectByTenantAndResourceTypes(1L, Set.of(1))).thenReturn(List.of(operation(11, 1, "VIEW", 2)));
-        RunState run = run(ListGrantRead.DATABASE);
-        assertThat(reads.freshOperationsByIds(run, Set.of(11L))).isEmpty();
-        assertThat(reads.freshOperations(run, Set.of(1)).get(1)).isEmpty();
-        assertThat(reads.freshOperationsByIds(run, Set.of(11L))).isEmpty();
-        assertThat(reads.freshOperations(run, Set.of(1)).get(1)).isEmpty();
-        assertThat(reads.freshOperations(run(ListGrantRead.DATABASE), Set.of(1)).get(1))
-            .extracting(OperationDefinition::id).containsExactly(11L);
-        verify(operations, times(1)).selectValidByIds(1L, Set.of(11L));
     }
 
     @Test

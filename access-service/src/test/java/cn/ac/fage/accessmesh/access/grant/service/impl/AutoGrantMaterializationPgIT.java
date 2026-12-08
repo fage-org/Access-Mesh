@@ -7,6 +7,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.resource.service.PermissionManifestAppService;
 import cn.ac.fage.accessmesh.access.resource.service.ResourceEntitySyncAppService;
 import cn.ac.fage.accessmesh.access.role.service.RoleManageAppService;
@@ -15,8 +16,8 @@ import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntitySyncItem;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntitySyncReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntitySyncScope;
 import cn.ac.fage.accessmesh.perm.common.dto.req.SyncVersionRef;
+import cn.ac.fage.accessmesh.access.type.dto.req.OperationImplicationReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.OperationKeyReq;
-import cn.ac.fage.accessmesh.access.type.dto.req.OperationUpdateReq;
 import cn.ac.fage.accessmesh.access.type.service.OperationAppService;
 import cn.ac.fage.accessmesh.perm.common.dto.req.PermissionManifestReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.PermissionManifestReq.Dependency;
@@ -64,7 +65,7 @@ import static org.mockito.Mockito.when;
  * <p>
  * 覆盖设计 §6.3.1 全部可检验预期与 §7 触发面：apply-grant-plan 授/撤触发完整重算、
  * 共享来源单源保留/末源回收、条件变体（含 NULL）直传、AUTO/MANUAL 并存、中间事实传播、
- * 资源停用不改变传播/删除收缩、manifest 撤依赖收缩、操作生命周期引用拒绝（20069）、
+ * 资源停用暂停传播/启停重建（重构方案 §5.3）、manifest 撤依赖收缩、操作生命周期引用拒绝（20069）、
  * 角色删除级联回收（拍板 A）、INLINE 统一时序回收，以及 M4 提交闸门（新种子未提交时删边）。
  * 引擎对候选行的消费语义由 AutoGrantEngineContractPgIT（078）校准，本类断言物化事实行。
  * </p>
@@ -82,9 +83,6 @@ import static org.mockito.Mockito.when;
 })
 class AutoGrantMaterializationPgIT {
     private static final LocalDateTime AT = LocalDateTime.of(2026, 9, 21, 0, 0);
-    private static final long VIEW = 2L;
-    private static final long READ = 4L;
-    private static final long EXPORT = 8L;
     private static int nextType = 1900;
     private static int nextRoleType;
 
@@ -116,13 +114,13 @@ class AutoGrantMaterializationPgIT {
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
         grantTo(f, "a", "VIEW", null);
         assertThat(autoFacts(f)).containsExactly("b:READ");
-        assertThat(autoRow(f, "b", READ)).satisfies(row -> {
+        assertThat(autoRow(f, "b", "READ")).satisfies(row -> {
             assertThat(row.get("can_grant")).isEqualTo(false);
             assertThat(row.get("depend_on")).isNull();
             assertThat(row.get("scope_all")).isEqualTo(false);
             assertThat(row.get("grant_source")).isEqualTo("AUTO_DEP");
         });
-        revoke(f, manualPermId(f, "a", VIEW));
+        revoke(f, manualPermId(f, "a", "VIEW"));
         assertThat(autoFacts(f)).isEmpty();
     }
 
@@ -136,11 +134,11 @@ class AutoGrantMaterializationPgIT {
         grantTo(f, "c", "VIEW", null);
         assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ#" + inlineConditionId(f, "inline-a"), "b:READ");
         // 撤无条件种子：仅移除 NULL 变体；带条件变体与 INLINE 条件行保留（多来源按事实键独立存续）
-        revoke(f, manualPermId(f, "c", VIEW, null));
+        revoke(f, manualPermId(f, "c", "VIEW", null));
         assertThat(autoFacts(f)).containsExactly("b:READ#" + inlineConditionId(f, "inline-a"));
         assertThat(inlineAlive(f, "inline-a")).isTrue();
         // 撤带条件种子：自动变体消失，INLINE 引用归零同事务回收
-        revoke(f, manualPermId(f, "a", VIEW, inlineConditionId(f, "inline-a")));
+        revoke(f, manualPermId(f, "a", "VIEW", inlineConditionId(f, "inline-a")));
         assertThat(autoFacts(f)).isEmpty();
         assertThat(inlineAlive(f, "inline-a")).isFalse();
     }
@@ -151,9 +149,9 @@ class AutoGrantMaterializationPgIT {
         grantTo(f, "a", "VIEW", null);
         grantTo(f, "c", "VIEW", null);
         assertThat(autoFacts(f)).containsExactly("b:READ");
-        revoke(f, manualPermId(f, "a", VIEW));
+        revoke(f, manualPermId(f, "a", "VIEW"));
         assertThat(autoFacts(f)).containsExactly("b:READ");
-        revoke(f, manualPermId(f, "c", VIEW));
+        revoke(f, manualPermId(f, "c", "VIEW"));
         assertThat(autoFacts(f)).isEmpty();
     }
 
@@ -164,7 +162,7 @@ class AutoGrantMaterializationPgIT {
         grantTo(f, "b", "READ", null);
         assertThat(autoFacts(f)).containsExactly("b:READ");
         assertThat(manualFacts(f)).containsExactly("a:VIEW", "b:READ");
-        revoke(f, manualPermId(f, "a", VIEW));
+        revoke(f, manualPermId(f, "a", "VIEW"));
         assertThat(autoFacts(f)).isEmpty();
         assertThat(manualFacts(f)).containsExactly("b:READ");
     }
@@ -174,7 +172,7 @@ class AutoGrantMaterializationPgIT {
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"), dep(f, "bc", "b", "c", "READ", "VIEW"));
         grantTo(f, "a", "VIEW", null);
         assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ", "c:VIEW");
-        revoke(f, manualPermId(f, "a", VIEW));
+        revoke(f, manualPermId(f, "a", "VIEW"));
         assertThat(autoFacts(f)).isEmpty();
     }
 
@@ -189,19 +187,56 @@ class AutoGrantMaterializationPgIT {
 
     // ========== §7 触发面 ==========
 
-    @Test void shouldNotChangePropagationOnDisableAndRestore() {
+    @Test void shouldPausePropagationOnDisable_andRebuildOnRestore() {
+        // 重构方案 §5.3：停用资源暂停作为 AUTO_DEP 传播节点——种子不穿过它、它也不接收推导事实
         Fixture f = fixture();
-        publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
+        publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"), dep(f, "bc", "b", "c", "READ", "VIEW"));
         grantTo(f, "a", "VIEW", null);
+        assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ", "c:VIEW");
+
+        // 停用中间节点 b：种子不沿 b 的出边传播，b:READ 与 c:VIEW 同事务回收；MANUAL 种子保留
         assertThat(single(f, "DISABLE", "b", 2, 0).applied()).isTrue();
-        assertThat(single(f, "DISABLE", "a", 3, 0).applied()).isTrue();
-        assertThat(autoFacts(f)).containsExactly("b:READ");
-        // 停用期间新增合法种子仍可推导；恢复不重建（行保留、不重复）
-        grantTo(f, "c", "VIEW", null);
-        assertThat(single(f, "UPSERT", "b", 4, 1).applied()).isTrue();
-        assertThat(autoFacts(f)).containsExactly("b:READ");
-        revoke(f, manualPermId(f, "a", VIEW));
         assertThat(autoFacts(f)).isEmpty();
+        assertThat(manualFacts(f)).containsExactly("a:VIEW");
+        // 恢复 b：此刻角色在 b 上已没有授权行，须经上游 a 的持有角色定位并重建推导
+        assertThat(single(f, "UPSERT", "b", 3, 1).applied()).isTrue();
+        assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ", "c:VIEW");
+
+        // 停用目标 c：暂停节点不接收推导事实；恢复后重建
+        assertThat(single(f, "DISABLE", "c", 4, 0).applied()).isTrue();
+        assertThat(autoFacts(f)).containsExactly("b:READ");
+        assertThat(single(f, "UPSERT", "c", 5, 1).applied()).isTrue();
+        assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ", "c:VIEW");
+
+        // 停用种子资源 a：其上的种子不沿出边传播；恢复后重建
+        assertThat(single(f, "DISABLE", "a", 6, 0).applied()).isTrue();
+        assertThat(autoFacts(f)).isEmpty();
+        assertThat(single(f, "UPSERT", "a", 7, 1).applied()).isTrue();
+        assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ", "c:VIEW");
+
+        // FULL 清单携带 status 同样触发：整批应用完后统一重算
+        assertThat(fullSyncWithStatus(f, 8, "a", 0).detail().failedCount()).isZero();
+        assertThat(resourceStatus(f, "a")).isZero();
+        assertThat(autoFacts(f)).isEmpty();
+        assertThat(fullSyncWithStatus(f, 9, "a", 1).detail().failedCount()).isZero();
+        assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ", "c:VIEW");
+    }
+
+    @Test void shouldKeepUnrelatedPaths_whileAnIntermediateResourceIsDisabled() {
+        Fixture f = fixture();
+        publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"), dep(f, "bc", "b", "c", "READ", "VIEW"),
+            dep(f, "dc", "d", "c", "VIEW", "VIEW"));
+        grantTo(f, "a", "VIEW", null);
+        assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ", "c:VIEW");
+
+        assertThat(single(f, "DISABLE", "b", 2, 0).applied()).isTrue();
+        assertThat(autoFacts(f)).isEmpty();
+        // 停用期间新增的合法种子仍按图推导：d → c 不经过暂停节点 b
+        grantTo(f, "d", "VIEW", null);
+        assertThat(autoFacts(f)).containsExactly("c:VIEW");
+        // 恢复 b：a 的链路重建，d 的独立路径保留且不重复
+        assertThat(single(f, "UPSERT", "b", 3, 1).applied()).isTrue();
+        assertThat(autoFacts(f)).containsExactly("b:READ", "c:VIEW");
     }
 
     @Test void shouldShrinkAutoDepOnResourceDelete_withoutExtraManifest() {
@@ -230,14 +265,22 @@ class AutoGrantMaterializationPgIT {
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
         grantTo(f, "a", "VIEW", null);
         assertThat(autoFacts(f)).containsExactly("b:READ");
-        assertThatThrownBy(() -> operations.updateOperation(1L, new OperationUpdateReq(f.code(), "VIEW", null, 16L, null), 100L))
-            .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
-            .hasMessageContaining("不可变更位值或删除");
+        // T-PERM-072 操作生命周期守卫（设计 §7）：操作被有效授权行引用（角色种子 + 操作者覆盖行）时
+        // 整批拒绝、零副作用；操作以 ID 为身份，不存在「位值变更」面
         assertThatThrownBy(() -> operations.deleteOperations(1L, List.of(new OperationKeyReq(f.code(), "VIEW")), 100L))
             .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
-            .hasMessageContaining("不可变更位值或删除");
-        // 清掉全部有效引用（角色种子 + 操作者覆盖行）后删除放行；种子消失令 AUTO_DEP 同事务收缩
+            .extracting(ex -> ((cn.ac.fage.accessmesh.common.exception.BizException) ex).getErrorCode())
+            .isEqualTo(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.OPERATION_REFERENCED.getCode());
+        assertThat(autoFacts(f)).containsExactly("b:READ");
+        // 清掉授权行引用后，依赖声明仍以 VIEW 作触发操作（T-ACCESS-172：声明与编译图同样构成引用）
         softDeleteGrantRows(f, "VIEW");
+        assertThatThrownBy(() -> operations.deleteOperations(1L, List.of(new OperationKeyReq(f.code(), "VIEW")), 100L))
+            .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
+            .extracting(ex -> ((cn.ac.fage.accessmesh.common.exception.BizException) ex).getErrorCode())
+            .isEqualTo(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.OPERATION_REFERENCED.getCode());
+        // 全部引用撤回（授权行已清 + 清单撤回依赖声明）后删除放行
+        publishEmpty(f, 2);
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
         operations.deleteOperations(1L, List.of(new OperationKeyReq(f.code(), "VIEW")), 100L);
         assertThat(autoFacts(f)).isEmpty();
     }
@@ -271,15 +314,38 @@ class AutoGrantMaterializationPgIT {
         assertThat(manualFacts(f)).containsExactly("a:VIEW");
     }
 
-    @Test void shouldRecomputeWhenInheritMaskChangeUnlocksTrigger() {
-        // inheritMask 变更不拒绝（无引用守卫面）——有效位扩展使既有种子满足触发：物化链即时生效
+    @Test void shouldRecomputeWhenImplicationEdgeChangesTriggerCoverage() {
+        // 覆盖关系变更触发面（T-ACCESS-172）：补登记 VIEW → EXPORT 蕴含边后，既有种子 a:VIEW
+        // 覆盖触发操作 EXPORT——物化链同事务即时生效；且不重编译声明、不重建编译边、不置 manifest is_dirty
         Fixture f = fixture();
         publish(f, dep(f, "ab", "a", "b", "EXPORT", "READ"));
         grantTo(f, "a", "VIEW", null);
         assertThat(autoFacts(f)).isEmpty();
+        List<Long> compiledEdgeIdsBefore = jdbc.queryForList(
+            "SELECT id FROM resource_dependency WHERE tenant_id=1 AND owner_service_code=? AND delete_flag=0 ORDER BY id",
+            Long.class, f.source());
+        assertThat(compiledEdgeIdsBefore).hasSize(1);
+        assertThat(jdbc.queryForObject(
+            "SELECT is_dirty FROM service_manifest_sync WHERE tenant_id=1 AND source_service=? AND delete_flag=0",
+            Boolean.class, f.source())).isFalse();
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
-        operations.updateOperation(1L, new OperationUpdateReq(f.code(), "VIEW", null, null, EXPORT), 100L);
+        operations.addImplication(1L, new OperationImplicationReq(f.code(), "VIEW", "EXPORT"), 100L);
         assertThat(autoFacts(f)).containsExactly("b:READ");
+        assertThat(jdbc.queryForList(
+            "SELECT id FROM resource_dependency WHERE tenant_id=1 AND owner_service_code=? AND delete_flag=0 ORDER BY id",
+            Long.class, f.source())).containsExactlyElementsOf(compiledEdgeIdsBefore);
+        assertThat(jdbc.queryForObject(
+            "SELECT is_dirty FROM service_manifest_sync WHERE tenant_id=1 AND source_service=? AND delete_flag=0",
+            Boolean.class, f.source())).isFalse();
+        // 撤销覆盖边：触发不再满足，按覆盖关系推导出的事实同事务收缩，同样不重建编译边、不置 is_dirty
+        operations.removeImplication(1L, new OperationImplicationReq(f.code(), "VIEW", "EXPORT"), 100L);
+        assertThat(autoFacts(f)).isEmpty();
+        assertThat(jdbc.queryForList(
+            "SELECT id FROM resource_dependency WHERE tenant_id=1 AND owner_service_code=? AND delete_flag=0 ORDER BY id",
+            Long.class, f.source())).containsExactlyElementsOf(compiledEdgeIdsBefore);
+        assertThat(jdbc.queryForObject(
+            "SELECT is_dirty FROM service_manifest_sync WHERE tenant_id=1 AND source_service=? AND delete_flag=0",
+            Boolean.class, f.source())).isFalse();
     }
 
     @Test void shouldRejectOwnershipChangeWhileResourcesExist_andRetireTypeAfterClearing() {
@@ -320,8 +386,8 @@ class AutoGrantMaterializationPgIT {
         Fixture f = fixture();
         String ownerExternal = "ag-owner-" + UUID.randomUUID();
         long ownerRoleId = jdbc.queryForObject("INSERT INTO abstract_role(tenant_id,role_type,external_id,name) VALUES (1,6,?,'ag owner role') RETURNING id", Long.class, ownerExternal);
-        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,scope_all,can_grant,condition_id,depend_on,grant_source) "
-            + "VALUES (1,?,NULL,?,?,true,true,NULL,NULL,'AUTHORITY_ROOT')", ownerRoleId, f.type(), VIEW);
+        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,condition_id,depend_on,grant_source) "
+            + "VALUES (1,?,NULL,?,?,true,true,NULL,NULL,'AUTHORITY_ROOT')", ownerRoleId, f.type(), operationId(f, "VIEW"));
         roleManage.deleteRoles(1L, List.of(ownerRoleId), 100L);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE abstract_role_id=? AND grant_source='AUTHORITY_ROOT' AND delete_flag=0",
             Integer.class, ownerRoleId)).isZero();
@@ -368,8 +434,9 @@ class AutoGrantMaterializationPgIT {
             f.source(), null, null, new SyncVersionRef(AT, 1L)), null);
         assertThat(autoFacts(f)).isEmpty();
         assertThat(manualFacts(f)).isEmpty();
-        // 已删角色不再构成操作引用；清操作者覆盖行（有效角色的合法引用）后 VIEW 位删除放行
+        // 已删角色不再构成操作引用；清操作者覆盖行（有效角色的合法引用）并撤回依赖声明后 VIEW 删除放行
         softDeleteGrantRows(f, "VIEW");
+        publishEmpty(f, 2);
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         operations.deleteOperations(1L, List.of(new OperationKeyReq(f.code(), "VIEW")), 100L);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE abstract_role_id=? AND delete_flag=0",
@@ -467,16 +534,18 @@ class AutoGrantMaterializationPgIT {
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,?,'autogrant')", source);
         jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES(1,'resource_type',?,?,'autogrant','SYNC',?)",
             code, type, source);
-        jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(1,?,'VIEW','View',2,0),(1,?,'READ','Read',4,0),(1,?,'EXPORT','Export',8,0)", type, type, type);
+        OperationFixtures.insertOperation(jdbc, 1L, type, "VIEW");
+        OperationFixtures.insertOperation(jdbc, 1L, type, "READ");
+        OperationFixtures.insertOperation(jdbc, 1L, type, "EXPORT");
         long roleId = jdbc.queryForObject("INSERT INTO abstract_role(tenant_id,role_type,external_id,name) VALUES(1,(SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_key='role_type' AND type_code=?),?,'ag role') RETURNING id",
                 Long.class, roleTypeCode, roleExternal);
-        // 操作者（bootstrap-admin）类型级 canGrant 覆盖行：单 canonical 位各一行（MANUAL 单位约束）；
+        // 操作者（bootstrap-admin）类型级 canGrant 覆盖行：单 canonical 操作各一行（MANUAL 行一操作）；
         // 100L 绑定 bootstrap-admin 使 checkCanGrant 真实装载操作者授权事实（引擎真实查询）
         long operatorRoleId = jdbc.queryForObject("SELECT id FROM abstract_role WHERE tenant_id=1 AND role_type=6 AND external_id='bootstrap-admin' AND delete_flag=0", Long.class);
         jdbc.update("INSERT INTO user_role(tenant_id,abstract_user_id,target_type,target_id) VALUES (1,100,'ROLE',?) ON CONFLICT DO NOTHING", operatorRoleId);
-        for (long bit : new long[] {VIEW, READ, EXPORT}) {
-            jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,?,NULL,?,?,true,true,'MANUAL')",
-                operatorRoleId, type, bit);
+        for (String operationCode : List.of("VIEW", "READ", "EXPORT")) {
+            jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,grant_source) VALUES (1,?,NULL,?,?,true,true,'MANUAL')",
+                operatorRoleId, type, OperationFixtures.operationId(jdbc, 1L, type, operationCode));
         }
         Fixture f = new Fixture(source, code, type, roleTypeCode, roleId, roleExternal);
         bind(f);
@@ -537,15 +606,15 @@ class AutoGrantMaterializationPgIT {
         return jdbc.queryForObject("SELECT id FROM resource_entity WHERE tenant_id=1 AND resource_type=? AND code=? AND code_type='default' AND delete_flag=0", Long.class, f.type(), code);
     }
 
-    private long manualPermId(Fixture f, String resourceCode, long bit) {
-        return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND granted_bits=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), bit);
+    private long manualPermId(Fixture f, String resourceCode, String operationCode) {
+        return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), operationId(f, operationCode));
     }
 
-    private long manualPermId(Fixture f, String resourceCode, long bit, Long conditionId) {
+    private long manualPermId(Fixture f, String resourceCode, String operationCode, Long conditionId) {
         if (conditionId == null) {
-            return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND granted_bits=? AND condition_id IS NULL AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), bit);
+            return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND condition_id IS NULL AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), operationId(f, operationCode));
         }
-        return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND granted_bits=? AND condition_id=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), bit, conditionId);
+        return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND condition_id=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), operationId(f, operationCode), conditionId);
     }
 
     private long inlineConditionId(Fixture f, String tag) {
@@ -566,15 +635,16 @@ class AutoGrantMaterializationPgIT {
 
     private List<String> facts(Fixture f, String source) {
         var rows = jdbc.queryForList("""
-                SELECT r.code AS code, p.granted_bits AS bits, p.condition_id AS cond
-                FROM role_resource_permission p JOIN resource_entity r ON r.id = p.resource_entity_id
+                SELECT r.code AS code, op.code AS operation, p.condition_id AS cond
+                FROM role_resource_permission p
+                JOIN resource_entity r ON r.id = p.resource_entity_id
+                JOIN operation_permission op ON op.id = p.operation_permission_id
                 WHERE p.tenant_id=1 AND p.abstract_role_id=? AND p.delete_flag=0
-                  AND COALESCE(p.grant_source,'MANUAL')=? ORDER BY r.code, p.granted_bits
+                  AND COALESCE(p.grant_source,'MANUAL')=? ORDER BY r.code, op.code
                 """, f.roleId(), source);
-        var opNames = Map.of(VIEW, "VIEW", READ, "READ", EXPORT, "EXPORT");
         List<String> result = new ArrayList<>();
         for (var row : rows) {
-            String fact = row.get("code") + ":" + opNames.get(((Number) row.get("bits")).longValue());
+            String fact = row.get("code") + ":" + row.get("operation");
             Object cond = row.get("cond");
             if (cond != null) fact = fact + "#" + ((Number) cond).longValue();
             result.add(fact);
@@ -582,19 +652,39 @@ class AutoGrantMaterializationPgIT {
         return result;
     }
 
-    private Map<String, Object> autoRow(Fixture f, String code, long bit) {
-        return jdbc.queryForMap("SELECT * FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND granted_bits=? AND grant_source='AUTO_DEP' AND delete_flag=0", f.roleId(), resourceId(f, code), bit);
+    private Map<String, Object> autoRow(Fixture f, String code, String operationCode) {
+        return jdbc.queryForMap("SELECT * FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND grant_source='AUTO_DEP' AND delete_flag=0", f.roleId(), resourceId(f, code), operationId(f, operationCode));
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(Fixture f, String operationCode) {
+        return OperationFixtures.operationId(jdbc, 1L, f.type(), operationCode);
     }
 
     private void softDeleteGrantRows(Fixture f, String operationCode) {
-        long bit = switch (operationCode) { case "VIEW" -> VIEW; case "READ" -> READ; case "EXPORT" -> EXPORT; default -> throw new IllegalArgumentException(operationCode); };
-        jdbc.update("UPDATE role_resource_permission SET delete_flag=id, deleted_at=now() WHERE tenant_id=1 AND resource_type=? AND granted_bits=? AND delete_flag=0", f.type(), bit);
+        jdbc.update("UPDATE role_resource_permission SET delete_flag=id, deleted_at=now() WHERE tenant_id=1 AND resource_type=? AND operation_permission_id=? AND delete_flag=0",
+            f.type(), operationId(f, operationCode));
     }
 
     private cn.ac.fage.accessmesh.perm.common.dto.resp.SyncResultResp single(Fixture f, String action, String code, int generation, int status) {
         bind(f);
         return resources.sync(1L, new ResourceEntitySyncReq(action, f.code(), code, null, code, null, null, null, null,
             status, null, f.source(), null, null, new SyncVersionRef(AT, (long) generation), Integer.toString(generation)), null);
+    }
+
+    /** 完整清单 a/b/c/d：仅 changed 资源携带指定状态，其余保持启用；代次与逐键版本同取 generation。 */
+    private cn.ac.fage.accessmesh.perm.common.dto.resp.SyncResultResp fullSyncWithStatus(Fixture f, int generation, String changed, int status) {
+        bind(f);
+        var items = List.of("a", "b", "c", "d").stream()
+            .map(c -> new ResourceEntitySyncItem(c, null, c, null, null, null, null, c.equals(changed) ? status : 1,
+                null, null, null, new SyncVersionRef(AT, (long) generation))).toList();
+        return resources.fullSync(1L, new ResourceEntityFullSyncReq(new ResourceEntitySyncScope(f.source(), f.code()), items,
+            Integer.toString(generation)), null);
+    }
+
+    private int resourceStatus(Fixture f, String code) {
+        return jdbc.queryForObject("SELECT status FROM resource_entity WHERE tenant_id=1 AND resource_type=? AND code=? AND code_type='default' AND delete_flag=0",
+            Integer.class, f.type(), code);
     }
 
     /** 目标角色的当前授权版本：提交授权计划时作为期望版本携带（T-ACCESS-171）。 */

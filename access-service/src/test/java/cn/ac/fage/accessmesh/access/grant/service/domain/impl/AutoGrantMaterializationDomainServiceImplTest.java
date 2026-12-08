@@ -6,6 +6,7 @@ import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
+import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompiler;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
@@ -19,6 +20,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -39,6 +42,8 @@ import static org.mockito.Mockito.when;
  * {@code SqlBatches}（500/批）分批防 IN 参数上限，且合批结果覆盖完整集合、不退化为整批直传。
  * 授权版本联动（T-ACCESS-171）：重算只对 AUTO_DEP 行真实增删的角色递增版本；角色删除通道的
  * 整体回收不递增。
+ * 资源启停触发面（T-ACCESS-172）：重算角色集 = 本资源持有者 ∪ 全部上游资源持有者，上游角色反查
+ * 同样按 {@code SqlBatches} 分批。
  */
 @ExtendWith(MockitoExtension.class)
 class AutoGrantMaterializationDomainServiceImplTest {
@@ -55,6 +60,9 @@ class AutoGrantMaterializationDomainServiceImplTest {
     @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
 
     private AutoGrantMaterializationDomainServiceImpl service;
+
+    /** 状态触发面用例中 {@code selectRoleIdsByResourceIds} 每批请求的资源集合（按调用序）。 */
+    private final List<List<Long>> requestedResourceBatches = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -80,7 +88,7 @@ class AutoGrantMaterializationDomainServiceImplTest {
         assertThat(service.recompute(TENANT, roleIds, null)).isEmpty();
 
         // 图索引跨全部角色只构建一次（多角色共享 PreparedGraph，不逐角色重建）
-        verify(derivation, times(1)).prepareGraph(any(), any());
+        verify(derivation, times(1)).prepareGraph(any(), any(), any());
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Set<Long>> validCaptor = ArgumentCaptor.forClass(Set.class);
@@ -145,13 +153,144 @@ class AutoGrantMaterializationDomainServiceImplTest {
         verifyNoInteractions(roleGrantVersionDomainService);
     }
 
+    @Test
+    void shouldRecomputeHoldersOfChangedResourceAndOfEveryUpstreamResource_onStatusChange() {
+        // 编译图 1 → 2 → 10；50 → 60 与 10 无关（不属上游）
+        when(compilation.loadCompiledEdges(TENANT)).thenReturn(List.of(
+            edge(1L, 2L), edge(2L, 10L), edge(50L, 60L)));
+        // 10 的持有角色：1；上游 2 的持有角色：1、2；上游 1 的持有角色：3
+        holders(Map.of(10L, Set.of(1L), 2L, Set.of(1L, 2L), 1L, Set.of(3L)));
+        stubEmptyRecompute();
+
+        assertThat(service.recomputeForResourceStatusChange(TENANT, Set.of(10L))).isEmpty();
+
+        // 重算角色集 = 本资源持有者 ∪ 全部上游（传递）持有者；同时持有两侧授权行的角色只重算一次
+        assertThat(requestedRoles()).containsExactlyInAnyOrder(1L, 2L, 3L);
+        assertThat(requestedResources()).containsExactlyInAnyOrder(10L, 2L, 1L);
+    }
+
+    @Test
+    void shouldStillRecomputeUpstreamHolders_whenChangedResourceHasNoGrantRows() {
+        // 停用期间上游角色的推导事实不在本资源上（暂停节点不接收事实）：恢复传播时本资源上可能没有授权行
+        when(compilation.loadCompiledEdges(TENANT)).thenReturn(List.of(edge(2L, 10L)));
+        holders(Map.of(2L, Set.of(2L)));
+        stubEmptyRecompute();
+
+        assertThat(service.recomputeForResourceStatusChange(TENANT, Set.of(10L))).isEmpty();
+
+        assertThat(requestedRoles()).containsExactly(2L);
+    }
+
+    @Test
+    void shouldRecomputeOnlyHoldersOfChangedResource_whenItHasNoUpstream() {
+        // 10 只有出边：下游资源的持有角色不受启停影响，不参与重算
+        when(compilation.loadCompiledEdges(TENANT)).thenReturn(List.of(edge(10L, 20L), edge(50L, 60L)));
+        holders(Map.of(10L, Set.of(7L), 20L, Set.of(9L)));
+        stubEmptyRecompute();
+
+        assertThat(service.recomputeForResourceStatusChange(TENANT, Set.of(10L))).isEmpty();
+
+        assertThat(requestedRoles()).containsExactly(7L);
+    }
+
+    @Test
+    void shouldLookUpUpstreamHoldersInSqlBatches_onStatusChange() {
+        // 1200 个上游资源（1000~2199）直接指向 10：角色反查按 SqlBatches（500/批）分批，合批覆盖完整上游集合
+        List<DependencyCompiler.Edge> edges = new ArrayList<>();
+        Map<Long, Set<Long>> holdersByResource = new HashMap<>();
+        for (long id = 1000; id <= 2199; id++) {
+            edges.add(edge(id, 10L));
+            holdersByResource.put(id, Set.of(1L));
+        }
+        when(compilation.loadCompiledEdges(TENANT)).thenReturn(edges);
+        holders(holdersByResource);
+        stubEmptyRecompute();
+
+        assertThat(service.recomputeForResourceStatusChange(TENANT, Set.of(10L))).isEmpty();
+
+        // 首批 = 本资源自身，其后 3 批 = 1200 个上游资源
+        List<List<Long>> batches = requestedResourceBatches();
+        assertThat(batches).hasSize(4);
+        assertThat(batches.get(0)).containsExactly(10L);
+        assertThat(batches.subList(1, batches.size())).allSatisfy(batch -> assertThat(batch).hasSizeLessThanOrEqualTo(500));
+        assertThat(batches.stream().flatMap(List::stream))
+            .containsExactlyInAnyOrderElementsOf(
+                java.util.stream.Stream.concat(java.util.stream.Stream.of(10L),
+                    java.util.stream.LongStream.rangeClosed(1000, 2199).boxed()).toList());
+        assertThat(requestedRoles()).containsExactly(1L);
+    }
+
+    @Test
+    void shouldSkipRoleLookup_whenChangedResourceIsNotTouchedByTheCompiledGraph() {
+        // 管理面资源不能产生合法声明：启停不触及任何编译边，不做角色反查与重算
+        when(compilation.loadCompiledEdges(TENANT)).thenReturn(List.of(edge(50L, 60L)));
+
+        assertThat(service.recomputeForResourceStatusChange(TENANT, Set.of(10L))).isEmpty();
+
+        verifyNoInteractions(rolePermissionMapper, subjectDomainService, derivation);
+    }
+
+    @Test
+    void shouldSkipGraphLoadingAndRoleLookup_whenNoResourceStatusChanged() {
+        assertThat(service.recomputeForResourceStatusChange(TENANT, List.of())).isEmpty();
+        assertThat(service.recomputeForResourceStatusChange(TENANT, null)).isEmpty();
+
+        verifyNoInteractions(compilation, rolePermissionMapper, subjectDomainService, derivation);
+    }
+
+    private static DependencyCompiler.Edge edge(long sourceId, long targetId) {
+        return new DependencyCompiler.Edge(sourceId, targetId, 101L, 102L);
+    }
+
+    /** 按批内资源并集返回持有角色（无持有角色的资源不产生条目），并记录每批请求的资源。 */
+    private void holders(Map<Long, Set<Long>> holdersByResource) {
+        when(rolePermissionMapper.selectRoleIdsByResourceIds(eq(TENANT), anyList())).thenAnswer(invocation -> {
+            List<Long> batch = invocation.getArgument(1);
+            requestedResourceBatches.add(new ArrayList<>(batch));
+            Set<Long> result = new java.util.LinkedHashSet<>();
+            for (Long resourceId : batch) {
+                result.addAll(holdersByResource.getOrDefault(resourceId, Set.of()));
+            }
+            return result;
+        });
+    }
+
+    /** 重算主体：有效角色按请求集合原样返回，授权行为空且推导无增删。 */
+    private void stubEmptyRecompute() {
+        when(subjectDomainService.selectValidRolesByIds(eq(TENANT), anySet())).thenAnswer(invocation -> {
+            Set<Long> requested = invocation.getArgument(1);
+            return requested.stream().map(AutoGrantMaterializationDomainServiceImplTest::role).toList();
+        });
+        when(derivation.derive(any(), any(), any()))
+            .thenReturn(new AutoGrantDerivation.Result(List.of(), Map.of()));
+    }
+
+    private Set<Long> requestedRoles() {
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Set<Long>> captor = ArgumentCaptor.forClass(Set.class);
+        verify(subjectDomainService).selectValidRolesByIds(eq(TENANT), captor.capture());
+        return captor.getValue();
+    }
+
+    private List<Long> requestedResources() {
+        return requestedResourceBatches().stream().flatMap(List::stream).distinct().toList();
+    }
+
+    private List<List<Long>> requestedResourceBatches() {
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Long>> captor = ArgumentCaptor.forClass(List.class);
+        verify(rolePermissionMapper, atLeastOnce())
+            .selectRoleIdsByResourceIds(eq(TENANT), captor.capture());
+        return captor.getAllValues();
+    }
+
     private static RoleResourcePermission row(long id, long roleId, String grantSource) {
         RoleResourcePermission row = new RoleResourcePermission();
         row.setId(id);
         row.setTenantId(TENANT);
         row.setAbstractRoleId(roleId);
         row.setResourceEntityId(id * 100);
-        row.setGrantedBits(2L);
+        row.setOperationPermissionId(2L);
         row.setResourceType(30);
         row.setScopeAll(false);
         row.setGrantSource(grantSource);

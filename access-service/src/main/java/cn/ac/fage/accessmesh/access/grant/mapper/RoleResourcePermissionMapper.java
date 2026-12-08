@@ -184,18 +184,16 @@ public interface RoleResourcePermissionMapper extends BaseMapper<RoleResourcePer
                               @Param("updatedAt") LocalDateTime updatedAt);
 
     /**
-     * 查询指定资源类型下被有效 MANUAL/AUTO_DEP/BOOTSTRAP_SEED 授权行直接引用的操作位集合
-     * （T-PERM-072 操作生命周期守卫：binaryBit 变更/操作删除前判定；
-     * granted_bits 等值命中，AUTHORITY_ROOT 基座行不算用户引用——按 T-PERM-062 既有迁移/级联处理）。
+     * 查询被有效 MANUAL/AUTO_DEP/BOOTSTRAP_SEED 授权行直接引用的操作 ID 集合
+     * （操作生命周期守卫：操作删除前判定；AUTHORITY_ROOT 基座行不算用户引用——
+     * 按 T-PERM-062 既有级联处理）。
      *
      * @param tenantId      租户ID
-     * @param resourceType  资源类型内部值
-     * @param operationBits 候选操作位集合
-     * @return 被引用的操作位集合（候选中未被引用的不在结果中）
+     * @param operationIds 候选操作 ID 集合
+     * @return 被引用的操作 ID 集合（候选中未被引用的不在结果中）
      */
-    Set<Long> selectReferencedOperationBits(@Param("tenantId") Long tenantId,
-                                            @Param("resourceType") Integer resourceType,
-                                            @Param("operationBits") Set<Long> operationBits);
+    Set<Long> selectReferencedOperationIds(@Param("tenantId") Long tenantId,
+                                           @Param("operationIds") Set<Long> operationIds);
 
     /**
      * 根据角色ID集合查询有效的权限记录
@@ -348,52 +346,52 @@ public interface RoleResourcePermissionMapper extends BaseMapper<RoleResourcePer
                        @Param("roleId") Long roleId);
 
     /**
-     * 批量按位掩码查询类型级权限（单次SQL，多资源类型）
+     * 批量按操作 ID 查询类型级权限（单次SQL，多资源类型）
      * <p>
-     * 使用 OR 条件合并多个 resourceType 的 bitMask，避免多次SQL调用。
-     * SQL: AND ((resource_type = #{entry.resourceType} AND (granted_bits & #{entry.bitMask}) != 0) OR ...)
+     * 使用 OR 条件合并多个 resourceType 的操作 ID 集合，避免多次SQL调用。
+     * SQL: AND ((resource_type = #{entry.resourceType} AND operation_permission_id IN (...)) OR ...)
      * </p>
      *
-     * @param tenantId  租户ID
-     * @param roleIds   角色ID集合
-     * @param bitMasks  位掩码条目列表（resourceType + bitMask）
+     * @param tenantId    租户ID
+     * @param roleIds     角色ID集合
+     * @param operations  操作 ID 集合条目列表（resourceType + operationIds）
      * @return 权限记录列表
      */
-    List<RoleResourcePermission> selectScopeAllPermsByBitsBatch(
+    List<RoleResourcePermission> selectScopeAllPermsByOperationsBatch(
         @Param("tenantId") Long tenantId,
         @Param("roleIds") Set<Long> roleIds,
-        @Param("bitMasks") List<BitMaskEntry> bitMasks);
+        @Param("operations") List<OperationSetEntry> operations);
 
     /**
-     * 批量按位掩码查询实例级权限（单次SQL，多资源类型）
+     * 批量按操作 ID 查询实例级权限（单次SQL，多资源类型）
      * <p>
-     * 使用 OR 条件合并多个 resourceType 的 bitMask，避免多次SQL调用。
-     * SQL: AND ((resource_type = #{entry.resourceType} AND (granted_bits & #{entry.bitMask}) != 0) OR ...)
+     * 使用 OR 条件合并多个 resourceType 的操作 ID 集合，避免多次SQL调用。
+     * SQL: AND ((resource_type = #{entry.resourceType} AND operation_permission_id IN (...)) OR ...)
      * </p>
      *
      * @param tenantId          租户ID
      * @param roleIds           角色ID集合
      * @param resourceEntityIds 资源实体ID集合
-     * @param bitMasks          位掩码条目列表（resourceType + bitMask）
+     * @param operations        操作 ID 集合条目列表（resourceType + operationIds）
      * @return 权限记录列表
      */
-    List<RoleResourcePermission> selectInstancePermsByBitsBatch(
+    List<RoleResourcePermission> selectInstancePermsByOperationsBatch(
         @Param("tenantId") Long tenantId,
         @Param("roleIds") Set<Long> roleIds,
         @Param("resourceEntityIds") Set<Long> resourceEntityIds,
-        @Param("bitMasks") List<BitMaskEntry> bitMasks);
+        @Param("operations") List<OperationSetEntry> operations);
 
-    /** 准入专用：类型与掩码均必填，同时读取 ALL 和实例原行，不展开资源树。 */
-    List<RoleResourcePermission> selectAdmissionCandidatesByTypeMasks(
+    /** 准入专用：类型与操作集合均必填，同时读取 ALL 和实例原行，不展开资源树。 */
+    List<RoleResourcePermission> selectAdmissionCandidatesByTypeOperations(
         @Param("tenantId") Long tenantId, @Param("roleIds") Set<Long> roleIds,
-        @Param("bitMasks") List<BitMaskEntry> bitMasks);
+        @Param("operations") List<OperationSetEntry> operations);
 
     /** 准入子行的父结构批量读取；不评父条件、不按子操作过滤父行。 */
     List<RoleResourcePermission> selectAdmissionParentsByIds(
         @Param("tenantId") Long tenantId, @Param("permissionIds") Set<Long> permissionIds);
 
     /**
-     * 位掩码条目（用于批量位操作查询）
+     * 按类型分组的操作 ID 集合条目（用于批量按操作 ID 查询）
      */
-    record BitMaskEntry(Integer resourceType, Long bitMask) {}
+    record OperationSetEntry(Integer resourceType, Set<Long> operationIds) {}
 }

@@ -10,6 +10,7 @@ import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveRequest;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import org.apache.ibatis.executor.statement.StatementHandler;
@@ -75,6 +76,10 @@ class QueryReadSupportPgIT extends SharedPgItBase {
         assertThat(result).hasSize(20);
         assertThat(result.get(R2BaselineFixture.TYPE_T1)).extracting(OperationDefinition::code)
             .containsExactlyInAnyOrder("VIEW", "UPDATE", "CREATE", "DELETE");
+        // 目录装载同时带入蕴含边：UPDATE 的出边为同类型 VIEW（基线种子口径）
+        assertThat(result.get(R2BaselineFixture.TYPE_T1)).filteredOn(definition -> definition.code().equals("UPDATE"))
+            .singleElement().extracting(OperationDefinition::impliedOperationIds)
+            .isEqualTo(Set.of(R2BaselineFixture.OP_T1_VIEW));
         assertThat(result.get(50000)).isEmpty();
         reads.freshOperations(run, requested);
         assertThat(counter.operations.get()).as("实际 JDBC prepare 次数，非 DomainService 调用数").isEqualTo(1);
@@ -83,16 +88,19 @@ class QueryReadSupportPgIT extends SharedPgItBase {
     @Test
     void should_pushDownTenantRolesTypesAndTargets_whenLoadingRawGrants() {
         RunState run = run(R2BaselineFixture.TENANT, ListGrantRead.DATABASE);
-        assertThat(reads.scopeGrants(run, Set.of(R2BaselineFixture.ROLE_B), Map.of(R2BaselineFixture.TYPE_T2, 2L)))
+        assertThat(reads.scopeGrants(run, Set.of(R2BaselineFixture.ROLE_B),
+            Map.of(R2BaselineFixture.TYPE_T2, Set.of(R2BaselineFixture.OP_T2_VIEW))))
             .extracting(GrantFact::permissionId).containsExactly(R2BaselineFixture.PERM_T2_SCOPE_ALL);
         assertThat(reads.instanceGrants(run, Set.of(R2BaselineFixture.ROLE_A), Set.of(R2BaselineFixture.RES_R2),
-            Map.of(R2BaselineFixture.TYPE_T1, 2L))).extracting(GrantFact::permissionId).containsExactly(R2BaselineFixture.PERM_R2_VIEW);
+            Map.of(R2BaselineFixture.TYPE_T1, Set.of(R2BaselineFixture.OP_T1_VIEW))))
+            .extracting(GrantFact::permissionId).containsExactly(R2BaselineFixture.PERM_R2_VIEW);
         assertThat(reads.instanceGrants(run, Set.of(R2BaselineFixture.ROLE_A), Set.of(R2BaselineFixture.RES_R2),
-            Map.of(R2BaselineFixture.TYPE_T2, 2L))).isEmpty();
+            Map.of(R2BaselineFixture.TYPE_T2, Set.of(R2BaselineFixture.OP_T2_VIEW)))).isEmpty();
         assertThat(reads.listGrants(run(R2BaselineFixture.TENANT + 1, ListGrantRead.DATABASE), Set.of(R2BaselineFixture.ROLE_A)))
             .isEmpty();
         int before = counter.grants.get();
-        reads.instanceGrants(run, Set.of(R2BaselineFixture.ROLE_A), Set.of(), Map.of(R2BaselineFixture.TYPE_T1, 2L));
+        reads.instanceGrants(run, Set.of(R2BaselineFixture.ROLE_A), Set.of(),
+            Map.of(R2BaselineFixture.TYPE_T1, Set.of(R2BaselineFixture.OP_T1_VIEW)));
         reads.scopeGrants(run, Set.of(R2BaselineFixture.ROLE_A), Map.of());
         assertThat(counter.grants.get()).isEqualTo(before);
     }
@@ -145,32 +153,35 @@ class QueryReadSupportPgIT extends SharedPgItBase {
             .containsExactlyInAnyOrderEntriesOf(Map.of(firstKey.toKey(), first, secondKey.toKey(), second));
     }
 
-    /** T-PERM-113：操作定义不进共享缓存——写提交（inherit_mask→0）后新建的请求按当前库装载；
+    /** T-PERM-113：操作定义不进共享缓存——写提交（撤销 UPDATE → VIEW 蕴含边）后新建的请求按当前库装载；
      *  在途请求记忆保留装载时点值（不与后续提交线性化）；冷/热形态不重复目录 SQL。 */
     @Test
     void should_loadCurrentDatabaseInNewRun_whenWriteCommitsBetweenRuns() {
         long tenant = R2BaselineFixture.TENANT;
         int type = R2BaselineFixture.TYPE_T1;
         long operationId = R2BaselineFixture.OP_T1_UPDATE;
-        Long originalMask = jdbc.queryForObject("SELECT inherit_mask FROM operation_permission WHERE tenant_id=? AND id=?",
-            Long.class, tenant, operationId);
         RunState first = run(tenant, ListGrantRead.DATABASE);
-        reads.freshOperations(first, Set.of(type));
+        assertThat(reads.freshOperations(first, Set.of(type)).get(type))
+            .filteredOn(definition -> definition.id() == operationId)
+            .singleElement().extracting(OperationDefinition::impliedOperationIds)
+            .isEqualTo(Set.of(R2BaselineFixture.OP_T1_VIEW));
         try {
-            jdbc.update("UPDATE operation_permission SET inherit_mask=0 WHERE tenant_id=? AND id=?", tenant, operationId);
+            OperationFixtures.unimply(jdbc, tenant, type, "UPDATE", "VIEW");
             RunState second = run(tenant, ListGrantRead.DATABASE);
             assertThat(reads.freshOperations(second, Set.of(type)).get(type))
                 .filteredOn(definition -> definition.id() == operationId)
-                .extracting(OperationDefinition::inheritMask).containsExactly(0L);
+            // 旧实现（请求间共享首次装载的目录）下第二次装载仍带 VIEW 出边——本断言必红
+                .singleElement().extracting(OperationDefinition::impliedOperationIds).isEqualTo(Set.of());
             assertThat(reads.freshOperations(first, Set.of(type)).get(type))
                 .filteredOn(definition -> definition.id() == operationId)
-                .extracting(OperationDefinition::inheritMask).containsExactly(originalMask);
+                .singleElement().extracting(OperationDefinition::impliedOperationIds)
+                .isEqualTo(Set.of(R2BaselineFixture.OP_T1_VIEW));
             int prepared = counter.operations.get();
             reads.freshOperations(second, Set.of(type));
             reads.freshOperations(first, Set.of(type));
             assertThat(counter.operations.get()).as("两请求热读均命中请求内记忆，不再 prepare 目录 SQL").isEqualTo(prepared);
         } finally {
-            jdbc.update("UPDATE operation_permission SET inherit_mask=? WHERE tenant_id=? AND id=?", originalMask, tenant, operationId);
+            OperationFixtures.imply(jdbc, tenant, type, "UPDATE", "VIEW");
         }
     }
 

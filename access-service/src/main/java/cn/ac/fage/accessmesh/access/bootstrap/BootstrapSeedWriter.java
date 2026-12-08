@@ -50,7 +50,7 @@ public interface BootstrapSeedWriter {
      */
     List<RoleResourcePermission> findSoftDeletedGrants(Long tenantId, Long roleId);
 
-    /** 批量查操作位定义（固定图授权 granted_bits 取自 operation_permission.binary_bit，禁止硬编码数值）。 */
+    /** 批量查操作定义（固定图授权的 operation_permission_id 取自 operation_permission.id，禁止硬编码数值）。 */
     List<OperationPermission> findOperations(Long tenantId, Set<Integer> resourceTypeValues, Set<String> operationCodes);
 
     /**
@@ -78,7 +78,7 @@ public interface BootstrapSeedWriter {
     void insertRoleBinding(Long tenantId, Long subjectId, Long roleId);
 
     /**
-     * 批量写入固定图授权（BOOTSTRAP_SEED 来源单操作位，T-PERM-106 打标；经 PermissionGrantPlanDomainService.apply 落库，
+     * 批量写入固定图授权（BOOTSTRAP_SEED 来源一行一操作，T-PERM-106 打标；经 PermissionGrantPlanDomainService.apply 落库，
      * 写前复用 validateSingleManualGrants / validateGrantAttributes 不变量校验）。
      */
     void insertGrants(Long tenantId, Long roleId, List<RoleResourcePermission> grants);

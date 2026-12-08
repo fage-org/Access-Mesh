@@ -12,14 +12,13 @@ import java.time.LocalDateTime;
  * 角色资源权限实体
  * <p>
  * 表示角色对资源的操作权限配置。
- * 定义了角色可以执行哪些操作（grantedBits）、
+ * 定义了角色可以执行哪些操作（operationPermissionId）、
  * 操作的资源范围（resourceEntityId）、权限条件（conditionId）等。
  * 支持权限继承（dependOn）和授权传递（canGrant）。
  * </p>
  * <p>
- * grantedBits 存储 OperationPermission.binaryBit 值。
- * 用于 PostgreSQL 位操作查询：WHERE granted_bits & target_mask != 0
- * inheritMask 继承语义由 OperationPermissionUtils.effectiveBits 动态计算。
+ * operationPermissionId 存储 operation_permission.id（T-ACCESS-172 取代 grantedBits）。
+ * 操作覆盖由引擎按 operation_implication 传递闭包展开后，按操作 ID 精确查行。
  * </p>
  *
  * @author AccessMesh Team
@@ -51,13 +50,12 @@ public class RoleResourcePermission {
     private Long resourceEntityId;
 
     /**
-     * 授予的操作位值
+     * 授予的操作ID
      * <p>
-     * 存储 OperationPermission.binaryBit 值。
-     * 用于 PostgreSQL 位操作查询：WHERE granted_bits & target_mask != 0
+     * 存储 operation_permission.id，一行只对应一个操作定义。
      * </p>
      */
-    private Long grantedBits;
+    private Long operationPermissionId;
 
     /**
      * 资源类型

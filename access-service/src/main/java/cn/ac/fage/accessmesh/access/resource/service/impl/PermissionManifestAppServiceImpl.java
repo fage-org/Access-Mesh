@@ -16,6 +16,7 @@ import cn.ac.fage.accessmesh.access.resource.mapper.ServiceManifestSyncMapper;
 import cn.ac.fage.accessmesh.access.resource.service.PermissionManifestAppService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompiler;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
+import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyOperationIds;
 import cn.ac.fage.accessmesh.access.resource.service.domain.PermissionManifestNormalizer;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ServiceConfigDomainService;
 import cn.ac.fage.accessmesh.access.sync.SyncResultBuilder;
@@ -98,8 +99,12 @@ public class PermissionManifestAppServiceImpl implements PermissionManifestAppSe
                 if (row == null || !PermissionDependencyDeclaration.COMPILE_STATUS_RESOLVED.equals(row.getCompileStatus())) {
                     throw failure("manifest SUCCESS state disagrees with declarations");
                 }
-                return new DependencyCompiler.Resolution(d, null, new DependencyCompiler.Edge(row.getSourceResourceId(),
-                        row.getTargetResourceId(), row.getSourceOperationBits(), row.getRequiredOperationBits()));
+                // 展示字段回写需要边形态的目标操作：按声明行记录的目标操作 ID 集合逐个展开（与编译产出同形）
+                List<DependencyCompiler.Edge> edges = DependencyOperationIds.parse(row.getRequiredOperationIds()).stream()
+                        .map(required -> new DependencyCompiler.Edge(row.getSourceResourceId(), row.getTargetResourceId(),
+                                row.getSourceOperationId(), required)).toList();
+                if (edges.isEmpty()) throw failure("manifest SUCCESS state disagrees with declarations");
+                return new DependencyCompiler.Resolution(d, null, edges);
             }).toList(), List.of());
         } else {
             result = compilation.compile(tenantId, service, normalized.declarations(), oldByKey);

@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.role.service.impl;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
@@ -43,8 +44,9 @@ class UserRoleReassignmentPgIT extends SharedPgItBase {
         Long operatorRole = role("operator-role");
         binding(operator, operatorRole, null, null, null);
         jdbc.update("INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_type, granted_bits, scope_all, grant_source) "
-                + "VALUES (?, ?, 5, 16, true, 'MANUAL')", TENANT, operatorRole);
+                + "(tenant_id, abstract_role_id, resource_type, operation_permission_id, scope_all, grant_source) "
+                + "VALUES (?, ?, 5, " + OperationFixtures.operationIdSql(1, 5, "MANAGE") + ", true, 'MANUAL')",
+            TENANT, operatorRole);
         user = user("user");
         role = role("role");
         TenantContextHolder.setTenantId(TENANT);

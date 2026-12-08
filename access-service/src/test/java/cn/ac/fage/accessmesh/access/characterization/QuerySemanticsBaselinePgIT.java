@@ -352,14 +352,14 @@ class QuerySemanticsBaselinePgIT extends SharedPgItBase {
         R2BaselineFixture fixture = new R2BaselineFixture(jdbc);
         String typeCode = "R2BDLG1";
         fixture.newType(951, typeCode);
-        fixture.insertOperation(951, "VIEW", 2L, 0L);
+        long viewOp = fixture.insertOperation(951, "VIEW");
         long resource = fixture.insertResourceRow(951, "dlg1-r");
         long originRole = fixture.insertRoleRow(TENANT, "dlg1-origin");
         long role = fixture.insertRoleRow(TENANT, "dlg1-op");
         long user = fixture.insertUserWithRoles(TENANT, "dlg1-op", role);
         // 授权根行（异角色 scopeAll 可转授 VIEW）：保持 reason=NO_PERMISSION 不被 T-PERM-062 细分改判
-        fixture.insertGrantablePermRow(originRole, 951, null, 2L, true);
-        long perm = fixture.insertGrantablePermRow(role, 951, resource, 2L, false);
+        fixture.insertGrantablePermRow(originRole, 951, null, viewOp, true);
+        long perm = fixture.insertGrantablePermRow(role, 951, resource, viewOp, false);
 
         // 预热 ROLE_PERM_SNAPSHOT（视图面走 ROLE_SNAPSHOT 来源，把含该行的角色快照写入缓存）
         assertThat(permissionViewAppService.getEffectivePermissionCodes(TENANT, viewReq(
@@ -384,20 +384,20 @@ class QuerySemanticsBaselinePgIT extends SharedPgItBase {
         R2BaselineFixture fixture = new R2BaselineFixture(jdbc);
         String typeCode = "R2BDLG2";
         fixture.newType(952, typeCode);
-        fixture.insertOperation(952, "VIEW", 2L, 0L);
-        fixture.insertOperation(952, "UPDATE", 4L, 2L);
-        fixture.insertOperation(952, "CREATE", 1L, 0L);
+        long viewOp = fixture.insertOperation(952, "VIEW");
+        long updateOp = fixture.insertOperation(952, "UPDATE", "VIEW");
+        long createOp = fixture.insertOperation(952, "CREATE");
         long resource = fixture.insertResourceRow(952, "dlg2-r");
         long originRole = fixture.insertRoleRow(TENANT, "dlg2-origin");
         long role = fixture.insertRoleRow(TENANT, "dlg2-op");
         long user = fixture.insertUserWithRoles(TENANT, "dlg2-op", role);
-        fixture.insertGrantablePermRow(originRole, 952, null, 2L, true);
-        // 行 A：UPDATE（inheritMask 覆盖 VIEW）canGrant=false；行 B：CREATE（不覆盖 VIEW）canGrant=true
+        fixture.insertGrantablePermRow(originRole, 952, null, viewOp, true);
+        // 行 A：UPDATE（蕴含边覆盖 VIEW）canGrant=false；行 B：CREATE（不覆盖 VIEW）canGrant=true
         jdbc.update("INSERT INTO role_resource_permission "
-            + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, can_grant, grant_source) "
+            + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, can_grant, grant_source) "
             + "VALUES (?, ?, ?, ?, ?, false, false, 'MANUAL')",
-            TENANT, role, resource, 4L, 952);
-        fixture.insertGrantablePermRow(role, 952, resource, 1L, false);
+            TENANT, role, resource, updateOp, 952);
+        fixture.insertGrantablePermRow(role, 952, resource, createOp, false);
 
         Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results = grantDomainService.checkCanGrant(
             TENANT, user, Set.of(new PermissionGrantDomainService.GrantCheckKey(
@@ -415,16 +415,16 @@ class QuerySemanticsBaselinePgIT extends SharedPgItBase {
         R2BaselineFixture fixture = new R2BaselineFixture(jdbc);
         String typeCode = "R2BDLG3";
         fixture.newType(953, typeCode);
-        fixture.insertOperation(953, "VIEW", 2L, 0L);
+        long viewOp = fixture.insertOperation(953, "VIEW");
         long parent = fixture.insertResourceRow(953, "dlg3-parent");
         long child = fixture.insertResourceRow(953, "dlg3-child");
         jdbc.update("UPDATE resource_entity SET parent_id = ? WHERE id = ?", parent, child);
         long originRole = fixture.insertRoleRow(TENANT, "dlg3-origin");
         long role = fixture.insertRoleRow(TENANT, "dlg3-op");
         long user = fixture.insertUserWithRoles(TENANT, "dlg3-op", role);
-        fixture.insertGrantablePermRow(originRole, 953, null, 2L, true);
+        fixture.insertGrantablePermRow(originRole, 953, null, viewOp, true);
         // 父资源上可转授 VIEW 行；目标为子资源（运行时 INSTANCE 判定可经闭包放行）
-        fixture.insertGrantablePermRow(role, 953, parent, 2L, false);
+        fixture.insertGrantablePermRow(role, 953, parent, viewOp, false);
         assertThat(checkAppService.check(TENANT, new AuthCheckReq(
             "USER", String.valueOf(user), typeCode, "dlg3-child",
             "VIEW", null, null, "PARENT", null, null, null, null, Map.of())).allowed())

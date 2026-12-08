@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -36,9 +37,15 @@ public class ResourceApiMappingDomainServiceImpl implements ResourceApiMappingDo
 
     @Override
     public void assertOperationsUnreferenced(Long tenantId, Set<Long> operationIds) {
-        if (!operationIds.isEmpty() && !resourceApiMappingMapper.selectByRequiredOperationIds(tenantId, operationIds).isEmpty()) {
-            throw new BizException(AccessErrorCode.OPERATION_REFERENCED_BY_GRANTS.getCode(),
-                "操作被接口映射引用，请先改绑或删除映射");
+        if (operationIds == null || operationIds.isEmpty()) {
+            return;
+        }
+        List<Long> referencing = resourceApiMappingMapper.selectByRequiredOperationIds(tenantId, operationIds).stream()
+            .map(ResourceApiMapping::getRequiredOperationId).filter(Objects::nonNull).distinct().sorted().toList();
+        if (!referencing.isEmpty()) {
+            throw new BizException(AccessErrorCode.OPERATION_REFERENCED.getCode(),
+                AccessErrorCode.OPERATION_REFERENCED.getMessage() + " (api mappings require operations=" + referencing
+                    + "；请先改绑或删除映射)");
         }
     }
 

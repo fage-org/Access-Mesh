@@ -1,6 +1,7 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.perm.common.dto.req.AuthCheckReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.BatchAuthCheckReq;
 import cn.ac.fage.accessmesh.access.engine.dto.AuthCheckResp;
@@ -47,7 +48,7 @@ import static org.mockito.Mockito.verify;
  * <p>
  * 设计定稿 v4 验收面：等价差分（check×N vs batchCheck 逐 item 对拍 allowed/reason/matched
  * 按集合比较）、共享计数（N=10/100 下 mapper 调用次数不变）、投影谓词否定（分档闭包/
- * TYPE_LEVEL 无条件丢子行/跨类型位泄漏）、空目标集守卫（1000 项上限形态禁 500）、
+ * TYPE_LEVEL 无条件丢子行/跨类型授权泄漏）、空目标集守卫（1000 项上限形态禁 500）、
  * 互斥真锁（逐 item 评估）、reason 边界（DEPENDENT_NOT_IN_PARENT_CONTEXT）、时间窗
  * （批内单一评估时刻）、通知次数/内容（T-PERM-088 起按 ConflictEvidence 形态：
  * execution＋item＋stage＋ruleRef 聚合，单行单规则结构化摘要）、禁用条件 fail-close 两轨、
@@ -80,9 +81,7 @@ class BatchAuthCheckPgIT {
     private static final long SUBJECT_ID_BASE = 9_640_000L;
     private static final int TYPE_VALUE_BASE = 901;
 
-    /** VIEW/UPDATE 位值（每用例自建类型段，位值本类型内自洽；UPDATE inheritMask 覆盖 VIEW） */
-    private static final long VIEW_BIT = 2L;
-    private static final long UPDATE_BIT = 4L;
+    /** 操作码（每用例自建类型段，操作 ID 由 ensureOperation 按类型登记；UPDATE 经蕴含边覆盖 VIEW） */
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) {
@@ -123,11 +122,13 @@ class BatchAuthCheckPgIT {
         return "B61T" + typeValue;
     }
 
-    private long ensureOperation(int typeValue, String code, long bit, long inheritMask) {
-        return jdbc.queryForObject(
-            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, delete_flag) "
-            + "VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id",
-            Long.class, TENANT, typeValue, code, "b61-" + code, bit, inheritMask);
+    /** 登记操作并写入其覆盖关系（impliedCodes 为被该操作覆盖的同类型操作），返回操作 ID。 */
+    private long ensureOperation(int typeValue, String code, String... impliedCodes) {
+        return OperationFixtures.insertOperation(jdbc, TENANT, typeValue, code, impliedCodes);
+    }
+
+    private long operationId(int typeValue, String code) {
+        return OperationFixtures.operationId(jdbc, TENANT, typeValue, code);
     }
 
     private long newSubject(String tag) {
@@ -161,13 +162,13 @@ class BatchAuthCheckPgIT {
         return entityId;
     }
 
-    private long insertPerm(long roleId, int typeValue, Long entityId, long bits,
+    private long insertPerm(long roleId, int typeValue, Long entityId, String operationCode,
                             boolean scopeAll, Long conditionId, Long dependOn) {
         return jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-            + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, condition_id, depend_on, grant_source) "
+            + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, condition_id, depend_on, grant_source) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL') RETURNING id",
-            Long.class, TENANT, roleId, entityId, bits, typeValue, scopeAll, conditionId, dependOn);
+            Long.class, TENANT, roleId, entityId, operationId(typeValue, operationCode), typeValue, scopeAll, conditionId, dependOn);
     }
 
     private long insertCondition(boolean enabled, String rules) {
@@ -235,39 +236,39 @@ class BatchAuthCheckPgIT {
         long roleId = roleIdOf(subjectId);
 
         int t1 = newType(); // scopeAll 放行（TYPE_LEVEL 与 INSTANCE 短路）
-        ensureOperation(t1, "VIEW", VIEW_BIT, 0L);
-        insertPerm(roleId, t1, null, VIEW_BIT, true, null, null);
+        ensureOperation(t1, "VIEW");
+        insertPerm(roleId, t1, null, "VIEW", true, null, null);
 
         int t2 = newType(); // 实例命中 + 实例条件拒绝 + 幽灵 code
-        ensureOperation(t2, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(t2, "VIEW");
         long condFalseId = insertCondition(true, dateRangeRules("2000-01-01", "2001-01-01")); // 恒不满足
         long hitEntity = insertResource(t2, "b61-eq-hit", null);
         long condEntity = insertResource(t2, "b61-eq-cond", null);
-        insertPerm(roleId, t2, hitEntity, VIEW_BIT, false, null, null);
-        insertPerm(roleId, t2, condEntity, VIEW_BIT, false, condFalseId, null);
+        insertPerm(roleId, t2, hitEntity, "VIEW", false, null, null);
+        insertPerm(roleId, t2, condEntity, "VIEW", false, condFalseId, null);
 
         int t3 = newType(); // 授父查子（默认 deny / PARENT allow）
-        ensureOperation(t3, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(t3, "VIEW");
         long parentEntity = insertResource(t3, "b61-eq-parent", null);
         insertResource(t3, "b61-eq-child", parentEntity);
-        insertPerm(roleId, t3, parentEntity, VIEW_BIT, false, null, null);
+        insertPerm(roleId, t3, parentEntity, "VIEW", false, null, null);
 
         int t4 = newType(); // depend_on 子行（无父上下文 deny）+ 幽灵 code + 仅子行 scopeAll（⑥ 形态）
-        ensureOperation(t4, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(t4, "VIEW");
         long t4Entity = insertResource(t4, "b61-eq-dep", null);
         // 全部为 depend_on 子行（父 perm id 不落库——无 FK，引擎只比较 dependOn 与父命中集）：
         // 无父上下文时实例子行被剥（item7 DEPENDENT）、scopeAll 子行被剥（item8 幽灵目标空 DEPENDENT）
         long virtualParentPermId = 9_699_999L;
-        insertPerm(roleId, t4, t4Entity, VIEW_BIT, false, null, virtualParentPermId); // depend_on 实例子行
-        insertPerm(roleId, t4, null, VIEW_BIT, true, null, virtualParentPermId);      // 仅 depend_on scopeAll 子行
+        insertPerm(roleId, t4, t4Entity, "VIEW", false, null, virtualParentPermId); // depend_on 实例子行
+        insertPerm(roleId, t4, null, "VIEW", true, null, virtualParentPermId);      // 仅 depend_on scopeAll 子行
 
-        int t5 = newType(); // 互斥双行（同实体 VIEW+UPDATE → 单 item 双丢）
-        long viewOp5 = ensureOperation(t5, "VIEW", VIEW_BIT, 0L);
-        long updateOp5 = ensureOperation(t5, "UPDATE", UPDATE_BIT, VIEW_BIT); // inheritMask 覆盖 VIEW
+        int t5 = newType(); // 互斥双行（同实体 VIEW+UPDATE，UPDATE 覆盖 VIEW → 单 item 双丢）
+        long viewOp5 = ensureOperation(t5, "VIEW");
+        long updateOp5 = ensureOperation(t5, "UPDATE", "VIEW"); // 蕴含边覆盖 VIEW
         insertMutexRule(viewOp5, updateOp5);
         long mutexEntity = insertResource(t5, "b61-eq-mutex", null);
-        insertPerm(roleId, t5, mutexEntity, VIEW_BIT, false, null, null);
-        insertPerm(roleId, t5, mutexEntity, UPDATE_BIT, false, null, null);
+        insertPerm(roleId, t5, mutexEntity, "VIEW", false, null, null);
+        insertPerm(roleId, t5, mutexEntity, "UPDATE", false, null, null);
 
         List<BatchAuthCheckReq.AuthCheckItem> items = List.of(
             item(typeCodeOf(t1), null, "VIEW"),                            // TYPE_LEVEL allow
@@ -325,22 +326,22 @@ class BatchAuthCheckPgIT {
     @DisplayName("② 共享计数锁：N=10 与 N=100 下 scopeAll/实例/闭包 mapper 调用次数不变（防批量入口内部循环单查）")
     void sharedLoadCountsMustNotGrowWithBatchSize() {
         int type = newType();
-        ensureOperation(type, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(type, "VIEW");
         long subjectId = newSubject("count");
         long roleId = roleIdOf(subjectId);
         for (int i = 0; i < 100; i++) {
             long entityId = insertResource(type, "b61-cnt-" + i, null);
-            insertPerm(roleId, type, entityId, VIEW_BIT, false, null, null);
+            insertPerm(roleId, type, entityId, "VIEW", false, null, null);
         }
 
         runBatchOf(subjectId, type, 10);
-        verify(rolePermMapper, times(1)).selectScopeAllPermsByBitsBatch(eq(TENANT), anySet(), anyList());
-        verify(rolePermMapper, times(1)).selectInstancePermsByBitsBatch(eq(TENANT), anySet(), anySet(), anyList());
+        verify(rolePermMapper, times(1)).selectScopeAllPermsByOperationsBatch(eq(TENANT), anySet(), anyList());
+        verify(rolePermMapper, times(1)).selectInstancePermsByOperationsBatch(eq(TENANT), anySet(), anySet(), anyList());
         verify(resourceEntityMapper, never()).selectSelfAndAncestorClosureBatch(eq(TENANT), anySet());
 
         runBatchOf(subjectId, type, 100);
-        verify(rolePermMapper, times(2)).selectScopeAllPermsByBitsBatch(eq(TENANT), anySet(), anyList());
-        verify(rolePermMapper, times(2)).selectInstancePermsByBitsBatch(eq(TENANT), anySet(), anySet(), anyList());
+        verify(rolePermMapper, times(2)).selectScopeAllPermsByOperationsBatch(eq(TENANT), anySet(), anyList());
+        verify(rolePermMapper, times(2)).selectInstancePermsByOperationsBatch(eq(TENANT), anySet(), anySet(), anyList());
         verify(resourceEntityMapper, never()).selectSelfAndAncestorClosureBatch(eq(TENANT), anySet());
     }
 
@@ -357,15 +358,15 @@ class BatchAuthCheckPgIT {
     // ===== ③ 投影谓词否定锁 =====
 
     @Test
-    @DisplayName("③ 投影谓词否定：默认模式授父查子 deny / TYPE_LEVEL+depend_on scopeAll+父上下文 deny / 跨类型位泄漏 deny")
+    @DisplayName("③ 投影谓词否定：默认模式授父查子 deny / TYPE_LEVEL+depend_on scopeAll+父上下文 deny / 跨类型授权泄漏 deny")
     void projectionPredicatesMustNotLeakAcrossModesOrTypes() {
         // (a) 默认模式（不传 inheritMode）授父查子 deny——SELF 档不消费祖先闭包
         int tParent = newType();
-        ensureOperation(tParent, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(tParent, "VIEW");
         long subjectA = newSubject("proj");
         long parentEntity = insertResource(tParent, "b61-proj-parent", null);
         insertResource(tParent, "b61-proj-child", parentEntity);
-        insertPerm(roleIdOf(subjectA), tParent, parentEntity, VIEW_BIT, false, null, null);
+        insertPerm(roleIdOf(subjectA), tParent, parentEntity, "VIEW", false, null, null);
 
         List<BatchAuthCheckResp.AuthCheckItemResult> byDefault = runBatch(subjectA, List.of(
             item(typeCodeOf(tParent), "b61-proj-child", "VIEW")));
@@ -374,11 +375,11 @@ class BatchAuthCheckPgIT {
 
         // (b) TYPE_LEVEL + 仅 depend_on scopeAll + 请求级父上下文 deny——TYPE_LEVEL 无条件丢子行
         int tDeps = newType();
-        ensureOperation(tDeps, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(tDeps, "VIEW");
         long subjectB = newSubject("projdep");
         long depEntity = insertResource(tDeps, "b61-projdep-res", null);
-        long parentPermId = insertPerm(roleIdOf(subjectB), tDeps, depEntity, VIEW_BIT, false, null, null);
-        insertPerm(roleIdOf(subjectB), tDeps, null, VIEW_BIT, true, null, parentPermId); // 仅 depend_on scopeAll
+        long parentPermId = insertPerm(roleIdOf(subjectB), tDeps, depEntity, "VIEW", false, null, null);
+        insertPerm(roleIdOf(subjectB), tDeps, null, "VIEW", true, null, parentPermId); // 仅 depend_on scopeAll
 
         List<BatchAuthCheckResp.AuthCheckItemResult> typeLevel = runBatchWithParent(subjectB,
             List.of(item(typeCodeOf(tDeps), null, "VIEW")), typeCodeOf(tDeps), "b61-projdep-res", "VIEW").items();
@@ -386,22 +387,22 @@ class BatchAuthCheckPgIT {
             .as("TYPE_LEVEL 组无条件丢 depend_on 子行（不走父上下文过滤）").isFalse();
         assertThat(typeLevel.get(0).reason()).isEqualTo("NO_PERMISSION");
 
-        // (c) 同批跨类型：类型A scopeAll VIEW 放行不得泄漏给类型B item（位值跨类型同值）
+        // (c) 同批跨类型：类型A scopeAll VIEW 放行不得泄漏给类型B item（授权行按类型隔离）
         int tUser = newType();
-        ensureOperation(tUser, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(tUser, "VIEW");
         int tMenu = newType();
-        ensureOperation(tMenu, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(tMenu, "VIEW");
         long subjectC = newSubject("projmix");
         insertResource(tUser, "b61-proj-user", null);
         insertResource(tMenu, "b61-proj-menu", null);
-        insertPerm(roleIdOf(subjectC), tUser, null, VIEW_BIT, true, null, null); // USER scopeAll VIEW
+        insertPerm(roleIdOf(subjectC), tUser, null, "VIEW", true, null, null); // USER scopeAll VIEW
 
         List<BatchAuthCheckResp.AuthCheckItemResult> mixed = runBatch(subjectC, List.of(
             item(typeCodeOf(tUser), "b61-proj-user", "VIEW"),
             item(typeCodeOf(tMenu), "b61-proj-menu", "VIEW")));
         assertThat(mixed.get(0).allowed()).as("USER scopeAll 放行本类型").isTrue();
         assertThat(mixed.get(1).allowed())
-            .as("跨类型位泄漏否定：MENU item 不得消费 USER 组 scopeAll 行").isFalse();
+            .as("跨类型授权泄漏否定：MENU item 不得消费 USER 组 scopeAll 行").isFalse();
     }
 
     // ===== ④ 空目标集批 =====
@@ -410,7 +411,7 @@ class BatchAuthCheckPgIT {
     @DisplayName("④ 空目标集批：纯 TYPE_LEVEL 1000 项 / 全幽灵 code → 全 deny 不下推实例 SQL 与闭包 CTE（禁 500）")
     void emptyTargetBatchMustDenyAllWithoutInstanceSqlOrClosureCte() {
         int type = newType();
-        ensureOperation(type, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(type, "VIEW");
         long subjectId = newSubject("empty");
 
         // (a) 纯 TYPE_LEVEL 1000 项（同组放大；1000 上限形态）
@@ -430,7 +431,7 @@ class BatchAuthCheckPgIT {
 
         // 守卫：不调闭包 CTE 与实例 SQL（空 foreach IN()=500 / <if> 空集无界装载）
         verify(resourceEntityMapper, never()).selectSelfAndAncestorClosureBatch(eq(TENANT), anySet());
-        verify(rolePermMapper, never()).selectInstancePermsByBitsBatch(eq(TENANT), anySet(), anySet(), anyList());
+        verify(rolePermMapper, never()).selectInstancePermsByOperationsBatch(eq(TENANT), anySet(), anySet(), anyList());
     }
 
     private BatchAuthCheckReq batchReqOf(long subjectId, List<BatchAuthCheckReq.AuthCheckItem> items) {
@@ -448,18 +449,18 @@ class BatchAuthCheckPgIT {
     // ===== ⑤ 互斥真锁 =====
 
     @Test
-    @DisplayName("⑤ 互斥真锁：VIEW 行 + UPDATE 行（inherit_mask 覆盖 VIEW）+ VIEW↔UPDATE 规则 → 逐 item 双 allowed")
+    @DisplayName("⑤ 互斥真锁：VIEW 行 + UPDATE 行（UPDATE 经蕴含边覆盖 VIEW）+ VIEW↔UPDATE 规则 → 逐 item 双 allowed")
     void perItemMutexEvaluationMustKeepSingleEndEntries() {
         int type = newType();
-        long viewOp = ensureOperation(type, "VIEW", VIEW_BIT, 0L);
-        long updateOp = ensureOperation(type, "UPDATE", UPDATE_BIT, VIEW_BIT);
+        long viewOp = ensureOperation(type, "VIEW");
+        long updateOp = ensureOperation(type, "UPDATE", "VIEW");
         insertMutexRule(viewOp, updateOp);
         long subjectId = newSubject("mutex");
         long roleId = roleIdOf(subjectId);
         long entityA = insertResource(type, "b61-mx-a", null);
         long entityB = insertResource(type, "b61-mx-b", null);
-        insertPerm(roleId, type, entityA, VIEW_BIT, false, null, null);   // item1 子集 = 仅 VIEW 行
-        insertPerm(roleId, type, entityB, UPDATE_BIT, false, null, null); // item2 子集 = 仅 UPDATE 行
+        insertPerm(roleId, type, entityA, "VIEW", false, null, null);   // item1 子集 = 仅 VIEW 行
+        insertPerm(roleId, type, entityB, "UPDATE", false, null, null); // item2 子集 = 仅 UPDATE 行
 
         List<BatchAuthCheckResp.AuthCheckItemResult> outcomes = runBatch(subjectId, List.of(
             item(typeCodeOf(type), "b61-mx-a", "VIEW"),
@@ -476,12 +477,12 @@ class BatchAuthCheckPgIT {
     @DisplayName("⑦ 时间窗边界锁：mockStatic now() 依次 t1/t2 → 批内全部按 t1 评估一致（逐 item 路径下红）")
     void batchMustPinSingleEvaluationMomentAcrossItems() {
         int type = newType();
-        ensureOperation(type, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(type, "VIEW");
         long subjectId = newSubject("time");
         // DATE_RANGE 按天粒度（LocalDate.parse）：窗口 [过去, 今天] —— t1=今天 满足、t2=明天 越界
         long condId = insertCondition(true, dateRangeRules("2000-01-01", LocalDate.now().toString()));
         long entity = insertResource(type, "b61-time-res", null);
-        insertPerm(roleIdOf(subjectId), type, entity, VIEW_BIT, false, condId, null);
+        insertPerm(roleIdOf(subjectId), type, entity, "VIEW", false, condId, null);
 
         LocalDateTime t1 = LocalDate.now().atTime(12, 0);
         LocalDateTime t2 = LocalDate.now().plusDays(1).atStartOfDay().plusMinutes(1);
@@ -505,11 +506,11 @@ class BatchAuthCheckPgIT {
     @DisplayName("⑧ 通知次数/内容锁：同规则两 item 各自两端同场 → 两条 item 级 CONFLICT_DETECTED 证据行；未触发规则不出现")
     void mutexNotificationMustEmitPerItemEvidenceAndSkipUntriggered() {
         int type = newType();
-        long viewOp = ensureOperation(type, "VIEW", VIEW_BIT, 0L);
-        long updateOp = ensureOperation(type, "UPDATE", UPDATE_BIT, VIEW_BIT);
+        long viewOp = ensureOperation(type, "VIEW");
+        long updateOp = ensureOperation(type, "UPDATE", "VIEW");
         long triggeredRuleId = insertMutexRule(viewOp, updateOp);
         int otherType = newType(); // 未触发规则端点：独立类型上的操作，永不与判定面同场
-        long neverOp = ensureOperation(otherType, "NEVER", 64L, 0L);
+        long neverOp = ensureOperation(otherType, "NEVER");
         long untriggeredRuleId = insertMutexRule(neverOp, viewOp);
 
         long subjectId = newSubject("notify");
@@ -517,10 +518,10 @@ class BatchAuthCheckPgIT {
         long entityA = insertResource(type, "b61-nt-a", null);
         long entityB = insertResource(type, "b61-nt-b", null);
         // 两实体各挂双行（各自 item 子集内两端同场 → 同规则冲突）
-        insertPerm(roleId, type, entityA, VIEW_BIT, false, null, null);
-        insertPerm(roleId, type, entityA, UPDATE_BIT, false, null, null);
-        insertPerm(roleId, type, entityB, VIEW_BIT, false, null, null);
-        insertPerm(roleId, type, entityB, UPDATE_BIT, false, null, null);
+        insertPerm(roleId, type, entityA, "VIEW", false, null, null);
+        insertPerm(roleId, type, entityA, "UPDATE", false, null, null);
+        insertPerm(roleId, type, entityB, "VIEW", false, null, null);
+        insertPerm(roleId, type, entityB, "UPDATE", false, null, null);
 
         List<String> summaries = evidenceOf(() -> runBatch(subjectId, List.of(
             item(typeCodeOf(type), "b61-nt-a", "VIEW"),
@@ -551,9 +552,9 @@ class BatchAuthCheckPgIT {
 
         // scopeAll 轨
         int t1 = newType();
-        ensureOperation(t1, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(t1, "VIEW");
         long subjectA = newSubject("disable-sa");
-        insertPerm(roleIdOf(subjectA), t1, null, VIEW_BIT, true, condId, null);
+        insertPerm(roleIdOf(subjectA), t1, null, "VIEW", true, condId, null);
         insertResource(t1, "b61-ds-a", null);
 
         BatchAuthCheckResp.AuthCheckItemResult scopeAllTrack = runSingleItemBatch(subjectA,
@@ -564,10 +565,10 @@ class BatchAuthCheckPgIT {
 
         // 实例轨
         int t2 = newType();
-        ensureOperation(t2, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(t2, "VIEW");
         long subjectB = newSubject("disable-inst");
         long entityB = insertResource(t2, "b61-ds-b", null);
-        insertPerm(roleIdOf(subjectB), t2, entityB, VIEW_BIT, false, condId, null);
+        insertPerm(roleIdOf(subjectB), t2, entityB, "VIEW", false, condId, null);
 
         BatchAuthCheckResp.AuthCheckItemResult instanceTrack = runSingleItemBatch(subjectB,
             item(typeCodeOf(t2), "b61-ds-b", "VIEW"));
@@ -578,17 +579,17 @@ class BatchAuthCheckPgIT {
     // ===== ⑩ 条件-互斥顺序锁 =====
 
     @Test
-    @DisplayName("⑩ 条件-互斥顺序锁：VIEW 行挂不满足条件 + 无条件 UPDATE 行（覆盖 VIEW）+ 互斥 → 条件先摘、UPDATE 仍放行且零通知")
+    @DisplayName("⑩ 条件-互斥顺序锁：VIEW 行挂不满足条件 + 无条件 UPDATE 行（经蕴含边覆盖 VIEW）+ 互斥 → 条件先摘、UPDATE 仍放行且零通知")
     void conditionMustRunBeforeMutexWithinProjectionSubset() {
         int type = newType();
-        long viewOp = ensureOperation(type, "VIEW", VIEW_BIT, 0L);
-        long updateOp = ensureOperation(type, "UPDATE", UPDATE_BIT, VIEW_BIT);
+        long viewOp = ensureOperation(type, "VIEW");
+        long updateOp = ensureOperation(type, "UPDATE", "VIEW");
         insertMutexRule(viewOp, updateOp);
         long subjectId = newSubject("order");
         long condFalseId = insertCondition(true, dateRangeRules("2000-01-01", "2001-01-01")); // 恒不满足
         long entity = insertResource(type, "b61-ord-res", null);
-        insertPerm(roleIdOf(subjectId), type, entity, VIEW_BIT, false, condFalseId, null); // VIEW 挂不满足条件
-        insertPerm(roleIdOf(subjectId), type, entity, UPDATE_BIT, false, null, null);      // UPDATE 无条件
+        insertPerm(roleIdOf(subjectId), type, entity, "VIEW", false, condFalseId, null); // VIEW 挂不满足条件
+        insertPerm(roleIdOf(subjectId), type, entity, "UPDATE", false, null, null);      // UPDATE 无条件
 
         AtomicReference<BatchAuthCheckResp.AuthCheckItemResult> outcomeRef = new AtomicReference<>();
         List<String> evidence = evidenceOf(() -> outcomeRef.set(runSingleItemBatch(subjectId,
@@ -607,7 +608,7 @@ class BatchAuthCheckPgIT {
     @DisplayName("⑪ 条件增量快照次数锁：同 conditionId 跨段（scopeAll/实例）至多回源一次")
     void conditionSnapshotMustResolveEachConditionAtMostOncePerRequest() {
         int type = newType();
-        ensureOperation(type, "VIEW", VIEW_BIT, 0L);
+        ensureOperation(type, "VIEW");
         long subjectId = newSubject("snap");
         long roleId = roleIdOf(subjectId);
         long condId = insertCondition(true, dateRangeRules("2000-01-01", "2001-01-01")); // 恒不满足
@@ -615,8 +616,8 @@ class BatchAuthCheckPgIT {
         // scopeAll 主行挂条件（评估清空不走短路）+ 实例行挂同一条件：
         // 请求级条件装载回源 1 次，跨段命中请求级快照零回源
         long entity = insertResource(type, "b61-snap-res", null);
-        insertPerm(roleId, type, null, VIEW_BIT, true, condId, null);
-        insertPerm(roleId, type, entity, VIEW_BIT, false, condId, null);
+        insertPerm(roleId, type, null, "VIEW", true, condId, null);
+        insertPerm(roleId, type, entity, "VIEW", false, condId, null);
 
         BatchAuthCheckResp.AuthCheckItemResult outcome = runSingleItemBatch(subjectId,
             item(typeCodeOf(type), "b61-snap-res", "VIEW"));
@@ -632,14 +633,14 @@ class BatchAuthCheckPgIT {
     @DisplayName("父判定装配：请求级父上下文 + 实例 depend_on 子行 → 父命中放行 / 父操作不覆盖 DEPENDENT")
     void batchParentContextMustResolveThroughSharedCarrier() {
         int type = newType();
-        ensureOperation(type, "VIEW", VIEW_BIT, 0L);
-        ensureOperation(type, "UPDATE", UPDATE_BIT, 0L); // (b) 变体：父实体不挂 UPDATE 行
+        ensureOperation(type, "VIEW");
+        ensureOperation(type, "UPDATE"); // (b) 变体：父实体不挂 UPDATE 行
         long subjectId = newSubject("parent");
         long roleId = roleIdOf(subjectId);
         long parentEntity = insertResource(type, "b61-pt-parent", null);
         long childEntity = insertResource(type, "b61-pt-child", null);
-        long parentPermId = insertPerm(roleId, type, parentEntity, VIEW_BIT, false, null, null); // 父主行
-        long childPermId = insertPerm(roleId, type, childEntity, VIEW_BIT, false, null, parentPermId); // 子行
+        long parentPermId = insertPerm(roleId, type, parentEntity, "VIEW", false, null, null); // 父主行
+        long childPermId = insertPerm(roleId, type, childEntity, "VIEW", false, null, parentPermId); // 子行
 
         // (a) 父操作覆盖（VIEW）：父判定命中集含 parentPermId ⊇ 子行 depend_on → 子行保留放行
         //     （请求级父上下文挂全批 item，惰性判定一次）

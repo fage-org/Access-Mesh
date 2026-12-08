@@ -359,7 +359,7 @@ public class UserAppServiceImpl implements UserAppService {
         Long currentUserId = StpUtil.getLoginIdAsLong();
 
         // 自助改密通道：自身路径免 RESET_PASSWORD 门禁与默认树边界（T-PERM-067 定位保留）；
-        // 非自身为管理员重置，须持 USER:RESET_PASSWORD 实例级操作位
+        // 非自身为管理员重置，须持 USER:RESET_PASSWORD 实例级操作授权
         if (!userId.equals(currentUserId)) {
             permissionValidator.checkInstanceLevel(
                 ResourceTypeCode.USER,

@@ -7,6 +7,7 @@ import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
 import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -49,7 +50,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * （queryInstance 直查 rolePermMapper，不经 ROLE_PERM_SNAPSHOT 缓存——该缓存仅 LIST 面
  * 消费）；若未来 INSTANCE 判定改走快照缓存，直插无失效广播会使隔离②③断言假红，届时夹具
  * 需改产品通道或显式清缓存。红跑边界如实登记：授权面两方向（阶段 6 与阶段 8 负向断言）对
- * 单谓词破坏均受「角色数字 id 全局唯一」锚定保护——selectInstancePermsByBitsBatch 的
+ * 单谓词破坏均受「角色数字 id 全局唯一」锚定保护——selectInstancePermsByOperationsBatch 的
  * WHERE 同时含 tenant_id 与 abstract_role_id/resource_entity_id 数字锚，单去掉 tenant
  * 谓词不会使对侧授权行命中本租户角色集；本类已证红的单破坏通道是主体解析（阶段 4，
  * USER_NOT_FOUND 断言）。反向负向断言锁的是业务键重构/多步回归等形态下的不变量。
@@ -72,8 +73,6 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
     private static final String INTERNAL_SECRET = TEST_INTERNAL_SECRET;
     private static final String SIGN_SECRET = TEST_SIGNATURE_SECRET;
 
-    /** SERVICE:VIEW 操作位（DDL 预置 bit 2）。 */
-    private static final long SERVICE_VIEW_BIT = 2L;
 
     @Autowired
     private MockMvc mockMvc;
@@ -177,10 +176,21 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
                 + "FROM type_definition WHERE tenant_id = ? AND delete_flag = 0",
             TENANT_B, TENANT_A);
         jdbc.update(
-            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, delete_flag) "
-                + "SELECT ?, resource_type, code, name, binary_bit, inherit_mask, 0 "
+            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, delete_flag) "
+                + "SELECT ?, resource_type, code, name, 0 "
                 + "FROM operation_permission WHERE tenant_id = ? AND delete_flag = 0",
             TENANT_B, TENANT_A);
+        // 蕴含边随操作一并复制（按 resource_type + code 对齐两端，操作 ID 在租户 2 内独立）
+        jdbc.update(
+            "INSERT INTO operation_implication (tenant_id, resource_type, parent_op_id, implied_op_id) "
+                + "SELECT ?, p.resource_type, pa.id, ia.id "
+                + "FROM operation_implication e "
+                + "JOIN operation_permission p ON p.id = e.parent_op_id "
+                + "JOIN operation_permission i ON i.id = e.implied_op_id "
+                + "JOIN operation_permission pa ON pa.tenant_id = ? AND pa.resource_type = p.resource_type AND pa.code = p.code "
+                + "JOIN operation_permission ia ON ia.tenant_id = ? AND ia.resource_type = i.resource_type AND ia.code = i.code "
+                + "WHERE e.tenant_id = ? AND p.tenant_id = ? AND i.tenant_id = ?",
+            TENANT_B, TENANT_B, TENANT_B, TENANT_A, TENANT_A, TENANT_A);
 
         // —— 阶段 2：tenant 1 同码三件（资源/角色经产品 API + jdbc 绑定，授权随后走产品通道） ——
         postAsAdmin("/api/access/resource-entity/create", adminUserId,
@@ -232,6 +242,9 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
             "SELECT type_value FROM type_definition WHERE tenant_id = ? AND type_key = 'resource_type' "
                 + "AND type_code = 'SERVICE' AND delete_flag = 0",
             Integer.class, TENANT_B);
+        // 同码操作在两租户内是不同的 operation_permission.id（授权行按各自租户的操作 ID 引用）
+        long viewOpA = OperationFixtures.operationId(jdbc, TENANT_A, serviceTypeValueB, "VIEW");
+        long viewOpB = OperationFixtures.operationId(jdbc, TENANT_B, serviceTypeValueB, "VIEW");
         Long resourceBId = jdbc.queryForObject(
             "INSERT INTO resource_entity (tenant_id, resource_type, code, code_type, name, status, extra, "
                 + "maintain_source, delete_flag) VALUES (?, ?, ?, 'default', '同码服务B', 1, '{}', 'MANUAL', 0) RETURNING id",
@@ -254,8 +267,8 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
         Long grantedResourceId = jdbc.queryForObject(
             "SELECT p.resource_entity_id FROM role_resource_permission p "
                 + "WHERE p.tenant_id = ? AND p.abstract_role_id = ? AND p.delete_flag = 0 "
-                + "AND p.granted_bits = ? AND p.scope_all = false",
-            Long.class, TENANT_A, roleAId, SERVICE_VIEW_BIT);
+                + "AND p.operation_permission_id = ? AND p.scope_all = false",
+            Long.class, TENANT_A, roleAId, viewOpA);
         assertThat(grantedResourceId)
             .as("tenant 1 授权行必须指向 tenant 1 资源行（同码不串租户）")
             .isEqualTo(resourceAId);
@@ -267,9 +280,9 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
         // —— 阶段 7：授权隔离②——tenant 2 夹具补授权行后自身判定翻 true，tenant 1 判定不受影响 ——
         jdbc.update(
             "INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, "
-                + "granted_bits, resource_type, scope_all, can_grant, grant_source, delete_flag) "
+                + "operation_permission_id, resource_type, scope_all, can_grant, grant_source, delete_flag) "
                 + "VALUES (?, ?, ?, ?, ?, false, false, 'MANUAL', 0)",
-            TENANT_B, roleBId, resourceBId, SERVICE_VIEW_BIT, serviceTypeValueB);
+            TENANT_B, roleBId, resourceBId, viewOpB, serviceTypeValueB);
         assertThat(authCheck(TENANT_B, String.valueOf(userBId), sameResourceCode).path("allowed").asBoolean())
             .as("tenant 2 自身授权后同码判定必须放行（夹具身份/角色/资源装配正确性自证）").isTrue();
         assertThat(authCheck(TENANT_A, String.valueOf(userAId), sameResourceCode).path("allowed").asBoolean())
@@ -279,8 +292,8 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
             "SELECT count(*) FROM resource_entity WHERE code = ? AND delete_flag = 0", Long.class, sameResourceCode))
             .isEqualTo(2L);
         assertThat(jdbc.queryForObject(
-            "SELECT count(*) FROM role_resource_permission WHERE delete_flag = 0 AND granted_bits = ? "
-                + "AND abstract_role_id IN (?, ?)", Long.class, SERVICE_VIEW_BIT, roleAId, roleBId))
+            "SELECT count(*) FROM role_resource_permission WHERE delete_flag = 0 AND operation_permission_id IN (?, ?) "
+                + "AND abstract_role_id IN (?, ?)", Long.class, viewOpA, viewOpB, roleAId, roleBId))
             .isEqualTo(2L);
 
         // —— 阶段 8：授权隔离③反向夹具（B→A）——同码第二组仅 tenant 2 持授权，tenant 1 必须拒绝 ——
@@ -297,9 +310,9 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
             Long.class, TENANT_B, serviceTypeValueB, reverseResourceCode);
         jdbc.update(
             "INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, "
-                + "granted_bits, resource_type, scope_all, can_grant, grant_source, delete_flag) "
+                + "operation_permission_id, resource_type, scope_all, can_grant, grant_source, delete_flag) "
                 + "VALUES (?, ?, ?, ?, ?, false, false, 'MANUAL', 0)",
-            TENANT_B, roleBId, resourceBRevId, SERVICE_VIEW_BIT, serviceTypeValueB);
+            TENANT_B, roleBId, resourceBRevId, viewOpB, serviceTypeValueB);
         assertThat(authCheck(TENANT_B, String.valueOf(userBId), reverseResourceCode).path("allowed").asBoolean())
             .as("tenant 2 自身授权后同码判定必须放行（反向夹具装配自证）").isTrue();
         assertThat(authCheck(TENANT_A, String.valueOf(userAId), reverseResourceCode).path("allowed").asBoolean())
@@ -312,8 +325,8 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission p JOIN resource_entity re "
                 + "ON re.id = p.resource_entity_id AND re.tenant_id = p.tenant_id "
-                + "WHERE re.code = ? AND p.delete_flag = 0 AND p.granted_bits = ?",
-            Long.class, reverseResourceCode, SERVICE_VIEW_BIT))
+                + "WHERE re.code = ? AND p.delete_flag = 0 AND p.operation_permission_id IN (?, ?)",
+            Long.class, reverseResourceCode, viewOpA, viewOpB))
             .isEqualTo(1L);
     }
 

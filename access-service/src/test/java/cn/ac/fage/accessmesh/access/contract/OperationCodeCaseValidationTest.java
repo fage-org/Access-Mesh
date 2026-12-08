@@ -2,6 +2,7 @@ package cn.ac.fage.accessmesh.access.contract;
 
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.OperationCreateReq;
+import cn.ac.fage.accessmesh.access.type.dto.req.OperationImplicationReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.OperationKeysReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.OperationKeyReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.OperationUpdateReq;
@@ -184,23 +185,36 @@ class OperationCodeCaseValidationTest {
     }
 
     @Test
-    @DisplayName("操作/类型定义面：code 与 typeCode 小写拒绝（定义侧锁死）")
+    @DisplayName("操作/类型定义面：code 与 typeCode 小写拒绝（定义侧锁死）；蕴含边请求同口径")
     void definitionReqRejectsLowercaseCodes() {
         assertTrue(validator().validate(new OperationCreateReq(
-            "DATA", "DATA_EXPORT", "导出", 8L, null)).isEmpty());
+            "DATA", "DATA_EXPORT", "导出")).isEmpty());
         assertFalse(validator().validate(new OperationCreateReq(
-            "DATA", "data_export", "导出", 8L, null)).isEmpty(),
+            "DATA", "data_export", "导出")).isEmpty(),
             "小写操作码定义须拒绝（未部署零存量，定义面自此只进大写）");
         assertFalse(validator().validate(new OperationCreateReq(
-            "data", "DATA_EXPORT", "导出", 8L, null)).isEmpty(),
+            "data", "DATA_EXPORT", "导出")).isEmpty(),
             "小写资源类型码须拒绝");
-        // T-PERM-077：掩码缺省归一只放开 inheritMask 省略——binaryBit 必填拒绝面不变
         assertFalse(validator().validate(new OperationCreateReq(
-            "DATA", "DATA_EXPORT", "导出", null, null)).isEmpty(),
-            "binaryBit 缺失须拒绝（@NotNull 不随掩码归一放宽）");
+            "DATA", "DATA_EXPORT", " ")).isEmpty(),
+            "name 空白须拒绝（@NotBlank）");
         assertFalse(validator().validate(new OperationUpdateReq(
-            "DATA", "view", null, null, null)).isEmpty(),
+            "DATA", "view", null)).isEmpty(),
             "update 小写定位键须拒绝");
+        assertTrue(validator().validate(new OperationUpdateReq(
+            "DATA", "VIEW", null)).isEmpty(),
+            "update name 可省略（保持原值）");
+        assertTrue(validator().validate(new OperationImplicationReq(
+            "DATA", "UPDATE", "VIEW")).isEmpty());
+        assertFalse(validator().validate(new OperationImplicationReq(
+            "DATA", "update", "VIEW")).isEmpty(),
+            "蕴含边请求小写覆盖方操作码须拒绝");
+        assertFalse(validator().validate(new OperationImplicationReq(
+            "data", "UPDATE", "VIEW")).isEmpty(),
+            "蕴含边请求小写资源类型码须拒绝");
+        assertFalse(validator().validate(new OperationImplicationReq(
+            "DATA", "UPDATE", null)).isEmpty(),
+            "蕴含边请求缺被覆盖操作码须拒绝");
         assertFalse(validator().validate(new OperationKeysReq(List.of(
             new OperationKeyReq("DATA", "view")))).isEmpty(),
             "remove item 小写定位键须拒绝");

@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import org.junit.jupiter.api.DisplayName;
@@ -32,8 +33,6 @@ class InstanceGateBusinessCodePgIT extends SharedPgItBase {
     /** resource_type 种子：USER = 6、ROLE = 5；操作种子：ROLE:MANAGE bit=16、USER 细码走 CRUD 预置（UPDATE bit=4，T-ACCESS-034 USER:MANAGE 退役） */
     private static final int RESOURCE_TYPE_USER = 6;
     private static final int RESOURCE_TYPE_ROLE = 5;
-    private static final long MANAGE_BIT = 16L;
-    private static final long UPDATE_BIT = 4L;
 
     /** 自装配投影显式 id 段：远离 abstract_user/abstract_role 序列，杜绝跨空间撞值干扰断言 */
     private static final long USER_ENTITY_OPERATOR = 900101L;
@@ -57,7 +56,7 @@ class InstanceGateBusinessCodePgIT extends SharedPgItBase {
         insertResourceEntity(USER_ENTITY_OPERATOR, RESOURCE_TYPE_USER, String.valueOf(operator), "门禁测试-操作者投影");
         insertResourceEntity(USER_ENTITY_TARGET, RESOURCE_TYPE_USER, String.valueOf(targetUser), "门禁测试-目标用户投影");
         // 实例授权只挂在操作者自己的投影上
-        insertRolePerm(role, RESOURCE_TYPE_USER, UPDATE_BIT, USER_ENTITY_OPERATOR);
+        insertRolePerm(role, RESOURCE_TYPE_USER, "UPDATE", USER_ENTITY_OPERATOR);
 
         // 被授权编码（操作者自身）放行，未授权编码（目标用户）拒绝
         assertThat(queryGate.getDeniedResourceCodes(
@@ -87,7 +86,7 @@ class InstanceGateBusinessCodePgIT extends SharedPgItBase {
         // 自装配 ROLE 投影：code = roleId（§12.3）；920104 无投影行
         insertResourceEntity(ROLE_ENTITY_GRANTED, RESOURCE_TYPE_ROLE, String.valueOf(grantedRole), "门禁测试-被授权角色投影");
         insertResourceEntity(ROLE_ENTITY_UNGRANTED, RESOURCE_TYPE_ROLE, String.valueOf(ungrantedRole), "门禁测试-未授权角色投影");
-        insertRolePerm(grantedRole, RESOURCE_TYPE_ROLE, MANAGE_BIT, ROLE_ENTITY_GRANTED);
+        insertRolePerm(grantedRole, RESOURCE_TYPE_ROLE, "MANAGE", ROLE_ENTITY_GRANTED);
 
         Set<String> denied = queryGate.getDeniedResourceCodes(
             TENANT, operator, "ROLE",
@@ -121,7 +120,7 @@ class InstanceGateBusinessCodePgIT extends SharedPgItBase {
         Long role = insertAbstractRole("920105", "门禁测试-scopeAll角色");
         insertUserRole(operator, role);
         // 仅类型级 scope_all=true 授权（resource_entity_id 必须为 NULL），不做任何实例投影授权
-        insertScopeAllRolePerm(role, RESOURCE_TYPE_USER, UPDATE_BIT);
+        insertScopeAllRolePerm(role, RESOURCE_TYPE_USER, "UPDATE");
         Long projected = insertAbstractUser("920006", "门禁测试-有投影用户");
         insertResourceEntity(900104L, RESOURCE_TYPE_USER, String.valueOf(projected), "门禁测试-有投影用户投影");
 
@@ -162,19 +161,24 @@ class InstanceGateBusinessCodePgIT extends SharedPgItBase {
             id, TENANT, resourceType, code, name);
     }
 
-    private void insertRolePerm(Long roleId, int resourceType, long grantedBits, long resourceEntityId) {
+    private void insertRolePerm(Long roleId, int resourceType, String operationCode, long resourceEntityId) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, false, 'MANUAL')",
-            TENANT, roleId, resourceEntityId, grantedBits, resourceType);
+            TENANT, roleId, resourceEntityId, operationId(resourceType, operationCode), resourceType);
     }
 
-    private void insertScopeAllRolePerm(Long roleId, int resourceType, long grantedBits) {
+    private void insertScopeAllRolePerm(Long roleId, int resourceType, String operationCode) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL')",
-            TENANT, roleId, grantedBits, resourceType);
+            TENANT, roleId, operationId(resourceType, operationCode), resourceType);
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
     }
 }

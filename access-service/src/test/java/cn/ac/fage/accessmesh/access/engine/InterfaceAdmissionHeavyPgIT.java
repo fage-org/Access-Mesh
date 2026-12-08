@@ -4,6 +4,7 @@ import cn.ac.fage.accessmesh.access.engine.service.PermissionAdmissionAppService
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
 import org.junit.jupiter.api.AfterEach;
@@ -84,6 +85,7 @@ class InterfaceAdmissionHeavyPgIT {
         jdbc.update("DELETE FROM resource_api_mapping WHERE service_code = ?", SERVICE);
         jdbc.update("DELETE FROM service_config WHERE service_code = ?", SERVICE);
         jdbc.update("DELETE FROM role_resource_permission WHERE resource_type = ?", TYPE_VALUE);
+        jdbc.update("DELETE FROM operation_implication WHERE resource_type = ?", TYPE_VALUE);
         jdbc.update("DELETE FROM operation_permission WHERE resource_type = ?", TYPE_VALUE);
         jdbc.update("DELETE FROM resource_entity WHERE resource_type = ?", TYPE_VALUE);
         jdbc.update("DELETE FROM resource_entity WHERE code LIKE 'admit-heavy:%'");
@@ -94,10 +96,8 @@ class InterfaceAdmissionHeavyPgIT {
 
         jdbc.update("INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, is_system) "
             + "VALUES (1, 'resource_type', ?, ?, '准入大规模', false)", TYPE, TYPE_VALUE);
-        viewOpId = jdbc.queryForObject("INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask) "
-            + "VALUES (1, ?, 'VIEW', '查看', 2, 0) RETURNING id", Long.class, TYPE_VALUE);
-        exportOpId = jdbc.queryForObject("INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask) "
-            + "VALUES (1, ?, 'EXPORT', '导出', 4, 0) RETURNING id", Long.class, TYPE_VALUE);
+        viewOpId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "VIEW");
+        exportOpId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "EXPORT");
         jdbc.update("INSERT INTO service_config (tenant_id, service_code, name, status) "
             + "VALUES (1, ?, '准入大规模服务', 1)", SERVICE);
         jdbc.update("INSERT INTO abstract_role (id, tenant_id, role_type, external_id, name, status, extra) "
@@ -135,12 +135,12 @@ class InterfaceAdmissionHeavyPgIT {
 
         List<Object[]> grants = new ArrayList<>(INSTANCE_GRANT_COUNT * 2 + 1);
         for (Long instanceId : instanceIds) {
-            grants.add(new Object[]{instanceId, 2L, false});  // VIEW 实例
-            grants.add(new Object[]{instanceId, 4L, false});  // EXPORT 实例
+            grants.add(new Object[]{instanceId, viewOpId, false});  // VIEW 实例
+            grants.add(new Object[]{instanceId, exportOpId, false});  // EXPORT 实例
         }
-        grants.add(new Object[]{null, 4L, true});             // EXPORT 类型级（scope_all）
+        grants.add(new Object[]{null, exportOpId, true});         // EXPORT 类型级（scope_all）
         jdbc.batchUpdate("INSERT INTO role_resource_permission "
-            + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+            + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
             + "VALUES (1, ?, ?, ?, ?, ?, 'MANUAL')",
             grants.stream().map(g -> new Object[]{ROLE_ID, g[0], g[1], TYPE_VALUE, g[2]}).toList());
 

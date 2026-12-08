@@ -210,7 +210,7 @@ public class TypeResolutionServiceImpl implements TypeResolutionService {
     /**
      * 解析操作编码到内部操作ID
      * <p>
-     * 操作位空间按类型完全隔离（全局操作概念已退役，2026-08-30 设计定案）：
+     * 操作空间按类型完全隔离（全局操作概念已退役，2026-08-30 设计定案）：
      * 仅解析目标类型的专属操作，查不到返回 null（调用方 fail-closed）。
      * </p>
      */

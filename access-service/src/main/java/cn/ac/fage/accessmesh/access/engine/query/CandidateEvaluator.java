@@ -29,9 +29,8 @@ final class CandidateEvaluator {
                        PermissionConflictDomainService conflicts) {
         this.run = run;
         this.conditions = conditions.openBatchEvaluator(run.request().tenantId());
-        this.mutex = conflicts.openBatchMutexEvaluator(run.request().tenantId(), types ->
-            reads.freshOperations(run, types).values().stream().flatMap(List::stream)
-                .map(OperationDefinition::toCacheRow).toList());
+        // 条目直接携带操作 ID，互斥评估不读取操作目录（T-ACCESS-172 去位掩码）
+        this.mutex = conflicts.openBatchMutexEvaluator(run.request().tenantId());
     }
 
     /** 合批预载本行条件；普通 PRESERVE 不读规则，准入 FACTS 需核规则状态但不求值。 */

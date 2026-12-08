@@ -16,10 +16,10 @@ import java.util.Set;
  */
 public interface ResourceApiMappingDomainService {
 
-    /** 停用映射仍有引用；改绑或删除映射后才允许操作删除/位变更。 */
+    /** 操作删除引用守卫：候选操作仍被有效映射的 required_operation_id 引用时整批拒绝；改绑或删除映射后才允许删除。 */
     void assertOperationsUnreferenced(Long tenantId, Set<Long> operationIds);
 
-    /** 按操作所属类型取服务安全超集，覆盖继承掩码同 ID 变更。 */
+    /** 按操作所属类型取服务安全超集，覆盖操作覆盖关系（蕴含边）变更。 */
     Set<String> selectServiceCodesByRequiredOperationTypes(Long tenantId, Set<Integer> resourceTypes);
 
     /**

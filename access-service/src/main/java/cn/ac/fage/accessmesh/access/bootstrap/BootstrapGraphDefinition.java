@@ -185,6 +185,10 @@ public final class BootstrapGraphDefinition {
             ApiRoute.route("POST", "/api/access/operation-permission/create", "bootstrap:创建操作权限", ResourceTypeCode.OPERATION, OperationCode.CREATE),
             ApiRoute.route("POST", "/api/access/operation-permission/update", "bootstrap:更新操作权限", ResourceTypeCode.OPERATION, OperationCode.MANAGE),
             ApiRoute.route("POST", "/api/access/operation-permission/remove", "bootstrap:删除操作权限", ResourceTypeCode.OPERATION, OperationCode.MANAGE),
+            // T-ACCESS-172：操作覆盖关系（蕴含边）管理端点——操作管理页消费；list 为类型级 VIEW 读端点
+            ApiRoute.route("POST", "/api/access/operation-permission/implication/list", "bootstrap:操作蕴含边列表", ResourceTypeCode.OPERATION, OperationCode.VIEW),
+            ApiRoute.route("POST", "/api/access/operation-permission/implication/add", "bootstrap:新增操作蕴含边", ResourceTypeCode.OPERATION, OperationCode.MANAGE),
+            ApiRoute.route("POST", "/api/access/operation-permission/implication/remove", "bootstrap:删除操作蕴含边", ResourceTypeCode.OPERATION, OperationCode.MANAGE),
             // T-FE-020：条件与冲突规则页消费端点（condition/list、type-definition/list、
             // operation-permission/list 已在上方清单）。condition/detail 页面不消费不注册；
             // abstract-role/list 为冲突规则页角色选择器消费（T-FE-016 登记的届时注册事项）
@@ -252,7 +256,7 @@ public final class BootstrapGraphDefinition {
     }
 
     /**
-     * 业务门禁最小集（§14.4；ROLE:MANAGE 掩码已含 VIEW，不重复授 ROLE:VIEW）。
+     * 业务门禁最小集（§14.4；ROLE:MANAGE 经蕴含边覆盖 VIEW，不重复授 ROLE:VIEW）。
      */
     public static List<GrantSpec> businessGrants() {
         return List.of(
@@ -338,7 +342,7 @@ public final class BootstrapGraphDefinition {
             new GrantSpec(ResourceTypeCode.USER, OperationCode.ENABLE, null, false),
             new GrantSpec(ResourceTypeCode.USER, OperationCode.RESET_PASSWORD, null, false),
             // T-FE-015：系统配置页读写门禁（T-PERM-024 收口 SYSTEM_CONFIG:VIEW/MANAGE）——菜单种子挂
-            // SYSTEM_CONFIG 类型走派生则管理员必须先持有其操作位，否则菜单行恒不可见（死锁同款，
+            // SYSTEM_CONFIG 类型走派生则管理员必须先持有其操作授权，否则菜单行恒不可见（死锁同款，
             // T-FE-022 联调同样受益；MANAGE 为 DDL 运行时必需码组既有种子）
             new GrantSpec(ResourceTypeCode.SYSTEM_CONFIG, OperationCode.VIEW, null, false),
             new GrantSpec(ResourceTypeCode.SYSTEM_CONFIG, OperationCode.MANAGE, null, false),

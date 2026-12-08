@@ -61,5 +61,21 @@
             #{id}
         </foreach>
     </select>
+    <!-- 操作删除引用守卫：以候选操作为任意一端的有效 PERM_MUTEX 规则 -->
+    <select id="selectPermMutexByOperationIds" resultType="cn.ac.fage.accessmesh.access.rule.entity.PermissionConflictRule">
+        SELECT * FROM permission_conflict_rule
+        WHERE tenant_id = #{tenantId}
+          AND conflict_type = 'PERM_MUTEX'
+          AND delete_flag = 0
+          AND (first_operation_permission_id IN
+        <foreach collection="operationIds" item="opId" open="(" separator="," close=")">
+            #{opId}
+        </foreach>
+          OR second_operation_permission_id IN
+        <foreach collection="operationIds" item="opId" open="(" separator="," close=")">
+            #{opId}
+        </foreach>
+        )
+    </select>
 
 </mapper>

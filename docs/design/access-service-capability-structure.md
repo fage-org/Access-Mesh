@@ -3,7 +3,7 @@ doc_type: design
 title: access-service 能力包结构与两域融合
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-07（T-ACCESS-171：grant/resource 包登记授权版本与统一资源删除入口类）；此前 2026-12-07（T-ACCESS-170：菜单双轨对移除，projection 包增 ProjectionCleanupDomainService）；此前 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
+last_reviewed: 2026-12-08（T-ACCESS-172：OperationPermissionUtils 退役（覆盖计算归 engine.query.OperationCatalog）、operation_permission 全链归 type 包）；此前 2026-12-07（T-ACCESS-171：grant/resource 包登记授权版本与统一资源删除入口类）；此前 2026-12-07（T-ACCESS-170：菜单双轨对移除，projection 包增 ProjectionCleanupDomainService）；此前 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
 ---
 
 # access-service 能力包结构与两域融合
@@ -133,7 +133,7 @@ last_reviewed: 2026-12-07（T-ACCESS-171：grant/resource 包登记授权版本�
 | # | 裁决项 | 结论 |
 |---|---|---|
 | 1 | 跨域同名 DTO 三组（UserCreateReq / UserUpdateReq / UserResp） | perm 轨改名 `AbstractUserCreateReq` / `AbstractUserUpdateReq` / `AbstractUserResp`（与端点 `/api/access/abstract-user/*` 语义对齐）；admin 轨保名；perm-common SDK 副本不动（T-PERM-065 单源纪律）。仅 Java 类名变，JSON 契约零变化 |
-| 2 | operation_permission 全链 | **type 包**（操作位空间按类型隔离的核心语义；类型删除级联同包闭环） |
+| 2 | operation_permission 全链 | **type 包**（操作定义与蕴含边按类型隔离的核心语义；类型删除级联同包闭环） |
 | 3 | service_config 全链 | **resource 包**（MappingSyncHandler 直读 ResourceEntity/ApiMapping mapper，同步产物即资源行；resource 行既有「资源同步执行层」） |
 | 4 | 任务治理设施（sys_task_execution 链 11 类） | **infrastructure.task**（job 业务链归 platform；租约/执行/调度设施归底座，对齐 architecture §8.1 多实例协调定位）。该裁决的全部迁入对象已随 T-ACCESS-165 删除，`infrastructure.task` 包不复存在 |
 | 5 | application.query 三对 QueryService | 随 033 改名 `UserMenuQueryAppService` / `UserRoleQueryAppService` / `OrgVisibilityQueryAppService`（对齐 §2.5 唯一调度层命名；只读语义由方法注解表达） |
@@ -384,7 +384,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 | permission.controller：PermAuthController、PermissionViewController | engine.controller | check/batch-check/query-resources/query-scopes/interface-admission(-snapshot)/effective-permission-codes（旧 check-interface/interface-snapshot 已随 T-ACCESS-062 删除） |
 | admin.security.**AdminPermissionValidator** + application.security.**AdminPermissionValidatorImpl** | engine | 门禁门面（消费面横跨全部 admin 能力 Service、写编排与查询；Impl 委托 QueryGate〔T-PERM-089 起〕），裁决 7 |
 | admin.security.**AdminOperationCode** + permission.constant.**OperationCodeConstants** + admin.security.**OrgOperationCodeMapper** | engine.constant | 033 两册先随迁，034 合一为单册按资源类型分节（裁决 7） |
-| permission.util：PermResultUtils、SnapshotAssembler、PermViewAssembler、ScopeModeSupport、OperationPermissionUtils、RolePermEntryMapper；permission.vo.RolePermEntry | engine.util / engine.vo | SnapshotAssembler 已随 T-ACCESS-062 旧快照协议删除；操作准入快照装配=InterfaceAdmissionSnapshotAssembler |
+| permission.util：PermResultUtils、SnapshotAssembler、PermViewAssembler、ScopeModeSupport、OperationPermissionUtils、RolePermEntryMapper；permission.vo.RolePermEntry | engine.util / engine.vo | SnapshotAssembler 已随 T-ACCESS-062 旧快照协议删除；OperationPermissionUtils 已随 T-ACCESS-172 去位掩码删除（覆盖计算归 `engine.query.OperationCatalog`）；操作准入快照装配=InterfaceAdmissionSnapshotAssembler |
 | permission.dto.query：PermBatchQuery、PermBatchResult、PermEvalContext、PermQuery、PermResult、PermViewFilter、PermViewResult；permission.dto.resp：AuthCheckResp、BatchAuthCheckResp、CheckInterfaceResp | engine.dto | 查询模型 + check 族响应；四旧 DTO（PermQuery/PermResult/PermBatchQuery/PermBatchResult）已随 T-PERM-092 删除、CheckInterfaceResp 已随 T-ACCESS-062 删除，新请求/结果模型在 engine.query |
 | permission.dto.req.**PermissionCheckReq** | —（**删除**） | 实测零消费方（僵尸 DTO，按「无消费即删」政策随 033 清除） |
 

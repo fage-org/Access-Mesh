@@ -92,15 +92,14 @@ function Ensure-DemoOperation([string]$Type,[string]$Code) {
     $ops=@((Invoke-DemoApi '/api/access/operation-permission/list' @{resourceTypeCode=$Type}).data.items)
     $existing=@($ops|Where-Object {$_.code -ceq $Code})
     if ($existing.Count -gt 0) {
-        if ($Code -notin @('CREATE','VIEW','UPDATE','DELETE') -and $existing[0].inheritMask -ne 0) { throw "Unexpected inherited permission: $Type/$Code" }
+        # CRUD 以外的演示操作须保持零覆盖（以该操作为覆盖方的蕴含边即视为异常继承）
+        if ($Code -notin @('CREATE','VIEW','UPDATE','DELETE')) {
+            $edges=@((Invoke-DemoApi '/api/access/operation-permission/implication/list' @{resourceTypeCode=$Type}).data.items)
+            if (@($edges|Where-Object {$_.parentOperationCode -ceq $Code}).Count -gt 0) { throw "Unexpected inherited permission: $Type/$Code" }
+        }
         return
     }
-    [long]$bit=1
-    while ($bit -in @($ops|ForEach-Object {$_.binaryBit})) {
-        if ($bit -ge [long]4611686018427387904) { throw "No operation bit available for $Type" }
-        $bit=$bit -shl 1
-    }
-    $null=Invoke-DemoApi '/api/access/operation-permission/create' @{resourceTypeCode=$Type;code=$Code;name=$Code;binaryBit=$bit;inheritMask=0}
+    $null=Invoke-DemoApi '/api/access/operation-permission/create' @{resourceTypeCode=$Type;code=$Code;name=$Code}
 }
 
 Ensure-DemoType 'EXAMPLE' $false

@@ -72,7 +72,7 @@ public interface PermissionGrantDomainService {
     /**
      * 校验 MANUAL 直接授权的单记录不变量。
      * <p>
-     * 同一租户、角色、资源/范围、操作位及父权限下最多一条有效 MANUAL 记录；
+     * 同一租户、角色、资源/范围、操作及父权限下最多一条有效 MANUAL 记录；
      * conditionId/canGrant 是可变属性，不参与身份。AUTO_DEP 与 MANUAL 可并存。
      * </p>
      *

@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 核心流程链路
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
+last_reviewed: 2026-12-08（T-ACCESS-172：场景四授权项一行一个操作；§7 共享装载改操作目录闭包、候选查询按覆盖操作 ID 集批量读取）；此前 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
 ---
 
 # Permission Center 核心流程链路
@@ -125,7 +125,7 @@ flowchart LR
 - **统一预检**：所有规则（记录存在及角色/父归属、段间互斥、AUTO_DEP 只读 20034、canGrant 授权传递、SUB_PERM fail-closed 20011（父域解析走记录自身 resource_type）、MANUAL 单直接授权唯一性 20033、scopeMode/资源兼容、**主权限条件不变量 20041/20042（复审：仅主权限）**、**子权限属性系统不变量 20043（两种 create 形态非 null/false 拒绝、update 目标为子权限拒绝；优先级先于 20041/20042，见总册 §11.4）**）经 `prevalidateGrantPlan` 唯一预检入口执行。
 - **受影响行数断言**：updates/removes 实际影响行数 ≠ 预期（并发删除/修改）-> 20036 整体回滚；plan 至少含一项变更，update 至少改 canGrant/conditionCode，拒绝重复 ID 与 update/remove 交叉 ID。
 - **无幂等表/无 clientRequestId**（收窄；并发覆写防护见上方授权版本乐观并发控制）：前端 saving 期间按钮 disabled 防重复点击；授权版本冲突（20082）时自动重拉基线与版本并保留变更清单，提示核对后重新保存；超时提示刷新确认；后端靠授权版本条件递增 + 单事务原子 + uk 约束 + 受影响行数断言。
-- 授权项用 `domainCode + resourceTypeCode + resourceCode + codeType + operationCode + scopeMode` 定位资源和操作；`operationCode` 必填并按类型专属定义校验适用性（全局操作已退役；操作定义只读取计划涉及的资源类型），该类型下没有同码定义 -> **20005**（不区分操作码是否存在于其他类型，T-PERM-125）；MANUAL 新授权一行只写一个操作位，不接受组合位。同一角色 + 资源/范围 + 操作 + 父权限最多一条 MANUAL 直接授权，`conditionCode/canGrant` 作为该记录的可变属性直接更新，重复 create -> **20033**（conditionCode/canGrant 不参与身份）。**属性不变量按主/子记录分类**：**主权限**条件不可转授（`conditionCode != null` -> `canGrant=false`，creates 主权限 + updates 结果态，违反 -> **20041**）且条件启用状态合规（**20042**，仅新写入/变更时校验——update 同 id 重写=存量保留豁免，见总册 §11.4）；**子权限**不承载条件/再授予（create 的 `conditionCode` 必须 null、`canGrant` 必须 false，违反 -> **20043**；update 目标为子权限一律 **20043**）。条件可选，create 填写 `conditionCode` 时必须存在且启用，update 变更到的新条件必须启用（同 id 重写豁免）。
+- 授权项用 `domainCode + resourceTypeCode + resourceCode + codeType + operationCode + scopeMode` 定位资源和操作；`operationCode` 必填并按类型专属定义校验适用性（全局操作已退役；操作定义只读取计划涉及的资源类型），该类型下没有同码定义 -> **20005**（不区分操作码是否存在于其他类型，T-PERM-125）；MANUAL 新授权一行只写一个操作。同一角色 + 资源/范围 + 操作 + 父权限最多一条 MANUAL 直接授权，`conditionCode/canGrant` 作为该记录的可变属性直接更新，重复 create -> **20033**（conditionCode/canGrant 不参与身份）。**属性不变量按主/子记录分类**：**主权限**条件不可转授（`conditionCode != null` -> `canGrant=false`，creates 主权限 + updates 结果态，违反 -> **20041**）且条件启用状态合规（**20042**，仅新写入/变更时校验——update 同 id 重写=存量保留豁免，见总册 §11.4）；**子权限**不承载条件/再授予（create 的 `conditionCode` 必须 null、`canGrant` 必须 false，违反 -> **20043**；update 目标为子权限一律 **20043**）。条件可选，create 填写 `conditionCode` 时必须存在且启用，update 变更到的新条件必须启用（同 id 重写豁免）。
 - 写入后通过 Redis pub/sub 广播 `PermInvalidateEvent` 失效相关缓存（afterCommit）。（**已删除 `permission_version` 递增**，2026-06-20 审计 S-001/S-018；收窄：apply-grant-plan 单事务原子 + 受影响行数断言，无幂等表）。T-ACCESS-171 的 `role_grant_version` 是授权页乐观并发控制用的版本（只做相等比较），不参与缓存失效——递增不广播，缓存失效只经本事件
 
 ## 7. 权限查询引擎（QueryExecutionEngine）
@@ -139,8 +139,8 @@ QueryExecutionEngine.execute(QueryRequest)
     ├─ 主体解析 ──► User → resolveJudgementRoleIds（EFFECTIVE_ROLES 缓存＋互斥双删，T-PERM-075）/ Roles 直供
     │
     ├─ TYPE_GRANT（类型级目标）
-    │      ├─ 共享装载：类型/操作解析＋位掩码（位覆盖常开）
-    │      ├─ selectScopeAllPermsByBitsBatch (1 SQL；depend_on 子行随装载进入，读侧不排除)
+    │      ├─ 共享装载：类型/操作解析＋操作目录（蕴含边传递覆盖常开）
+    │      ├─ selectScopeAllPermsByOperationsBatch (1 SQL；depend_on 子行随装载进入，读侧不排除)
     │      ├─ depend_on 父绑定（bind，先于评估：dependOn=null 或 ∈ 父判定命中权限集——
     │      │     TYPE_LEVEL/无父上下文＝纯排除；带父上下文 TargetSet 保留匹配父权限的子行)
     │      └─ 条件评估（请求级四态增量快照）──► allowed（DECISION 类型级放行可跳过 INSTANCE 阶段）
@@ -149,7 +149,7 @@ QueryExecutionEngine.execute(QueryRequest)
     │      ├─ TYPE_GRANT 评估通过 → 提前放行（scopeAll 覆盖任意实例）
     │      ├─ Inheritance.SELF_AND_ANCESTORS ──► selectSelfAndAncestorClosureBatch（判定面闭包 CTE，
     │      │     查询前扩大目标集：{目标}∪同类型祖先链，止步同类型/软删截断/防环）
-    │      ├─ selectInstancePermsByBitsBatch (1 SQL，目标下推含闭包集；分块 SQL 互斥前合并)
+    │      ├─ selectInstancePermsByOperationsBatch (1 SQL，目标下推含闭包集；分块 SQL 互斥前合并)
     │      ├─ depend_on 父绑定（bind，先于评估——互斥在绑定后集合上判定）──► 条件评估＋PERM_MUTEX 共同集合语义
     │      └─ 投影 ──► 描述块/操作覆盖/展示面展开（查询后克隆，不改变判定）
     │
@@ -160,7 +160,7 @@ QueryExecutionEngine.execute(QueryRequest)
     │      └─ 投影回传（presentation/effectiveOperations/descriptions——四态组装事实源）
     │
     └─ ADMISSION_CANDIDATES（操作准入，独立请求）
-           ├─ 新鲜完整操作目录核查要求（配置故障优先于 NO_ROLE）＋合并类型覆盖掩码
+           ├─ 新鲜完整操作目录核查要求（配置故障优先于 NO_ROLE）＋按类型取覆盖当前要求的操作 ID 集
            ├─ ALL/实例候选合批读＋子行父结构批量核查（不评父条件）
            └─ 在线评本行条件、可存在性短路；FACTS 核条件可用状态并完整保留分支
               PERM_MUTEX 延后业务；AdmissionResult 恒要求最终检查

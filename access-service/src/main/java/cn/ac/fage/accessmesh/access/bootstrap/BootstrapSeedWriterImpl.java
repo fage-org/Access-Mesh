@@ -37,8 +37,8 @@ import java.util.Set;
  * <p>
  * 写入语义对齐现有链路：资源仍使用 MANUAL 行来源，映射通过共同写侧保存为 BOOTSTRAP；
  * 绑定与管理链路 assignRole 直插形态一致；
- * 授权复用 {@link PermissionGrantPlanDomainService#apply} 的 MANUAL 落库管线（单操作位
- * CHECK、子权限级联等不变量全部生效；注意 apply 不经 prevalidate，20042 条件启用校验
+ * 授权复用 {@link PermissionGrantPlanDomainService#apply} 的 MANUAL 落库管线（一行一操作、
+ * 子权限级联等不变量全部生效；注意 apply 不经 prevalidate，20042 条件启用校验
  * 不在本路径——固定图从不携带条件授权，无适用面）。
  * </p>
  */

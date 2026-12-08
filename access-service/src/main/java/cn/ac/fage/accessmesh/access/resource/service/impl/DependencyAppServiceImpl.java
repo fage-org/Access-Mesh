@@ -25,6 +25,7 @@ import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
+import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -122,7 +123,7 @@ public class DependencyAppServiceImpl implements DependencyAppService {
      * <p>
      * 类型级 DEPENDENCY:VIEW 门禁（纯查询透出全租户依赖图数据）。
      * 检查添加新的依赖关系是否会形成循环依赖（业务键定位）。
-     * 通过构建依赖图并使用深度优先搜索检测是否存在从目标资源到源资源的路径。
+     * 与编译判环同一实现：在租户现有编译图上做迭代式增量拓扑序判环，检测目标资源能否到达源资源。
      * 如果源资源和目标资源相同，直接返回存在循环。
      * </p>
      *
@@ -151,36 +152,7 @@ public class DependencyAppServiceImpl implements DependencyAppService {
         if (Objects.equals(sourceId, targetId)) {
             return true;
         }
-        List<ResourceDependency> allDeps = dependencyMapper.selectByTenantId(tenantId);
-        Map<Long, Set<Long>> graph = new HashMap<>();
-        for (ResourceDependency dep : allDeps) {
-            graph.computeIfAbsent(dep.getResourceEntityId(), k -> new HashSet<>())
-                .add(dep.getDependsOnResourceEntityId());
-        }
-        graph.computeIfAbsent(sourceId, k -> new HashSet<>()).add(targetId);
-        return canReach(graph, targetId, sourceId, new HashSet<>());
-    }
-
-    /**
-     * 深度优先搜索检测路径可达性
-     * <p>
-     * 从当前节点出发，检测是否能到达目标节点。
-     * 用于循环依赖检测。
-     * </p>
-     *
-     * @param graph   依赖图，key为资源ID，value为该资源依赖的资源ID集合
-     * @param current 当前访问的资源ID
-     * @param target  目标资源ID
-     * @param visited 已访问的资源ID集合，防止重复访问
-     * @return 是否能从当前节点到达目标节点
-     */
-    private boolean canReach(Map<Long, Set<Long>> graph, Long current, Long target, Set<Long> visited) {
-        if (Objects.equals(current, target)) return true;
-        if (!visited.add(current)) return false;
-        for (Long next : graph.getOrDefault(current, Set.of())) {
-            if (canReach(graph, next, target, visited)) return true;
-        }
-        return false;
+        return compilation.wouldFormCycle(tenantId, sourceId, targetId);
     }
 
     /**
@@ -249,7 +221,7 @@ public class DependencyAppServiceImpl implements DependencyAppService {
             new GrantPlanPreviewResp.ResourceKey(target.resourceTypeCode(), target.resourceCode(), codeType),
             operation.getCode(), conditionRef);
         return new AutoGrantInsightDomainService.ExplainTargetFact(
-            resourceId, operation.getBinaryBit(), conditionId, factKey);
+            resourceId, operation.getId(), conditionId, factKey);
     }
 
     /**
@@ -311,14 +283,15 @@ public class DependencyAppServiceImpl implements DependencyAppService {
     }
 
     /**
-     * 列表响应组装（批量加载 ResourceEntity 与类型编码反查，避免 N+1）
+     * 列表响应组装（批量加载 ResourceEntity、类型编码与操作编码反查，避免 N+1）
      */
     private List<ResourceDependencyResp> toDependencyResps(Long tenantId, List<ResourceDependency> dependencies) {
         Set<Long> resourceIds = extractResourceIds(dependencies);
         Map<Long, ResourceEntity> entityMap = loadResourceEntityMap(tenantId, resourceIds);
         Map<Integer, String> typeCodeIndex = loadTypeCodeIndex(tenantId, entityMap);
+        Map<Long, String> operationCodeIndex = loadOperationCodeIndex(tenantId, dependencies);
         return dependencies.stream()
-            .map(d -> toDependencyResp(d, entityMap, typeCodeIndex))
+            .map(d -> toDependencyResp(d, entityMap, typeCodeIndex, operationCodeIndex))
             .collect(Collectors.toList());
     }
 
@@ -326,16 +299,18 @@ public class DependencyAppServiceImpl implements DependencyAppService {
      * 将ResourceDependency实体转换为响应对象
      * <p>
      * 转换时从entityMap中获取源/目标资源的编码、名称与类型编码（资源已软删时为 null，
-     * 前端回退展示内部实体ID）。
+     * 前端回退展示内部实体ID），并从 operationCodeIndex 回填触发与目标操作编码。
      * </p>
      *
-     * @param d              资源依赖实体
-     * @param entityMap      资源实体映射表
-     * @param typeCodeByValue 资源类型值 -> 类型编码映射（type_definition 反查）
+     * @param d                  资源依赖实体
+     * @param entityMap          资源实体映射表
+     * @param typeCodeByValue    资源类型值 -> 类型编码映射（type_definition 反查）
+     * @param operationCodeById  操作 ID -> 操作编码映射（operation_permission 批量反查）
      * @return 资源依赖响应对象
      */
     private ResourceDependencyResp toDependencyResp(ResourceDependency d, Map<Long, ResourceEntity> entityMap,
-                                                    Map<Integer, String> typeCodeByValue) {
+                                                    Map<Integer, String> typeCodeByValue,
+                                                    Map<Long, String> operationCodeById) {
         ResourceEntity src = entityMap.get(d.getResourceEntityId());
         ResourceEntity dep = entityMap.get(d.getDependsOnResourceEntityId());
         return new ResourceDependencyResp(
@@ -347,11 +322,33 @@ public class DependencyAppServiceImpl implements DependencyAppService {
             dep != null ? dep.getCode() : null,
             dep != null ? typeCodeByValue.get(dep.getResourceType()) : null,
             dep != null ? dep.getName() : null,
-            d.getSourceOperationBits(), d.getRequiredOperationBits(),
+            d.getSourceOperationId(),
+            d.getSourceOperationId() != null ? operationCodeById.get(d.getSourceOperationId()) : null,
+            d.getRequiredOperationId(),
+            d.getRequiredOperationId() != null ? operationCodeById.get(d.getRequiredOperationId()) : null,
             d.getDescription(),
             d.getOwnerServiceCode(), d.getMaintainSource(),
             d.getCreatedAt(), d.getUpdatedAt()
         );
+    }
+
+    /** 操作 ID → 操作编码批量反查（sourceOperationId / requiredOperationId 合并一次分批查询）。 */
+    private Map<Long, String> loadOperationCodeIndex(Long tenantId, List<ResourceDependency> dependencies) {
+        Set<Long> operationIds = dependencies.stream()
+            .flatMap(d -> Stream.of(d.getSourceOperationId(), d.getRequiredOperationId()))
+            .filter(Objects::nonNull)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (operationIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> codeById = new HashMap<>();
+        SqlBatches.forEach(new ArrayList<>(operationIds), batch -> {
+            for (OperationPermission op : operationPermissionDomainService.selectValidByIds(
+                tenantId, new LinkedHashSet<>(batch))) {
+                codeById.put(op.getId(), op.getCode());
+            }
+        });
+        return codeById;
     }
 
     /**

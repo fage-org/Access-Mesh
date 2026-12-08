@@ -11,10 +11,11 @@ import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializatio
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
+import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
+import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompiler;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.grant.util.DatabaseExceptionSupport;
@@ -25,7 +26,10 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -38,21 +42,25 @@ import java.util.TreeSet;
 /**
  * 自动授权物化领域服务实现（T-PERM-072）。
  * <p>
- * 一致视图批量装载种子、编译图与操作定义，多角色重算共享图；按角色 ID 升序逐角色
- * 完整重算 desired 并与 actual 精确 diff（完整事实键 = 资源 + canonical 操作位 + 条件身份）。
+ * 一致视图批量装载种子、编译图与操作目录，多角色重算共享图；按角色 ID 升序逐角色
+ * 完整重算 desired 并与 actual 精确 diff（完整事实键 = 资源 + 操作 ID + 条件身份）。
  * 重算始终从当前全部 MANUAL 种子开始，旧 AUTO_DEP 不作种子；desired 为存续依据，
  * 无来源的自动行同事务删除，独立 MANUAL 行不由物化删除。
  * </p>
  * <p>
- * 不按资源启停过滤（M1 定案）；不做操作覆盖或条件支配压缩（M2 定案）；条件按推导变体
- * 直传保留（含 NULL）。物化行 grant_source=AUTO_DEP、单 canonical 操作位、can_grant=false、
- * depend_on=NULL、scope_all=false。
+ * 停用资源（status = 0）暂停作为传播节点（重构方案 §5.3）：其上的种子不沿出边传播、
+ * 也不接收推导事实，启停由入口同事务触发受影响角色重算。不做操作覆盖或条件支配压缩
+ * （M2 定案）；条件按推导变体直传保留（含 NULL）。物化行 grant_source=AUTO_DEP、
+ * 单操作 ID、can_grant=false、depend_on=NULL、scope_all=false。
  * </p>
  */
 @Service
 public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMaterializationDomainService {
 
     private static final Logger log = LoggerFactory.getLogger(AutoGrantMaterializationDomainServiceImpl.class);
+
+    /** resource_entity.status 停用值（0=停用 1=启用）。 */
+    private static final int RESOURCE_STATUS_DISABLED = 0;
 
     private final RoleResourcePermissionMapper rolePermissionMapper;
     private final AutoGrantDerivation derivation;
@@ -121,7 +129,7 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         List<DependencyEdge> edges = List.of();
         if (!seedsByRole.isEmpty() || !actualAutoByRole.isEmpty()) {
             edges = compilation.loadCompiledEdges(tenantId).stream()
-                .map(e -> new DependencyEdge(e.sourceId(), e.targetId(), e.sourceOperationBits(), e.requiredOperationBits()))
+                .map(e -> new DependencyEdge(e.sourceId(), e.targetId(), e.sourceOperationId(), e.requiredOperationId()))
                 .toList();
             edges.forEach(edge -> {
                 involvedResourceIds.add(edge.sourceId());
@@ -130,22 +138,27 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         }
 
         Map<Long, Integer> resourceTypes = new HashMap<>();
-        List<OperationPermission> operationRows = List.of();
+        // 停用资源（status = 0）暂停作为 AUTO_DEP 传播节点：其上的种子不沿出边传播，也不接收推导事实
+        Set<Long> pausedResourceIds = new HashSet<>();
+        Map<Integer, OperationCatalog> catalogs = Map.of();
         if (!involvedResourceIds.isEmpty()) {
             List<Long> involved = new ArrayList<>(involvedResourceIds);
             // 分批装载（种子资源 ∪ 全图边端点可超数据库参数上限——对齐 recomputeByResourceEntities 同款修复）
             SqlBatches.forEach(involved, batch -> {
                 for (var entity : resourceEntities.selectValidByIds(tenantId, new LinkedHashSet<>(batch))) {
                     resourceTypes.put(entity.getId(), entity.getResourceType());
+                    if (Integer.valueOf(RESOURCE_STATUS_DISABLED).equals(entity.getStatus())) {
+                        pausedResourceIds.add(entity.getId());
+                    }
                 }
             });
             if (!edges.isEmpty()) {
-                operationRows = operations.selectByTenantAndResourceTypes(tenantId, new HashSet<>(resourceTypes.values()));
+                catalogs = operations.selectCatalogsByResourceTypes(tenantId, new HashSet<>(resourceTypes.values()));
             }
         }
 
         // 共享图索引：同一张编译图逐角色重算只构建一次索引（N 角色×E 边免重复索引构建）
-        AutoGrantDerivation.PreparedGraph preparedGraph = derivation.prepareGraph(edges, operationRows);
+        AutoGrantDerivation.PreparedGraph preparedGraph = derivation.prepareGraph(edges, catalogs, pausedResourceIds);
 
         Set<Long> changedRoles = new LinkedHashSet<>();
         for (Long roleId : orderedRoleIds) {
@@ -204,6 +217,49 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
     }
 
     @Override
+    public Set<Long> recomputeForResourceStatusChange(Long tenantId, Collection<Long> resourceEntityIds) {
+        if (resourceEntityIds == null || resourceEntityIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> statusChanged = new LinkedHashSet<>(resourceEntityIds);
+        Map<Long, Set<Long>> predecessors = new HashMap<>();
+        Set<Long> graphNodes = new HashSet<>();
+        for (DependencyCompiler.Edge edge : compilation.loadCompiledEdges(tenantId)) {
+            predecessors.computeIfAbsent(edge.targetId(), key -> new LinkedHashSet<>()).add(edge.sourceId());
+            graphNodes.add(edge.sourceId());
+            graphNodes.add(edge.targetId());
+        }
+        // 编译图上没有边触及的资源不是传播节点（如尚无依赖声明的同步资源）：启停不影响任何推导
+        if (Collections.disjoint(statusChanged, graphNodes)) {
+            return Set.of();
+        }
+        Set<Long> visited = new HashSet<>(statusChanged);
+        Set<Long> upstream = new LinkedHashSet<>();
+        Deque<Long> pending = new ArrayDeque<>(statusChanged);
+        while (!pending.isEmpty()) {
+            for (Long previous : predecessors.getOrDefault(pending.poll(), Set.of())) {
+                if (visited.add(previous)) {
+                    upstream.add(previous);
+                    pending.add(previous);
+                }
+            }
+        }
+        // 受影响角色 = 持有本资源授权行的角色（其上的种子暂停/恢复沿出边传播）
+        // ∪ 持有其全部上游资源（编译图上可达本资源）授权行的角色：停用期间上游角色的推导事实
+        // 不在本资源上（暂停节点不接收事实），只按本资源反查授权行会漏掉暂停/恢复传播的角色。
+        // 两路角色并集只重算一次（同一角色可能同时持有本资源与上游资源的授权行）
+        Set<Long> roleIds = new LinkedHashSet<>();
+        SqlBatches.forEach(new ArrayList<>(statusChanged),
+                batch -> roleIds.addAll(rolePermissionMapper.selectRoleIdsByResourceIds(tenantId, batch)));
+        SqlBatches.forEach(new ArrayList<>(upstream),
+                batch -> roleIds.addAll(rolePermissionMapper.selectRoleIdsByResourceIds(tenantId, batch)));
+        if (roleIds.isEmpty()) {
+            return Set.of();
+        }
+        return recompute(tenantId, roleIds, Set.of());
+    }
+
+    @Override
     public void recycleRoleGrants(Long tenantId, Set<Long> roleIds) {
         if (roleIds == null || roleIds.isEmpty()) {
             return;
@@ -233,7 +289,7 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         row.setTenantId(tenantId);
         row.setAbstractRoleId(roleId);
         row.setResourceEntityId(fact.resourceEntityId());
-        row.setGrantedBits(fact.operationBit());
+        row.setOperationPermissionId(fact.operationPermissionId());
         row.setResourceType(resourceType);
         row.setDependOn(null);
         row.setScopeAll(false);

@@ -1,28 +1,25 @@
 package cn.ac.fage.accessmesh.access.type.dto.resp;
 
-import tools.jackson.databind.annotation.JsonSerialize;
-import tools.jackson.databind.ser.std.ToStringSerializer;
-
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 操作权限响应体
  * <p>
- * 返回操作权限的详细信息，包括编码、名称、二进制位等。
- * 用于操作权限查询接口的响应。
+ * 返回操作权限的详细信息。操作身份以主键 id 为准；覆盖关系以蕴含边出边表达
+ * （T-ACCESS-172 去位掩码，原 binaryBit/inheritMask 字段退役）。
  * </p>
  *
- * @param id               操作权限ID
- * @param tenantId         租户ID
- * @param resourceTypeCode 资源类型编码
- * @param resourceTypeName 资源类型名称
- * @param code             操作权限编码，唯一标识
- * @param name             操作权限名称，用于显示
- * @param binaryBit        二进制位，用于位运算权限匹配；序列化为十进制字符串（T-PERM-028，
- *                        63 位 bigint 防 JSON number &gt;2^53 丢精度，全项目首例）
- * @param inheritMask      继承掩码，用于权限继承计算；序列化为十进制字符串（同 binaryBit）
- * @param createdAt        创建时间
- * @param updatedAt        更新时间
+ * @param id                 操作权限ID
+ * @param tenantId           租户ID
+ * @param resourceTypeCode   资源类型编码
+ * @param resourceTypeName   资源类型名称
+ * @param code               操作权限编码，唯一标识
+ * @param name               操作权限名称，用于显示
+ * @param impliedOperationIds 本操作直接覆盖的操作 ID 集合（蕴含边出边，无出边为空列表）；
+ *                           传递覆盖由引擎按蕴含边闭包计算，响应不展开
+ * @param createdAt          创建时间
+ * @param updatedAt          更新时间
  */
 public record OperationPermissionResp(
     Long id,
@@ -31,8 +28,7 @@ public record OperationPermissionResp(
     String resourceTypeName,
     String code,
     String name,
-    @JsonSerialize(using = ToStringSerializer.class) Long binaryBit,
-    @JsonSerialize(using = ToStringSerializer.class) Long inheritMask,
+    List<Long> impliedOperationIds,
     LocalDateTime createdAt,
     LocalDateTime updatedAt
 ) {}

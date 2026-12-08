@@ -7,12 +7,11 @@ import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.perm.common.dto.req.PermissionManifestReq.ResourceKey;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,22 +39,31 @@ public class DependencyCompiler {
     }
     /** owner 为空表示非外部 SYNC 类型，不能用于依赖声明。 */
     public record TypeInfo(Integer value, String owner) {}
-    public record Edge(Long sourceId, Long targetId, Long sourceOperationBits, long requiredOperationBits) {}
-    public record Resolution(Declaration declaration, String reason, Edge edge) {}
+    /** 编译边：每条目标操作一行；sourceOperationId 为空表示任意操作触发（T-ACCESS-172）。 */
+    public record Edge(Long sourceId, Long targetId, Long sourceOperationId, Long requiredOperationId) {}
+    /** edges 在编译通过时为该声明按目标操作展开的边，拒绝时为空。 */
+    public record Resolution(Declaration declaration, String reason, List<Edge> edges) {
+        public Resolution { edges = List.copyOf(edges); }
+    }
+    /** edges 为本服务编译产出的全部边（按源/目标/触发操作/目标操作去重，每目标操作一行）。 */
     public record Result(List<Resolution> declarations, List<Edge> edges) {}
     private record OperationKey(Integer type, String code) {}
     private record EdgeKey(Long source, Long target, Long trigger) {}
 
+    /**
+     * 判环按声明处理序逐条追加到资源级邻接图（与操作维度无关），由
+     * {@link IncrementalTopologicalOrder} 在拓扑序区间内迭代判定；成环的声明以 CYCLE 拒绝且不进图，
+     * 后续声明继续判定。
+     */
     public Result compile(String sourceService, List<Declaration> declarations, Map<ResourceKey, Long> resources,
                           Map<String, TypeInfo> types, List<OperationPermission> operations,
                           List<Edge> retainedGraph, Set<String> unchangedResolvedKeys) {
-        Map<OperationKey, Long> bits = new HashMap<>();
+        Map<OperationKey, Long> operationIds = new HashMap<>();
         for (OperationPermission operation : operations) {
-            bits.put(new OperationKey(operation.getResourceType(), operation.getCode()), operation.getBinaryBit());
+            operationIds.put(new OperationKey(operation.getResourceType(), operation.getCode()), operation.getId());
         }
-        Map<Long, Set<Long>> graph = new HashMap<>();
-        for (Edge edge : retainedGraph) addEdge(graph, edge);
-        Map<EdgeKey, Long> merged = new LinkedHashMap<>();
+        IncrementalTopologicalOrder graph = IncrementalTopologicalOrder.of(adjacency(retainedGraph));
+        Map<EdgeKey, Set<Long>> merged = new LinkedHashMap<>();
         List<Resolution> resolutions = new ArrayList<>();
         List<Declaration> ordered = new ArrayList<>(declarations);
         ordered.sort(Comparator.comparing((Declaration d) -> !unchangedResolvedKeys.contains(d.businessKey()))
@@ -67,7 +75,7 @@ public class DependencyCompiler {
             Long sourceId = resources.get(declaration.source());
             Long targetId = resources.get(declaration.target());
             Long trigger = null;
-            long required = 0;
+            Set<Long> required = new LinkedHashSet<>();
             if (sourceType == null || targetType == null) {
                 reason = REASON_TYPE_MISSING;
             } else if (!ownedBy(sourceService, sourceType) || !ownedBy(sourceService, targetType)
@@ -80,48 +88,50 @@ public class DependencyCompiler {
                 reason = REASON_SELF_DEPENDENCY;
             } else {
                 if (declaration.sourceOperationCode() != null) {
-                    trigger = bits.get(new OperationKey(sourceType.value(), declaration.sourceOperationCode()));
-                    if (trigger == null || trigger <= 0) reason = REASON_OPERATION_INVALID;
+                    trigger = operationIds.get(new OperationKey(sourceType.value(), declaration.sourceOperationCode()));
+                    if (trigger == null) reason = REASON_OPERATION_INVALID;
                 }
                 for (String code : declaration.requiredOperationCodes()) {
-                    Long bit = bits.get(new OperationKey(targetType.value(), code));
-                    if (bit == null || bit <= 0) reason = REASON_OPERATION_INVALID;
-                    else required |= bit;
+                    Long requiredId = operationIds.get(new OperationKey(targetType.value(), code));
+                    if (requiredId == null) reason = REASON_OPERATION_INVALID;
+                    else required.add(requiredId);
                 }
-                if (required == 0) reason = REASON_OPERATION_INVALID;
-                if (reason == null && reachable(graph, targetId, sourceId)) reason = REASON_CYCLE;
+                if (required.isEmpty()) reason = REASON_OPERATION_INVALID;
+                if (reason == null && !graph.add(sourceId, targetId)) reason = REASON_CYCLE;
             }
             if (reason != null) {
-                resolutions.add(new Resolution(declaration, reason, null));
+                resolutions.add(new Resolution(declaration, reason, List.of()));
                 continue;
             }
-            Edge edge = new Edge(sourceId, targetId, trigger, required);
-            resolutions.add(new Resolution(declaration, null, edge));
-            addEdge(graph, edge);
-            merged.merge(new EdgeKey(sourceId, targetId, trigger), required, (left, right) -> left | right);
+            List<Edge> edges = new ArrayList<>(required.size());
+            for (Long requiredId : required) {
+                edges.add(new Edge(sourceId, targetId, trigger, requiredId));
+            }
+            resolutions.add(new Resolution(declaration, null, edges));
+            Set<Long> mergedRequired = merged.computeIfAbsent(new EdgeKey(sourceId, targetId, trigger),
+                    ignored -> new LinkedHashSet<>());
+            edges.forEach(edge -> mergedRequired.add(edge.requiredOperationId()));
         }
-        List<Edge> resultEdges = merged.entrySet().stream()
-                .map(e -> new Edge(e.getKey().source(), e.getKey().target(), e.getKey().trigger(), e.getValue()))
-                .toList();
-        return new Result(List.copyOf(resolutions), resultEdges);
+        List<Edge> resultEdges = new ArrayList<>();
+        merged.forEach((key, requiredIds) -> {
+            for (Long requiredId : requiredIds) {
+                resultEdges.add(new Edge(key.source(), key.target(), key.trigger(), requiredId));
+            }
+        });
+        return new Result(List.copyOf(resolutions), List.copyOf(resultEdges));
+    }
+
+    /** 编译边 → 资源级邻接（每条目标操作一行，同资源对的多行折并为一个邻接项）。 */
+    private static Map<Long, Set<Long>> adjacency(List<Edge> edges) {
+        Map<Long, Set<Long>> adjacency = new LinkedHashMap<>();
+        for (Edge edge : edges) {
+            adjacency.computeIfAbsent(edge.sourceId(), ignored -> new LinkedHashSet<>()).add(edge.targetId());
+        }
+        return adjacency;
     }
 
     private boolean ownedBy(String service, TypeInfo type) {
         return type.owner() != null && !type.owner().isBlank()
                 && !LocalProjectionOwner.isLocalOwner(type.owner()) && type.owner().equals(service);
-    }
-    private void addEdge(Map<Long, Set<Long>> graph, Edge edge) {
-        graph.computeIfAbsent(edge.sourceId(), key -> new HashSet<>()).add(edge.targetId());
-    }
-    private boolean reachable(Map<Long, Set<Long>> graph, Long from, Long target) {
-        Set<Long> visited = new HashSet<>();
-        ArrayDeque<Long> pending = new ArrayDeque<>();
-        pending.add(from);
-        while (!pending.isEmpty()) {
-            Long current = pending.removeFirst();
-            if (current.equals(target)) return true;
-            if (visited.add(current)) pending.addAll(graph.getOrDefault(current, Set.of()));
-        }
-        return false;
     }
 }

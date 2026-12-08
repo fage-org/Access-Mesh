@@ -74,14 +74,15 @@ class DependencyAppServiceImplTest {
             isNull(), eq(operationCode))).thenReturn(allowed);
     }
 
-    private static ResourceDependency newDep(Long id, Long sourceId, Long targetId, Long sourceBits, Long requiredBits) {
+    private static ResourceDependency newDep(Long id, Long sourceId, Long targetId, Long sourceOperationId,
+                                             Long requiredOperationId) {
         ResourceDependency dep = new ResourceDependency();
         dep.setId(id);
         dep.setTenantId(TENANT);
         dep.setResourceEntityId(sourceId);
         dep.setDependsOnResourceEntityId(targetId);
-        dep.setSourceOperationBits(sourceBits);
-        dep.setRequiredOperationBits(requiredBits);
+        dep.setSourceOperationId(sourceOperationId);
+        dep.setRequiredOperationId(requiredOperationId);
         dep.setDeleteFlag(0L);
         return dep;
     }
@@ -145,24 +146,44 @@ class DependencyAppServiceImplTest {
                 dep.setMaintainSource("MANIFEST");
                 dep.setCreatedAt(LocalDateTime.of(2026, 1, 1, 0, 0));
                 dep.setUpdatedAt(LocalDateTime.of(2026, 1, 2, 0, 0));
-                when(dependencyMapper.selectByTenantId(TENANT)).thenReturn(List.of(dep));
+                ResourceDependency anyTrigger = newDep(8L, SOURCE_ID, TARGET_ID, null, 4L);
+                anyTrigger.setMaintainSource("MANIFEST");
+                when(dependencyMapper.selectByTenantId(TENANT)).thenReturn(List.of(dep, anyTrigger));
                 when(resourceEntityMapper.selectValidByIds(eq(TENANT), anySet())).thenReturn(List.of(
                     newResource(SOURCE_ID, "menu:sys", "系统菜单", 0),
                     newResource(TARGET_ID, "api:hello", "鉴权接口", 2)));
                 when(typeResolutionService.batchResolveTypeCodes(eq(TENANT), eq("resource_type"), anySet()))
                     .thenReturn(Map.of(0, "MENU", 2, "API"));
+                var opView = new cn.ac.fage.accessmesh.access.type.entity.OperationPermission();
+                opView.setId(2L);
+                opView.setCode("VIEW");
+                var opAccess = new cn.ac.fage.accessmesh.access.type.entity.OperationPermission();
+                opAccess.setId(4L);
+                opAccess.setCode("READ");
+                when(operationPermissionDomainService.selectValidByIds(eq(TENANT), eq(java.util.Set.of(2L, 4L))))
+                    .thenReturn(List.of(opView, opAccess));
 
                 List<cn.ac.fage.accessmesh.access.resource.dto.resp.ResourceDependencyResp> resps =
                     service.listAllDependencies(TENANT);
 
-                assertThat(resps).hasSize(1);
+                assertThat(resps).hasSize(2);
                 var resp = resps.get(0);
                 assertThat(resp.sourceResourceTypeCode()).isEqualTo("MENU");
                 assertThat(resp.targetResourceTypeCode()).isEqualTo("API");
                 assertThat(resp.sourceResourceName()).isEqualTo("系统菜单");
                 assertThat(resp.targetResourceName()).isEqualTo("鉴权接口");
                 assertThat(resp.maintainSource()).isEqualTo("MANIFEST");
+                // 触发/目标操作以 operation_permission.id 与批量反查的操作码一并回传
+                assertThat(resp.sourceOperationId()).isEqualTo(2L);
+                assertThat(resp.sourceOperationCode()).isEqualTo("VIEW");
+                assertThat(resp.requiredOperationId()).isEqualTo(4L);
+                assertThat(resp.requiredOperationCode()).isEqualTo("READ");
                 assertThat(resp.updatedAt()).isEqualTo(LocalDateTime.of(2026, 1, 2, 0, 0));
+                // sourceOperationId 为 null（任意操作触发）时 sourceOperationCode 同步为 null
+                assertThat(resps.get(1).sourceOperationId()).isNull();
+                assertThat(resps.get(1).sourceOperationCode()).isNull();
+                assertThat(resps.get(1).requiredOperationId()).isEqualTo(4L);
+                assertThat(resps.get(1).requiredOperationCode()).isEqualTo("READ");
             }
         }
     }

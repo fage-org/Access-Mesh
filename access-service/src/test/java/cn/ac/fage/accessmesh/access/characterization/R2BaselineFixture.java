@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
@@ -10,7 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * <ul>
  *   <li>类型段 941~949（type_definition resource_type）；缺陷反例类型段 951~954；</li>
  *   <li>资源实体 9_641_000+；角色 9_642_000+；主体 9_643_000+；API 映射 9_644_000+；
- *       授权行 9_645_000+；条件 9_646_000+；冲突规则 9_647_000+；操作位 9_649_000+；</li>
+ *       授权行 9_645_000+；条件 9_646_000+；冲突规则 9_647_000+；操作 9_649_000+；</li>
  *   <li>基线图全部显式 id + {@code ON CONFLICT (id) DO NOTHING} 幂等，跨用例重复种安全；</li>
  *   <li>唯一条件 COND_UNSAT 为恒不满足 DATE_RANGE（2000-01-01~2001-01-01），
  *       全家族期望输出不依赖运行时钟漂移；查询面评估时刻由引擎入口统一钉一次
@@ -35,12 +36,6 @@ public final class R2BaselineFixture {
     public static final String TYPE_T1_CODE = "R2BT1";
     public static final String TYPE_T2_CODE = "R2BT2";
     public static final String TYPE_T3_CODE = "R2BT3";
-
-    /** T1 操作位（VIEW=2 / UPDATE=4 mask 覆盖 VIEW / CREATE=1 / DELETE=8 mask 覆盖 VIEW） */
-    public static final long T1_VIEW_BIT = 2L;
-    public static final long T1_UPDATE_BIT = 4L;
-    public static final long T1_CREATE_BIT = 1L;
-    public static final long T1_DELETE_BIT = 8L;
 
     /** 资源实体：r1=父（挂授权）/ r2=r1 子（挂授权）/ r3=r1 子（无授权，闭包目标）/ r4=条件行载体 */
     public static final long RES_R1 = 9_641_001L;
@@ -87,7 +82,7 @@ public final class R2BaselineFixture {
     public static final String SVC_INST = "r2b-svc-a";
     public static final String SVC_ALL = "r2b-svc-b";
 
-    /** 授权行（grant_source=MANUAL，全部单位——ck_manual_single_operation） */
+    /** 授权行（grant_source=MANUAL，每行引用一个操作——operation_permission_id） */
     public static final long PERM_R1_VIEW = 9_645_001L;
     public static final long PERM_R1_UPDATE = 9_645_002L;
     public static final long PERM_R2_VIEW = 9_645_003L;
@@ -103,7 +98,7 @@ public final class R2BaselineFixture {
     public static final long COND_UNSAT = 9_646_001L;
     public static final long RULE_ROLE_MUTEX_XY = 9_647_001L;
 
-    /** 基线操作位行 id */
+    /** 基线操作行 id（授权行与蕴含边以 operation_permission.id 引用） */
     public static final long OP_T1_VIEW = 9_649_001L;
     public static final long OP_T1_UPDATE = 9_649_002L;
     public static final long OP_T1_CREATE = 9_649_003L;
@@ -111,9 +106,8 @@ public final class R2BaselineFixture {
     public static final long OP_T2_VIEW = 9_649_011L;
     public static final long OP_T3_VIEW = 9_649_021L;
 
-    /** API 类型种子值与 ACCESS 位（db/migration/V1__init_schema.sql 预置） */
+    /** API 类型种子值（db/migration/V1__init_schema.sql 预置）；ACCESS 为该类型的基线操作码 */
     public static final int TYPE_API = 3;
-    public static final long API_ACCESS_BIT = 16L;
 
     /** R01/R02 顺序敏感性专用租户（互斥规则集隔离，避开基线图租户的 ROLE_MUTEX_RULE 缓存键） */
     public static final long TENANT_R1A = 90_941L;
@@ -142,12 +136,13 @@ public final class R2BaselineFixture {
         insertType(TYPE_T1, TYPE_T1_CODE);
         insertType(TYPE_T2, TYPE_T2_CODE);
         insertType(TYPE_T3, TYPE_T3_CODE);
-        insertOp(OP_T1_VIEW, TYPE_T1, "VIEW", T1_VIEW_BIT, 0L);
-        insertOp(OP_T1_UPDATE, TYPE_T1, "UPDATE", T1_UPDATE_BIT, T1_VIEW_BIT);
-        insertOp(OP_T1_CREATE, TYPE_T1, "CREATE", T1_CREATE_BIT, 0L);
-        insertOp(OP_T1_DELETE, TYPE_T1, "DELETE", T1_DELETE_BIT, T1_VIEW_BIT);
-        insertOp(OP_T2_VIEW, TYPE_T2, "VIEW", T1_VIEW_BIT, 0L);
-        insertOp(OP_T3_VIEW, TYPE_T3, "VIEW", T1_VIEW_BIT, 0L);
+        // 蕴含种子边（T-ACCESS-172）：UPDATE/DELETE 覆盖同类型 VIEW，与基线种子口径一致
+        insertOp(OP_T1_VIEW, TYPE_T1, "VIEW");
+        insertOp(OP_T1_UPDATE, TYPE_T1, "UPDATE", "VIEW");
+        insertOp(OP_T1_CREATE, TYPE_T1, "CREATE");
+        insertOp(OP_T1_DELETE, TYPE_T1, "DELETE", "VIEW");
+        insertOp(OP_T2_VIEW, TYPE_T2, "VIEW");
+        insertOp(OP_T3_VIEW, TYPE_T3, "VIEW");
 
         insertResource(RES_R1, TYPE_T1, CODE_R1, null);
         insertResource(RES_R2, TYPE_T1, CODE_R2, RES_R1);
@@ -181,16 +176,17 @@ public final class R2BaselineFixture {
         bindRole(USER_SNAP, ROLE_S);
         bindRole(USER_SNAP_ALL, ROLE_S2);
 
-        insertPerm(PERM_R1_VIEW, ROLE_A, TYPE_T1, RES_R1, T1_VIEW_BIT, false, null);
-        insertPerm(PERM_R1_UPDATE, ROLE_A, TYPE_T1, RES_R1, T1_UPDATE_BIT, false, null);
-        insertPerm(PERM_R2_VIEW, ROLE_A, TYPE_T1, RES_R2, T1_VIEW_BIT, false, null);
-        insertPerm(PERM_R4_DELETE_COND, ROLE_A, TYPE_T1, RES_R4, T1_DELETE_BIT, false, COND_UNSAT);
-        insertPerm(PERM_T2_SCOPE_ALL, ROLE_B, TYPE_T2, null, T1_VIEW_BIT, true, null);
-        insertPerm(PERM_T3_SCOPE_ALL_COND, ROLE_C, TYPE_T3, null, T1_VIEW_BIT, true, COND_UNSAT);
-        insertPerm(PERM_RX_R2_VIEW, ROLE_X, TYPE_T1, RES_R2, T1_VIEW_BIT, false, null);
-        insertPerm(PERM_RY_R2_VIEW, ROLE_Y, TYPE_T1, RES_R2, T1_VIEW_BIT, false, null);
-        insertPerm(PERM_API_E1_ACCESS, ROLE_S, TYPE_API, RES_API_E1, API_ACCESS_BIT, false, null);
-        insertPerm(PERM_API_SCOPE_ALL, ROLE_S2, TYPE_API, null, API_ACCESS_BIT, true, null);
+        insertPerm(PERM_R1_VIEW, ROLE_A, TYPE_T1, RES_R1, OP_T1_VIEW, false, null);
+        insertPerm(PERM_R1_UPDATE, ROLE_A, TYPE_T1, RES_R1, OP_T1_UPDATE, false, null);
+        insertPerm(PERM_R2_VIEW, ROLE_A, TYPE_T1, RES_R2, OP_T1_VIEW, false, null);
+        insertPerm(PERM_R4_DELETE_COND, ROLE_A, TYPE_T1, RES_R4, OP_T1_DELETE, false, COND_UNSAT);
+        insertPerm(PERM_T2_SCOPE_ALL, ROLE_B, TYPE_T2, null, OP_T2_VIEW, true, null);
+        insertPerm(PERM_T3_SCOPE_ALL_COND, ROLE_C, TYPE_T3, null, OP_T3_VIEW, true, COND_UNSAT);
+        insertPerm(PERM_RX_R2_VIEW, ROLE_X, TYPE_T1, RES_R2, OP_T1_VIEW, false, null);
+        insertPerm(PERM_RY_R2_VIEW, ROLE_Y, TYPE_T1, RES_R2, OP_T1_VIEW, false, null);
+        long apiAccess = OperationFixtures.operationId(jdbc, TENANT, TYPE_API, "ACCESS");
+        insertPerm(PERM_API_E1_ACCESS, ROLE_S, TYPE_API, RES_API_E1, apiAccess, false, null);
+        insertPerm(PERM_API_SCOPE_ALL, ROLE_S2, TYPE_API, null, apiAccess, true, null);
 
         jdbc.update(
             "INSERT INTO permission_condition (id, tenant_id, code, name, condition_rules, enabled, "
@@ -248,12 +244,23 @@ public final class R2BaselineFixture {
             TENANT, typeCode, typeValue, "r2b-" + typeCode);
     }
 
-    /** 新建操作位（RETURNING id）。 */
-    public long insertOperation(int typeValue, String code, long bit, long inheritMask) {
-        return jdbc.queryForObject(
-            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, delete_flag) "
-                + "VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id",
-            Long.class, TENANT, typeValue, code, "r2b-" + code, bit, inheritMask);
+    /** 新建操作（RETURNING id）；impliedCodes 为其直接覆盖的同类型操作（登记为蕴含边）。 */
+    public long insertOperation(int typeValue, String code, String... impliedCodes) {
+        long id = jdbc.queryForObject(
+            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, delete_flag) "
+                + "VALUES (?, ?, ?, ?, 0) RETURNING id",
+            Long.class, TENANT, typeValue, code, "r2b-" + code);
+        for (String impliedCode : impliedCodes) {
+            imply(typeValue, id, OperationFixtures.operationId(jdbc, TENANT, typeValue, impliedCode));
+        }
+        return id;
+    }
+
+    private void imply(int typeValue, long parentOpId, long impliedOpId) {
+        jdbc.update(
+            "INSERT INTO operation_implication (tenant_id, resource_type, parent_op_id, implied_op_id) "
+                + "VALUES (?, ?, ?, ?) ON CONFLICT (tenant_id, resource_type, parent_op_id, implied_op_id) DO NOTHING",
+            TENANT, typeValue, parentOpId, impliedOpId);
     }
 
     /** 新建资源实体（RETURNING id；反例目标均独立无树）。 */
@@ -291,26 +298,26 @@ public final class R2BaselineFixture {
         return userId;
     }
 
-    /** 新建授权行（RETURNING id；grant_source=MANUAL 须单位）。 */
-    public long insertPermRow(Long roleId, int typeValue, Long entityId, long bit, boolean scopeAll, Long conditionId) {
+    /** 新建授权行（RETURNING id；grant_source=MANUAL，operationId 须为 typeValue 类型下的有效操作）。 */
+    public long insertPermRow(Long roleId, int typeValue, Long entityId, long operationId, boolean scopeAll, Long conditionId) {
         return jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-            + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, condition_id, grant_source) "
+            + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, condition_id, grant_source) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, 'MANUAL') RETURNING id",
-            Long.class, TENANT, roleId, entityId, bit, typeValue, scopeAll, conditionId);
+            Long.class, TENANT, roleId, entityId, operationId, typeValue, scopeAll, conditionId);
     }
 
     /** 新建可转授授权行（can_grant=true，转授族 T01~T04 专用；ck 约束要求 condition_id 为空）。 */
-    public long insertGrantablePermRow(Long roleId, int typeValue, Long entityId, long bit, boolean scopeAll) {
+    public long insertGrantablePermRow(Long roleId, int typeValue, Long entityId, long operationId, boolean scopeAll) {
         return jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-            + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, "
+            + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, "
             + "can_grant, condition_id, grant_source) "
             + "VALUES (?, ?, ?, ?, ?, ?, true, NULL, 'MANUAL') RETURNING id",
-            Long.class, TENANT, roleId, entityId, bit, typeValue, scopeAll);
+            Long.class, TENANT, roleId, entityId, operationId, typeValue, scopeAll);
     }
 
-    /** 新建 PERM_MUTEX 规则（两个操作位端点，RETURNING id）。 */
+    /** 新建 PERM_MUTEX 规则（两个操作端点，RETURNING id）。 */
     public long insertPermMutexRule(long firstOpId, long secondOpId) {
         return jdbc.queryForObject(
             "INSERT INTO permission_conflict_rule (tenant_id, conflict_type, first_operation_permission_id, "
@@ -335,11 +342,14 @@ public final class R2BaselineFixture {
             typeValue, TENANT, typeCode, typeValue, "r2b-" + typeCode);
     }
 
-    private void insertOp(long opId, int typeValue, String code, long bit, long inheritMask) {
+    private void insertOp(long opId, int typeValue, String code, String... impliedCodes) {
         jdbc.update(
-            "INSERT INTO operation_permission (id, tenant_id, resource_type, code, name, binary_bit, inherit_mask, delete_flag) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT (id) DO NOTHING",
-            opId, TENANT, typeValue, code, "r2b-" + code, bit, inheritMask);
+            "INSERT INTO operation_permission (id, tenant_id, resource_type, code, name, delete_flag) "
+                + "VALUES (?, ?, ?, ?, ?, 0) ON CONFLICT (id) DO NOTHING",
+            opId, TENANT, typeValue, code, "r2b-" + code);
+        for (String impliedCode : impliedCodes) {
+            imply(typeValue, opId, OperationFixtures.operationId(jdbc, TENANT, typeValue, impliedCode));
+        }
     }
 
     private void insertResource(long id, int typeValue, String code, Long parentId) {
@@ -371,12 +381,12 @@ public final class R2BaselineFixture {
             TENANT, userId, roleId);
     }
 
-    private void insertPerm(long id, long roleId, int typeValue, Long entityId, long bit,
+    private void insertPerm(long id, long roleId, int typeValue, Long entityId, long operationId,
                             boolean scopeAll, Long conditionId) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(id, tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, condition_id, grant_source) "
+                + "(id, tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, condition_id, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MANUAL') ON CONFLICT (id) DO NOTHING",
-            id, TENANT, roleId, entityId, bit, typeValue, scopeAll, conditionId);
+            id, TENANT, roleId, entityId, operationId, typeValue, scopeAll, conditionId);
     }
 }

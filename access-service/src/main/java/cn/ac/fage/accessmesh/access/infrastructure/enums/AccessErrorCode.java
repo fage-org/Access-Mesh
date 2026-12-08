@@ -585,10 +585,10 @@ public enum AccessErrorCode {
     RESOURCE_PARENT_INVALID(20053, "目标父资源非法：跨资源类型或为自身/子孙节点"),
 
     /**
-     * 等价依赖规则已存在（uk_resource_dependency：tenant + 源资源 + 目标资源 + COALESCE(source_operation_bits,0)）。
+     * 等价依赖规则已存在（uk_resource_dependency：tenant + 源资源 + 目标资源 + COALESCE(source_operation_id,0) + required_operation_id）。
      * 业务层预查命中返回（对齐 CONFLICT_RULE_DUPLICATE 先例），并发窗口由 DB 唯一索引兜底转同码。
      */
-    DEPENDENCY_DUPLICATE(20054, "等价依赖规则已存在（同源/目标资源对 + 同触发操作位）"),
+    DEPENDENCY_DUPLICATE(20054, "等价依赖规则已存在（同源/目标资源对 + 同触发操作 + 同目标操作）"),
 
     /**
      * 资源由外部来源维护（类型级所有权，T-PERM-052 定案 2026-09-05）：目标资源类型声明为
@@ -687,12 +687,12 @@ public enum AccessErrorCode {
     SERVICE_CREDENTIAL_SERVICE_INACTIVE(20068, "凭证绑定的服务未注册或已停用"),
 
     /**
-     * 操作被有效授权引用（T-PERM-072 操作生命周期守卫，设计 §7）：binaryBit 变更或操作删除时，
-     * 存在 granted_bits 直接等于该操作位的有效 MANUAL/AUTO_DEP 授权行则整批拒绝；
-     * AUTHORITY_ROOT 基座行不算用户引用（按 T-PERM-062 既有同事务迁移/级联处理）。
-     * 处置=先撤销相关授权（依赖来源须由所属服务重发 manifest 收缩）。
+     * 操作被引用，不可删除（操作生命周期守卫，T-ACCESS-172 扩至全部引用面）：操作删除时，存在直接引用该操作的
+     * 有效 MANUAL/AUTO_DEP/BOOTSTRAP_SEED 授权行、接口映射、操作蕴含边、PERM_MUTEX 规则、依赖声明或
+     * 编译图边，则整批拒绝；AUTHORITY_ROOT 基座行不算用户引用（按 T-PERM-062 既有同事务清理处理）。
+     * 处置=先撤销相关授权、改绑/删除映射、删除蕴含边或互斥规则（依赖来源须由所属服务重发 manifest 收缩）。
      */
-    OPERATION_REFERENCED_BY_GRANTS(20069, "操作被有效授权或接口映射引用，不可变更位值或删除：请先撤销授权或改绑/删除映射（类型授权根种子除外；守卫覆盖 MANUAL/AUTO_DEP/BOOTSTRAP_SEED 有效行）"),
+    OPERATION_REFERENCED(20069, "操作被授权、接口映射、操作蕴含边、互斥规则或依赖声明引用，不可删除：请先撤销授权、改绑/删除映射、删除蕴含边或互斥规则（类型授权根种子除外）"),
 
     // ===== 操作准入协议 OPERATION_ADMISSION（20070-20079，T-ACCESS-056，契约总册 §25） =====
 
@@ -725,7 +725,7 @@ public enum AccessErrorCode {
     /**
      * 角色被资源类型所有者指针引用，不可删除（T-PERM-099，契约总册 §13.1）：删除所有者角色会随
      * recycleRoleGrants 回收该类型的 AUTHORITY_ROOT 授权根种子（T-PERM-072「授权根随角色消亡」），
-     * 类型保留即无人能通过该类型首授/转授资格检查、追加操作位解析指针整单回滚——引用面守卫
+     * 类型保留即无人能通过该类型首授/转授资格检查、追加操作时所有者指针解析整单回滚——引用面守卫
      * 整批拒绝（对齐 20056/20051 先例），恢复通道=type-definition/update 迁移所有者
      * （经 ownerRoleTypeCode/ownerRoleExternalId 更新 grant_origin_role_id 并先清后种重整化）后再删。命中含级联子孙与无指针缺省所有者
      * （bootstrap-admin）两种形态，命中角色与引用类型见 message 明细。
@@ -741,7 +741,11 @@ public enum AccessErrorCode {
     RESOURCE_ASSOCIATION_CONFLICT(20081, "资源关系或类型声明与现有使用冲突"),
 
     // 授权并发控制
-    GRANT_VERSION_CONFLICT(20082, "角色授权已被他人修改，请刷新后重试");
+    GRANT_VERSION_CONFLICT(20082, "角色授权已被他人修改，请刷新后重试"),
+
+    // 操作蕴含边（T-ACCESS-172，契约总册 §12.1）
+    OPERATION_IMPLICATION_CYCLE(20083, "操作蕴含边成环：该覆盖关系会形成有向环（含双向互相覆盖），请调整后再试"),
+    OPERATION_IMPLICATION_DUPLICATE(20084, "操作蕴含边已存在");
 
     private final int code;
     private final String message;

@@ -6,7 +6,6 @@ import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.rule.entity.PermissionConflictRule;
 import cn.ac.fage.accessmesh.access.rule.enums.ConflictType;
-import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
@@ -52,7 +51,6 @@ class PermissionConflictDomainServiceImplTest {
 
     @Mock private PermissionConflictRuleMapper conflictRuleMapper;
     @Mock private CacheService cacheService;
-    @Mock private OperationPermissionDomainService operationPermissionMapper;
     @Mock private SubjectDomainService subjectDomainService;
 
     private PermissionConflictDomainServiceImpl service;
@@ -60,8 +58,7 @@ class PermissionConflictDomainServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new PermissionConflictDomainServiceImpl(conflictRuleMapper, cacheService,
-            JsonMapper.builder().configureForJackson2().build(), operationPermissionMapper,
-            subjectDomainService);
+            JsonMapper.builder().configureForJackson2().build(), subjectDomainService);
     }
 
     /** T-PERM-075 窗口构造 helper（ISO-8601 字符串形态，null=无限端）。 */

@@ -6,6 +6,7 @@ import cn.ac.fage.accessmesh.access.auth.service.AuthAppService;
 import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapSeedWriter;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.dev33.satoken.secure.BCrypt;
@@ -39,6 +40,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -217,14 +219,14 @@ class AccessBootstrapPgIT {
             "SELECT count(*) FROM resource_entity WHERE tenant_id = ? "
                 + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'API') "
                 + "AND code IN ('" + String.join("','", expectedApiCodes) + "') AND delete_flag = 0",
-            Long.class, TENANT)).isEqualTo(87L);
+            Long.class, TENANT)).isEqualTo(90L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM resource_api_mapping ram JOIN resource_entity re "
                 + "ON ram.resource_entity_id = re.id AND re.tenant_id = ram.tenant_id "
                 + "WHERE ram.tenant_id = ? AND ram.delete_flag = 0 "
                 + "AND re.resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'API') "
                 + "AND re.code LIKE 'POST:%'",
-            Long.class, TENANT)).isEqualTo(86L);
+            Long.class, TENANT)).isEqualTo(89L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM resource_api_mapping ram JOIN resource_entity re "
                 + "ON ram.resource_entity_id = re.id AND re.tenant_id = ram.tenant_id "
@@ -246,23 +248,29 @@ class AccessBootstrapPgIT {
                 + "AND delete_flag = 0 AND grant_source = 'BOOTSTRAP_SEED'",
             Long.class, TENANT, roleId)).isEqualTo(48L);
         int serviceType = jdbc.queryForObject("SELECT type_value FROM type_definition WHERE tenant_id=? AND type_key='resource_type' AND type_code='SERVICE' AND delete_flag=0", Integer.class, TENANT);
-        assertThat(rolePermissionMapper.selectReferencedOperationBits(TENANT, serviceType, java.util.Set.of(16L)))
-            .containsExactly(16L);
+        // bootstrap 固定图的 SERVICE:MANAGE 授权行被引用（操作以 operation_permission.id 引用，T-ACCESS-172）
+        long serviceManage = OperationFixtures.operationId(jdbc, TENANT, serviceType, "MANAGE");
+        assertThat(rolePermissionMapper.selectReferencedOperationIds(TENANT, java.util.Set.of(serviceManage)))
+            .containsExactly(serviceManage);
 
-        // 2026-10-06 逐任务评审 P1-4：ADMIN_OAUTH2_CLIENT 四行精确锁——CREATE bit1/VIEW bit2/
-        // UPDATE bit4/DELETE bit8（CRUD 预置码组），scopeAll 类型级、不可转授；负向锁=无其他行
+        // 2026-10-06 逐任务评审 P1-4：ADMIN_OAUTH2_CLIENT 四行精确锁——CREATE/VIEW/UPDATE/DELETE
+        // （CRUD 预置码组，以操作 ID 引用），scopeAll 类型级、不可转授；负向锁=无其他行
         // （客户端无资源投影，实例级授权不可构造，类型级即终态形态）
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                 + "AND delete_flag = 0 AND scope_all = true AND can_grant = false "
-                + "AND granted_bits IN (1, 2, 4, 8) "
+                + "AND operation_permission_id IN (" + Stream.of("CREATE", "VIEW", "UPDATE", "DELETE")
+                    .map(code -> OperationFixtures.operationIdByTypeCodeSql(TENANT, "ADMIN_OAUTH2_CLIENT", code))
+                    .collect(java.util.stream.Collectors.joining(", ")) + ") "
                 + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = ? "
                 + "AND type_key = 'resource_type' AND type_code = 'ADMIN_OAUTH2_CLIENT' AND delete_flag = 0)",
             Long.class, TENANT, roleId, TENANT)).isEqualTo(4L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                 + "AND delete_flag = 0 AND scope_all = true "
-                + "AND granted_bits NOT IN (1, 2, 4, 8) "
+                + "AND operation_permission_id NOT IN (" + Stream.of("CREATE", "VIEW", "UPDATE", "DELETE")
+                    .map(code -> OperationFixtures.operationIdByTypeCodeSql(TENANT, "ADMIN_OAUTH2_CLIENT", code))
+                    .collect(java.util.stream.Collectors.joining(", ")) + ") "
                 + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = ? "
                 + "AND type_key = 'resource_type' AND type_code = 'ADMIN_OAUTH2_CLIENT' AND delete_flag = 0)",
             Long.class, TENANT, roleId, TENANT)).isZero();
@@ -276,19 +284,21 @@ class AccessBootstrapPgIT {
                 + "AND delete_flag = 0 AND scope_all = true AND can_grant = true "
                 + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = ? "
                 + "AND type_key = 'resource_type' AND type_code = 'SERVICE' AND delete_flag = 0) "
-                + "AND granted_bits IN (16, 32)",
+                // 可转授例外：SERVICE:MANAGE / SERVICE:MANAGE_API_MAPPING
+                + "AND operation_permission_id IN (" + OperationFixtures.operationIdSql(TENANT, serviceType, "MANAGE")
+                + ", " + OperationFixtures.operationIdSql(TENANT, serviceType, "MANAGE_API_MAPPING") + ")",
             Long.class, TENANT, roleId, TENANT)).isEqualTo(2L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                 + "AND delete_flag = 0 AND scope_all = true AND can_grant = true "
-                + "AND granted_bits = 256 " // ORG:MANAGE_MEMBER（bit 256）
+                + "AND operation_permission_id = " + OperationFixtures.operationIdByTypeCodeSql(TENANT, "ORG", "MANAGE_MEMBER") + " "
                 + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = ? "
                 + "AND type_key = 'resource_type' AND type_code = 'ORG' AND delete_flag = 0)",
             Long.class, TENANT, roleId, TENANT)).isEqualTo(1L);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                 + "AND delete_flag = 0 AND scope_all = true AND can_grant = true "
-                + "AND granted_bits = 2 " // USER:VIEW（bit 2）
+                + "AND operation_permission_id = " + OperationFixtures.operationIdByTypeCodeSql(TENANT, "USER", "VIEW") + " "
                 + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = ? "
                 + "AND type_key = 'resource_type' AND type_code = 'USER' AND delete_flag = 0)",
             Long.class, TENANT, roleId, TENANT)).isEqualTo(1L);
@@ -442,7 +452,8 @@ class AccessBootstrapPgIT {
     @Order(3)
     void shouldFailFast_whenOldDatabaseStillContainsApiSeedGrants() {
         Long id = jdbc.queryForObject("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,"
-            + "resource_type,granted_bits,scope_all,can_grant) SELECT ?,r.id,t.type_value,16,true,true "
+            + "resource_type,operation_permission_id,scope_all,can_grant) SELECT ?,r.id,t.type_value,"
+            + OperationFixtures.operationIdByTypeCodeSql(TENANT, "API", "ACCESS") + ",true,true "
             + "FROM abstract_role r JOIN type_definition t ON t.tenant_id=r.tenant_id "
             + "AND t.type_key='resource_type' AND t.type_code='API' AND t.delete_flag=0 "
             + "WHERE r.tenant_id=? AND r.external_id=? AND r.delete_flag=0 RETURNING role_resource_permission.id",
@@ -471,6 +482,35 @@ class AccessBootstrapPgIT {
 
     @Test
     @Order(4)
+    @DisplayName("GrantIdentity 含操作维度（T-ACCESS-172）：硬删多操作类型中的单个操作行（USER:DELETE）须 fail-fast，不被同类型其余操作掩盖")
+    void hardDeletingSingleOperationGrantOfMultiOpTypeFailsFast() {
+        Map<String, Object> deleted = jdbc.queryForMap(
+            "DELETE FROM role_resource_permission WHERE tenant_id = ? "
+                + "AND abstract_role_id = (SELECT id FROM abstract_role WHERE tenant_id = ? AND external_id = ?) "
+                + "AND delete_flag = 0 AND scope_all = true AND grant_source = 'BOOTSTRAP_SEED' "
+                + "AND resource_type = (SELECT type_value FROM type_definition WHERE tenant_id = ? "
+                + "  AND type_key = 'resource_type' AND type_code = 'USER') "
+                + "AND operation_permission_id = " + OperationFixtures.operationIdByTypeCodeSql(TENANT, "USER", "DELETE")
+                + " RETURNING abstract_role_id, resource_type, operation_permission_id, scope_all, can_grant, grant_source",
+            TENANT, TENANT, BootstrapGraphDefinition.ADMIN_ROLE_EXTERNAL_ID, TENANT);
+        try {
+            // 同类型 USER 仍有 VIEW/CREATE/UPDATE/ENABLE/RESET_PASSWORD 五行有效种子：
+            // 旧 3 字段 GrantIdentity 会误当成属性漂移放行，补齐 operationPermissionId 后必报授权缺失
+            assertThatThrownBy(() -> initializer.initialize(1L, BOOTSTRAP_PASSWORD))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("授权缺失");
+        } finally {
+            jdbc.update("INSERT INTO role_resource_permission("
+                    + "tenant_id, abstract_role_id, resource_type, operation_permission_id, scope_all, can_grant, grant_source) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                TENANT, deleted.get("abstract_role_id"), deleted.get("resource_type"),
+                deleted.get("operation_permission_id"), deleted.get("scope_all"),
+                deleted.get("can_grant"), deleted.get("grant_source"));
+        }
+    }
+
+    @Test
+    @Order(4)
     @DisplayName("并存态分流（2026-10-06 bootstrap 校验方案 A 拍板）：墓碑+同键 MANUAL 孪生行 → WARN 放行不补回（旧实现拒启，本用例必红）")
     void tombstoneWithManualTwinWarnsAndPassesWithoutReseeding() {
         // 离线软删 DOMAIN:VIEW 种子行（墓碑）+ 授权页重授同身份 MANUAL 孪生行
@@ -481,8 +521,9 @@ class AccessBootstrapPgIT {
                 + "WHERE tenant_id = 1 AND type_key = 'resource_type' AND type_code = 'DOMAIN')",
             TENANT, TENANT, BootstrapGraphDefinition.ADMIN_ROLE_EXTERNAL_ID);
         Long twinId = jdbc.queryForObject("INSERT INTO role_resource_permission("
-                + "tenant_id, abstract_role_id, resource_type, granted_bits, scope_all, can_grant, grant_source) "
-                + "SELECT ?, r.id, t.type_value, 2, true, false, 'MANUAL' "
+                + "tenant_id, abstract_role_id, resource_type, operation_permission_id, scope_all, can_grant, grant_source) "
+                + "SELECT ?, r.id, t.type_value, " + OperationFixtures.operationIdByTypeCodeSql(TENANT, "DOMAIN", "VIEW")
+                + ", true, false, 'MANUAL' "
                 + "FROM abstract_role r JOIN type_definition t ON t.tenant_id = r.tenant_id "
                 + "AND t.type_key = 'resource_type' AND t.type_code = 'DOMAIN' AND t.delete_flag = 0 "
                 + "WHERE r.tenant_id = ? AND r.external_id = ? AND r.delete_flag = 0 "
@@ -534,14 +575,14 @@ class AccessBootstrapPgIT {
                 + ")",
             TENANT, TENANT, BootstrapGraphDefinition.ADMIN_ROLE_EXTERNAL_ID, TENANT);
 
-        // 期望告警键：与 initializer grantIdentityDesc 同构（type#bits=@范围[实体id]），从墓碑行取实际值
+        // 期望告警键：与 initializer grantIdentityDesc 同构（type#op=操作ID@范围[实体id]），从墓碑行取实际值
         Map<String, Object> scopeAllTombstone = jdbc.queryForMap(
-            "SELECT resource_type, granted_bits FROM role_resource_permission WHERE tenant_id = ? "
+            "SELECT resource_type, operation_permission_id FROM role_resource_permission WHERE tenant_id = ? "
                 + "AND abstract_role_id = (SELECT id FROM abstract_role WHERE tenant_id = ? AND external_id = ?) "
                 + "AND scope_all = true AND delete_flag != 0",
             TENANT, TENANT, BootstrapGraphDefinition.ADMIN_ROLE_EXTERNAL_ID);
-        String scopeAllKey = scopeAllTombstone.get("resource_type") + "#bits="
-            + scopeAllTombstone.get("granted_bits") + "@ALL";
+        String scopeAllKey = scopeAllTombstone.get("resource_type") + "#op="
+            + scopeAllTombstone.get("operation_permission_id") + "@ALL";
         LoggerContext logCtx = (LoggerContext) LogManager.getContext(false);
         CapturingAppender appender = new CapturingAppender();
         appender.start();

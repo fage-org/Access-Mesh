@@ -3,7 +3,7 @@ doc_type: design
 title: 「组织与用户」融合页 · 权限契约
 status: adopted
 domain: org-user
-last_reviewed: 2026-12-06（T-ACCESS-165：资源类型历史记录补注管理类型移除）；此前 2026-12-05（T-ACCESS-164：写门禁实证句去掉已移除的变更日志）；此前 2026-10-18
+last_reviewed: 2026-12-08（T-ACCESS-172：可用操作权限展开口径改蕴含边传递闭包）；此前 2026-12-06（T-ACCESS-165：资源类型历史记录补注管理类型移除）；此前 2026-12-05（T-ACCESS-164：写门禁实证句去掉已移除的变更日志）；此前 2026-10-18
 ---
 
 # 「组织与用户」融合页 · 权限契约
@@ -73,7 +73,7 @@ v1.4 起前后端**共用同一套权限词法**（乙层 `资源类型:操作�
 | **轨道 1：菜单可见性** | `sys_menu` 的 DIR/MENU 行（不含 BUTTON） → permission-center `resource_entity(ADMIN_MENU)` → `MENU:VIEW` 鉴权 | 决定哪些路由可达 | `/api/access/auth/user-menu` 返回 `menus` 树（已按 VIEW 过滤） |
 | **轨道 2：可用操作权限** | permission-center 真实资源类型上的有效操作码（`ORG/USER/ROLE/...`） | 决定页面内按钮是否显示 | `/api/access/auth/user-menu` 返回 `permissions` 数组（perm 串 = `资源类型:操作码`） |
 
-可用操作权限下发的是**最终可用操作码**，不是数据库中显式授予的单个操作码。permission-center 会按 `operation_permission.inherit_mask` 展开 `effectiveBits`；例如仅显式授予 `USER:UPDATE` 且 UPDATE 继承 VIEW 时，下发结果必须同时包含 `USER:UPDATE` 和 `USER:VIEW`，前端不得自行复制操作继承规则。
+可用操作权限下发的是**最终可用操作码**，不是数据库中显式授予的单个操作码。access-service 按 `operation_implication` 蕴含边传递闭包展开；例如仅显式授予 `USER:UPDATE` 且 UPDATE 覆盖 VIEW 时，下发结果必须同时包含 `USER:UPDATE` 和 `USER:VIEW`，前端不得自行复制操作覆盖规则。
 
 **收益**：① 单系统配权 —— 管理员只在权限中心一处配权；② 命名空间统一 —— 前端 `hasPerms("ORG:CREATE")` 与后端 `engine.hasPermissionByCode(ORG, ..., CREATE)` 同源，无翻译层；③ 重命名安全 —— 前端常量直接引用乙层操作码，重命名乙层时编译期可见；④ sys_menu 不再有 BUTTON 行，菜单管理简化。
 

@@ -6,6 +6,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.PermInvalidationPublisher;
 import cn.ac.fage.accessmesh.access.infrastructure.credential.service.domain.ServiceCredentialDomainService;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.resource.dto.RequiredPermission;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ApiMappingAddReq;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ApiMappingUpdateReq;
@@ -14,6 +15,7 @@ import cn.ac.fage.accessmesh.access.resource.dto.req.ServiceConfigSyncV2Req;
 import cn.ac.fage.accessmesh.access.resource.service.ResourceManageAppService;
 import cn.ac.fage.accessmesh.access.resource.service.ServiceConfigAppService;
 import cn.ac.fage.accessmesh.access.resource.service.ServiceSyncAppService;
+import cn.ac.fage.accessmesh.access.type.dto.req.OperationImplicationReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.OperationKeyReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.OperationUpdateReq;
 import cn.ac.fage.accessmesh.access.type.service.OperationAppService;
@@ -101,8 +103,7 @@ class AdmissionMappingPgIT {
         jdbc.update("DELETE FROM type_definition WHERE type_key = 'resource_type' AND type_code = ?", TYPE);
         typeId = jdbc.queryForObject("INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, is_system) "
             + "VALUES (1, 'resource_type', ?, ?, '准入测试', false) RETURNING id", Long.class, TYPE, TYPE_VALUE);
-        viewId = jdbc.queryForObject("INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask) "
-            + "VALUES (1, ?, 'VIEW', '查看', 2, 0) RETURNING id", Long.class, TYPE_VALUE);
+        viewId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "VIEW");
         jdbc.update("INSERT INTO service_config (tenant_id, service_code, name, base_path) VALUES (1, ?, '准入测试', '/old')", SERVICE);
         when(gate.hasPermissionByCode(any(), any(), any(), any(), any())).thenReturn(true);
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
@@ -207,8 +208,8 @@ class AdmissionMappingPgIT {
         sync.syncInterfacesV2(1L, request(SERVICE, api("demo", "VIEW")));
         assertThatThrownBy(() -> operations.deleteOperations(1L, List.of(new OperationKeyReq(TYPE, "VIEW")), 100L))
             .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getErrorCode()).isEqualTo(20069));
-        assertThatThrownBy(() -> operations.updateOperation(1L, new OperationUpdateReq(TYPE, "VIEW", null, 8L, null), 100L))
-            .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getErrorCode()).isEqualTo(20069));
+        // 操作以 ID 为身份、无位值变更面（T-ACCESS-172）：映射引用不阻止改名，删除与类型级联删除仍被拒
+        operations.updateOperation(1L, new OperationUpdateReq(TYPE, "VIEW", "重命名"), 100L);
         assertThatThrownBy(() -> types.deleteTypesByIds(1L, List.of(typeId), 100L))
             .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getErrorCode()).isEqualTo(20069));
         assertThat(jdbc.queryForObject("SELECT delete_flag FROM type_definition WHERE id = ?", Long.class, typeId)).isZero();
@@ -218,17 +219,20 @@ class AdmissionMappingPgIT {
     @Test
     void should_invalidateServiceProjection_whenSameOperationChangesItsCoverage() {
         sync.syncInterfacesV2(1L, request(SERVICE, api("demo", "VIEW")));
+        // 覆盖关系变更（T-ACCESS-172：蕴含边取代位掩码）：MANAGE 开始覆盖映射所需的 VIEW，
+        // 按所需操作类型定位服务并失效其投影
+        long manageId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "MANAGE");
         clearInvocations(publisher);
-        operations.updateOperation(1L, new OperationUpdateReq(TYPE, "VIEW", null, null, -1L), 100L);
-        assertThat(jdbc.queryForObject("SELECT inherit_mask FROM operation_permission WHERE id = ?", Long.class, viewId)).isEqualTo(-1L);
+        operations.addImplication(1L, new OperationImplicationReq(TYPE, "MANAGE", "VIEW"), 100L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM operation_implication WHERE tenant_id = 1 AND resource_type = ? "
+            + "AND parent_op_id = ? AND implied_op_id = ?", Long.class, TYPE_VALUE, manageId, viewId)).isEqualTo(1);
         verify(publisher).publish(eq(1L), any(), any(), argThat(codes -> codes.contains(SERVICE)));
     }
 
     @Test
     void should_rebindManualRequirementAndReleaseOldReference_whenUpdated() {
         Long apiId = registerManualApi();
-        Long exportId = jdbc.queryForObject("INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask) "
-            + "VALUES (1, ?, 'EXPORT', '导出', 4, 2) RETURNING id", Long.class, TYPE_VALUE);
+        Long exportId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "EXPORT", "VIEW");
         var row = resources.addApiMapping(1L, new ApiMappingAddReq(apiId, SERVICE, "GET", "/manual", 0, true, "{}",
             new RequiredPermission(TYPE, "VIEW")));
         var updated = resources.updateApiMapping(1L, new ApiMappingUpdateReq(apiId, row.id(), null, null, null, null,
@@ -236,6 +240,12 @@ class AdmissionMappingPgIT {
         assertThat(updated.requiredPermission()).isEqualTo(new RequiredPermission(TYPE, "EXPORT"));
         assertThat(updated.extra()).isNull();
         assertThat(jdbc.queryForObject("SELECT required_operation_id FROM resource_api_mapping WHERE id = ?", Long.class, row.id())).isEqualTo(exportId);
+        // 旧映射引用已释放，但 EXPORT → VIEW 蕴含边仍引用 VIEW：删除被拒且零副作用（引用守卫扩至蕴含边）
+        assertThatThrownBy(() -> operations.deleteOperations(1L, List.of(new OperationKeyReq(TYPE, "VIEW")), 100L))
+            .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getErrorCode()).isEqualTo(20069));
+        assertThat(jdbc.queryForObject("SELECT delete_flag FROM operation_permission WHERE id = ?", Long.class, viewId)).isZero();
+        // 撤销蕴含边后引用清空，删除放行
+        operations.removeImplication(1L, new OperationImplicationReq(TYPE, "EXPORT", "VIEW"), 100L);
         operations.deleteOperations(1L, List.of(new OperationKeyReq(TYPE, "VIEW")), 100L);
         assertThat(jdbc.queryForObject("SELECT delete_flag FROM operation_permission WHERE id = ?", Long.class, viewId)).isEqualTo(viewId);
     }

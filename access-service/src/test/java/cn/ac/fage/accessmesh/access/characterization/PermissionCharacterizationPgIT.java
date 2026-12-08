@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
@@ -40,9 +41,8 @@ class PermissionCharacterizationPgIT extends SharedPgItBase {
     /** type_definition 种子：user_type / LOCAL_USER = 3；role_type / BASIC_ROLE = 6 */
     private static final int USER_TYPE_ADMIN = 3;
     private static final int ROLE_TYPE_BASIC = 6;
-    /** resource_type 种子：SERVICE = 8；operation 种子：SERVICE:VIEW binary_bit = 2 */
+    /** resource_type 种子：SERVICE = 8（操作经基线种子按业务键解析 ID） */
     private static final int RESOURCE_TYPE_SERVICE = 8;
-    private static final long SERVICE_VIEW_BIT = 2L;
 
     @Autowired
     private SubjectDomainService subjectDomainService;
@@ -105,7 +105,7 @@ class PermissionCharacterizationPgIT extends SharedPgItBase {
         Long grantee = insertAbstractUser("912001", "特征测试-scopeAll用户");
         Long role = insertAbstractRole(ROLE_TYPE_BASIC, "912101", "特征测试-scopeAll角色", 1, null);
         insertUserRole(grantee, "ROLE", role);
-        insertRolePerm(role, RESOURCE_TYPE_SERVICE, SERVICE_VIEW_BIT, true, null);
+        insertRolePerm(role, RESOURCE_TYPE_SERVICE, "VIEW", true, null);
 
         // 类型级放行：任意实例业务编码（含不存在的 999）均通过 hasPermissionByCode
         assertThat(queryGate.hasPermissionByCode(TENANT, grantee, "SERVICE", "999", "VIEW")).isTrue();
@@ -141,11 +141,16 @@ class PermissionCharacterizationPgIT extends SharedPgItBase {
             TENANT, abstractUserId, targetType, targetId);
     }
 
-    private Long insertRolePerm(Long roleId, int resourceType, long grantedBits, boolean scopeAll, Long resourceEntityId) {
+    private Long insertRolePerm(Long roleId, int resourceType, String operationCode, boolean scopeAll, Long resourceEntityId) {
         return jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, ?, 'MANUAL') RETURNING id",
-            Long.class, TENANT, roleId, resourceEntityId, grantedBits, resourceType, scopeAll);
+            Long.class, TENANT, roleId, resourceEntityId, operationId(resourceType, operationCode), resourceType, scopeAll);
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
     }
 }

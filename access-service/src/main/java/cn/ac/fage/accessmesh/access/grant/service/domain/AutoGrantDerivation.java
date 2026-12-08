@@ -1,7 +1,6 @@
 package cn.ac.fage.accessmesh.access.grant.service.domain;
 
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
+import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayDeque;
@@ -9,7 +8,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,32 +21,33 @@ import java.util.TreeMap;
  * <p>
  * 已装载事实的纯推导：从角色 MANUAL 实例主授权种子出发，沿编译图 {@code resource_dependency}
  * 做逻辑闭包 BFS，产出 desired 自动事实与直接前驱共享 DAG。物化（072）、来源解释与对账（073）
- * 复用同一推导与精确去重核心；不读取缓存/数据库，不按资源启停过滤，不枚举完整路径，不持久化推导图。
+ * 复用同一推导与精确去重核心；不读取缓存/数据库，不枚举完整路径，不持久化推导图。
  * </p>
  * <p>
- * 事实键 = (资源实体, canonical 操作位, 条件身份)；条件身份是条件行 ID（null 表示无条件变体），
- * 不同 ID 相同表达式视为不同身份。触发判定用源操作有效位（binaryBit|inheritMask），
- * 目标位展开沿用源事实条件直传；NULL 与带条件变体并存、不同操作不因覆盖压缩（M2 定案）。
+ * 事实键 = (资源实体, 操作 ID, 条件身份)；条件身份是条件行 ID（null 表示无条件变体），
+ * 不同 ID 相同表达式视为不同身份。触发判定用源操作的传递覆盖集合（蕴含边闭包，
+ * T-ACCESS-172），目标操作沿用源事实条件直传；NULL 与带条件变体并存、不同操作不因覆盖压缩
+ * （M2 定案）。编译图每条目标操作一行边，一条边只推导一个目标事实。
  * </p>
  */
 @Component
 public class AutoGrantDerivation {
 
-    /** 逻辑事实键（资源实体 + canonical 操作位 + 条件身份）；conditionId=null 表示无条件变体。 */
-    public record Fact(long resourceEntityId, long operationBit, Long conditionId)
+    /** 逻辑事实键（资源实体 + 操作 ID + 条件身份）；conditionId=null 表示无条件变体。 */
+    public record Fact(long resourceEntityId, long operationPermissionId, Long conditionId)
         implements Comparable<Fact> {
         @Override
         public int compareTo(Fact other) {
             int byResource = Long.compare(resourceEntityId, other.resourceEntityId);
             if (byResource != 0) return byResource;
-            int byBit = Long.compare(operationBit, other.operationBit);
-            if (byBit != 0) return byBit;
+            int byOperation = Long.compare(operationPermissionId, other.operationPermissionId);
+            if (byOperation != 0) return byOperation;
             return Objects.compare(conditionId, other.conditionId, Comparator.nullsFirst(Comparator.naturalOrder()));
         }
     }
 
-    /** 编译图边（resource_dependency 有效行形态）；sourceOperationBits=null 表示任意有效操作触发。 */
-    public record DependencyEdge(Long sourceId, Long targetId, Long sourceOperationBits, long requiredOperationBits) {}
+    /** 编译图边（resource_dependency 有效行形态，每条目标操作一行）；sourceOperationId=null 表示任意操作触发。 */
+    public record DependencyEdge(Long sourceId, Long targetId, Long sourceOperationId, Long requiredOperationId) {}
 
     /**
      * 推导结果：desired 自动事实（按事实键排序）与每个事实的直接前驱集合（共享 DAG；
@@ -58,44 +57,44 @@ public class AutoGrantDerivation {
     public record Result(List<Fact> desiredFacts, Map<Fact, Set<Fact>> directPredecessors) {}
 
     /**
-     * 预构建只读图索引（源实体→出边 + 操作有效位）：多角色批量重算（recompute/
+     * 预构建只读图索引（源实体→出边 + 各类型操作目录 + 暂停节点）：多角色批量重算（recompute/
      * reconcile/preview 三次推导）对同一张图只构建一次索引、逐角色复用，免 N 角色×
      * E 边的重复索引构建。索引与输入列表一样按不可变对待——构建后共享、绝不修改。
      */
     public static final class PreparedGraph {
         private final Map<Long, List<DependencyEdge>> edgesBySource;
-        private final Map<OperationKey, Long> effectiveBits;
+        private final Map<Integer, OperationCatalog> catalogs;
+        private final Set<Long> pausedResourceIds;
 
         private PreparedGraph(Map<Long, List<DependencyEdge>> edgesBySource,
-                              Map<OperationKey, Long> effectiveBits) {
+                              Map<Integer, OperationCatalog> catalogs, Set<Long> pausedResourceIds) {
             this.edgesBySource = edgesBySource;
-            this.effectiveBits = effectiveBits;
+            this.catalogs = catalogs;
+            this.pausedResourceIds = pausedResourceIds;
         }
     }
 
-    /** 构建只读图索引（边按源实体分组 + 操作有效位）；同图多角色推导共享一次构建。 */
-    public PreparedGraph prepareGraph(List<DependencyEdge> edges, Collection<OperationPermission> operations) {
+    /**
+     * 构建只读图索引（边按源实体分组 + 按类型的操作目录闭包 + 暂停传播的资源）；同图多角色推导共享一次构建。
+     *
+     * @param pausedResourceIds 停用资源（status = 0）：既不沿出边继续传播，也不接收推导事实
+     */
+    public PreparedGraph prepareGraph(List<DependencyEdge> edges, Map<Integer, OperationCatalog> catalogs,
+                                      Collection<Long> pausedResourceIds) {
         Map<Long, List<DependencyEdge>> edgesBySource = new HashMap<>();
         for (DependencyEdge edge : edges) {
             edgesBySource.computeIfAbsent(edge.sourceId(), key -> new ArrayList<>()).add(edge);
         }
-        Map<OperationKey, Long> effectiveBits = new HashMap<>();
-        for (OperationPermission operation : operations) {
-            if (operation == null || operation.getResourceType() == null || operation.getBinaryBit() == null) {
-                continue;
-            }
-            effectiveBits.put(new OperationKey(operation.getResourceType(), operation.getBinaryBit()),
-                OperationPermissionUtils.effectiveBits(operation));
-        }
-        return new PreparedGraph(edgesBySource, effectiveBits);
+        return new PreparedGraph(edgesBySource, Map.copyOf(catalogs), Set.copyOf(pausedResourceIds));
     }
 
     /** 单次推导便捷形态：内部构建一次索引后走 {@link #derive(List, Map, PreparedGraph)}。 */
     public Result derive(List<Fact> seeds,
                          Map<Long, Integer> resourceTypes,
                          List<DependencyEdge> edges,
-                         Collection<OperationPermission> operations) {
-        return derive(seeds, resourceTypes, prepareGraph(edges, operations));
+                         Map<Integer, OperationCatalog> catalogs,
+                         Collection<Long> pausedResourceIds) {
+        return derive(seeds, resourceTypes, prepareGraph(edges, catalogs, pausedResourceIds));
     }
 
     /** 共享索引推导形态：多角色对同一 {@link PreparedGraph} 逐角色调用。 */
@@ -105,20 +104,18 @@ public class AutoGrantDerivation {
         ArrayDeque<Fact> pending = new ArrayDeque<>();
         for (Fact seed : seeds) {
             if (seed == null) continue;
+            // 停用资源不作为传播节点：其上的种子事实不沿出边传播
+            if (graph.pausedResourceIds.contains(seed.resourceEntityId())) continue;
             if (visited.add(seed)) pending.offer(seed);
         }
         while (!pending.isEmpty()) {
             Fact current = pending.poll();
             for (DependencyEdge edge : graph.edgesBySource.getOrDefault(current.resourceEntityId(), List.of())) {
-                if (!triggers(current, edge, resourceTypes, graph.effectiveBits)) continue;
-                long bits = edge.requiredOperationBits();
-                while (bits != 0L) {
-                    long bit = Long.lowestOneBit(bits);
-                    bits ^= bit;
-                    Fact next = new Fact(edge.targetId(), bit, current.conditionId());
-                    predecessors.computeIfAbsent(next, key -> new LinkedHashSet<>()).add(current);
-                    if (visited.add(next)) pending.offer(next);
-                }
+                if (graph.pausedResourceIds.contains(edge.targetId())) continue;
+                if (!triggers(current, edge, resourceTypes, graph.catalogs)) continue;
+                Fact next = new Fact(edge.targetId(), edge.requiredOperationId(), current.conditionId());
+                predecessors.computeIfAbsent(next, key -> new LinkedHashSet<>()).add(current);
+                if (visited.add(next)) pending.offer(next);
             }
         }
         List<Fact> desired = new ArrayList<>(predecessors.keySet());
@@ -126,16 +123,24 @@ public class AutoGrantDerivation {
         return new Result(List.copyOf(desired), new LinkedHashMap<>(predecessors));
     }
 
-    /** 触发判定：NULL 触发=任意有效操作；否则源操作有效位与触发位按位与命中。 */
+    /** 触发判定：NULL 触发=任意操作；否则源操作的传递覆盖集合包含边的触发操作（DAG 传递覆盖，T-ACCESS-172）。 */
     private boolean triggers(Fact fact, DependencyEdge edge, Map<Long, Integer> resourceTypes,
-                             Map<OperationKey, Long> effectiveBits) {
-        if (edge.sourceOperationBits() == null) return true;
-        Integer resourceType = resourceTypes.get(fact.resourceEntityId());
-        Long effective = effectiveBits.get(new OperationKey(resourceType, fact.operationBit()));
-        // 操作定义缺失（防御：有效引用守卫下不应出现）回退位本身，不放大继承
-        long bits = effective == null ? fact.operationBit() : effective;
-        return (bits & edge.sourceOperationBits()) != 0L;
+                             Map<Integer, OperationCatalog> catalogs) {
+        return edge.sourceOperationId() == null
+            || covers(fact, edge.sourceOperationId(), resourceTypes, catalogs);
     }
 
-    private record OperationKey(Integer resourceType, long binaryBit) {}
+    /**
+     * 事实的操作是否覆盖触发操作（推导、来源解释与对账共用的唯一口径）。
+     * 目录或操作定义缺失（防御：有效引用守卫下不应出现）回退为同操作精确匹配，不放大覆盖。
+     */
+    static boolean covers(Fact fact, Long triggerOperationId, Map<Long, Integer> resourceTypes,
+                          Map<Integer, OperationCatalog> catalogs) {
+        Integer resourceType = resourceTypes.get(fact.resourceEntityId());
+        OperationCatalog catalog = resourceType == null ? null : catalogs.get(resourceType);
+        if (catalog == null || !catalog.operations().containsKey(fact.operationPermissionId())) {
+            return triggerOperationId.equals(fact.operationPermissionId());
+        }
+        return catalog.covers(fact.operationPermissionId(), triggerOperationId);
+    }
 }

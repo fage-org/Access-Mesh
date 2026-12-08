@@ -48,7 +48,7 @@ class ApiMappingWriteDomainServiceImplTest {
             .thenReturn(List.of(type("API", 1), type("REPORT", 2)));
         lenient().when(resources.selectValidByIds(1L, Set.of(10L))).thenReturn(List.of(resource(1)));
         lenient().when(operations.selectByTenantAndResourceTypes(1L, Set.of(2)))
-            .thenReturn(List.of(operation(21L, 2, "VIEW", 2L, -1L)));
+            .thenReturn(List.of(operation(21L, 2, "VIEW")));
     }
 
     @Test
@@ -108,7 +108,7 @@ class ApiMappingWriteDomainServiceImplTest {
     @Test
     void should_rejectApiAccessRequirement_whenProvidedExplicitly() {
         when(operations.selectByTenantAndResourceTypes(1L, Set.of(1)))
-            .thenReturn(List.of(operation(22L, 1, "ACCESS", 2L, 0L)));
+            .thenReturn(List.of(operation(22L, 1, "ACCESS")));
         assertThatThrownBy(() -> writer.saveAll(1L, "svc-a", ApiMappingSource.MANUAL,
             List.of(new Write(mapping(null, null), new RequiredPermission("API", "ACCESS")))))
             .isInstanceOfSatisfying(BizException.class, e -> {
@@ -124,7 +124,7 @@ class ApiMappingWriteDomainServiceImplTest {
         // T-ACCESS-062 后 API 授权全灭，API 类型任意操作作准入要求均恒无候选——写侧整类拒绝
         // （2026-09-28 拍板收窄）。旧实现只拒 API:ACCESS 组合，EXPORT 反例放行保存，本用例在其下失败
         when(operations.selectByTenantAndResourceTypes(1L, Set.of(1)))
-            .thenReturn(List.of(operation(23L, 1, "EXPORT", 64L, 0L)));
+            .thenReturn(List.of(operation(23L, 1, "EXPORT")));
         assertThatThrownBy(() -> writer.saveAll(1L, "svc-a", ApiMappingSource.MANUAL,
             List.of(new Write(mapping(null, null), new RequiredPermission("API", "EXPORT")))))
             .isInstanceOfSatisfying(BizException.class, e -> {
@@ -186,13 +186,11 @@ class ApiMappingWriteDomainServiceImplTest {
         return row;
     }
 
-    private OperationPermission operation(long id, int type, String code, long bit, long mask) {
+    private OperationPermission operation(long id, int type, String code) {
         OperationPermission row = new OperationPermission();
         row.setId(id);
         row.setResourceType(type);
         row.setCode(code);
-        row.setBinaryBit(bit);
-        row.setInheritMask(mask);
         return row;
     }
 }

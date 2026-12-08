@@ -1,7 +1,6 @@
 package cn.ac.fage.accessmesh.access.grant.service.impl;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
-import cn.ac.fage.accessmesh.perm.common.util.BusinessKeyUtil;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
@@ -27,7 +26,6 @@ import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.PermissionConstants;
 import cn.ac.fage.accessmesh.access.engine.util.ScopeModeSupport;
@@ -313,7 +311,7 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
             .filter(java.util.Objects::nonNull)
             .collect(java.util.stream.Collectors.toSet());
         Map<Integer, String> resourceTypeCodeMap = typeResolutionService.batchResolveTypeCodes(tenantId, "resource_type", resourceTypeValues);
-        Map<String, OperationPermission> opByTypeAndBit = buildOperationIndex(tenantId, resourceTypeValues);
+        Map<Long, OperationPermission> operationById = loadOperationsById(tenantId, perms);
         Map<Long, Long> childCountByParentId = allRolePermissions.stream()
             .map(RoleResourcePermission::getDependOn)
             .filter(Objects::nonNull)
@@ -321,8 +319,8 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
 
         return perms.stream().map(perm -> {
             ResourceEntity resource = perm.getResourceEntityId() == null ? null : resourceMap.get(perm.getResourceEntityId());
-            OperationPermission operation = opByTypeAndBit.get(BusinessKeyUtil.operationBitKey(
-                perm.getResourceType(), perm.getGrantedBits()));
+            OperationPermission operation = perm.getOperationPermissionId() == null ? null
+                : operationById.get(perm.getOperationPermissionId());
             String resourceTypeCode = resourceTypeCodeMap.get(perm.getResourceType());
             PermissionCondition condition = perm.getConditionId() == null ? null : conditionMap.get(perm.getConditionId());
             return new RolePermissionItemResp(
@@ -331,13 +329,13 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
                 resource == null ? null : resource.getCode(),
                 resource == null ? null : resource.getCodeType(),
                 resource == null ? null : resource.getName(),
+                perm.getOperationPermissionId(),
                 operation == null ? null : operation.getCode(),
                 perm.getCanGrant(),
                 condition == null ? null : condition.getCode(),
                 ScopeModeSupport.fromScopeAll(perm.getScopeAll()),
                 perm.getDependOn(),
                 perm.getGrantSource() == null ? GrantSource.MANUAL.getValue() : perm.getGrantSource(),
-                perm.getGrantedBits() == null ? "0" : String.valueOf(perm.getGrantedBits()),
                 perm.getCreatedAt(),
                 childCountByParentId.getOrDefault(perm.getId(), 0L)
             );
@@ -345,17 +343,19 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
     }
 
     /**
-     * 按资源类型值集合加载操作定义，并按类型+位建立索引（操作位空间按类型完全隔离，
-     * 全局操作概念已退役——2026-08-30 设计定案；只读取权限行涉及的类型，T-PERM-125）。
+     * 按授权行引用的操作 ID 批量加载操作定义并以主键索引（一行一操作，T-ACCESS-172）。
      */
-    private Map<String, OperationPermission> buildOperationIndex(Long tenantId, Set<Integer> resourceTypes) {
-        if (resourceTypes == null || resourceTypes.isEmpty()) {
+    private Map<Long, OperationPermission> loadOperationsById(Long tenantId, List<RoleResourcePermission> perms) {
+        Set<Long> operationIds = perms.stream()
+            .map(RoleResourcePermission::getOperationPermissionId)
+            .filter(Objects::nonNull)
+            .collect(java.util.stream.Collectors.toSet());
+        if (operationIds.isEmpty()) {
             return Map.of();
         }
-        Map<String, OperationPermission> result = new LinkedHashMap<>();
-        for (OperationPermission operation : operationPermissionDomainService
-                .selectByTenantAndResourceTypes(tenantId, resourceTypes)) {
-            result.put(BusinessKeyUtil.operationBitKey(operation.getResourceType(), operation.getBinaryBit()), operation);
+        Map<Long, OperationPermission> result = new LinkedHashMap<>();
+        for (OperationPermission operation : operationPermissionDomainService.selectValidByIds(tenantId, operationIds)) {
+            result.put(operation.getId(), operation);
         }
         return result;
     }

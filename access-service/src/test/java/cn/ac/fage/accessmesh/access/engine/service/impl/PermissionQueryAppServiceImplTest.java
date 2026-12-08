@@ -89,14 +89,14 @@ class PermissionQueryAppServiceImplTest {
         when(typeResolutionService.resolveUserId(1L, "USER", "u-1")).thenReturn(10L);
         when(typeResolutionService.resolveResourceId(1L, "MENU", "sys:user", "default", null)).thenReturn(100L);
 
-        // MANAGE(bit8, inheritMask 覆盖 bit1) 覆盖 VIEW → INSTANCE{dept-a}
-        GrantFact scopeEntry = new GrantFact(501L, 200L, 2, 300L, 8L, false, null, null, false, null, "MANUAL");
+        // MANAGE（操作 602，经蕴含边覆盖 VIEW=601）覆盖 VIEW → INSTANCE{dept-a}
+        GrantFact scopeEntry = new GrantFact(501L, 200L, 2, 300L, 602L, false, null, null, false, null, "MANUAL");
         TypeOperation deptView = new TypeOperation("DEPT", "VIEW");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(result(presentResult(
             List.of(scopeEntry), List.of(scopeEntry),
             Map.of(300L, resource(300L, 2, "dept-a", "default", "部门A")),
-            Map.of(601L, operation(601L, 2, "VIEW", 1L, 0L), 602L, operation(602L, 2, "MANAGE", 8L, 1L)),
-            Map.of(deptView, operation(601L, 2, "VIEW", 1L, 0L)),
+            Map.of(601L, operation(601L, 2, "VIEW"), 602L, operation(602L, 2, "MANAGE", 601L)),
+            Map.of(deptView, operation(601L, 2, "VIEW")),
             List.of("VIEW"))));
 
         QueryScopesResp resp = service.queryScopes(1L, req);
@@ -139,13 +139,13 @@ class PermissionQueryAppServiceImplTest {
         when(typeResolutionService.resolveResourceId(1L, "MENU", "sys:user", "default", null)).thenReturn(100L);
 
         // scope 条目指向 resourceEntityId=300，但描述块无 300（资源缺失）→ items 收集为空
-        GrantFact scopeEntry = new GrantFact(501L, 200L, 2, 300L, 1L, false, null, null, false, null, "MANUAL");
+        GrantFact scopeEntry = new GrantFact(501L, 200L, 2, 300L, 601L, false, null, null, false, null, "MANUAL");
         TypeOperation deptView = new TypeOperation("DEPT", "VIEW");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(result(presentResult(
             List.of(scopeEntry), List.of(scopeEntry),
             Map.of(),
-            Map.of(601L, operation(601L, 2, "VIEW", 1L, 0L)),
-            Map.of(deptView, operation(601L, 2, "VIEW", 1L, 0L)),
+            Map.of(601L, operation(601L, 2, "VIEW")),
+            Map.of(deptView, operation(601L, 2, "VIEW")),
             List.of("VIEW"))));
 
         QueryScopesResp resp = service.queryScopes(1L, req);
@@ -171,13 +171,13 @@ class PermissionQueryAppServiceImplTest {
 
         // DATA 授权行挂时间条件当前不满足：评估后清空（raw 有行、retained 空），
         // 操作定义已装载（描述块）+ 父判定命中
-        GrantFact dataEntry = new GrantFact(501L, 200L, 2, 300L, 1L, false, null, 301L, true, null, "MANUAL");
+        GrantFact dataEntry = new GrantFact(501L, 200L, 2, 300L, 601L, false, null, 301L, true, null, "MANUAL");
         TypeOperation dataRead = new TypeOperation("DATA", "READ");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(result(
             new GrantSetResult("scopes", GrantSetResult.CollectionStatus.FILTERED_EMPTY, coverage(true),
                 details(List.of(dataEntry), List.of(),
-                    Map.of(), Map.of(601L, operation(601L, 2, "READ", 1L, 0L)),
-                    Map.of(dataRead, operation(601L, 2, "READ", 1L, 0L)), List.of("VIEW")))));
+                    Map.of(), Map.of(601L, operation(601L, 2, "READ")),
+                    Map.of(dataRead, operation(601L, 2, "READ")), List.of("VIEW")))));
 
         QueryScopesResp resp = service.queryScopes(1L, req);
 
@@ -202,12 +202,12 @@ class PermissionQueryAppServiceImplTest {
         // 退化元素（null 类型/操作）不得进引擎结构拒绝：直接 DENIED 分组（旧引擎解析落空同形）
         when(typeResolutionService.resolveResourceId(1L, "MENU", "sys:user", "default", null)).thenReturn(100L);
         TypeOperation deptView = new TypeOperation("DEPT", "VIEW");
-        GrantFact anyFact = new GrantFact(501L, 200L, 2, 300L, 1L, false, null, null, false, null, "MANUAL");
+        GrantFact anyFact = new GrantFact(501L, 200L, 2, 300L, 601L, false, null, null, false, null, "MANUAL");
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(result(presentResult(
             List.of(anyFact), List.of(anyFact),
             Map.of(300L, resource(300L, 2, "dept-a", "default", "部门A")),
-            Map.of(601L, operation(601L, 2, "VIEW", 1L, 0L)),
-            Map.of(deptView, operation(601L, 2, "VIEW", 1L, 0L)),
+            Map.of(601L, operation(601L, 2, "VIEW")),
+            Map.of(deptView, operation(601L, 2, "VIEW")),
             List.of("VIEW"))));
 
         QueryScopesResp degenerate = service.queryScopes(1L, new QueryScopesReq(
@@ -237,11 +237,11 @@ class PermissionQueryAppServiceImplTest {
             lenient().when(typeResolutionService.batchResolveTypeCodes(1L, "resource_type", Set.of(1)))
                 .thenReturn(Map.of(1, "REPORT"));
 
-            GrantFact scopeAllEntry = new GrantFact(401L, 20L, 1, null, 1L, true, null, null, false, null, "MANUAL");
+            GrantFact scopeAllEntry = new GrantFact(401L, 20L, 1, null, 101L, true, null, null, false, null, "MANUAL");
 
             when(queryEngine.execute(any(QueryRequest.class))).thenReturn(result(presentResult(
                 List.of(scopeAllEntry), List.of(scopeAllEntry),
-                Map.of(), Map.of(101L, operation(101L, 1, "VIEW", 1L, 0L)), Map.of(), List.of())));
+                Map.of(), Map.of(101L, operation(101L, 1, "VIEW")), Map.of(), List.of())));
 
             var req = new QueryResourcesReq(
                 "USER", "u-1", List.of("REPORT"), List.of("VIEW"),
@@ -265,14 +265,14 @@ class PermissionQueryAppServiceImplTest {
                 .thenReturn(Map.of(1, "REPORT"));
 
             // 主行实例 200（dependOn=null）+ 子行实例 300（dependOn=501）
-            GrantFact mainEntry = new GrantFact(401L, 20L, 1, 200L, 1L, false, null, null, false, null, "MANUAL");
-            GrantFact dependentEntry = new GrantFact(402L, 20L, 1, 300L, 1L, false, null, null, false, 501L, "MANUAL");
+            GrantFact mainEntry = new GrantFact(401L, 20L, 1, 200L, 101L, false, null, null, false, null, "MANUAL");
+            GrantFact dependentEntry = new GrantFact(402L, 20L, 1, 300L, 101L, false, null, null, false, 501L, "MANUAL");
 
             when(queryEngine.execute(any(QueryRequest.class))).thenReturn(result(presentResult(
                 List.of(mainEntry, dependentEntry), List.of(mainEntry, dependentEntry),
                 Map.of(200L, resource(200L, 1, "report:1", "default", "报表1"),
                     300L, resource(300L, 1, "city:gd", "default", "城市广东")),
-                Map.of(101L, operation(101L, 1, "VIEW", 1L, 0L)), Map.of(), List.of())));
+                Map.of(101L, operation(101L, 1, "VIEW")), Map.of(), List.of())));
 
             var req = new QueryResourcesReq(
                 "USER", "u-1", List.of("REPORT"), List.of("VIEW"),
@@ -289,7 +289,7 @@ class PermissionQueryAppServiceImplTest {
             // includeChildren/includeInherited → CHILDREN/PARENTS/BOTH（展示面展开，判定不受影响）
             lenient().when(typeResolutionService.resolveUserId(1L, "USER", "u-1")).thenReturn(10L);
             lenient().when(typeResolutionService.batchResolveTypeCodes(any(), any(), any())).thenReturn(Map.of(1, "REPORT"));
-            GrantFact fact = new GrantFact(401L, 20L, 1, 200L, 1L, false, null, null, false, null, "MANUAL");
+            GrantFact fact = new GrantFact(401L, 20L, 1, 200L, 101L, false, null, null, false, null, "MANUAL");
             when(queryEngine.execute(any(QueryRequest.class))).thenReturn(result(presentResult(
                 List.of(fact), List.of(fact), Map.of(), Map.of(), Map.of(), List.of())));
 
@@ -360,8 +360,9 @@ class PermissionQueryAppServiceImplTest {
         return new ResultDetails.ResourceDescription(id, type, code, codeType, name, null, null, 0, null, null, null);
     }
 
-    private static OperationDefinition operation(Long id, Integer type, String code, Long bit, Long inheritMask) {
-        return new OperationDefinition(id, type, code, null, bit, inheritMask, 1L, null, null, null, null, null, null, 0L);
+    private static OperationDefinition operation(Long id, Integer type, String code, Long... impliedIds) {
+        return new OperationDefinition(id, type, code, null, 1L, null, null, null, null, null, null, 0L,
+            java.util.Set.copyOf(java.util.Arrays.asList(impliedIds)));
     }
 
 }

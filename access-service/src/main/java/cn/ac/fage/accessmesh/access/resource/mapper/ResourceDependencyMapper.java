@@ -43,4 +43,8 @@ public interface ResourceDependencyMapper extends BaseMapper<ResourceDependency>
     int softDeleteByOwnerServices(@Param("tenantId") Long tenantId, @Param("services") List<String> services,
                                   @Param("now") LocalDateTime now);
 
+    /** 覆盖关系变更定位面（T-ACCESS-172）：源资源属于指定类型的编译边源实体 ID 集合（不重编译声明）。 */
+    List<Long> selectSourceEntityIdsBySourceResourceType(@Param("tenantId") Long tenantId,
+                                                         @Param("resourceType") Integer resourceType);
+
 }

@@ -63,7 +63,7 @@ class PermissionConditionDomainServiceImplTest {
 
     private RolePermEntry entry(Long permissionId, Long roleId, Long conditionId, boolean hasCondition) {
         return new RolePermEntry(permissionId, roleId, 200L, "sys:user", 1, 2L,
-            "VIEW", 2L, "DIRECT", true, conditionId, hasCondition, null, false);
+            "VIEW", "DIRECT", true, conditionId, hasCondition, null, false);
     }
 
     private PermissionCondition condition(Long id, String rules) {

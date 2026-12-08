@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.role.service.impl;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
@@ -40,7 +41,6 @@ class RoleGrantOriginGuardPgIT extends SharedPgItBase {
     /** type_definition 种子：role_type/BASIC_ROLE=6；resource_type：ROLE=5 */
     private static final int ROLE_TYPE_BASIC = 6;
     private static final int RESOURCE_TYPE_ROLE = 5;
-    private static final long MANAGE_BIT = 16L;
 
     @Autowired
     private RoleManageAppService roleManageAppService;
@@ -60,7 +60,7 @@ class RoleGrantOriginGuardPgIT extends SharedPgItBase {
         Long ownerRole = insertBasicRole("t099-pm-admin");
         Long normalRole = insertBasicRole("t099-normal-a");
         int typeValue = insertResourceTypeWithOwnerId("T099_PROJ_A", ownerRole);
-        insertAuthorityRoot(ownerRole, typeValue, 2L);
+        insertAuthorityRoot(ownerRole, typeValue, "VIEW");
 
         Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(
             () -> roleManageAppService.deleteRoles(TENANT, List.of(ownerRole, normalRole), operator));
@@ -162,9 +162,9 @@ class RoleGrantOriginGuardPgIT extends SharedPgItBase {
             TENANT, operator, operatorRole);
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL')",
-            TENANT, operatorRole, MANAGE_BIT, RESOURCE_TYPE_ROLE);
+            TENANT, operatorRole, operationId(RESOURCE_TYPE_ROLE, "MANAGE"), RESOURCE_TYPE_ROLE);
         bindOperator(operator);
         return operator;
     }
@@ -189,13 +189,15 @@ class RoleGrantOriginGuardPgIT extends SharedPgItBase {
         return typeValue;
     }
 
-    /** 直插 AUTHORITY_ROOT 种子行（scopeAll+canGrant+单 bit 无实例，DDL CHECK 形状）。 */
-    private void insertAuthorityRoot(Long ownerRoleId, int typeValue, long bit) {
+    /** 直插 AUTHORITY_ROOT 种子行（scopeAll+canGrant+单操作无实例，DDL CHECK 形状）。 */
+    private void insertAuthorityRoot(Long ownerRoleId, int typeValue, String operationCode) {
+        // 授权行按操作 ID 引用定义：直插类型不经 type-definition/create 预置，先登记该操作（T-ACCESS-172）
+        OperationFixtures.insertOperation(jdbc, TENANT, typeValue, operationCode);
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, can_grant, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, can_grant, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, true, 'AUTHORITY_ROOT')",
-            TENANT, ownerRoleId, bit, typeValue);
+            TENANT, ownerRoleId, operationId(typeValue, operationCode), typeValue);
     }
 
     private long liveRoleCount(String externalId) {
@@ -211,5 +213,10 @@ class RoleGrantOriginGuardPgIT extends SharedPgItBase {
                 + "AND resource_type = ? AND grant_source = 'AUTHORITY_ROOT' AND delete_flag = 0",
             Long.class, TENANT, ownerRoleId, typeValue);
         return count == null ? 0 : count;
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
     }
 }

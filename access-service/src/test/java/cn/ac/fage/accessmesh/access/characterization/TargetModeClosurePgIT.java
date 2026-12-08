@@ -1,6 +1,7 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.perm.common.dto.req.AuthCheckReq;
 import cn.ac.fage.accessmesh.access.engine.dto.AuthCheckResp;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionCheckAppService;
@@ -58,18 +59,18 @@ class TargetModeClosurePgIT extends SharedPgItBase {
     @DisplayName("TYPE_LEVEL 互不串义：实例授权不放行类型级门禁，scopeAll 行放行")
     void typeLevelMustNotBeSatisfiedByInstanceOnlyGrant() {
         Integer type = ensureResourceType("TMCL_A");
-        ensureOperation(type, "MANAGE", 16L, 0L);
+        ensureOperation(type, "MANAGE");
         long subjectId = nextSubjectId++;
         long roleId = insertRoleAndBind(subjectId, "tmcl-a");
         long resourceId = insertResource(type, "tmcl-a-res", null);
 
         // 仅有实例授权行：类型级门禁拒绝（MANAGE 实例授权不构成类型级 MANAGE）
-        insertPerm(roleId, type, resourceId, 16L, false);
+        insertPerm(roleId, type, resourceId, "MANAGE", false);
         assertThat(queryGate.hasPermissionByCode(TENANT, subjectId, "TMCL_A", null, "MANAGE"))
             .as("实例授权不得放行 TYPE_LEVEL 门禁").isFalse();
 
         // 补 scopeAll 行：类型级门禁放行
-        insertPerm(roleId, type, null, 16L, true);
+        insertPerm(roleId, type, null, "MANAGE", true);
         assertThat(queryGate.hasPermissionByCode(TENANT, subjectId, "TMCL_A", null, "MANAGE"))
             .as("scopeAll 行放行 TYPE_LEVEL 门禁").isTrue();
     }
@@ -78,7 +79,7 @@ class TargetModeClosurePgIT extends SharedPgItBase {
     @DisplayName("INSTANCE 判定面继承：授父覆盖子（单点）+ 批量拒绝闭包回映射（条目挂祖先不误判）")
     void instanceClosureCoversChildAndBackMapsBatch() {
         Integer type = ensureResourceType("TMCL_B");
-        ensureOperation(type, "MANAGE", 16L, 0L);
+        ensureOperation(type, "MANAGE");
         long subjectId = nextSubjectId++;
         long roleId = insertRoleAndBind(subjectId, "tmcl-b");
         long parentId = insertResource(type, "tmcl-b-parent", null);
@@ -87,7 +88,7 @@ class TargetModeClosurePgIT extends SharedPgItBase {
         long orphan = insertResource(type, "tmcl-b-orphan", null);
 
         // 授权只挂父实体
-        insertPerm(roleId, type, parentId, 16L, false);
+        insertPerm(roleId, type, parentId, "MANAGE", false);
 
         // 单点：查子目标经闭包命中父授权（四入口默认开——管理面写门禁矩阵）
         assertThat(queryGate.hasPermissionByEntityId(TENANT, subjectId, "TMCL_B", childA, "MANAGE"))
@@ -109,8 +110,8 @@ class TargetModeClosurePgIT extends SharedPgItBase {
     void closureStopsAtTypeBoundary() {
         Integer parentType = ensureResourceType("TMCL_C1");
         Integer childType = ensureResourceType("TMCL_C2");
-        ensureOperation(parentType, "MANAGE", 16L, 0L);
-        ensureOperation(childType, "MANAGE", 16L, 0L);
+        ensureOperation(parentType, "MANAGE");
+        ensureOperation(childType, "MANAGE");
         long subjectId = nextSubjectId++;
         long roleId = insertRoleAndBind(subjectId, "tmcl-c");
         long parentId = insertResource(parentType, "tmcl-c-parent", null);
@@ -118,7 +119,7 @@ class TargetModeClosurePgIT extends SharedPgItBase {
         long crossChild = insertResource(childType, "tmcl-c-cross-child", parentId);
 
         // 授权挂父（父类型行）
-        insertPerm(roleId, parentType, parentId, 16L, false);
+        insertPerm(roleId, parentType, parentId, "MANAGE", false);
 
         assertThat(queryGate.hasPermissionByEntityId(TENANT, subjectId, "TMCL_C2", crossChild, "MANAGE"))
             .as("跨类型父授权不覆盖异类型子目标（闭包止步同类型）").isFalse();
@@ -130,12 +131,12 @@ class TargetModeClosurePgIT extends SharedPgItBase {
     @DisplayName("软删祖先截断：父实体软删后子目标闭包不再包含父（祖先链 delete_flag=0 过滤）")
     void softDeletedAncestorTruncatesClosure() {
         Integer type = ensureResourceType("TMCL_D");
-        ensureOperation(type, "MANAGE", 16L, 0L);
+        ensureOperation(type, "MANAGE");
         long subjectId = nextSubjectId++;
         long roleId = insertRoleAndBind(subjectId, "tmcl-d");
         long parentId = insertResource(type, "tmcl-d-parent", null);
         long child = insertResource(type, "tmcl-d-child", parentId);
-        insertPerm(roleId, type, parentId, 16L, false);
+        insertPerm(roleId, type, parentId, "MANAGE", false);
 
         assertThat(queryGate.hasPermissionByEntityId(TENANT, subjectId, "TMCL_D", child, "MANAGE"))
             .as("软删前：授父覆盖子").isTrue();
@@ -150,12 +151,12 @@ class TargetModeClosurePgIT extends SharedPgItBase {
     @DisplayName("/api/access/auth/check inheritMode 接通闭包真实语义：NONE 关 / PARENT 开")
     void authCheckInheritModeParameterWiresClosure() {
         Integer type = ensureResourceType("TMCL_E");
-        ensureOperation(type, "VIEW", 1L, 0L);
+        ensureOperation(type, "VIEW");
         long subjectId = nextSubjectId++;
         long roleId = insertResolvableRoleAndBind(subjectId, "tmcl-e");
         long parentId = insertResource(type, "tmcl-e-parent", null);
         long child = insertResource(type, "tmcl-e-child", parentId);
-        insertPerm(roleId, type, parentId, 1L, false);
+        insertPerm(roleId, type, parentId, "VIEW", false);
 
         // NONE（缺省）：判定面继承关——「对单点判定结论无效」的旧形态已被接通为真实语义
         assertThat(checkOf(subjectId, "TMCL_E", "tmcl-e-child", "VIEW", null).allowed())
@@ -171,20 +172,20 @@ class TargetModeClosurePgIT extends SharedPgItBase {
     void dependentPermSinglePointContextSemantics() {
         Integer parentType = ensureResourceType("TMCL_F1");
         Integer childType = ensureResourceType("TMCL_F2");
-        ensureOperation(parentType, "VIEW", 1L, 0L);
-        ensureOperation(childType, "VIEW", 1L, 0L);
+        ensureOperation(parentType, "VIEW");
+        ensureOperation(childType, "VIEW");
         long subjectId = nextSubjectId++;
         long roleId = insertResolvableRoleAndBind(subjectId, "tmcl-f");
         long parentRes = insertResource(parentType, "tmcl-f-parent", null);
         long childRes = insertResource(childType, "tmcl-f-child", null);
 
         // 主权限行（父类型实例）+ 子权限行（子类型实例，depend_on 指向主权限行）
-        insertPerm(roleId, parentType, parentRes, 1L, false);
+        insertPerm(roleId, parentType, parentRes, "VIEW", false);
         Long parentPermId = jdbc.queryForObject(
             "SELECT id FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
                 + "AND resource_entity_id = ? AND delete_flag = 0",
             Long.class, TENANT, roleId, parentRes);
-        insertPermWithDependOn(roleId, childType, childRes, 1L, false, parentPermId);
+        insertPermWithDependOn(roleId, childType, childRes, "VIEW", false, parentPermId);
 
         // 1. 单点无父上下文：子行不参与判定（fail-closed，拒绝原因区分）
         AuthCheckResp bare = checkOf(subjectId, "TMCL_F2", "tmcl-f-child", "VIEW", null);
@@ -255,22 +256,19 @@ class TargetModeClosurePgIT extends SharedPgItBase {
         return allocated;
     }
 
-    private void ensureOperation(Integer resourceTypeValue, String code, long binaryBit, long inheritMask) {
+    /** 操作按（类型, 编码）幂等种入（位值不再是身份，无「同位异码让位」）。 */
+    private void ensureOperation(Integer resourceTypeValue, String code) {
         Long existing = jdbc.query(
-            "SELECT id FROM operation_permission WHERE tenant_id = ? AND resource_type IS NOT DISTINCT FROM ? "
-                + "AND code = ? AND delete_flag = 0",
+            "SELECT id FROM operation_permission WHERE tenant_id = ? AND resource_type = ? AND code = ? AND delete_flag = 0",
             (rs, i) -> Long.valueOf(rs.getLong("id")), TENANT, resourceTypeValue, code)
             .stream().findFirst().orElse(null);
         if (existing != null) {
             return;
         }
-        jdbc.update("UPDATE operation_permission SET delete_flag = id WHERE tenant_id = ? AND resource_type IS NOT DISTINCT FROM ? "
-                + "AND binary_bit = ? AND code <> ? AND delete_flag = 0",
-            TENANT, resourceTypeValue, binaryBit, code);
         jdbc.update(
-            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, delete_flag) "
-                + "VALUES (?, ?, ?, ?, ?, ?, 0)",
-            TENANT, resourceTypeValue, code, "tmcl-" + code, binaryBit, inheritMask);
+            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, delete_flag) "
+                + "VALUES (?, ?, ?, ?, 0)",
+            TENANT, resourceTypeValue, code, "tmcl-" + code);
     }
 
     private long insertResource(Integer typeValue, String code, Long parentId) {
@@ -282,21 +280,26 @@ class TargetModeClosurePgIT extends SharedPgItBase {
         return id;
     }
 
-    private void insertPerm(long roleId, Integer typeValue, Long resourceEntityId, long grantedBits, boolean scopeAll) {
+    private void insertPerm(long roleId, Integer typeValue, Long resourceEntityId, String operationCode, boolean scopeAll) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, resource_type, granted_bits, scope_all, "
+                + "(tenant_id, abstract_role_id, resource_entity_id, resource_type, operation_permission_id, scope_all, "
                 + "can_grant, grant_source, delete_flag) VALUES (?, ?, ?, ?, ?, ?, false, 'MANUAL', 0)",
-            TENANT, roleId, resourceEntityId, typeValue, grantedBits, scopeAll);
+            TENANT, roleId, resourceEntityId, typeValue, operationId(typeValue, operationCode), scopeAll);
     }
 
     /** 子权限行（depend_on 指向父权限行；DDL CHECK：子行 can_grant 必须 false） */
     private void insertPermWithDependOn(long roleId, Integer typeValue, Long resourceEntityId,
-                                        long grantedBits, boolean scopeAll, Long dependOn) {
+                                        String operationCode, boolean scopeAll, Long dependOn) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, resource_type, granted_bits, scope_all, "
+                + "(tenant_id, abstract_role_id, resource_entity_id, resource_type, operation_permission_id, scope_all, "
                 + "can_grant, grant_source, depend_on, delete_flag) VALUES (?, ?, ?, ?, ?, ?, false, 'MANUAL', ?, 0)",
-            TENANT, roleId, resourceEntityId, typeValue, grantedBits, scopeAll, dependOn);
+            TENANT, roleId, resourceEntityId, typeValue, operationId(typeValue, operationCode), scopeAll, dependOn);
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(Integer typeValue, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, typeValue, operationCode);
     }
 }

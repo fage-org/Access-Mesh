@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.projection;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
@@ -118,10 +119,6 @@ class ProjectionCleanupPgIT {
     private static final int RESOURCE_TYPE_ROLE = 5;
     private static final int RESOURCE_TYPE_USER = 6;
     private static final int RESOURCE_TYPE_ORG = 29;
-    private static final long VIEW_BIT = 2L;
-    private static final long CREATE_BIT = 1L;
-    private static final long DELETE_BIT = 8L;
-    private static final long MANAGE_BIT = 16L;
     /** 同步通道用例的服务来源（每个用例一个独立来源）与首个同步版本 */
     private static final String SYNC_SOURCE_SINGLE = "t171-hr-sync-single";
     private static final String SYNC_SOURCE_DRIFT = "t171-hr-sync-drift";
@@ -201,9 +198,9 @@ class ProjectionCleanupPgIT {
         Long apiResource = insertApiResource("t170-user-child-api");
         Long parentCondition = insertInlineCondition("t170-user-cond-parent");
         Long bystanderCondition = insertInlineCondition("t170-user-cond-bystander");
-        Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, VIEW_BIT, null, parentCondition);
-        Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, VIEW_BIT, parentGrant, null);
-        Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, CREATE_BIT, null, bystanderCondition);
+        Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, "VIEW", null, parentCondition);
+        Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "VIEW", parentGrant, null);
+        Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "CREATE", null, bystanderCondition);
 
         userWriteAppService.deleteUser(new IdsReq(List.of(userId)));
 
@@ -234,9 +231,9 @@ class ProjectionCleanupPgIT {
         Long operator = insertSubject("t170-ext-operator");
         Long operatorRole = insertBasicRole("t170-ext-operator-role");
         insertUserRole(operator, operatorRole);
-        // MANUAL 授权行 DDL CHECK 限单操作位：CREATE/DELETE 分两行授予
-        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_USER, CREATE_BIT);
-        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_USER, DELETE_BIT);
+        // MANUAL 授权行 一行一操作：CREATE/DELETE 分两行授予
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_USER, "CREATE");
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_USER, "DELETE");
         bindOperator(operator);
         AbstractUserResp target = userManageAppService.createUser(
             TENANT, new AbstractUserCreateReq("USER", "t170-ext-target", "外部用户", true, null));
@@ -249,9 +246,9 @@ class ProjectionCleanupPgIT {
         Long apiResource = insertApiResource("t170-ext-child-api");
         Long parentCondition = insertInlineCondition("t170-ext-cond-parent");
         Long bystanderCondition = insertInlineCondition("t170-ext-cond-bystander");
-        Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, VIEW_BIT, null, parentCondition);
-        Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, VIEW_BIT, parentGrant, null);
-        Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, CREATE_BIT, null, bystanderCondition);
+        Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, "VIEW", null, parentCondition);
+        Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "VIEW", parentGrant, null);
+        Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "CREATE", null, bystanderCondition);
 
         userManageAppService.deleteUsers(TENANT, List.of(target.id()));
 
@@ -455,11 +452,11 @@ class ProjectionCleanupPgIT {
         Long holderRole = insertBasicRole("t170-holder-org");
         Long heldApiResource = insertApiResource("t170-org-held-api");
         Long childApiResource = insertApiResource("t170-org-child-api");
-        Long heldGrant = insertGrant(orgRoleId, heldApiResource, RESOURCE_TYPE_API, VIEW_BIT, null, null);
+        Long heldGrant = insertGrant(orgRoleId, heldApiResource, RESOURCE_TYPE_API, "VIEW", null, null);
         Long parentCondition = insertInlineCondition("t170-org-cond-parent");
-        Long targetGrant = insertGrant(holderRole, orgResourceId, RESOURCE_TYPE_ORG, MANAGE_BIT, null, parentCondition);
-        Long childGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, VIEW_BIT, targetGrant, null);
-        Long bystanderGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, CREATE_BIT, null, null);
+        Long targetGrant = insertGrant(holderRole, orgResourceId, RESOURCE_TYPE_ORG, "CREATE_POSITION", null, parentCondition);
+        Long childGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, "VIEW", targetGrant, null);
+        Long bystanderGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, "CREATE", null, null);
 
         orgWriteAppService.deleteOrg(orgId);
 
@@ -490,8 +487,8 @@ class ProjectionCleanupPgIT {
         Long operator = insertSubject("t170-role-operator");
         Long operatorRole = insertBasicRole("t170-operator-role");
         insertUserRole(operator, operatorRole);
-        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
-        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_ROLE, "CREATE");
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_ROLE, "MANAGE");
         bindOperator(operator);
 
         RoleResp parent = roleManageAppService.createRole(
@@ -508,11 +505,11 @@ class ProjectionCleanupPgIT {
         insertUserRole(member, child.id());
         Long holderRole = insertBasicRole("t170-holder-role");
         Long heldApiResource = insertApiResource("t170-role-held-api");
-        Long heldGrant = insertGrant(parent.id(), heldApiResource, RESOURCE_TYPE_API, VIEW_BIT, null, null);
+        Long heldGrant = insertGrant(parent.id(), heldApiResource, RESOURCE_TYPE_API, "VIEW", null, null);
         Long parentCondition = insertInlineCondition("t170-role-cond-parent");
-        Long targetGrant = insertGrant(holderRole, parentResourceId, RESOURCE_TYPE_ROLE, MANAGE_BIT, null, parentCondition);
-        Long childGrant = insertGrant(holderRole, childResourceId, RESOURCE_TYPE_ROLE, VIEW_BIT, targetGrant, null);
-        Long bystanderGrant = insertGrant(holderRole, heldApiResource, RESOURCE_TYPE_API, CREATE_BIT, null, null);
+        Long targetGrant = insertGrant(holderRole, parentResourceId, RESOURCE_TYPE_ROLE, "MANAGE", null, parentCondition);
+        Long childGrant = insertGrant(holderRole, childResourceId, RESOURCE_TYPE_ROLE, "VIEW", targetGrant, null);
+        Long bystanderGrant = insertGrant(holderRole, heldApiResource, RESOURCE_TYPE_API, "CREATE", null, null);
 
         roleManageAppService.deleteRoles(TENANT, List.of(parent.id()), operator);
 
@@ -564,21 +561,21 @@ class ProjectionCleanupPgIT {
             TENANT, abstractUserId, targetRoleId);
     }
 
-    private void insertScopeAllGrant(Long roleId, int resourceType, long grantedBits) {
+    private void insertScopeAllGrant(Long roleId, int resourceType, String operationCode) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL')",
-            TENANT, roleId, grantedBits, resourceType);
+            TENANT, roleId, operationId(resourceType, operationCode), resourceType);
     }
 
-    private Long insertGrant(Long roleId, Long resourceEntityId, int resourceType, long grantedBits,
+    private Long insertGrant(Long roleId, Long resourceEntityId, int resourceType, String operationCode,
                              Long dependOn, Long conditionId) {
         return jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, depend_on, condition_id, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, depend_on, condition_id, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, 'MANUAL') RETURNING id",
-            Long.class, TENANT, roleId, resourceEntityId, grantedBits, resourceType, dependOn, conditionId);
+            Long.class, TENANT, roleId, resourceEntityId, operationId(resourceType, operationCode), resourceType, dependOn, conditionId);
     }
 
     private Long insertApiResource(String code) {
@@ -605,7 +602,7 @@ class ProjectionCleanupPgIT {
         Long operator = insertSubject(tag + "-operator");
         Long operatorRole = insertBasicRole(tag + "-operator-role");
         insertUserRole(operator, operatorRole);
-        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_USER, CREATE_BIT);
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_USER, "CREATE");
         return operator;
     }
 
@@ -626,9 +623,9 @@ class ProjectionCleanupPgIT {
         Long apiResource = insertApiResource(externalId + "-child-api");
         Long parentCondition = insertInlineCondition(externalId + "-cond-parent");
         Long bystanderCondition = insertInlineCondition(externalId + "-cond-bystander");
-        Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, VIEW_BIT, null, parentCondition);
-        Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, VIEW_BIT, parentGrant, null);
-        Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, CREATE_BIT, null, bystanderCondition);
+        Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, "VIEW", null, parentCondition);
+        Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "VIEW", parentGrant, null);
+        Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "CREATE", null, bystanderCondition);
 
         // 服务身份由凭证行派生，这里直接绑定服务上下文；白名单放行后走真实同步入口
         org.mockito.Mockito.when(syncTypeGuard.validate(any(), any(), any())).thenReturn(true);
@@ -701,7 +698,7 @@ class ProjectionCleanupPgIT {
         Long operator = insertSubject(tag + "-editor");
         Long operatorRole = insertBasicRole(tag + "-editor-role");
         insertUserRole(operator, operatorRole);
-        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_ROLE, "MANAGE");
         return operator;
     }
 
@@ -739,14 +736,14 @@ class ProjectionCleanupPgIT {
         Long member = insertSubject(externalId + "-member");
         insertUserRole(member, roleId);
         Long heldApiResource = insertApiResource(externalId + "-held-api");
-        Long heldGrant = insertGrant(roleId, heldApiResource, RESOURCE_TYPE_API, VIEW_BIT, null, null);
+        Long heldGrant = insertGrant(roleId, heldApiResource, RESOURCE_TYPE_API, "VIEW", null, null);
         Long holderRole = insertBasicRole(externalId + "-holder");
         Long childApiResource = insertApiResource(externalId + "-child-api");
         Long parentCondition = insertInlineCondition(externalId + "-cond-parent");
         Long bystanderCondition = insertInlineCondition(externalId + "-cond-bystander");
-        Long parentGrant = insertGrant(holderRole, roleResourceId, RESOURCE_TYPE_ROLE, MANAGE_BIT, null, parentCondition);
-        Long childGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, VIEW_BIT, parentGrant, null);
-        Long bystanderGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, CREATE_BIT, null, bystanderCondition);
+        Long parentGrant = insertGrant(holderRole, roleResourceId, RESOURCE_TYPE_ROLE, "MANAGE", null, parentCondition);
+        Long childGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, "VIEW", parentGrant, null);
+        Long bystanderGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, "CREATE", null, bystanderCondition);
 
         // 回到服务身份：随后的同步 DELETE / 全量同步以该服务身份执行
         TenantContextHolder.setTenantId(TENANT);
@@ -792,5 +789,10 @@ class ProjectionCleanupPgIT {
     private record RoleFootprint(Long roleId, String externalId, Long roleResourceId, Long heldGrant,
                                  Long holderRole, Long parentGrant, Long childGrant, Long bystanderGrant,
                                  Long parentCondition, Long bystanderCondition, Long member) {
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
     }
 }

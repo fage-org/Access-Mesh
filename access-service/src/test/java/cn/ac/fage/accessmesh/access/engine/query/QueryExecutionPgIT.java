@@ -11,6 +11,7 @@ import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
@@ -82,7 +83,7 @@ class QueryExecutionPgIT extends SharedPgItBase {
     @Transactional
     void should_projectRealTreeDirectionsWithoutMutatingGrants_whenParentAndChildPresentationRequested() {
         long role = fixture.insertRoleRow(TENANT, "projection-tree");
-        long permission = fixture.insertPermRow(role, TYPE_T1, RES_R1, T1_UPDATE_BIT, false, null);
+        long permission = fixture.insertPermRow(role, TYPE_T1, RES_R1, OP_T1_UPDATE, false, null);
         var output = new OutputSpec(FactDetail.RAW_AND_KEPT, true, true, true,
             PresentationExpansion.CHILDREN, Set.of(), false);
         var result = (GrantSetResult) execute(new Roles(Set.of(role)),
@@ -104,7 +105,7 @@ class QueryExecutionPgIT extends SharedPgItBase {
         });
         var parents = new OutputSpec(FactDetail.KEPT, true, true, false, PresentationExpansion.PARENTS, Set.of(), false);
         var childRole = fixture.insertRoleRow(TENANT, "projection-parent");
-        fixture.insertPermRow(childRole, TYPE_T1, RES_R2, T1_VIEW_BIT, false, null);
+        fixture.insertPermRow(childRole, TYPE_T1, RES_R2, OP_T1_VIEW, false, null);
         var parentResult = (GrantSetResult) execute(new Roles(Set.of(childRole)),
             QueryItem.grantListFacts("parents", null, Evaluation.preserveSkip(), parents)).orderedResults().getFirst();
         assertThat(parentResult.details().presentation()).contains(
@@ -118,7 +119,7 @@ class QueryExecutionPgIT extends SharedPgItBase {
     void should_returnEmptyForDeletedResourceDespiteWarmGrantSnapshot_whenScopeProjectionLoadsCurrentDescriptions() {
         long role = fixture.insertRoleRow(TENANT, "projection-deleted");
         long resource = fixture.insertResourceRow(TYPE_T1, "projection-deleted");
-        fixture.insertPermRow(role, TYPE_T1, resource, T1_VIEW_BIT, false, null);
+        fixture.insertPermRow(role, TYPE_T1, resource, OP_T1_VIEW, false, null);
         var key = new TypeOperation(TYPE_T1_CODE, "VIEW");
         var output = new OutputSpec(FactDetail.RAW_AND_KEPT, true, true, false, PresentationExpansion.NONE, Set.of(key), false);
         var item = QueryItem.grantListFacts("scopes", null, Evaluation.full(), output);
@@ -137,8 +138,8 @@ class QueryExecutionPgIT extends SharedPgItBase {
     @Test
     void should_bindToDatabaseParentDespiteWarmRoleSnapshot_whenParentGrantIsRevoked() {
         long role = fixture.insertRoleRow(TENANT, "list-parent");
-        long parent = fixture.insertPermRow(role, TYPE_T2, null, 2, true, null);
-        long child = fixture.insertPermRow(role, TYPE_T1, RES_R1, 2, false, null);
+        long parent = fixture.insertPermRow(role, TYPE_T2, null, OP_T2_VIEW, true, null);
+        long child = fixture.insertPermRow(role, TYPE_T1, RES_R1, OP_T1_VIEW, false, null);
         jdbc.update("UPDATE role_resource_permission SET depend_on=? WHERE id=? AND tenant_id=?", parent, child, TENANT);
         var requirement = new ParentRequirement(TYPE_T2_CODE, new ByEntityId(RES_S1), Set.of("VIEW"));
         var first = listFacts(role, requirement, ListGrantRead.ROLE_SNAPSHOT, Evaluation.preserveSkip());
@@ -158,12 +159,12 @@ class QueryExecutionPgIT extends SharedPgItBase {
     @Test
     void should_preserveRawSnapshotAndListMutexSemantics_whenDependentRowConflictsWithMainRow() {
         fixture.newType(957, "R2LIST");
-        long view = fixture.insertOperation(957, "VIEW", 2, 0);
-        long update = fixture.insertOperation(957, "UPDATE", 4, 2);
+        long view = fixture.insertOperation(957, "VIEW");
+        long update = fixture.insertOperation(957, "UPDATE", "VIEW");
         long role = fixture.insertRoleRow(TENANT, "list-mutex");
         long x = fixture.insertResourceRow(957, "list-x"); long y = fixture.insertResourceRow(957, "list-y");
-        long main = fixture.insertPermRow(role, 957, x, 2, false, null);
-        long child = fixture.insertPermRow(role, 957, y, 4, false, null);
+        long main = fixture.insertPermRow(role, 957, x, view, false, null);
+        long child = fixture.insertPermRow(role, 957, y, update, false, null);
         jdbc.update("UPDATE role_resource_permission SET depend_on=? WHERE id=? AND tenant_id=?", main, child, TENANT);
         createdRuleIds.add(fixture.insertPermMutexRule(view, update));
         var filtered = listFacts(role, null, ListGrantRead.ROLE_SNAPSHOT, Evaluation.full());
@@ -181,7 +182,7 @@ class QueryExecutionPgIT extends SharedPgItBase {
     void should_readOwnWriteWithoutChangingSnapshot_whenListDatabaseModeSelected() {
         long role = fixture.insertRoleRow(TENANT, "list-database");
         cache.put(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, TENANT, role, List.of());
-        long permission = fixture.insertPermRow(role, TYPE_T1, RES_R1, 2, false, null);
+        long permission = fixture.insertPermRow(role, TYPE_T1, RES_R1, OP_T1_VIEW, false, null);
         var result = listFacts(role, null, ListGrantRead.DATABASE, Evaluation.preserveSkip());
         assertThat(result.details().matchedPermissionIds()).containsExactly(permission);
         assertThat(cache.get(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, TENANT, role)).isEmpty();
@@ -218,20 +219,22 @@ class QueryExecutionPgIT extends SharedPgItBase {
     void should_readAdmissionAllAndInstanceWithStrictBoundaries_whenSqlInputsAreEmptyOrForeign() {
         long role = fixture.insertRoleRow(TENANT, "admission-sql");
         long entity = fixture.insertResourceRow(TYPE_T1, "admission-sql");
-        long view = fixture.insertPermRow(role, TYPE_T1, entity, 2, false, null);
-        long update = fixture.insertPermRow(role, TYPE_T1, entity, 4, false, null);
-        long scope = fixture.insertPermRow(role, TYPE_T2, null, 2, true, null);
-        fixture.insertPermRow(role, TYPE_T1, entity, 8, false, null);
-        long deleted = fixture.insertPermRow(role, TYPE_T1, null, 2, true, null);
+        long view = fixture.insertPermRow(role, TYPE_T1, entity, OP_T1_VIEW, false, null);
+        long update = fixture.insertPermRow(role, TYPE_T1, entity, OP_T1_UPDATE, false, null);
+        long scope = fixture.insertPermRow(role, TYPE_T2, null, OP_T2_VIEW, true, null);
+        fixture.insertPermRow(role, TYPE_T1, entity, OP_T1_DELETE, false, null);
+        long deleted = fixture.insertPermRow(role, TYPE_T1, null, OP_T1_VIEW, true, null);
         jdbc.update("UPDATE role_resource_permission SET delete_flag=id WHERE id=?", deleted);
-        var mask = List.of(new RoleResourcePermissionMapper.BitMaskEntry(TYPE_T1, 6L),
-            new RoleResourcePermissionMapper.BitMaskEntry(TYPE_T2, 2L));
-        assertThat(grants.selectAdmissionCandidatesByTypeMasks(TENANT, Set.of(role), mask))
+        // 准入候选按「类型 → 能命中目标操作的操作 ID 集合」精确匹配授权行的 operation_permission_id：
+        // T1 取 VIEW/UPDATE（DELETE 行不在集合内即不入候选），T2 取 VIEW
+        var operations = List.of(new RoleResourcePermissionMapper.OperationSetEntry(TYPE_T1, Set.of(OP_T1_VIEW, OP_T1_UPDATE)),
+            new RoleResourcePermissionMapper.OperationSetEntry(TYPE_T2, Set.of(OP_T2_VIEW)));
+        assertThat(grants.selectAdmissionCandidatesByTypeOperations(TENANT, Set.of(role), operations))
             .extracting(RoleResourcePermission::getId)
             .containsExactly(view, update, scope);
-        assertThat(grants.selectAdmissionCandidatesByTypeMasks(TENANT, Set.of(), mask)).isEmpty();
-        assertThat(grants.selectAdmissionCandidatesByTypeMasks(TENANT, Set.of(role), List.of())).isEmpty();
-        assertThat(grants.selectAdmissionCandidatesByTypeMasks(TENANT + 1, Set.of(role), mask)).isEmpty();
+        assertThat(grants.selectAdmissionCandidatesByTypeOperations(TENANT, Set.of(), operations)).isEmpty();
+        assertThat(grants.selectAdmissionCandidatesByTypeOperations(TENANT, Set.of(role), List.of())).isEmpty();
+        assertThat(grants.selectAdmissionCandidatesByTypeOperations(TENANT + 1, Set.of(role), operations)).isEmpty();
         assertThat(grants.selectAdmissionParentsByIds(TENANT, Set.of())).isEmpty();
         assertThat(grants.selectAdmissionParentsByIds(TENANT + 1, Set.of(PERM_R1_VIEW))).isEmpty();
         var item = QueryItem.admission("view", new TypeOperation(TYPE_T1_CODE, "VIEW"), OutputSpec.kept());
@@ -243,9 +246,9 @@ class QueryExecutionPgIT extends SharedPgItBase {
     @ValueSource(strings = {"missing", "foreignTenant", "foreignRole", "nested", "deleted"})
     void should_rejectChildStructure_whenRealParentIsInvalid(String invalid) {
         long role = fixture.insertRoleRow(TENANT, "admission-child-" + invalid);
-        long parent = fixture.insertPermRow(role, TYPE_T2, null, 2, true, null);
+        long parent = fixture.insertPermRow(role, TYPE_T2, null, OP_T2_VIEW, true, null);
         long entity = fixture.insertResourceRow(TYPE_T1, "admission-child-" + invalid);
-        long child = fixture.insertPermRow(role, TYPE_T1, entity, 2, false, null);
+        long child = fixture.insertPermRow(role, TYPE_T1, entity, OP_T1_VIEW, false, null);
         jdbc.update("UPDATE role_resource_permission SET depend_on=? WHERE id=?", parent, child);
         switch (invalid) {
             case "missing" -> jdbc.update("UPDATE role_resource_permission SET depend_on=? WHERE id=?", Long.MAX_VALUE, child);
@@ -263,9 +266,9 @@ class QueryExecutionPgIT extends SharedPgItBase {
     @Test
     void should_deferRealParentBindingUntilFinalCheck_whenOnlyContextChildCoversRequirement() {
         long role = fixture.insertRoleRow(TENANT, "admission-parent");
-        long parentId = fixture.insertPermRow(role, TYPE_T2, RES_S1, 2, false, null);
+        long parentId = fixture.insertPermRow(role, TYPE_T2, RES_S1, OP_T2_VIEW, false, null);
         long childEntity = fixture.insertResourceRow(TYPE_T1, "admission-final-child");
-        long childId = fixture.insertPermRow(role, TYPE_T1, childEntity, 2, false, null);
+        long childId = fixture.insertPermRow(role, TYPE_T1, childEntity, OP_T1_VIEW, false, null);
         jdbc.update("UPDATE role_resource_permission SET depend_on=? WHERE id=?", parentId, childId);
         var subject = new Roles(Set.of(role));
         TypeOperation view = new TypeOperation(TYPE_T1_CODE, "VIEW");
@@ -291,14 +294,14 @@ class QueryExecutionPgIT extends SharedPgItBase {
             .isEqualTo(DecisionResult.Decision.DENY);
     }
 
-    /** T-PERM-113：操作定义不进缓存（掩码目录退役）——库值变更（inherit_mask 0→2）后新建请求按当前库装载。 */
+    /** T-PERM-113：操作定义不进缓存——覆盖关系变更（补登记 UPDATE → VIEW 蕴含边）后新建请求按当前库装载。 */
     @Test
-    void should_recomputeAdmissionMasksFromCurrentDatabase_inNewExecute() {
+    void should_recomputeAdmissionCoverageFromCurrentDatabase_inNewExecute() {
         long role = fixture.insertRoleRow(TENANT, "admission-fresh");
         fixture.newType(956, "ADMISSION_FRESH");
-        fixture.insertOperation(956, "VIEW", 2, 0);
-        long update = fixture.insertOperation(956, "UPDATE", 4, 0);
-        fixture.insertPermRow(role, 956, null, 4, true, null);
+        fixture.insertOperation(956, "VIEW");
+        long update = fixture.insertOperation(956, "UPDATE");
+        fixture.insertPermRow(role, 956, null, update, true, null);
         var subject = new Roles(Set.of(role));
         var view = new TypeOperation("ADMISSION_FRESH", "VIEW");
         var admission = QueryItem.admission("online", view, OutputSpec.minimal());
@@ -306,7 +309,7 @@ class QueryExecutionPgIT extends SharedPgItBase {
             .isEqualTo(AdmissionResult.Reason.NO_CANDIDATE);
         assertThat(((GrantSetResult) execute(subject, QueryItem.admissionFacts("facts", view, OutputSpec.kept()))
             .orderedResults().getFirst()).collectionStatus()).isEqualTo(GrantSetResult.CollectionStatus.NO_MATCH);
-        jdbc.update("UPDATE operation_permission SET inherit_mask=2 WHERE id=?", update);
+        OperationFixtures.imply(jdbc, TENANT, 956, "UPDATE", "VIEW");
         assertThat(((AdmissionResult) execute(subject, admission).orderedResults().getFirst()).outcome())
             .isEqualTo(AdmissionResult.Admission.MAY_ENTER);
     }
@@ -325,13 +328,13 @@ class QueryExecutionPgIT extends SharedPgItBase {
     @Test
     void should_matchIndependentGetDeniedProjectionAndRejectUnion_whenRealSqlLoadsMutexEndpoints() {
         fixture.newType(951, "R2STAGE");
-        long view = fixture.insertOperation(951, "VIEW", 2, 0);
-        long update = fixture.insertOperation(951, "UPDATE", 4, 2);
+        long view = fixture.insertOperation(951, "VIEW");
+        long update = fixture.insertOperation(951, "UPDATE", "VIEW");
         long role = fixture.insertRoleRow(TENANT, "stages");
         long user = fixture.insertUserWithRoles(TENANT, "stages", role);
         long x = fixture.insertResourceRow(951, "x"); long y = fixture.insertResourceRow(951, "y");
-        fixture.insertPermRow(role, 951, x, 2, false, null);
-        fixture.insertPermRow(role, 951, y, 4, false, null);
+        fixture.insertPermRow(role, 951, x, view, false, null);
+        fixture.insertPermRow(role, 951, y, update, false, null);
         createdRuleIds.add(fixture.insertPermMutexRule(view, update));
         QueryResult results = execute(new User(user),
             decision("x", Inheritance.SELF, TypeFallback.ALLOW, clause("R2STAGE", "x")),
@@ -362,7 +365,7 @@ class QueryExecutionPgIT extends SharedPgItBase {
     @Test
     void should_filterScopeConditionThenAllowInstance_whenFactsRequireBothStages() {
         long entity = fixture.insertResourceRow(TYPE_T3, "condition-instance");
-        long instance = fixture.insertPermRow(ROLE_C, TYPE_T3, entity, 2, false, null);
+        long instance = fixture.insertPermRow(ROLE_C, TYPE_T3, entity, OP_T3_VIEW, false, null);
         var selection = new TargetSet(List.of(new TargetClause(new TypeOperation(TYPE_T3_CODE, "VIEW"), new ByEntityId(entity))),
             Inheritance.SELF, TypeFallback.ALLOW, null);
         GrantSetResult facts = (GrantSetResult) execute(new Roles(Set.of(ROLE_C)),
@@ -398,7 +401,7 @@ class QueryExecutionPgIT extends SharedPgItBase {
         assertThat(result(execute(new Roles(Set.of(ROLE_A)), item), 0).outcome()).isEqualTo(DecisionResult.Decision.DENY);
         RoleResourcePermission row = new RoleResourcePermission();
         row.setTenantId(TENANT); row.setAbstractRoleId(ROLE_A); row.setResourceType(TYPE_T1);
-        row.setResourceEntityId(RES_R3); row.setGrantedBits(2L); row.setScopeAll(false); row.setGrantSource("MANUAL");
+        row.setResourceEntityId(RES_R3); row.setOperationPermissionId(OP_T1_VIEW); row.setScopeAll(false); row.setGrantSource("MANUAL");
         row.setCanGrant(false); row.setDeleteFlag(0L);
         row.setCreatedAt(java.time.LocalDateTime.of(2026, 9, 26, 2, 0)); row.setUpdatedAt(row.getCreatedAt());
         grants.insert(row);
@@ -430,8 +433,8 @@ class QueryExecutionPgIT extends SharedPgItBase {
         List<Long> ids = jdbc.queryForList("INSERT INTO resource_entity(tenant_id,resource_type,code,code_type,name) "
             + "SELECT ?, ?, 'stage-chunk-' || n, 'default', 'chunk' FROM generate_series(1,501) n RETURNING id",
             Long.class, TENANT, TYPE_T1);
-        fixture.insertPermRow(ROLE_A, TYPE_T1, ids.getFirst(), 2, false, null);
-        fixture.insertPermRow(ROLE_A, TYPE_T1, ids.getLast(), 4, false, null);
+        fixture.insertPermRow(ROLE_A, TYPE_T1, ids.getFirst(), OP_T1_VIEW, false, null);
+        fixture.insertPermRow(ROLE_A, TYPE_T1, ids.getLast(), OP_T1_UPDATE, false, null);
         createdRuleIds.add(fixture.insertPermMutexRule(OP_T1_VIEW, OP_T1_UPDATE));
         TargetClause[] clauses = ids.stream().map(id -> new TargetClause(new TypeOperation(TYPE_T1_CODE, "VIEW"), new ByEntityId(id)))
             .toArray(TargetClause[]::new);
@@ -444,8 +447,8 @@ class QueryExecutionPgIT extends SharedPgItBase {
     void should_keepTypeLevelDependentExclusion_withoutTargetParentExclusion() {
         long role = fixture.insertRoleRow(TENANT, "type-dependent");
         long user = fixture.insertUserWithRoles(TENANT, "type-dependent", role);
-        long parent = fixture.insertPermRow(role, TYPE_T2, null, 2, true, null);
-        long child = fixture.insertPermRow(role, TYPE_T1, null, 2, true, null);
+        long parent = fixture.insertPermRow(role, TYPE_T2, null, OP_T2_VIEW, true, null);
+        long child = fixture.insertPermRow(role, TYPE_T1, null, OP_T1_VIEW, true, null);
         jdbc.update("UPDATE role_resource_permission SET depend_on=? WHERE id=? AND tenant_id=?", parent, child, TENANT);
         QueryResult results = execute(new User(user),
             QueryItem.decision("type", new TypeLevel(List.of(new TypeOperation(TYPE_T1_CODE, "VIEW"))), OutputSpec.minimal()),

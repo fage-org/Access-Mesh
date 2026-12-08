@@ -1,12 +1,19 @@
 package cn.ac.fage.accessmesh.access.type.service.domain.impl;
 
+import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.query.OperationDefinition;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
+import cn.ac.fage.accessmesh.access.type.mapper.OperationImplicationMapper;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -20,9 +27,12 @@ import java.util.Set;
 public class OperationPermissionDomainServiceImpl implements OperationPermissionDomainService {
 
     private final OperationPermissionMapper operationPermissionMapper;
+    private final OperationImplicationMapper operationImplicationMapper;
 
-    public OperationPermissionDomainServiceImpl(OperationPermissionMapper operationPermissionMapper) {
+    public OperationPermissionDomainServiceImpl(OperationPermissionMapper operationPermissionMapper,
+                                                OperationImplicationMapper operationImplicationMapper) {
         this.operationPermissionMapper = operationPermissionMapper;
+        this.operationImplicationMapper = operationImplicationMapper;
     }
 
     @Override
@@ -51,5 +61,25 @@ public class OperationPermissionDomainServiceImpl implements OperationPermission
             return Collections.emptyList();
         }
         return operationPermissionMapper.selectValidByIds(tenantId, ids);
+    }
+
+    @Override
+    public Map<Integer, OperationCatalog> selectCatalogsByResourceTypes(Long tenantId, Set<Integer> resourceTypes) {
+        if (resourceTypes == null || resourceTypes.isEmpty()) {
+            return Map.of();
+        }
+        List<OperationPermission> operations = operationPermissionMapper.selectByTenantAndResourceTypes(tenantId, resourceTypes);
+        if (operations.isEmpty()) {
+            return Map.of();
+        }
+        // 一次读取这些类型的全部蕴含边，按覆盖方分组后并入各操作定义
+        Map<Long, Set<Long>> impliedByParent = new LinkedHashMap<>();
+        operationImplicationMapper.selectByTenantAndResourceTypes(tenantId, resourceTypes).forEach(edge ->
+            impliedByParent.computeIfAbsent(edge.getParentOpId(), ignored -> new LinkedHashSet<>()).add(edge.getImpliedOpId()));
+        List<OperationDefinition> definitions = new ArrayList<>(operations.size());
+        for (OperationPermission operation : operations) {
+            definitions.add(OperationDefinition.of(operation, impliedByParent.getOrDefault(operation.getId(), Set.of())));
+        }
+        return OperationCatalog.byType(definitions);
     }
 }

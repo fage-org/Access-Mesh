@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.user.service.impl;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
@@ -78,11 +79,6 @@ class UserRoleWriteProjectionPgIT {
     /** resource_type 种子：USER=6、ROLE=5；CRUD 预置 CREATE=1/UPDATE=4/DELETE=8，ROLE:MANAGE=16（USER:MANAGE 已随 T-ACCESS-034 退役） */
     private static final int RESOURCE_TYPE_USER = 6;
     private static final int RESOURCE_TYPE_ROLE = 5;
-    private static final long CREATE_BIT = 1L;
-    private static final long UPDATE_BIT = 4L;
-    private static final long DELETE_BIT = 8L;
-    private static final long MANAGE_BIT = 16L;
-    private static final long ENABLE_BIT = 32L;
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) {
@@ -116,7 +112,7 @@ class UserRoleWriteProjectionPgIT {
         Long creator = insertSubject("t019-op-create-role", "角色创建者");
         Long creatorRole = insertBasicRole("t019-holder-create-role", "创建者角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, "CREATE");
 
         bindOperator(creator);
         RoleResp granted = roleManageAppService.createRole(
@@ -134,7 +130,7 @@ class UserRoleWriteProjectionPgIT {
         Long manager = insertSubject("t019-op-manage-role", "角色管理员");
         Long managerRole = insertBasicRole("t019-holder-manage-role", "管理员角色");
         insertUserRole(manager, managerRole);
-        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_ROLE, MANAGE_BIT,
+        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_ROLE, "MANAGE",
             ((Number) grantedProjection.get("id")).longValue());
 
         bindOperator(manager);
@@ -177,7 +173,7 @@ class UserRoleWriteProjectionPgIT {
         Long creator = insertSubject("t019-op-create-user", "用户创建者");
         Long creatorRole = insertBasicRole("t019-holder-create-user", "创建者角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_USER, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_USER, "CREATE");
 
         bindOperator(creator);
         AbstractUserResp target = userManageAppService.createUser(
@@ -197,12 +193,12 @@ class UserRoleWriteProjectionPgIT {
         Long managerRole = insertBasicRole("t019-holder-manage-user", "管理员角色");
         insertUserRole(manager, managerRole);
         // T-ACCESS-034 字段分档：本流程覆盖 updateUser(name+enabled → UPDATE+ENABLE)、
-        // deleteUsers(→DELETE) 与引擎断言(UPDATE)；MANUAL 授权行 DDL CHECK 限单操作位
+        // deleteUsers(→DELETE) 与引擎断言(UPDATE)；MANUAL 授权行 一行一操作
         // （ck_role_resource_permission_manual_single_operation），三个细码分三行授予
         long targetEntityId = ((Number) targetProjection.get("id")).longValue();
-        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, UPDATE_BIT, targetEntityId);
-        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, ENABLE_BIT, targetEntityId);
-        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, DELETE_BIT, targetEntityId);
+        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, "UPDATE", targetEntityId);
+        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, "ENABLE", targetEntityId);
+        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, "DELETE", targetEntityId);
 
         bindOperator(manager);
         assertThat(queryGate.hasPermissionByCode(
@@ -220,7 +216,7 @@ class UserRoleWriteProjectionPgIT {
             .isInstanceOf(SecurityException.class);
         // 字段分档回归锁（T-ACCESS-034）：第三用户仅授 UPDATE 位——name-only 放行、
         // enabled-only 拒绝（防 UPDATE 绕过启停分权），name+enabled 组合亦拒（须全过）
-        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, UPDATE_BIT,
+        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, "UPDATE",
             ((Number) resourceRow(RESOURCE_TYPE_USER, String.valueOf(tiered.id())).get("id")).longValue());
         userManageAppService.updateUser(TENANT, new AbstractUserUpdateReq(tiered.id(), "分档锁用户-改名", null, null, null));
         assertThatThrownBy(() -> userManageAppService.updateUser(
@@ -244,7 +240,7 @@ class UserRoleWriteProjectionPgIT {
         Long creator = insertSubject("t019-op-fault-role", "角色故障注入操作者");
         Long creatorRole = insertBasicRole("t019-holder-fault-role", "故障注入角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, "CREATE");
         bindOperator(creator);
         doThrow(new SystemException(90001, "role projection failed"))
             .when(localProjectionDomainService)
@@ -264,7 +260,7 @@ class UserRoleWriteProjectionPgIT {
         Long creator = insertSubject("t019-op-fault-user", "用户故障注入操作者");
         Long creatorRole = insertBasicRole("t019-holder-fault-user", "故障注入角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_USER, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_USER, "CREATE");
         bindOperator(creator);
         long localProjectionsBefore = countLocalProjections(RESOURCE_TYPE_USER);
 
@@ -289,8 +285,8 @@ class UserRoleWriteProjectionPgIT {
         insertUserRole(creator, creatorRole);
         // CREATE + MANAGE（scopeAll 各一行——ck_role_resource_permission_manual_single_operation
         // 限制 MANUAL 来源单 bit；移动门禁经 scopeAll，实例门禁命中已由首用例覆盖）
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, "CREATE");
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, "MANAGE");
         bindOperator(creator);
 
         RoleResp parentA = roleManageAppService.createRole(
@@ -329,7 +325,7 @@ class UserRoleWriteProjectionPgIT {
         Long creator = insertSubject("t019-op-disable", "禁用操作者");
         Long creatorRole = insertBasicRole("t019-holder-disable", "禁用角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_USER, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_USER, "CREATE");
         bindOperator(creator);
 
         // name=null：abstract_user.name 可空，投影以 externalId 兜底
@@ -342,7 +338,7 @@ class UserRoleWriteProjectionPgIT {
         // 目标主体自身持角色 + 类型级授权（先于其首次引擎调用装配）
         Long targetRole = insertBasicRole("t019-holder-target", "目标主体角色");
         insertUserRole(target, targetRole);
-        insertScopeAllRolePerm(targetRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
+        insertScopeAllRolePerm(targetRole, RESOURCE_TYPE_ROLE, "CREATE");
         assertThat(queryGate.hasPermissionByCode(
             TENANT, target, "ROLE", null, "CREATE")).isTrue();
 
@@ -350,7 +346,7 @@ class UserRoleWriteProjectionPgIT {
         Long manager = insertSubject("t019-op-disable-mgr", "禁用管理员");
         Long managerRole = insertBasicRole("t019-holder-disable-mgr", "禁用管理员角色");
         insertUserRole(manager, managerRole);
-        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, ENABLE_BIT,
+        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, "ENABLE",
             ((Number) resourceRow(RESOURCE_TYPE_USER, String.valueOf(target)).get("id")).longValue());
         bindOperator(manager);
         userManageAppService.updateUser(TENANT, new AbstractUserUpdateReq(target, null, false, null, null));
@@ -370,7 +366,7 @@ class UserRoleWriteProjectionPgIT {
         Long creator = insertSubject("t170-op-reject-personal", "个人角色拒绝操作者");
         Long creatorRole = insertBasicRole("t170-holder-reject-personal", "个人角色拒绝操作者角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_ROLE, "CREATE");
         bindOperator(creator);
 
         // createRole 显式拒绝 PERSONAL，复用 ROLE_TYPE_MISMATCH(20022)；不落角色事实
@@ -414,20 +410,20 @@ class UserRoleWriteProjectionPgIT {
             TENANT, abstractUserId, targetRoleId);
     }
 
-    private void insertScopeAllRolePerm(Long roleId, int resourceType, long grantedBits) {
+    private void insertScopeAllRolePerm(Long roleId, int resourceType, String operationCode) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL')",
-            TENANT, roleId, grantedBits, resourceType);
+            TENANT, roleId, operationId(resourceType, operationCode), resourceType);
     }
 
-    private void insertInstanceRolePerm(Long roleId, int resourceType, long grantedBits, long resourceEntityId) {
+    private void insertInstanceRolePerm(Long roleId, int resourceType, String operationCode, long resourceEntityId) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, false, 'MANUAL')",
-            TENANT, roleId, resourceEntityId, grantedBits, resourceType);
+            TENANT, roleId, resourceEntityId, operationId(resourceType, operationCode), resourceType);
     }
 
     private Map<String, Object> resourceRow(int resourceType, String code) {
@@ -458,4 +454,8 @@ class UserRoleWriteProjectionPgIT {
         return count == null ? 0 : count;
     }
 
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
+    }
 }

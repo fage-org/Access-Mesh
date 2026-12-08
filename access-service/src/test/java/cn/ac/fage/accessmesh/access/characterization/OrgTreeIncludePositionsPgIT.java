@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import tools.jackson.databind.json.JsonMapper;
 
 import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
@@ -96,11 +97,8 @@ class OrgTreeIncludePositionsPgIT {
             .header("X-Signature-Timestamp", String.valueOf(ts));
     }
 
-    /** ORG 资源类型值与操作位（schema 种子：CREATE=1 / VIEW=2 预置，VIEW_POSITION=512 扩展码） */
+    /** ORG 资源类型值（操作码经基线种子按业务键解析：CREATE / VIEW 预置，VIEW_POSITION 扩展码） */
     private static final int RESOURCE_TYPE_ORG = 29;
-    private static final long BIT_CREATE = 1L;
-    private static final long BIT_VIEW = 2L;
-    private static final long BIT_VIEW_POSITION = 512L;
 
     /** 固定主体/节点 id（@BeforeEach 全量清理，无跨用例冲突） */
     private static final long ROOT_ID = 9001L;
@@ -194,8 +192,8 @@ class OrgTreeIncludePositionsPgIT {
         return userId;
     }
 
-    /** 插入拥有指定 ORG 操作位 scopeAll 授权的用户（一行一操作，MANUAL 单操作约束）。 */
-    private long insertUserWithOrgGrants(String name, long... bits) {
+    /** 插入拥有指定 ORG 操作的 scopeAll 授权的用户（一行一操作，MANUAL 单操作约束）。 */
+    private long insertUserWithOrgGrants(String name, String... operationCodes) {
         long userId = insertUnprivilegedUser(name);
         jdbc.update(
             "INSERT INTO abstract_user (id, tenant_id, user_type, external_id, name, enabled, extra) "
@@ -208,12 +206,12 @@ class OrgTreeIncludePositionsPgIT {
         jdbc.update(
             "INSERT INTO user_role (tenant_id, abstract_user_id, target_type, target_id) VALUES (?, ?, 'ROLE', ?)",
             TENANT, userId, roleId);
-        for (long bits2 : bits) {
+        for (String operationCode : operationCodes) {
             jdbc.update(
                 "INSERT INTO role_resource_permission "
-                    + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                    + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                     + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL')",
-                TENANT, roleId, bits2, RESOURCE_TYPE_ORG);
+                TENANT, roleId, operationId(RESOURCE_TYPE_ORG, operationCode), RESOURCE_TYPE_ORG);
         }
         return userId;
     }
@@ -287,7 +285,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("默认 false 行为兼容：orgType=1 单类型树、items 包装、默认树单根、无岗位")
     void defaultBehaviorCompatible() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("orgType", 1));
@@ -306,7 +304,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("缺省 orgType（includePositions 未开）→ 10107 ORG_TYPE_REQUIRED 保留")
     void orgTypeRequiredStillEnforced() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-校验用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-校验用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("status", 1));
@@ -318,7 +316,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("includePositions=true 全权用户：岗位作为所属组织子节点返回、自身无下级")
     void mixedTreeIncludesPositionsForPrivilegedCaller() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("includePositions", true));
@@ -338,7 +336,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("否定性验收：仅 ORG:VIEW（无 VIEW_POSITION）→ 响应不含任何 orgType=2 节点，组织轨完好")
     void positionsPrunedForViewOnlyCaller() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-仅VIEW用户", BIT_VIEW);
+        long userId = insertUserWithOrgGrants("组织树-仅VIEW用户", "VIEW");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("includePositions", true));
@@ -372,7 +370,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("引擎技术故障（VIEW_POSITION 判定）→ SystemException 业务码 99999，不得返回裁剪后的树")
     void engineFailureFailsClosedWithBusinessCode() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-故障用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-故障用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         doAnswer(inv -> {
@@ -396,7 +394,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("operationCode=CREATE：门禁按 ORG:CREATE、限默认树（treeConfigId 同时传 → 10008）")
     void createSemanticsForcedDefaultTree() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-CREATE用户", BIT_VIEW, BIT_CREATE);
+        long userId = insertUserWithOrgGrants("组织树-CREATE用户", "VIEW", "CREATE");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("orgType", 1, "operationCode", "CREATE"));
@@ -420,7 +418,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("operationCode=CREATE 无 ORG:CREATE 授权 → 403（门禁真实生效）")
     void createSemanticsEnforcesCreateGate() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-仅VIEW用户", BIT_VIEW);
+        long userId = insertUserWithOrgGrants("组织树-仅VIEW用户", "VIEW");
         String token = login(userId);
 
         MvcResult result = mockMvc.perform(gatewayHeaders(post("/api/access/org/tree"), userId)
@@ -435,7 +433,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("treeConfigId：显式传非默认配置 → 该配置子树；缺省 → 默认树子树（契约字面）；不存在 → 11001")
     void treeConfigScoping() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode alt = tree(userId, Map.of("orgType", 1, "treeConfigId", CFG_ALT_ID));
@@ -456,7 +454,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("无默认树配置且未传 treeConfigId → 11001 fail-closed（禁止静默回退全量）")
     void missingDefaultConfigFailsClosed() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
         jdbc.update("DELETE FROM sys_org_tree_config WHERE id = ?", CFG_DEFAULT_ID);
 
@@ -470,7 +468,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("orgName 剪枝：命中节点保留祖先链、无命中分支剪除（修正原死参数）")
     void orgNamePrunesBranches() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("includePositions", true, "orgName", "后端组"));
@@ -485,7 +483,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("parentOrgId 子树：以该节点为顶层；不在配置子树内 → 空结果（过滤语义）")
     void parentOrgIdSubtreePivot() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("includePositions", true, "parentOrgId", ORG_A_ID));
@@ -510,7 +508,7 @@ class OrgTreeIncludePositionsPgIT {
     void statusFilterIsNodeLevelInMemory() throws Exception {
         long disabledOrgId = 9008L;
         insertOrg(disabledOrgId, "t21-disabled", "停用部门", "1", ORG_A_ID, 0);
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("orgType", 1, "status", 0));
@@ -531,7 +529,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("orgType=2 无 parentOrgId：恒空树（根为组织被类型过滤剔除），不得报 11002")
     void orgType2WithoutPivotIsEmptyTree() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("orgType", 2));
@@ -543,7 +541,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("orgType 白名单 {1,2}：非法值 10008；operationCode 大小写敏感（view 小写拒绝）")
     void orgTypeWhitelistAndOperationCodeCase() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         assertThat(tree(userId, Map.of("orgType", 3)).get("code").asInt())
@@ -555,7 +553,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("根组织真被软删（配置漂移）→ 11002 fail-closed")
     void softDeletedRootFailsClosedWith11002() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
         jdbc.update("UPDATE sys_org SET delete_flag = id WHERE id = ? AND tenant_id = ?", ROOT_ID, TENANT);
 
@@ -567,7 +565,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("岗位裁剪不可被 orgName 旁路：仅 VIEW 用户搜岗位名 → 仍零 orgType=2 节点")
     void pruningCannotBeBypassedByNameFilter() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-仅VIEW用户", BIT_VIEW);
+        long userId = insertUserWithOrgGrants("组织树-仅VIEW用户", "VIEW");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("includePositions", true, "orgName", "Java 工程师"));
@@ -579,7 +577,7 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("岗位裁剪不可被 parentOrgId 旁路：仅 VIEW 用户以岗位 id 透视 → 空结果")
     void pruningCannotBeBypassedByParentOrgIdPivot() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-仅VIEW用户", BIT_VIEW);
+        long userId = insertUserWithOrgGrants("组织树-仅VIEW用户", "VIEW");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("includePositions", true, "parentOrgId", POS_P1_ID));
@@ -610,7 +608,7 @@ class OrgTreeIncludePositionsPgIT {
     void combinedFiltersKeepPivotNodeMatchingName() throws Exception {
         long disabledOrgId = 9009L;
         insertOrg(disabledOrgId, "t21-disabled2", "停用部门", "1", ORG_A_ID, 0);
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of(
@@ -624,11 +622,16 @@ class OrgTreeIncludePositionsPgIT {
     @Test
     @DisplayName("orgName 全不命中：顶层被剪除 → 空结果（不返回裸根骨架）")
     void keywordMissYieldsEmptyResult() throws Exception {
-        long userId = insertUserWithOrgGrants("组织树-全权用户", BIT_VIEW, BIT_VIEW_POSITION);
+        long userId = insertUserWithOrgGrants("组织树-全权用户", "VIEW", "VIEW_POSITION");
         String token = login(userId);
 
         JsonNode body = tree(userId, Map.of("orgType", 1, "orgName", "不存在的名字"));
         assertThat(body.get("code").asInt()).isEqualTo(200);
         assertThat(body.get("data").get("items").size()).isZero();
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
     }
 }

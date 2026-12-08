@@ -4,14 +4,14 @@
 <mapper namespace="cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper">
 
     <select id="selectValidById" resultType="cn.ac.fage.accessmesh.access.type.entity.OperationPermission">
-        SELECT id, tenant_id, resource_type, code, name, binary_bit, inherit_mask,
+        SELECT id, tenant_id, resource_type, code, name,
                created_by, updated_by, deleted_by, created_at, updated_at, deleted_at, delete_flag
         FROM operation_permission
         WHERE tenant_id = #{tenantId} AND id = #{operationId} AND delete_flag = 0
     </select>
 
     <select id="selectValidByIds" resultType="cn.ac.fage.accessmesh.access.type.entity.OperationPermission">
-        SELECT id, tenant_id, resource_type, code, name, binary_bit, inherit_mask,
+        SELECT id, tenant_id, resource_type, code, name,
                created_by, updated_by, deleted_by, created_at, updated_at, deleted_at, delete_flag
         FROM operation_permission
         WHERE tenant_id = #{tenantId} AND delete_flag = 0 AND id IN

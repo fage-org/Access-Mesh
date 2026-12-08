@@ -155,21 +155,21 @@ public class GrantOriginDomainServiceImpl implements GrantOriginDomainService {
 
     @Override
     public void seedAuthorityRootGrants(Long tenantId, Long ownerRoleId, Integer typeValue,
-                                        Collection<Long> operationBits, Long operatorId) {
-        if (operationBits == null || operationBits.isEmpty()) {
+                                        Collection<Long> operationIds, Long operatorId) {
+        if (operationIds == null || operationIds.isEmpty()) {
             return;
         }
         LocalDateTime now = LocalDateTime.now();
-        List<RoleResourcePermission> grants = new ArrayList<>(operationBits.size());
-        for (Long bit : operationBits) {
-            if (bit == null) {
+        List<RoleResourcePermission> grants = new ArrayList<>(operationIds.size());
+        for (Long operationId : operationIds) {
+            if (operationId == null) {
                 continue;
             }
             RoleResourcePermission grant = new RoleResourcePermission();
             grant.setTenantId(tenantId);
             grant.setAbstractRoleId(ownerRoleId);
             grant.setResourceEntityId(null);
-            grant.setGrantedBits(bit);
+            grant.setOperationPermissionId(operationId);
             grant.setResourceType(typeValue);
             grant.setDependOn(null);
             grant.setScopeAll(true);
@@ -200,32 +200,23 @@ public class GrantOriginDomainServiceImpl implements GrantOriginDomainService {
             log.info("owner migration: cleared {} AUTHORITY_ROOT row(s) of typeValue={} (affected roles: {})",
                 existingRoots.size(), typeValue, affectedRoleIds);
         }
-        Set<Long> operationBits = operationPermissionDomainService
+        Set<Long> operationIds = operationPermissionDomainService
             .selectByTenantAndResourceTypes(tenantId, Set.of(typeValue)).stream()
-            .map(OperationPermission::getBinaryBit)
-            .filter(bit -> bit != null && bit > 0)
+            .map(OperationPermission::getId)
             .collect(Collectors.toCollection(LinkedHashSet::new));
-        seedAuthorityRootGrants(tenantId, newOwnerRoleId, typeValue, operationBits, operatorId);
+        seedAuthorityRootGrants(tenantId, newOwnerRoleId, typeValue, operationIds, operatorId);
         return affectedRoleIds;
     }
 
     @Override
-    public Set<Long> migrateOperationAuthorityRootGrants(Long tenantId, Long ownerRoleId, Integer typeValue,
-                                                         Long fromBit, Long toBit, Long operatorId) {
-        Set<Long> affectedRoleIds = softDeleteAuthorityRootsOfBit(tenantId, typeValue, fromBit);
-        seedAuthorityRootGrants(tenantId, ownerRoleId, typeValue, List.of(toBit), operatorId);
-        return affectedRoleIds;
-    }
-
-    @Override
-    public Set<Long> removeOperationAuthorityRootGrants(Long tenantId, Map<Integer, Set<Long>> bitsByTypeValue) {
-        if (bitsByTypeValue == null || bitsByTypeValue.isEmpty()) {
+    public Set<Long> removeOperationAuthorityRootGrants(Long tenantId, Map<Integer, Set<Long>> operationIdsByTypeValue) {
+        if (operationIdsByTypeValue == null || operationIdsByTypeValue.isEmpty()) {
             return Set.of();
         }
         List<RoleResourcePermission> roots = roleResourcePermissionMapper
-            .selectValidAuthorityRootsByTypes(tenantId, bitsByTypeValue.keySet()).stream()
-            .filter(row -> bitsByTypeValue.getOrDefault(row.getResourceType(), Set.of())
-                .contains(row.getGrantedBits()))
+            .selectValidAuthorityRootsByTypes(tenantId, operationIdsByTypeValue.keySet()).stream()
+            .filter(row -> operationIdsByTypeValue.getOrDefault(row.getResourceType(), Set.of())
+                .contains(row.getOperationPermissionId()))
             .toList();
         return softDeleteAuthorityRoots(tenantId, roots);
     }
@@ -241,14 +232,6 @@ public class GrantOriginDomainServiceImpl implements GrantOriginDomainService {
                 "类型授权根角色已停用: " + displayKey);
         }
         return roleId;
-    }
-
-    private Set<Long> softDeleteAuthorityRootsOfBit(Long tenantId, Integer typeValue, Long bit) {
-        List<RoleResourcePermission> roots = roleResourcePermissionMapper
-            .selectValidAuthorityRootsByTypes(tenantId, Set.of(typeValue)).stream()
-            .filter(row -> Objects.equals(row.getGrantedBits(), bit))
-            .toList();
-        return softDeleteAuthorityRoots(tenantId, roots);
     }
 
     private Set<Long> softDeleteAuthorityRoots(Long tenantId, List<RoleResourcePermission> roots) {

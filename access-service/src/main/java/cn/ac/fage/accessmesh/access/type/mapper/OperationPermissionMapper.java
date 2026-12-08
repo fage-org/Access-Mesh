@@ -12,8 +12,8 @@ import java.util.Set;
  * 操作权限数据访问接口
  * <p>
  * 提供操作权限表的基础CRUD操作和自定义查询方法。
- * 操作权限定义了资源可执行的操作类型，使用位运算进行权限匹配。
- * 支持按位掩码查询和批量软删除操作。
+ * 操作权限定义了资源可执行的操作类型，授权行与依赖图以 ID 引用操作（T-ACCESS-172）。
+ * 支持按类型/编码查询和批量软删除操作。
  * </p>
  */
 public interface OperationPermissionMapper extends BaseMapper<OperationPermission> {

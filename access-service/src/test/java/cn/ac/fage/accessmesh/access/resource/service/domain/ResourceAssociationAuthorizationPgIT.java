@@ -7,6 +7,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.resource.service.ResourceEntitySyncAppService;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
@@ -89,8 +90,8 @@ class ResourceAssociationAuthorizationPgIT {
             INSERT INTO resource_type_relation(tenant_id,parent_type_id,child_type_id,relation_kind) VALUES
               (1,91001,91002,'ASSOCIATION_PARENT'),
               (1,91001,91003,'ASSOCIATION_PARENT');
-            INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES
-              (1,9101,'VIEW','view',2,0),(1,9102,'VIEW','view',2,0),(1,9103,'VIEW','view',2,0),(1,9102,'UPDATE','update',4,0);
+            INSERT INTO operation_permission(tenant_id,resource_type,code,name) VALUES
+              (1,9101,'VIEW','view'),(1,9102,'VIEW','view'),(1,9103,'VIEW','view'),(1,9102,'UPDATE','update');
             INSERT INTO resource_entity(id,tenant_id,resource_type,code,name,source_entity_id) VALUES
               (63001,1,9101,'report-a','A','a-id'),(63002,1,9101,'report-b','B','b-id'),
               (63101,1,9102,'field-a','amount','fa-id'),(63102,1,9102,'field-b','amount','fb-id'),
@@ -108,21 +109,20 @@ class ResourceAssociationAuthorizationPgIT {
         jdbc.update("INSERT INTO user_role(tenant_id,abstract_user_id,target_type,target_id) VALUES(1,61001,'ROLE',62001),(1,61002,'ROLE',62002)");
         for (String managementType : List.of("ROLE", "RESOURCE")) {
             int type = jdbc.queryForObject("SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_key='resource_type' AND type_code=? AND delete_flag=0", Integer.class, managementType);
-            long bit = jdbc.queryForObject("SELECT binary_bit FROM operation_permission WHERE tenant_id=1 AND resource_type=? AND code='MANAGE' AND delete_flag=0", Long.class, type);
-            permission(OPERATOR_ROLE, type, null, bit, null, false);
+            permission(OPERATOR_ROLE, type, null, "MANAGE", null, false);
         }
-        for (int type : List.of(9101,9102,9103)) permission(OPERATOR_ROLE, type, null, 2, null, true);
+        for (int type : List.of(9101,9102,9103)) permission(OPERATOR_ROLE, type, null, "VIEW", null, true);
         AccessRequestContext.bind(RequestContext.user(1L, OPERATOR));
     }
 
     @AfterEach void clear() { AccessRequestContext.clear(); }
 
     @Test void shouldFilterDirectAndDependentFactsByOwnershipAndWholeTypeReference() {
-        long pa = permission(READER_ROLE, 9101, A, 2, null, false);
-        permission(READER_ROLE, 9101, B, 2, null, false);
-        permission(READER_ROLE, 9102, FA, 2, pa, false);
-        permission(READER_ROLE, 9102, FB, 2, null, false);
-        permission(READER_ROLE, 9103, X, 2, null, false);
+        long pa = permission(READER_ROLE, 9101, A, "VIEW", null, false);
+        permission(READER_ROLE, 9101, B, "VIEW", null, false);
+        permission(READER_ROLE, 9102, FA, "VIEW", pa, false);
+        permission(READER_ROLE, 9102, FB, "VIEW", null, false);
+        permission(READER_ROLE, 9103, X, "VIEW", null, false);
         assertThat(scope(A, FIELD).items()).extracting(QueryScopesResp.ScopeItem::resourceCode).containsExactly("field-a");
         assertThat(scope(B, FIELD).items()).extracting(QueryScopesResp.ScopeItem::resourceCode).containsExactly("field-b");
         assertThat(scope(A, SCOPE).items()).extracting(QueryScopesResp.ScopeItem::resourceCode).containsExactly("region-x");
@@ -130,9 +130,9 @@ class ResourceAssociationAuthorizationPgIT {
     }
 
     @Test void shouldProjectExclusiveAllAsCurrentOwnerInstancesAndKeepSharedAllMeaning() {
-        permission(READER_ROLE, 9101, A, 2, null, false);
-        permission(READER_ROLE, 9102, null, 2, null, false);
-        permission(READER_ROLE, 9103, null, 2, null, false);
+        permission(READER_ROLE, 9101, A, "VIEW", null, false);
+        permission(READER_ROLE, 9102, null, "VIEW", null, false);
+        permission(READER_ROLE, 9103, null, "VIEW", null, false);
         assertThat(scope(A, FIELD).scopeMode()).isEqualTo(ScopeMode.INSTANCE);
         assertThat(scope(A, FIELD).items()).extracting(QueryScopesResp.ScopeItem::resourceCode).containsExactly("field-a");
         assertThat(scope(A, SCOPE).scopeMode()).isEqualTo(ScopeMode.ALL);
@@ -143,7 +143,7 @@ class ResourceAssociationAuthorizationPgIT {
     }
 
     @Test void shouldCheckAssociationsBeforeBroadGrantShortCircuitAndKeepClausePairing() {
-        permission(READER_ROLE, 9102, null, 2, null, false);
+        permission(READER_ROLE, 9102, null, "VIEW", null, false);
         var parent = parent(A);
         var results = engine.execute(new QueryRequest(1L, new User(READER), CallerContext.of("127.0.0.1"), ReadOptions.defaults(), List.of(
             decision("a", FIELD, "VIEW", new ByEntityId(FA), parent),
@@ -154,7 +154,7 @@ class ResourceAssociationAuthorizationPgIT {
         assertThat(((DecisionResult) results.orderedResults().get(1)).reason()).isEqualTo(DecisionResult.Reason.RESOURCE_NOT_IN_PARENT_CONTEXT);
         assertThat(((DecisionResult) results.orderedResults().get(2)).outcome()).isEqualTo(DecisionResult.Decision.DENY);
         jdbc.update("DELETE FROM role_resource_permission WHERE abstract_role_id=? AND resource_type=9102", READER_ROLE);
-        permission(READER_ROLE, 9102, null, 4, null, false);
+        permission(READER_ROLE, 9102, null, "UPDATE", null, false);
         var mixed = QueryItem.decision("mixed", new TargetSet(List.of(
             new TargetClause(new TypeOperation(FIELD,"VIEW"), new ByEntityId(FA)),
             new TargetClause(new TypeOperation(FIELD,"UPDATE"), new ByEntityId(FB))), Inheritance.SELF, TypeFallback.ALLOW, parent), OutputSpec.minimal());
@@ -175,16 +175,16 @@ class ResourceAssociationAuthorizationPgIT {
     }
 
     @Test void shouldClearOnlySpecificParentChildrenOnUnbindAndNotRestoreThemOnRebind() {
-        long pa = permission(READER_ROLE,9101,A,2,null,false);
-        long pb = permission(READER_ROLE,9101,B,2,null,false);
-        long all = permission(READER_ROLE,9101,null,2,null,false);
-        long scoped = permission(READER_ROLE,9103,X,2,pa,false);
-        long scopedAll = permission(READER_ROLE,9103,null,2,pa,false);
-        long other = permission(READER_ROLE,9103,X,2,pb,false);
-        long sharedParent = permission(READER_ROLE,9103,X,2,all,false);
-        long direct = permission(READER_ROLE,9103,X,2,null,false);
-        long broad = permission(READER_ROLE,9103,null,2,null,false);
-        long field = permission(READER_ROLE,9102,FA,2,pa,false);
+        long pa = permission(READER_ROLE,9101,A,"VIEW",null,false);
+        long pb = permission(READER_ROLE,9101,B,"VIEW",null,false);
+        long all = permission(READER_ROLE,9101,null,"VIEW",null,false);
+        long scoped = permission(READER_ROLE,9103,X,"VIEW",pa,false);
+        long scopedAll = permission(READER_ROLE,9103,null,"VIEW",pa,false);
+        long other = permission(READER_ROLE,9103,X,"VIEW",pb,false);
+        long sharedParent = permission(READER_ROLE,9103,X,"VIEW",all,false);
+        long direct = permission(READER_ROLE,9103,X,"VIEW",null,false);
+        long broad = permission(READER_ROLE,9103,null,"VIEW",null,false);
+        long field = permission(READER_ROLE,9102,FA,"VIEW",pa,false);
         assertThat(scope(A,SCOPE,ListGrantRead.ROLE_SNAPSHOT).scopeMode()).isEqualTo(ScopeMode.ALL);
         new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
             publishReferences(List.of(),1);
@@ -201,7 +201,7 @@ class ResourceAssociationAuthorizationPgIT {
     }
 
     @Test void shouldKeepNoParentItemsIndependentInMixedRequests() {
-        permission(READER_ROLE,9102,null,2,null,false);
+        permission(READER_ROLE,9102,null,"VIEW",null,false);
         var output = new OutputSpec(FactDetail.RAW_AND_KEPT,true,true,false,PresentationExpansion.NONE,Set.of(),false);
         var scoped = QueryItem.facts("scoped",new TargetSet(List.of(new TargetClause(new TypeOperation(FIELD,"VIEW"),new ByEntityId(FA))),
             Inheritance.SELF,TypeFallback.ALLOW,parent(A)),Evaluation.full(),output);
@@ -215,8 +215,8 @@ class ResourceAssociationAuthorizationPgIT {
     }
 
     @Test void shouldStopInheritedChecksAndPresentationAtForeignOrDisabledNodes() {
-        permission(READER_ROLE,9101,A,2,null,false);
-        permission(READER_ROLE,9102,FA,2,null,false);
+        permission(READER_ROLE,9101,A,"VIEW",null,false);
+        permission(READER_ROLE,9102,FA,"VIEW",null,false);
         jdbc.update("UPDATE resource_entity SET parent_id=? WHERE id=?",FA,FB);
         jdbc.update("INSERT INTO resource_entity(id,tenant_id,resource_type,code,name,source_entity_id,parent_id) VALUES(63103,1,9102,'field-child','child','fc-id',?)",FB);
         jdbc.update("INSERT INTO resource_association(tenant_id,primary_resource_id,exclusive_resource_id) VALUES(1,?,63103)",A);
@@ -236,10 +236,10 @@ class ResourceAssociationAuthorizationPgIT {
     }
 
     @Test void shouldFilterCachedInstanceFactsOnDisableAndDeleteOwnedGrantsOnPrimaryDeletion() {
-        long pa = permission(READER_ROLE,9101,A,2,null,false);
-        long field = permission(READER_ROLE,9102,FA,2,pa,false);
-        long region = permission(READER_ROLE,9103,X,2,pa,false);
-        long shared = permission(READER_ROLE,9103,X,2,null,false);
+        long pa = permission(READER_ROLE,9101,A,"VIEW",null,false);
+        long field = permission(READER_ROLE,9102,FA,"VIEW",pa,false);
+        long region = permission(READER_ROLE,9103,X,"VIEW",pa,false);
+        long shared = permission(READER_ROLE,9103,X,"VIEW",null,false);
         assertThat(scope(A,FIELD,ListGrantRead.ROLE_SNAPSHOT).scopeMode()).isEqualTo(ScopeMode.INSTANCE);
         jdbc.update("UPDATE resource_entity SET status=0 WHERE id=?",FA);
         assertThat(scope(A,FIELD,ListGrantRead.ROLE_SNAPSHOT).scopeMode()).isEqualTo(ScopeMode.DENIED);
@@ -302,9 +302,10 @@ class ResourceAssociationAuthorizationPgIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE abstract_role_id=? AND resource_type=9103 AND delete_flag=0",Long.class,READER_ROLE)).isZero();
     }
 
-    private long permission(long role, int type, Long entity, long bit, Long parent, boolean canGrant) {
-        return jdbc.queryForObject("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_type,resource_entity_id,granted_bits,depend_on,scope_all,can_grant) VALUES(1,?,?,?,?,?,?,?) RETURNING id",
-            Long.class,role,type,entity,bit,parent,entity==null,canGrant);
+    /** 授权行引用 operation_permission.id（T-ACCESS-172）：操作按（类型, 编码）解析。 */
+    private long permission(long role, int type, Long entity, String operationCode, Long parent, boolean canGrant) {
+        return jdbc.queryForObject("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_type,resource_entity_id,operation_permission_id,depend_on,scope_all,can_grant) VALUES(1,?,?,?,?,?,?,?) RETURNING id",
+            Long.class,role,type,entity,OperationFixtures.operationId(jdbc,1L,type,operationCode),parent,entity==null,canGrant);
     }
     private boolean active(long id) { return jdbc.queryForObject("SELECT delete_flag=0 FROM role_resource_permission WHERE id=?",Boolean.class,id); }
     private ParentRequirement parent(long id) { return new ParentRequirement(REPORT,new ByEntityId(id),Set.of("VIEW")); }

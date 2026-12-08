@@ -7,6 +7,7 @@ import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntitySyncScope;
 
 import cn.ac.fage.accessmesh.access.infrastructure.credential.service.domain.ServiceCredentialDomainService;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.sync.dto.*;
 import cn.ac.fage.accessmesh.perm.common.dto.req.SyncVersionRef;
 import cn.ac.fage.accessmesh.perm.common.dto.req.PermissionManifestReq;
@@ -149,7 +150,7 @@ class RegistrationCoordinatorPgIT {
         int type=nextType++; String code="SDK_"+type; String source="sdk-"+UUID.randomUUID();
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(?,?,'sdk')",tenant,source);
         jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES(?,'resource_type',?,?,'sdk','SYNC',?)",tenant,code,type,source);
-        jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(?,?,'VIEW','View',2,0)",tenant,type);
+        OperationFixtures.insertOperation(jdbc, tenant, type, "VIEW");
         var credential=credentials.issue(tenant,source,null,100L);
         return new Fixture(new RegistrationTarget(tenant,source,credential.entity().getCredentialId(),credential.plainSecret()),code,type);
     }

@@ -3,7 +3,7 @@ doc_type: design
 title: 公共 Redis 事务锁与后端并发接入规范
 status: adopted
 domain: common
-last_reviewed: 2026-12-08（T-ACCESS-171：明示例外扩到外部角色同步的删除清理；类型定义删除对全部类型键取 RESOURCE_ENTITY 锁）；此前 2026-12-07（T-ACCESS-171：登记统一资源删除入口的取锁位置，与外部主体同步删除清理「锁先于首次读取」的明示例外）；此前 2026-12-07（T-ACCESS-170：SYS_MENU 退出联合锁序；deleteRoles 的 RESOURCE_ENTITY 锁先于一切 resource_entity 写；用户删除两条路径的取锁要求）；此前 2026-12-06
+last_reviewed: 2026-12-08（T-ACCESS-172：操作删除、蕴含边 add/remove 纳入 RESOURCE_ENTITY 锁内直查数据库口径，OperationImplicationMapper 读语句加 flushCache="true"）；此前 2026-12-08（T-ACCESS-171：明示例外扩到外部角色同步的删除清理；类型定义删除对全部类型键取 RESOURCE_ENTITY 锁）；此前 2026-12-07（T-ACCESS-171：登记统一资源删除入口的取锁位置，与外部主体同步删除清理「锁先于首次读取」的明示例外）；此前 2026-12-07（T-ACCESS-170：SYS_MENU 退出联合锁序；deleteRoles 的 RESOURCE_ENTITY 锁先于一切 resource_entity 写；用户删除两条路径的取锁要求）；此前 2026-12-06
 ---
 
 # 公共 Redis 事务锁与后端并发接入规范
@@ -119,7 +119,7 @@ OAuth2 客户端、条件、互斥规则以及类型编辑，在更新前通过 
 
 ### 类型与岗位的读取时机
 
-类型的 selectValidById/selectValidByIds/selectByTypeKeyAndCode 明确清理 MyBatis 会话缓存；类型编辑在所需树锁之后再锁定有效类型行。操作 create/update 在 RESOURCE_ENTITY 锁内直接读取类型身份，写入口不使用 TYPE_VALUE 缓存确定目标；只读查询仍可使用原解析缓存。所有者指针与授权根变更继续由原事务共同维护。
+类型的 selectValidById/selectValidByIds/selectByTypeKeyAndCode/selectByTypeKeyAndCodes 明确清理 MyBatis 会话缓存；类型编辑在所需树锁之后再锁定有效类型行。操作 create/update/remove 与操作蕴含边 add/remove 在 RESOURCE_ENTITY 锁内直接读取类型身份，写入口不使用 TYPE_VALUE/TYPE_CODE 缓存确定目标；`OperationImplicationMapper` 锁内判环与删除守卫查询同样标 `flushCache="true"` 防止命中锁前权限门禁留下的 MyBatis 一级缓存；只读查询仍可使用原解析缓存。所有者指针与授权根变更继续由原事务共同维护。
 
 资源、角色、主体的 single/FULL 同步及管理主体创建，通过 `TypeResolutionService.resolveTypeValueFromDatabase` 确定持久化类型值。该共享入口复用清会话缓存的 Mapper，不读写 TYPE_VALUE；已有业务锁仍由调用方先取得。类型删除提交后的旧读取可能迟到回填缓存，短 TTL 只限制读取陈旧时间，不能修复引用旧 typeValue 的已落库事实，因此这类写入不能使用读取缓存。管理资源创建已消费所有权守卫返回的数据库类型行，操作写入已直接读取类型行，保持原实现；预置不可删除类型的固定图解析不扩大改造。只读类型缓存及其剩余 TTL 协议保留。
 

@@ -1,7 +1,8 @@
 package cn.ac.fage.accessmesh.access.grant.service.domain;
 
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
+import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.query.OperationDefinition;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp;
@@ -20,6 +21,7 @@ import cn.ac.fage.accessmesh.access.resource.dto.resp.AutoGrantExplainResp.Decla
 import cn.ac.fage.accessmesh.access.resource.entity.PermissionDependencyDeclaration;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
+import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyOperationIds;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.rule.entity.PermissionCondition;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
@@ -88,6 +90,9 @@ public class AutoGrantInsightDomainService {
     private final TypeResolutionService typeResolutionService;
     private final PermissionGrantPlanDomainService planDomainService;
 
+    /** resource_entity.status 停用值（0=停用 1=启用）。 */
+    private static final int RESOURCE_STATUS_DISABLED = 0;
+
     public AutoGrantInsightDomainService(RoleResourcePermissionMapper rolePermissionMapper,
             AutoGrantDerivation derivation, DependencyCompilationDomainService compilation,
             ResourceEntityDomainService resourceEntities, OperationPermissionDomainService operations,
@@ -105,17 +110,22 @@ public class AutoGrantInsightDomainService {
 
     // ===== 嵌套视图与输出类型 =====
 
-    /** 租户级编译图快照（边 + 端点类型 + 操作定义 + 声明行；explain/preview/对账共用装载）。 */
+    /**
+     * 租户级编译图快照（边 + 端点类型 + 各类型操作目录 + 停用资源 + 声明行；explain/preview/对账共用装载）。
+     * 停用资源（status = 0）暂停作为传播节点，口径与物化器一致（重构方案 §5.3）。
+     */
     public record TenantGraph(List<DependencyEdge> edges,
                               Map<Long, Integer> resourceTypeByEntity,
-                              List<OperationPermission> operations,
+                              Map<Integer, OperationCatalog> catalogs,
+                              Set<Long> pausedResourceIds,
                               List<PermissionDependencyDeclaration> declarations) {}
 
-    /** 事实键渲染上下文（资源行/类型值索引/类型编码/条件行）。 */
+    /** 事实键渲染上下文（资源行/类型值索引/类型编码/条件行/脱离当前编译图的孤立行操作码兜底）。 */
     record RenderContext(Map<Long, ResourceEntity> resourceById,
                          Map<Long, Integer> resourceTypeByEntity,
                          Map<Integer, String> resourceTypeCodeByValue,
-                         Map<Long, PermissionCondition> conditionById) {}
+                         Map<Long, PermissionCondition> conditionById,
+                         Map<Long, String> fallbackOperationCodeById) {}
 
     /** 单角色自动授权一致视图：行事实 + 编译图 + 渲染上下文。 */
     public record AutoGrantView(List<RoleResourcePermission> rows,
@@ -125,7 +135,8 @@ public class AutoGrantInsightDomainService {
                                 RenderContext render) {}
 
     /** explain 目标事实（AppService 解析业务键后传入；conditionId=null 表示无条件变体）。 */
-    public record ExplainTargetFact(Long resourceEntityId, long operationBit, Long conditionId, FactKey factKey) {}
+    public record ExplainTargetFact(Long resourceEntityId, long operationPermissionId, Long conditionId,
+                                    FactKey factKey) {}
 
     /** explain 输出限额（契约 §12.3.1：只限制输出，不影响完整推导）。 */
     public record ExplainLimits(int maxDepth, int maxNodes, int maxEdges) {}
@@ -155,9 +166,10 @@ public class AutoGrantInsightDomainService {
     /** 装载租户编译图（边 + 端点类型 + 操作定义 + 声明行），分批防参数上限。 */
     public TenantGraph loadTenantGraph(Long tenantId) {
         List<DependencyEdge> edges = compilation.loadCompiledEdges(tenantId).stream()
-            .map(e -> new DependencyEdge(e.sourceId(), e.targetId(), e.sourceOperationBits(), e.requiredOperationBits()))
+            .map(e -> new DependencyEdge(e.sourceId(), e.targetId(), e.sourceOperationId(), e.requiredOperationId()))
             .toList();
         Map<Long, Integer> resourceTypeByEntity = new HashMap<>();
+        Set<Long> pausedResourceIds = new LinkedHashSet<>();
         Set<Long> endpoints = new LinkedHashSet<>();
         edges.forEach(edge -> {
             endpoints.add(edge.sourceId());
@@ -167,11 +179,15 @@ public class AutoGrantInsightDomainService {
         SqlBatches.forEach(endpointList, batch -> {
             for (var entity : resourceEntities.selectValidByIds(tenantId, new LinkedHashSet<>(batch))) {
                 resourceTypeByEntity.put(entity.getId(), entity.getResourceType());
+                if (Integer.valueOf(RESOURCE_STATUS_DISABLED).equals(entity.getStatus())) {
+                    pausedResourceIds.add(entity.getId());
+                }
             }
         });
-        List<OperationPermission> operationRows = resourceTypeByEntity.isEmpty() ? List.of()
-            : operations.selectByTenantAndResourceTypes(tenantId, new HashSet<>(resourceTypeByEntity.values()));
-        return new TenantGraph(edges, resourceTypeByEntity, operationRows, compilation.loadDeclarations(tenantId));
+        Map<Integer, OperationCatalog> catalogs = resourceTypeByEntity.isEmpty() ? Map.of()
+            : operations.selectCatalogsByResourceTypes(tenantId, new HashSet<>(resourceTypeByEntity.values()));
+        return new TenantGraph(edges, resourceTypeByEntity, catalogs, pausedResourceIds,
+            compilation.loadDeclarations(tenantId));
     }
 
     /**
@@ -221,7 +237,25 @@ public class AutoGrantInsightDomainService {
         Map<Long, PermissionCondition> conditionById = conditionIds.isEmpty() ? Map.of()
             : conditionDomainService.selectValidConditionsByIds(tenantId, conditionIds).stream()
                 .collect(Collectors.toMap(PermissionCondition::getId, Function.identity()));
-        return new RenderContext(resourceById, typeByEntity, typeCodeByValue, conditionById);
+        // 脱离当前编译图的孤立 AUTO_DEP 行：其资源类型可能不在 graph.catalogs() 内，按行操作 ID 兜底反查操作码
+        Set<Long> missingOpIds = rows.stream()
+            .filter(row -> row.getOperationPermissionId() != null)
+            .filter(row -> {
+                OperationCatalog catalog = row.getResourceType() == null ? null : graph.catalogs().get(row.getResourceType());
+                return catalog == null || !catalog.operations().containsKey(row.getOperationPermissionId());
+            })
+            .map(RoleResourcePermission::getOperationPermissionId)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<Long, String> fallbackOperationCodeById = new HashMap<>();
+        if (!missingOpIds.isEmpty()) {
+            SqlBatches.forEach(new ArrayList<>(missingOpIds), batch -> {
+                for (OperationPermission op : operations.selectValidByIds(tenantId, new LinkedHashSet<>(batch))) {
+                    fallbackOperationCodeById.put(op.getId(), op.getCode());
+                }
+            });
+        }
+        return new RenderContext(resourceById, typeByEntity, typeCodeByValue, conditionById,
+            Map.copyOf(fallbackOperationCodeById));
     }
 
     // ===== explain：共享 DAG 计算 =====
@@ -236,7 +270,8 @@ public class AutoGrantInsightDomainService {
         AutoGrantView view = loadAutoGrantView(tenantId, roleId);
         List<Fact> seedFacts = view.seeds().stream().map(AutoGrantFacts::factOf).toList();
         AutoGrantDerivation.Result derived = derivation.derive(seedFacts,
-            view.graph().resourceTypeByEntity(), view.graph().edges(), view.graph().operations());
+            view.graph().resourceTypeByEntity(), view.graph().edges(), view.graph().catalogs(),
+            view.graph().pausedResourceIds());
         Set<Fact> desired = new HashSet<>(derived.desiredFacts());
         Map<Fact, Set<Fact>> predecessors = derived.directPredecessors();
 
@@ -255,7 +290,7 @@ public class AutoGrantInsightDomainService {
                 .filter(fact -> !desired.contains(fact))
                 .forEach(universe::add);
         } else {
-            backwardClosure(new Fact(target.resourceEntityId(), target.operationBit(), target.conditionId()),
+            backwardClosure(new Fact(target.resourceEntityId(), target.operationPermissionId(), target.conditionId()),
                 predecessors, universe);
         }
 
@@ -267,7 +302,7 @@ public class AutoGrantInsightDomainService {
             // target 模式目标保底入选（2026-09-21 贴回外评拍板）：截断只挤祖先，不把用户
             // 查询的目标本身挤出输出——目标恒在反向闭包与深度候选内（闭包起点即目标），
             // 未入选只可能因名额被祖先占满，替换最后一个名额
-            Fact targetFact = new Fact(target.resourceEntityId(), target.operationBit(), target.conditionId());
+            Fact targetFact = new Fact(target.resourceEntityId(), target.operationPermissionId(), target.conditionId());
             if (depthEligible.contains(targetFact) && !outputNodes.contains(targetFact)) {
                 List<Fact> pinned = new ArrayList<>(outputNodes);
                 pinned.remove(pinned.size() - 1);
@@ -331,7 +366,7 @@ public class AutoGrantInsightDomainService {
             roots.addAll(participatingSeeds);
             actualFacts.stream().filter(fact -> !desired.contains(fact)).forEach(roots::add);
         } else {
-            roots.add(new Fact(target.resourceEntityId(), target.operationBit(), target.conditionId()));
+            roots.add(new Fact(target.resourceEntityId(), target.operationPermissionId(), target.conditionId()));
         }
         Set<Fact> eligible = new TreeSet<>();
         Deque<Fact> frontier = new ArrayDeque<>();
@@ -367,20 +402,12 @@ public class AutoGrantInsightDomainService {
             long totalEdgeCount, boolean truncated, List<Fact> seedFacts, ExplainTargetFact target) {
         Set<Fact> desired = new HashSet<>(derived.desiredFacts());
         Set<Fact> seedFactSet = new HashSet<>(seedFacts);
-        // 操作有效位索引（触发判定与推导核心同口径：NULL 触发=任意；定义缺失回退位本身）
-        Map<String, Long> effectiveBits = new HashMap<>();
-        for (OperationPermission operation : view.graph().operations()) {
-            if (operation.getResourceType() != null && operation.getBinaryBit() != null) {
-                effectiveBits.put(operationIndexKey(operation.getResourceType(), operation.getBinaryBit()),
-                    OperationPermissionUtils.effectiveBits(operation));
-            }
-        }
         // nodeKey：输出节点按渲染元组排序分配 n1..（响应内引用；全集总数另报）
         Map<Fact, FactKey> rendered = new HashMap<>();
         for (Fact fact : outputNodes) {
             // 目标可能不在授权行或依赖图中；沿用 AppService 已解析的完整身份。
             boolean isTarget = target != null && fact.equals(
-                new Fact(target.resourceEntityId(), target.operationBit(), target.conditionId()));
+                new Fact(target.resourceEntityId(), target.operationPermissionId(), target.conditionId()));
             rendered.put(fact, isTarget ? target.factKey() : renderFact(view, null, fact));
         }
         List<Fact> ordered = new ArrayList<>(outputNodes);
@@ -399,7 +426,7 @@ public class AutoGrantInsightDomainService {
                 view.autoDepByFact().getOrDefault(fact, List.of()).stream()
                     .map(RoleResourcePermission::getId).toList()));
         }
-        // 声明索引：编译键（源实体+目标实体+COALESCE 触发位）→ RESOLVED 声明
+        // 声明索引：编译键（源实体+目标实体+触发操作）→ RESOLVED 声明
         Map<String, List<PermissionDependencyDeclaration>> declarationsByCompileKey = new HashMap<>();
         for (PermissionDependencyDeclaration declaration : view.graph().declarations()) {
             if (!PermissionDependencyDeclaration.COMPILE_STATUS_RESOLVED.equals(declaration.getCompileStatus())
@@ -407,29 +434,31 @@ public class AutoGrantInsightDomainService {
                 continue;
             }
             declarationsByCompileKey.computeIfAbsent(compileKey(declaration.getSourceResourceId(),
-                declaration.getTargetResourceId(), declaration.getSourceOperationBits()),
+                declaration.getTargetResourceId(), declaration.getSourceOperationId()),
                 key -> new ArrayList<>()).add(declaration);
         }
         List<AutoGrantExplainResp.Edge> edges = new ArrayList<>(outputEdges.size());
         for (Map.Entry<Fact, Fact> edge : outputEdges) {
             List<PermissionDependencyDeclaration> refs = new ArrayList<>();
             for (DependencyEdge graphEdge : view.graph().edges()) {
+                // 编译图每条目标操作一行边：只取推导出本边目标事实的那条编译边
                 if (!Objects.equals(graphEdge.sourceId(), edge.getKey().resourceEntityId())
-                    || !Objects.equals(graphEdge.targetId(), edge.getValue().resourceEntityId())) {
+                    || !Objects.equals(graphEdge.targetId(), edge.getValue().resourceEntityId())
+                    || !Objects.equals(graphEdge.requiredOperationId(),
+                        edge.getValue().operationPermissionId())) {
                     continue;
                 }
-                if (graphEdge.sourceOperationBits() == null || triggers(edge.getKey(),
-                        graphEdge.sourceOperationBits(), view, effectiveBits)) {
-                    // 同编译键（源+目标+触发）多条声明的目标位被编译器 OR 聚合到一条边——
-                    // 声明引用必须过滤到「声明了本边目标操作位」的原始声明，否则同键的
-                    // READ/DELETE 声明会同时挂到两条推导边上（来源解释失真）；编译边层过滤
-                    // 无效（聚合后位已合并），只能逐条原始声明按位判定
-                    long targetOperationBit = edge.getValue().operationBit();
+                if (graphEdge.sourceOperationId() == null
+                    || covers(edge.getKey(), graphEdge.sourceOperationId(), view)) {
+                    // 同编译键（源+目标+触发）的多条声明按目标操作拆到不同编译边——
+                    // 声明引用只取声明了本边目标操作的原始声明，否则同键的 READ/DELETE
+                    // 声明会同时挂到两条推导边上（来源解释失真）
+                    Long targetOperationId = edge.getValue().operationPermissionId();
                     refs.addAll(declarationsByCompileKey.getOrDefault(
-                        compileKey(graphEdge.sourceId(), graphEdge.targetId(), graphEdge.sourceOperationBits()),
+                        compileKey(graphEdge.sourceId(), graphEdge.targetId(), graphEdge.sourceOperationId()),
                         List.of()).stream()
-                        .filter(declaration -> declaration.getRequiredOperationBits() != null
-                            && (declaration.getRequiredOperationBits() & targetOperationBit) != 0L)
+                        .filter(declaration -> DependencyOperationIds.contains(
+                            declaration.getRequiredOperationIds(), targetOperationId))
                         .toList());
                 }
             }
@@ -444,19 +473,10 @@ public class AutoGrantInsightDomainService {
             universe.size(), totalEdgeCount, truncated, driftDetected);
     }
 
-    /** 触发判定（与推导核心同口径）：源事实操作有效位与触发位按位与命中。 */
-    private boolean triggers(Fact from, long triggerBits, AutoGrantView view, Map<String, Long> effectiveBits) {
-        Integer typeValue = view.render().resourceTypeByEntity().get(from.resourceEntityId());
-        if (typeValue == null) {
-            return (from.operationBit() & triggerBits) != 0L;
-        }
-        Long effective = effectiveBits.get(operationIndexKey(typeValue, from.operationBit()));
-        long bits = effective == null ? from.operationBit() : effective;
-        return (bits & triggerBits) != 0L;
-    }
-
-    private static String operationIndexKey(Integer resourceType, long binaryBit) {
-        return resourceType + ":" + binaryBit;
+    /** 触发判定（与推导核心同一实现，保证解释归因与推导不分歧）：见 {@link AutoGrantDerivation#covers}。 */
+    private boolean covers(Fact from, Long triggerOperationId, AutoGrantView view) {
+        return AutoGrantDerivation.covers(from, triggerOperationId,
+            view.graph().resourceTypeByEntity(), view.graph().catalogs());
     }
 
     // ===== preview：授撤影响计算 =====
@@ -529,7 +549,7 @@ public class AutoGrantInsightDomainService {
         List<Fact> beforeSeedFacts = view.seeds().stream().map(AutoGrantFacts::factOf).toList();
         // 三次推导（before/after/affected）共享同一张图的只读索引
         AutoGrantDerivation.PreparedGraph preparedGraph = derivation.prepareGraph(
-            view.graph().edges(), view.graph().operations());
+            view.graph().edges(), view.graph().catalogs(), view.graph().pausedResourceIds());
         AutoGrantDerivation.Result before = derivation.derive(beforeSeedFacts, graphTypes, preparedGraph);
         AutoGrantDerivation.Result after = derivation.derive(new ArrayList<>(afterSeedSources.keySet()),
             graphTypes, preparedGraph);
@@ -604,7 +624,8 @@ public class AutoGrantInsightDomainService {
             : typeResolutionService.batchResolveTypeCodes(tenantId, "resource_type", typeValues);
         Map<Long, PermissionCondition> conditionById = new HashMap<>(view.render().conditionById());
         conditionById.putAll(planned.resolvedConditions());
-        return new RenderContext(resourceById, typeByEntity, typeCodeByValue, conditionById);
+        return new RenderContext(resourceById, typeByEntity, typeCodeByValue, conditionById,
+            view.render().fallbackOperationCodeById());
     }
 
     /**
@@ -666,11 +687,12 @@ public class AutoGrantInsightDomainService {
 
     private String renderOperationCode(AutoGrantView view, Fact fact) {
         Integer typeValue = view.render().resourceTypeByEntity().get(fact.resourceEntityId());
-        if (typeValue == null) return null;
-        return view.graph().operations().stream()
-            .filter(op -> Objects.equals(op.getResourceType(), typeValue)
-                && Objects.equals(op.getBinaryBit(), fact.operationBit()))
-            .map(OperationPermission::getCode).findFirst().orElse(null);
+        if (typeValue != null) {
+            OperationCatalog catalog = view.graph().catalogs().get(typeValue);
+            OperationDefinition definition = catalog == null ? null : catalog.operations().get(fact.operationPermissionId());
+            if (definition != null) return definition.code();
+        }
+        return view.render().fallbackOperationCodeById().get(fact.operationPermissionId());
     }
 
     private ConditionRef renderCondition(AutoGrantView view, PlannedGrantPlan planned, Long conditionId) {
@@ -703,9 +725,9 @@ public class AutoGrantInsightDomainService {
     // ===== 口径与编译键 =====
     // 种子/事实口径唯一实现见 {@link AutoGrantFacts}（物化/解释/对账三方共用，§6.1）。
 
-    /** 编译键（源实体 + 目标实体 + COALESCE 触发位，与编译器聚合口径一致）。 */
-    static String compileKey(Long sourceId, Long targetId, Long sourceOperationBits) {
-        return sourceId + ">" + targetId + "@" + (sourceOperationBits == null ? 0L : sourceOperationBits);
+    /** 编译键（源实体 + 目标实体 + 触发操作，触发操作为空表示任意操作，与编译器聚合口径一致）。 */
+    static String compileKey(Long sourceId, Long targetId, Long sourceOperationId) {
+        return sourceId + ">" + targetId + "@" + (sourceOperationId == null ? 0L : sourceOperationId);
     }
 
     private static List<FactElement> sortedByFactKey(List<FactElement> elements) {

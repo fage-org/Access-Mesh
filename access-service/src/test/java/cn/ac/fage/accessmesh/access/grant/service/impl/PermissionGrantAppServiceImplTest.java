@@ -272,13 +272,13 @@ class PermissionGrantAppServiceImplTest {
 
     // ========== role-resource-permission/list 类型过滤（T-PERM-040，SQL 层下沉） ==========
 
-    private static RoleResourcePermission perm(long id, Integer resourceType, Long dependOn, long bits) {
+    private static RoleResourcePermission perm(long id, Integer resourceType, Long dependOn, long operationId) {
         RoleResourcePermission p = new RoleResourcePermission();
         p.setId(id);
         p.setTenantId(TENANT);
         p.setAbstractRoleId(ROLE_ID);
         p.setResourceType(resourceType);
-        p.setGrantedBits(bits);
+        p.setOperationPermissionId(operationId);
         p.setScopeAll(true);
         p.setDependOn(dependOn);
         p.setGrantSource("MANUAL");
@@ -287,14 +287,13 @@ class PermissionGrantAppServiceImplTest {
         return p;
     }
 
-    private static OperationPermission typeOp(Integer resourceType, String code, long bit) {
+    /** 操作定义以主键为身份：id 即授权行 operation_permission_id 引用的值。 */
+    private static OperationPermission op(long id, Integer resourceType, String code) {
         OperationPermission op = new OperationPermission();
-        op.setId(90L);
+        op.setId(id);
         op.setTenantId(TENANT);
         op.setResourceType(resourceType);
         op.setCode(code);
-        op.setBinaryBit(bit);
-        op.setInheritMask(0L);
         return op;
     }
 
@@ -314,9 +313,9 @@ class PermissionGrantAppServiceImplTest {
             .thenReturn(List.of(perm(2L, 9, 1L, 4L)));
         when(typeResolutionService.batchResolveTypeCodes(eq(TENANT), eq("resource_type"), anySet()))
             .thenReturn(java.util.Map.of(7, "ORG", 9, "BUTTON"));
-        // T-PERM-125：操作定义按权限行的类型值集合读取（主权限 ORG(7) + 跨类型子权限 BUTTON(9)）
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, Set.of(7, 9)))
-            .thenReturn(List.of(typeOp(7, "VIEW", 2L), typeOp(9, "EDIT", 4L)));
+        // 操作定义按授权行引用的操作 ID 读取（主权限 ORG(7):VIEW=2 + 跨类型子权限 BUTTON(9):EDIT=4）
+        when(operationPermissionMapper.selectValidByIds(TENANT, Set.of(2L, 4L)))
+            .thenReturn(List.of(op(2L, 7, "VIEW"), op(4L, 9, "EDIT")));
 
         try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
             opCtx.when(OperatorContext::getOperatorId).thenReturn(OPERATOR);
@@ -370,9 +369,9 @@ class PermissionGrantAppServiceImplTest {
             .thenReturn(List.of(perm(2L, 9, 1L, 4L), perm(3L, 9, 1L, 8L)));
         when(typeResolutionService.batchResolveTypeCodes(eq(TENANT), eq("resource_type"), anySet()))
             .thenReturn(java.util.Map.of(7, "ORG"));
-        // includeChildren=false：响应只含主权限，操作定义只读主权限的类型 ORG(7)
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, Set.of(7)))
-            .thenReturn(List.of(typeOp(7, "VIEW", 2L)));
+        // includeChildren=false：响应只含主权限，操作定义只读主权限引用的操作 ID（子权限的操作不装载）
+        when(operationPermissionMapper.selectValidByIds(TENANT, Set.of(2L)))
+            .thenReturn(List.of(op(2L, 7, "VIEW")));
 
         try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
             opCtx.when(OperatorContext::getOperatorId).thenReturn(OPERATOR);
@@ -415,12 +414,13 @@ class PermissionGrantAppServiceImplTest {
         stubListViewGranted();
         when(rolePermMapper.selectValidByRoleId(TENANT, ROLE_ID)).thenReturn(java.util.List.of(
             perm(1L, 7, null, 2L),
-            perm(4L, 9, null, 2L),
+            perm(4L, 9, null, 8L),
             perm(2L, 9, 1L, 4L)));
         when(typeResolutionService.batchResolveTypeCodes(eq(TENANT), eq("resource_type"), anySet()))
             .thenReturn(java.util.Map.of(7, "ORG", 9, "BUTTON"));
-        when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, Set.of(7, 9)))
-            .thenReturn(List.of(typeOp(7, "VIEW", 2L), typeOp(9, "EDIT", 4L)));
+        // 操作 ID 全局唯一：ORG:VIEW=2、BUTTON:VIEW=8、BUTTON:EDIT=4
+        when(operationPermissionMapper.selectValidByIds(TENANT, Set.of(2L, 4L, 8L)))
+            .thenReturn(List.of(op(2L, 7, "VIEW"), op(8L, 9, "VIEW"), op(4L, 9, "EDIT")));
 
         try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
             opCtx.when(OperatorContext::getOperatorId).thenReturn(OPERATOR);

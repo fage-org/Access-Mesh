@@ -74,6 +74,7 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
     private final ResourcePublicationDomainService publications;
     private final ResourcePublicationNormalizer publicationNormalizer;
     private final cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletionDomainService;
+    private final cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrants;
 
     public ResourceEntitySyncAppServiceImpl(SyncMetadataDomainService syncMetadataDomainService,
                                              SyncMetadataMapper syncMetadataMapper,
@@ -86,8 +87,10 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
                                              TreeWriteLockSupport treeWriteLockSupport,
                                              ResourcePublicationDomainService publications,
                                              cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletionDomainService,
-                                             cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService associations) {
+                                             cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService associations,
+                                             cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrants) {
         this.associations = associations;
+        this.autoGrants = autoGrants;
         this.syncMetadataDomainService = syncMetadataDomainService;
         this.syncMetadataMapper = syncMetadataMapper;
         this.typeResolutionService = typeResolutionService;
@@ -154,7 +157,9 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
                     : SyncResultBuilder.nonRetryable("SYNC_VERSION_CONFLICT");
             }
         }
-        SyncResultResp result = applySingleSync(tenantId, req, metadata, generation, itemHash, association);
+        Set<Long> statusChanged = new java.util.LinkedHashSet<>();
+        SyncResultResp result = applySingleSync(tenantId, req, metadata, generation, itemHash, association, statusChanged);
+        recomputeAutoGrantsForStatusChange(tenantId, statusChanged);
         associations.finishPublications(tenantId, List.of(association));
         if (generation != null && result.applied()) publications.acceptSingle(tenantId, req.sourceService(), scope, generation);
         if (generation == null && result.applied()) {
@@ -275,6 +280,8 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
         int applied = 0, stale = 0, failed = 0, deactivated = 0;
         List<SyncResultResp.ItemResult> itemResults = new ArrayList<>(req.items().size());
         Set<String> seenBusinessKeyHashes = new HashSet<>();
+        // 状态发生变化（启停）的既有资源：整批应用完后一次性触发 AUTO_DEP 重算（避免逐项装载编译图）
+        Set<Long> statusChanged = new java.util.LinkedHashSet<>();
         LocalDateTime now = LocalDateTime.now();
 
         for (ResourceEntitySyncItem item : req.items()) {
@@ -323,7 +330,7 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
             SyncResultResp r = applyItemSync(tenantId, oneReq,
                     new FullSyncPrefetch(resourceTypeValue, existing, true, parentRequested, preResolvedParentId, true),
                     now, itemMetadata, generation, itemHash,
-                    associationAware ? requireAssociationPlan(associationPlans, oneReq) : Plan.NONE);
+                    associationAware ? requireAssociationPlan(associationPlans, oneReq) : Plan.NONE, statusChanged);
             if (r.applied()) {
                 applied++;
                 // applyItemSync 在新建分支会把 insert 后的 ResourceEntity 注入 cache 不在此处再查 DB（避免 N+1）。
@@ -361,6 +368,7 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
         Set<Long> deletedIds = resourceDeletionDomainService.deleteResources(tenantId, deactivateTargetIds, null);
         // 元数据目标失效覆盖整个波及集：后代与专属子资源同样不再是同步目标
         syncMetadataDomainService.invalidateResourceTargets(tenantId, deletedIds);
+        recomputeAutoGrantsForStatusChange(tenantId, statusChanged);
         associations.finishPublications(tenantId, associationPlans.values());
         publications.acceptFull(tenantId, req.scope().sourceService(), scopeKey, generation, fullHash, failed > 0);
         return SyncResultBuilder.fullSync(applied, stale, failed, deactivated, itemResults);
@@ -404,8 +412,22 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
 
     /** single-sync 路径入口：无预载，逐项单条解析/查询（版本/依赖语义与 full-sync 同源）。 */
     private SyncResultResp applySingleSync(Long tenantId, ResourceEntitySyncReq req,
-                                           SyncMetadata metadata, Long generation, String hash, Plan association) {
-        return applyItemSync(tenantId, req, FullSyncPrefetch.NONE, LocalDateTime.now(), metadata, generation, hash, association);
+                                           SyncMetadata metadata, Long generation, String hash, Plan association,
+                                           Set<Long> statusChangedResourceIds) {
+        return applyItemSync(tenantId, req, FullSyncPrefetch.NONE, LocalDateTime.now(), metadata, generation, hash,
+                association, statusChangedResourceIds);
+    }
+
+    /**
+     * 资源启停触发面（重构方案 §5.3）：停用资源暂停作为 AUTO_DEP 传播节点，状态变化同事务重算
+     * 受影响角色（含上游持有角色）并登记失效。
+     */
+    private void recomputeAutoGrantsForStatusChange(Long tenantId, Set<Long> statusChangedResourceIds) {
+        if (statusChangedResourceIds.isEmpty()) return;
+        Set<Long> changedRoles = autoGrants.recomputeForResourceStatusChange(tenantId, statusChangedResourceIds);
+        if (!changedRoles.isEmpty()) {
+            cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.markRoles(tenantId, changedRoles);
+        }
     }
 
     /**
@@ -452,9 +474,12 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
     /**
      * 单项同步核心（single-sync 与 full-sync 阶段 C 共用）：完整版本/依赖/判环/落库语义，
      * 预解析事实经 {@link FullSyncPrefetch} 传入（NONE=逐项回退单条查询）。
+     * statusChangedResourceIds 收集本项写入导致的既有资源启停变化，由调用方在整批写完后统一触发
+     * AUTO_DEP 重算（本方法不触发）。
      */
     private SyncResultResp applyItemSync(Long tenantId, ResourceEntitySyncReq req, FullSyncPrefetch prefetch,
-                                         LocalDateTime now, SyncMetadata metadata, Long generation, String publicationHash, Plan association) {
+                                         LocalDateTime now, SyncMetadata metadata, Long generation, String publicationHash,
+                                         Plan association, Set<Long> statusChangedResourceIds) {
         if (!association.valid()) return associationRejection(association);
         // T-PERM-100：codeType 写入/寻址/业务键统一走归一（空白→default、trim，与管理面同口径）
         String codeType = req.normalizedCodeType();
@@ -481,6 +506,8 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
         ResourceEntity existing = prefetch.existingResolved()
                 ? prefetch.existing()
                 : resourceEntityMapper.selectByTypeCodeAndCodeType(tenantId, resourceTypeValue, req.resourceCode(), codeType);
+        // 既有资源的写入前状态（下方 UPSERT 分支会原地改写 existing）：启停变化是 AUTO_DEP 重算触发面
+        Integer previousStatus = existing == null ? null : existing.getStatus();
 
         // T-PERM-052：本地投影行防线（owner=access-service 拒绝）已收编进入口类型门禁——
         // 事实链路类型（USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION，API 同款种子声明 T-PERM-069）
@@ -611,6 +638,9 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
                     existing.setUpdatedAt(now);
                     resourceEntityMapper.update(existing);
                 }
+                if (req.status() != null && !java.util.Objects.equals(previousStatus, req.status())) {
+                    statusChangedResourceIds.add(existing.getId());
+                }
             }
             if (association.identityRequired()) associations.applyPublication(tenantId, existing.getId(), association, null);
             syncMetadataDomainService.markStatus(tenantId, ENTITY_KIND, req.sourceService(),
@@ -621,6 +651,9 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
             existing.setStatus(0);
             existing.setUpdatedAt(now);
             resourceEntityMapper.update(existing);
+            if (!Integer.valueOf(0).equals(previousStatus)) {
+                statusChangedResourceIds.add(existing.getId());
+            }
             syncMetadataDomainService.markStatus(tenantId, ENTITY_KIND, req.sourceService(),
                     scopeKeyHash, businessKeyHash, STATUS_DISABLED);
         } else { // DELETE

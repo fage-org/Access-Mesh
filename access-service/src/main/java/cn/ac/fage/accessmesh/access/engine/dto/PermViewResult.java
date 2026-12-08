@@ -1,7 +1,7 @@
 package cn.ac.fage.accessmesh.access.engine.dto;
 
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.query.OperationDefinition;
 import cn.ac.fage.accessmesh.access.engine.query.ResultDetails;
 import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.EffectiveOperationEntry;
 import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.ResourceDescription;
@@ -41,7 +41,7 @@ public class PermViewResult {
     /**
      * 操作权限映射（key: operationPermissionId，防御性拷贝）
      */
-    private final Map<Long, OperationPermission> operationMap;
+    private final Map<Long, OperationDefinition> operationMap;
 
     /**
      * 角色描述映射（key: roleId，防御性拷贝）
@@ -93,7 +93,7 @@ public class PermViewResult {
         List<GrantFact> entries,
         List<EffectiveOperationEntry> effectiveOperationEntries,
         Map<Long, ResourceDescription> resourceMap,
-        Map<Long, OperationPermission> operationMap,
+        Map<Long, OperationDefinition> operationMap,
         Map<Long, RoleDescription> roleMap,
         long totalCount,
         int pageNum,

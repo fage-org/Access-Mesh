@@ -254,7 +254,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
             .map(item -> ctx.existingById.get(item.id()).getResourceType())
             .filter(Objects::nonNull).collect(Collectors.toSet());
         // 操作定义按类型集合读取（T-PERM-125）：新建项解析出的类型值加上述类型值。新建项的
-        // 适用性判定与被更新行按操作位反查操作码共用这一份结果；集合为空时不产生 SQL
+        // 适用性判定与被更新行按操作 ID 反查操作码共用这一份结果；集合为空时不产生 SQL
         Set<Integer> operationTypeValues = new LinkedHashSet<>(ctx.typeValues.values());
         operationTypeValues.addAll(ctx.updateTypeValues);
         ctx.operations = operationPermissionDomainService
@@ -431,8 +431,8 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
 
             ResourceEntity resource = permission.getResourceEntityId() == null ? null
                 : ctx.updateResources.get(permission.getResourceEntityId());
-            OperationPermission operation = resolveOperationByBit(
-                ctx.operations, permission.getResourceType(), permission.getGrantedBits());
+            OperationPermission operation = resolveOperationById(
+                ctx.operations, permission.getOperationPermissionId());
             String resourceTypeCode = ctx.updateTypeCodes.get(permission.getResourceType());
             if (resourceTypeCode == null || operation == null
                 || (!Boolean.TRUE.equals(permission.getScopeAll()) && resource == null)) {
@@ -505,7 +505,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         permission.setTenantId(tenantId);
         permission.setAbstractRoleId(roleId);
         permission.setResourceEntityId(resourceId);
-        permission.setGrantedBits(operation.getBinaryBit());
+        permission.setOperationPermissionId(operation.getId());
         permission.setResourceType(resourceType);
         permission.setDependOn(parentPermissionId);
         permission.setScopeAll(scopeAll);
@@ -530,7 +530,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
     private OperationPermission resolveOperation(List<OperationPermission> operations,
                                                  Integer resourceType,
                                                  String operationCode) {
-        // 操作位空间按类型完全隔离（全局操作概念已退役）：仅匹配目标类型的专属定义
+        // 操作空间按类型完全隔离（全局操作概念已退役）：仅匹配目标类型的专属定义
         // （入参与 DB 码均 raw 比对——大写由 DTO @Pattern 与定义侧锁保证，T-PERM-066）
         return operations.stream()
             .filter(operation -> Objects.equals(operation.getResourceType(), resourceType))
@@ -540,12 +540,10 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
                 "operationCode not found: " + operationCode));
     }
 
-    private OperationPermission resolveOperationByBit(List<OperationPermission> operations,
-                                                      Integer resourceType,
-                                                      Long grantedBits) {
+    /** 既有行的操作定义解析：按行上直接引用的操作 ID 精确匹配，定义已失效返回 null。 */
+    private OperationPermission resolveOperationById(List<OperationPermission> operations, Long operationPermissionId) {
         return operations.stream()
-            .filter(operation -> Objects.equals(operation.getResourceType(), resourceType))
-            .filter(operation -> Objects.equals(operation.getBinaryBit(), grantedBits))
+            .filter(operation -> Objects.equals(operation.getId(), operationPermissionId))
             .findFirst().orElse(null);
     }
 
@@ -556,7 +554,7 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
         copy.setTenantId(source.getTenantId());
         copy.setAbstractRoleId(source.getAbstractRoleId());
         copy.setResourceEntityId(source.getResourceEntityId());
-        copy.setGrantedBits(source.getGrantedBits());
+        copy.setOperationPermissionId(source.getOperationPermissionId());
         copy.setResourceType(source.getResourceType());
         copy.setDependOn(source.getDependOn());
         copy.setScopeAll(source.getScopeAll());
@@ -673,22 +671,23 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
     }
 
     /**
-     * 固定图墓碑身份（资源类型、范围、资源实体；对齐 bootstrap 侧 GrantIdentity 语义）。墓碑按身份归并出
-     * 被离线撤销的种子操作位：同一资源上其他操作的合法授权行不因单个操作的墓碑被锁定（T-ACCESS-171）；
-     * 操作位掩码去除后，操作维度改以 operationPermissionId 表达（T-ACCESS-172）。
+     * 固定图墓碑身份（资源类型、范围、资源实体、操作；对齐 bootstrap 侧 GrantIdentity 语义）。墓碑按身份定位
+     * 被离线撤销的种子行：同一资源上其他操作的合法授权行不因单个操作的墓碑被锁定（T-ACCESS-171）；
+     * 操作维度以 operationPermissionId 表达（T-ACCESS-172）。
      */
-    private record TombstoneIdentity(Integer resourceType, boolean scopeAll, Long resourceEntityId) {
+    private record TombstoneIdentity(Integer resourceType, boolean scopeAll, Long resourceEntityId,
+                                     Long operationPermissionId) {
         static TombstoneIdentity of(RoleResourcePermission p) {
             return new TombstoneIdentity(p.getResourceType(), Boolean.TRUE.equals(p.getScopeAll()),
-                p.getResourceEntityId());
+                p.getResourceEntityId(), p.getOperationPermissionId());
         }
     }
 
     /**
      * 固定图墓碑身份写守卫（2026-10-06 bootstrap 校验方案 A，用户拍板）。
      * <p>
-     * 管理角色上，操作位命中「BOOTSTRAP_SEED 软删墓碑身份」上被撤销操作位的非种子行（离线撤销
-     * 种子后经授权页重授形成的孪生行）不可再撤/改/挂子权限——放任编辑会静默固化固定图冲突形态。仅当触达行
+     * 管理角色上，身份与操作命中「BOOTSTRAP_SEED 软删墓碑」的非种子行（离线撤销种子后经授权页
+     * 重授形成的孪生行）不可再撤/改/挂子权限——放任编辑会静默固化固定图冲突形态。仅当触达行
      * 含非种子行且目标角色为 bootstrap 管理角色时才查墓碑（每次 prepare 至多一次批量查询，
      * 普通角色/无墓碑库零额外查询面）。
      * </p>
@@ -711,18 +710,16 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
                 .equals(role.getExternalId())) {
             return;
         }
-        // 身份 → 该身份上被离线撤销的种子操作位（同身份多枚墓碑按位合并）
-        Map<TombstoneIdentity, Long> tombstonedBits = new HashMap<>();
+        // 被离线撤销的种子行身份（含操作维度）
+        java.util.Set<TombstoneIdentity> tombstoned = new java.util.HashSet<>();
         for (RoleResourcePermission tombstone : rolePermissionMapper
             .selectSoftDeletedByRoleIds(tenantId, java.util.Set.of(roleId))) {
             if (GrantSource.BOOTSTRAP_SEED.getValue().equals(tombstone.getGrantSource())) {
-                tombstonedBits.merge(TombstoneIdentity.of(tombstone),
-                    Objects.requireNonNullElse(tombstone.getGrantedBits(), 0L), (left, right) -> left | right);
+                tombstoned.add(TombstoneIdentity.of(tombstone));
             }
         }
         for (RoleResourcePermission row : touched) {
-            long revokedBits = tombstonedBits.getOrDefault(TombstoneIdentity.of(row), 0L);
-            if ((Objects.requireNonNullElse(row.getGrantedBits(), 0L) & revokedBits) != 0L) {
+            if (tombstoned.contains(TombstoneIdentity.of(row))) {
                 throw biz(AccessErrorCode.BOOTSTRAP_TOMBSTONE_TWIN_READONLY,
                     "Fixed-graph tombstoned seed identity row: " + row.getId());
             }
@@ -1019,10 +1016,10 @@ public class PermissionGrantPlanDomainServiceImpl implements PermissionGrantPlan
     }
 
     /** 种子身份键（uk_role_resource_permission 身份列；不含可变属性 condition_id/can_grant） */
-    private record SeedIdentity(Long resourceEntityId, Integer resourceType, Long grantedBits, Long dependOn,
+    private record SeedIdentity(Long resourceEntityId, Integer resourceType, Long operationPermissionId, Long dependOn,
                                 boolean scopeAll, String grantSource) {
         static SeedIdentity of(RoleResourcePermission p) {
-            return new SeedIdentity(p.getResourceEntityId(), p.getResourceType(), p.getGrantedBits(),
+            return new SeedIdentity(p.getResourceEntityId(), p.getResourceType(), p.getOperationPermissionId(),
                 p.getDependOn(), Boolean.TRUE.equals(p.getScopeAll()), p.getGrantSource());
         }
     }

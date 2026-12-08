@@ -6,7 +6,6 @@ import cn.ac.fage.accessmesh.perm.common.dto.req.QueryScopesReq;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryResourcesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryScopesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryScopesResp.ScopeGroup;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionQueryAppService;
 import cn.ac.fage.accessmesh.access.domain.enums.DomainQueryMode;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
@@ -17,6 +16,8 @@ import cn.ac.fage.accessmesh.access.engine.query.Evaluation;
 import cn.ac.fage.accessmesh.access.engine.query.FactDetail;
 import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
 import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
+import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.query.OperationDefinition;
 import cn.ac.fage.accessmesh.access.engine.query.OutputSpec;
 import cn.ac.fage.accessmesh.access.engine.query.ParentRequirement;
 import cn.ac.fage.accessmesh.access.engine.query.PresentationEntry;
@@ -30,7 +31,6 @@ import cn.ac.fage.accessmesh.access.engine.query.ScopeCoverageProjector;
 import cn.ac.fage.accessmesh.access.engine.query.TypeOperation;
 import cn.ac.fage.accessmesh.access.engine.query.User;
 import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -141,8 +141,7 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
         rows = rows.stream().filter(e -> e.dependOn() == null).toList();
 
         Map<Long, ResultDetails.ResourceDescription> resMap = details.descriptions().resources();
-        Map<Long, OperationPermission> opMap = new LinkedHashMap<>();
-        details.descriptions().operations().values().forEach(op -> opMap.put(op.id(), op.toCacheRow()));
+        Map<Integer, OperationCatalog> catalogs = OperationCatalog.byType(details.descriptions().operations().values());
 
         // Collect all resource types for batch resolution
         Set<Integer> resourceTypesNeeded = new HashSet<>();
@@ -156,23 +155,24 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
             : Map.of();
 
         // 按操作码过滤
-        // 先构建 code→OperationPermission 索引用于 opMatch
-        Map<String, OperationPermission> opByCode = opMap.values().stream()
+        // 先构建 (类型, 操作码)→操作定义 索引用于 opMatch
+        Map<String, OperationDefinition> opByCode = details.descriptions().operations().values().stream()
             .collect(Collectors.toMap(
-                o -> BusinessKeyUtil.operationCodeKey(o.getResourceType(), o.getCode()),
+                o -> BusinessKeyUtil.operationCodeKey(o.resourceType(), o.code()),
                 o -> o, (a, b) -> a));
 
-        // 使用引擎的 covers() 覆盖判定：MANAGE 覆盖 VIEW 等
+        // 覆盖判定与引擎同口径：授权行操作的传递覆盖集合（蕴含边闭包）包含请求操作即命中
         java.util.function.Predicate<GrantFact> opMatch = entry -> {
-            if (entry.grantedBits() == null || entry.resourceType() == null) return false;
+            if (entry.operationPermissionId() == null || entry.resourceType() == null) return false;
             if (operationCodes.isEmpty()) return true;
-            OperationPermission granted = OperationPermissionUtils.findByResourceTypeAndBinaryBit(
-                opMap, entry.resourceType(), entry.grantedBits());
+            OperationCatalog catalog = catalogs.get(entry.resourceType());
+            OperationDefinition granted = catalog == null ? null : catalog.operations().get(entry.operationPermissionId());
             if (granted == null) return false;
             // 检查授予的操作是否覆盖请求中的任一操作
             return operationCodes.stream().anyMatch(reqOp -> {
-                OperationPermission target = opByCode.get(BusinessKeyUtil.operationCodeKey(entry.resourceType(), reqOp));
-                return target != null && OperationPermissionUtils.covers(granted, target);
+                OperationDefinition target = opByCode.get(
+                    BusinessKeyUtil.operationCodeKey(entry.resourceType(), reqOp));
+                return target != null && catalog.covers(granted.id(), target.id());
             });
         };
 
@@ -214,8 +214,7 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
             if (matchedPerms.isEmpty()) continue;
 
             Set<String> ops = matchedPerms.stream()
-                .map(entry -> OperationPermissionUtils.findByResourceTypeAndBinaryBit(opMap, entry.resourceType(), entry.grantedBits()))
-                .filter(Objects::nonNull).map(OperationPermission::getCode).filter(Objects::nonNull)
+                .map(entry -> grantedOperationCode(catalogs, entry)).filter(Objects::nonNull)
                 .filter(op -> operationCodes.isEmpty() || operationCodes.contains(op))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
             if (ops.isEmpty() && !operationCodes.isEmpty()) continue;
@@ -243,8 +242,7 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
             if (matchedPerms.isEmpty()) continue;
 
             Set<String> ops = matchedPerms.stream()
-                .map(entry -> OperationPermissionUtils.findByResourceTypeAndBinaryBit(opMap, entry.resourceType(), entry.grantedBits()))
-                .filter(Objects::nonNull).map(OperationPermission::getCode).filter(Objects::nonNull)
+                .map(entry -> grantedOperationCode(catalogs, entry)).filter(Objects::nonNull)
                 .filter(op -> operationCodes.isEmpty() || operationCodes.contains(op))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
             if (ops.isEmpty() && !operationCodes.isEmpty()) continue;
@@ -258,6 +256,14 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
         }
 
         return new QueryResourcesResp(entries, 60);
+    }
+
+    /** 授权行直接授予的操作码（不展开覆盖）；操作已不在目录时返回 null。 */
+    private static String grantedOperationCode(Map<Integer, OperationCatalog> catalogs, GrantFact entry) {
+        OperationCatalog catalog = entry.resourceType() == null ? null : catalogs.get(entry.resourceType());
+        OperationDefinition granted = catalog == null || entry.operationPermissionId() == null
+            ? null : catalog.operations().get(entry.operationPermissionId());
+        return granted == null ? null : granted.code();
     }
 
     /**
@@ -287,7 +293,7 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
                 rows.add(fact);
             } else {
                 rows.add(new GrantFact(fact.permissionId(), fact.roleId(), fact.resourceType(),
-                    entry.displayedEntityId(), fact.grantedBits(), fact.scopeAll(), fact.canGrant(),
+                    entry.displayedEntityId(), fact.operationPermissionId(), fact.scopeAll(), fact.canGrant(),
                     fact.conditionId(), fact.hasCondition(), fact.dependOn(), GRANT_SOURCE_INHERITED));
             }
         }

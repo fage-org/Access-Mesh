@@ -32,15 +32,16 @@
 --     T-ACCESS-016 §13 定稿重编（T-ACCESS-018 落地）；代码不硬编码数值，运行时经
 --     TypeResolutionService 动态解析；退役值 16/17/18/19/20/21/22/24/25/26/28/30/31 不复用
 --     （自动分配时跳过；退役值不出现在本表，清单登记于 ResourceTypeCode.RETIRED_TYPE_VALUES）
---   operation_permission：三组——①全部静态 resource_type 各预置 CRUD 四操作（CREATE bit=1/
---     VIEW bit=2/UPDATE bit=4 继承2/DELETE bit=8 继承2，CROSS JOIN 派生，DDL 直接种入的类型
---     不会触发运行时生成必须在初始化阶段种入）；②非预置扩展操作（ORG 六码同名同 bit 迁移自
---     ADMIN_ORG、USER:ENABLE bit 重分配 32、USER:RESET_PASSWORD bit 64 不变、
---     ADMIN_ROLE:GRANT/REVOKE 零消费者删除不迁移；bit 与 CRUD 不冲突）；③权限中心运行时必需
+--   operation_permission：三组——①全部静态 resource_type 各预置 CRUD 四操作（CREATE/VIEW/UPDATE/
+--     DELETE，CROSS JOIN 派生，DDL 直接种入的类型不会触发运行时生成必须在初始化阶段种入）；
+--     ②非预置扩展操作（ORG 六码迁移自 ADMIN_ORG、USER:ENABLE、USER:RESET_PASSWORD；
+--     ADMIN_ROLE:GRANT/REVOKE 零消费者删除不迁移）；③权限中心运行时必需
 --     操作（代码实际校验的 MANAGE/ASSIGN/REVOKE/MANAGE_API_MAPPING/SYNC_INTERFACE/ACCESS，
 --     缺失时权限引擎 fail-closed 全量拒绝；原 USER:MANAGE 已随 T-ACCESS-034 USER 轨细粒度化
---     退役——update/remove 门禁换绑 UPDATE/DELETE 通用码，16 位空闲不复用；DEPENDENCY:SYNC
+--     退役——update/remove 门禁换绑 UPDATE/DELETE 通用码；DEPENDENCY:SYNC
 --     已随 T-PERM-071 依赖 MANIFEST 独占写入退役删除）
+--   operation_implication：写类操作 → 同类型 VIEW 的覆盖边随 operation_permission 种子一并种入
+--     （T-ACCESS-172）
 --
 -- 执行：由 Flyway 在 access-service 启动时自动执行（T-ACCESS-163）——应用连接空库即一次建成
 --   全部结构，版本与 checksum 记录于 flyway_schema_history，启动时校验 checksum。
@@ -70,13 +71,11 @@
 --     退役段 16/17/18/19/20/21/22/24/25/26/28/30/31 不复用（30/31 为随 T-ACCESS-164 移除的租户审计日志查询门禁类型；
 --     20/21/24/25/26 为随 T-ACCESS-165 移除的字典/通知公告/文件/定时任务管理类型）；
 --     ADMIN_OAUTH2_CLIENT/ADMIN_ORG_TREE_CONFIG 无重复对象不改名
---   扩展操作归属与 bit 终值（uk_operation_permission_typed_bit 要求同类型 code/bit 均唯一）：
---     ADMIN_USER:ENABLE bit16→USER:ENABLE bit32（USER 下 16 曾被 MANAGE 占用，该码随
---     T-ACCESS-034 退役后位空闲不复用）；
---     ADMIN_USER:RESET_PASSWORD bit64→USER:RESET_PASSWORD bit64（不变，USER 下空闲）；
---     ADMIN_ROLE:GRANT/REVOKE 删除不迁移（零生产消费者，职责由 ROLE:MANAGE 承担；bit 与
---     ROLE:MANAGE@16/ASSIGN@32 冲突、REVOKE 与既有 ROLE:REVOKE@64 code 冲突）；
---     ADMIN_ORG:CREATE_POSITION 等 6 码同名同 bit 迁移 ORG（16-512 空闲无冲突）；
+--   扩展操作归属（T-ACCESS-016 定稿；操作不再占位，T-ACCESS-172 去位掩码后同类型仅 code 唯一）：
+--     ADMIN_USER:ENABLE→USER:ENABLE；
+--     ADMIN_USER:RESET_PASSWORD→USER:RESET_PASSWORD；
+--     ADMIN_ROLE:GRANT/REVOKE 删除不迁移（零生产消费者，职责由 ROLE:MANAGE 承担）；
+--     ADMIN_ORG:CREATE_POSITION 等 6 码同名迁移 ORG；
 --     ADMIN_ORG:VIEW 与 ADMIN_USER:VIEW 由 CRUD 预置 VIEW 覆盖（去重语义保持）
 -- =============================================================================
 
@@ -547,10 +546,9 @@ COMMENT ON COLUMN abstract_role.owner_service_code IS '所有权标识：access-
 COMMENT ON COLUMN abstract_role.delete_flag IS '逻辑删除：0=未删除，删除时填本行id';
 
 -- -----------------------------------------------------------------------------
--- 21. operation_permission - 操作权限表（绑定资源类型，binary_bit + inherit_mask 用 BIGINT）
+-- 21. operation_permission - 操作权限表（绑定资源类型；操作数不设上限，T-ACCESS-172 去位掩码）
 --     创建 resource_type 时自动预置 CRUD 四个操作（v1.4 起词法统一为 VIEW）：
---     CREATE(bit=1,mask=0) VIEW(bit=2,mask=0) UPDATE(bit=4,mask=2继承VIEW) DELETE(bit=8,mask=2继承VIEW)
---     每个 resource_type 最多 63 个操作（BIGINT 63 位）
+--     CREATE VIEW UPDATE DELETE；UPDATE/DELETE 对 VIEW 的覆盖关系由 operation_implication 表达
 --     操作无启停状态，用删除代替
 -- -----------------------------------------------------------------------------
 CREATE TABLE operation_permission (
@@ -559,8 +557,6 @@ CREATE TABLE operation_permission (
     resource_type INT,
     code          VARCHAR(64) NOT NULL,
     name          VARCHAR(128) NOT NULL,
-    binary_bit    BIGINT NOT NULL,
-    inherit_mask  BIGINT NOT NULL DEFAULT 0,
     created_by    BIGINT,
     updated_by    BIGINT,
     deleted_by    BIGINT,
@@ -571,37 +567,53 @@ CREATE TABLE operation_permission (
 );
 
 CREATE UNIQUE INDEX uk_operation_permission_typed ON operation_permission (tenant_id, resource_type, code) WHERE resource_type IS NOT NULL AND delete_flag = 0;
--- 同 (tenant, resource_type, binary_bit) 下只能有一个有效 code，阻止「同 bit 多 code」反查歧义
-CREATE UNIQUE INDEX uk_operation_permission_typed_bit ON operation_permission (tenant_id, resource_type, binary_bit) WHERE resource_type IS NOT NULL AND delete_flag = 0;
--- 全局操作概念退役（2026-08-30 设计定案）：操作位空间按类型完全隔离，resource_type 强制非空。
--- 原 uk_operation_permission_global / 全局回退合并语义（T-PERM-040 includeGlobalFallback）随概念一并退役；
--- 退役动机：授权行只存 resource_type + granted_bits（不存操作 ID），全局位与专属位同值时
--- 授权身份不可区分（同位异码互相越权），CHECK 在数据层焊死该形态。种子数据本就无全局行，无迁移成本。
+-- 全局操作概念退役（2026-08-30 设计定案）：操作按类型隔离，resource_type 强制非空。
+-- 原 uk_operation_permission_global / 全局回退合并语义（T-PERM-040 includeGlobalFallback）随概念一并退役。
 ALTER TABLE operation_permission ADD CONSTRAINT ck_operation_permission_resource_type_required CHECK (resource_type IS NOT NULL);
 
-COMMENT ON TABLE operation_permission IS '操作权限；effective = binary_bit | inherit_mask；预置CRUD：CREATE(1,0) VIEW(2,0) UPDATE(4,2) DELETE(8,2)；所属 resource_type 删除时该类型全部有效操作行同事务级联软删（对称于创建联动预置，T-PERM-050）';
+COMMENT ON TABLE operation_permission IS '操作权限定义；(tenant, resource_type, code) 唯一身份，主键 id 被授权行与依赖图直接引用；操作间覆盖关系由 operation_implication 的有向无环边表达（T-ACCESS-172）；预置 CRUD：CREATE/VIEW/UPDATE/DELETE；所属 resource_type 删除时该类型全部有效操作行同事务级联软删（对称于创建联动预置，T-PERM-050）';
 COMMENT ON COLUMN operation_permission.resource_type IS '适用的资源类型枚举值（type_definition type_value）；全局操作（NULL=适用所有）概念已退役（2026-08-30 设计定案），CHECK 强制非空';
 COMMENT ON COLUMN operation_permission.code IS '操作编码，如 CREATE、VIEW、UPDATE、DELETE（v1.4 起统一用 VIEW，原 READ 为历史命名）';
-COMMENT ON COLUMN operation_permission.binary_bit IS '本操作独占位（BIGINT 63 个独立操作）';
-COMMENT ON COLUMN operation_permission.inherit_mask IS '继承的位掩码，实际权限=binary_bit|inherit_mask';
 
--- 静态资源类型 CRUD 预置种子（全部 resource_type × CREATE/VIEW/UPDATE/DELETE，CROSS JOIN 派生）：
+-- -----------------------------------------------------------------------------
+-- 21a. operation_implication - 操作蕴含边（parent_op_id 覆盖 implied_op_id；无物理外键，边为物理删除）
+--      语义：DAG 传递覆盖、写时禁环（持有 MANAGE 即覆盖 UPDATE 覆盖 VIEW）；两端须为同租户同类型有效操作。
+--      写入口持 RESOURCE_ENTITY 树写锁串行执行；两端任一操作被引用时操作定义不可删除。
+-- -----------------------------------------------------------------------------
+CREATE TABLE operation_implication (
+    id            BIGSERIAL PRIMARY KEY,
+    tenant_id     BIGINT NOT NULL,
+    resource_type INT NOT NULL,
+    parent_op_id  BIGINT NOT NULL,
+    implied_op_id BIGINT NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by    BIGINT,
+    CONSTRAINT ck_operation_implication_not_self CHECK (parent_op_id <> implied_op_id)
+);
+
+CREATE UNIQUE INDEX uk_operation_implication ON operation_implication (tenant_id, resource_type, parent_op_id, implied_op_id);
+CREATE INDEX idx_operation_implication_implied ON operation_implication (tenant_id, implied_op_id);
+
+COMMENT ON TABLE operation_implication IS '操作蕴含边：parent_op_id 指向的操作覆盖 implied_op_id 指向的操作，引擎按资源类型装载全部边计算传递闭包；同租户同类型内禁止有向环（含双向互相覆盖），判环在写入口完成；无物理外键，T-ACCESS-172';
+COMMENT ON COLUMN operation_implication.resource_type IS '两端操作所属资源类型（type_definition type_value），与两端操作行的 resource_type 一致';
+COMMENT ON COLUMN operation_implication.parent_op_id IS '覆盖方操作 ID（operation_permission.id，无物理外键）';
+COMMENT ON COLUMN operation_implication.implied_op_id IS '被覆盖操作 ID（operation_permission.id，无物理外键）';
+
+-- 静态资源类型 CRUD 预置种子（全部 resource_type × CREATE/VIEW/UPDATE/DELETE）：
 -- DDL 直接种入的 resource_type 不会触发运行时自动生成（运行时联动预置仅覆盖经
 -- type-definition/create 新建的类型，见 TypeDefinitionAppServiceImpl——T-PERM-028），
--- 初始化阶段种入的类型必须在此预置；binary_bit 1/2/4/8 与下方扩展码（16 起）不冲突。
+-- 初始化阶段种入的类型必须在此预置。
 -- 基础种子统一见文件末尾 initialize_tenant_baseline(p_tenant_id)。
 
--- 非预置操作码种子（按 T-ACCESS-016 §13.3 bit 终值表随类型收敛重新归属；
--- ADMIN_ORG 六码同名同 bit 迁移 ORG(29)、ADMIN_USER 两码迁 USER(6)（ENABLE bit 16→32 重分配，
--- 历史上 USER 下 16 曾被 MANAGE 占用——该码已随 T-ACCESS-034 USER 轨细粒度化退役，位空闲不复用）、
--- ADMIN_ROLE:GRANT/REVOKE 零消费者删除不迁移；
--- binary_bit 从 16 起分配，inherit_mask 读类=0、写类继承 VIEW=2）
+-- 非预置操作码种子（按 T-ACCESS-016 §13.3 随类型收敛重新归属；ADMIN_ORG 六码迁 ORG(29)、
+-- ADMIN_USER 两码迁 USER(6)；ADMIN_ROLE:GRANT/REVOKE 零消费者删除不迁移）
 -- ORG(29)：岗位 CRUD 精化 + 成员关系（普通组织 VIEW 由 CRUD 预置覆盖）
 -- 基础种子统一见文件末尾 initialize_tenant_baseline(p_tenant_id)。
 
 -- 权限中心运行时必需操作码：代码实际校验但 CRUD/Admin 扩展码未覆盖；
 -- 缺失时 TypeResolutionServiceImpl 解析返回 null → 判定面 fail-closed 全量拒绝。
--- bit 16 起按类型避让，写类 mask=2（继承 VIEW），API:ACCESS 为接口鉴权专用（mask=0）。
+-- 写类操作对 VIEW 的覆盖由 initialize_tenant_baseline 的 operation_implication 种子边表达；
+-- API:ACCESS 为接口鉴权专用识别码（不再参与任何授权判定，无覆盖边）。
 -- 基础种子统一见文件末尾 initialize_tenant_baseline(p_tenant_id)。
 
 -- -----------------------------------------------------------------------------
@@ -709,7 +721,7 @@ CREATE INDEX idx_resource_api_mapping_operation ON resource_api_mapping (tenant_
 
 COMMENT ON TABLE resource_api_mapping IS '接口登记映射：resource_entity_id 引用 API 登记实体，required_operation_id 引用业务准入操作；完整匹配启用路由后同要求去重、不同要求报配置故障；绑定不产生 API 授权，业务服务仍须检查实际目标';
 COMMENT ON COLUMN resource_api_mapping.service_code IS '所属服务编码';
-COMMENT ON COLUMN resource_api_mapping.required_operation_id IS '业务准入操作 ID，类型从操作定义取得；共同保存入口要求有效引用，启用映射缺失或损坏引用报 20071 配置故障，不回退默认操作；不得以 API 类型操作作准入要求（API 授权已退役，恒无候选，读侧同报 20071）；有效引用阻止操作删除和位变更';
+COMMENT ON COLUMN resource_api_mapping.required_operation_id IS '业务准入操作 ID，类型从操作定义取得；共同保存入口要求有效引用，启用映射缺失或损坏引用报 20071 配置故障，不回退默认操作；不得以 API 类型操作作准入要求（API 授权已退役，恒无候选，读侧同报 20071）；有效引用阻止操作删除';
 COMMENT ON COLUMN resource_api_mapping.maintain_source IS '映射独立维护来源 MANUAL/SERVICE_SYNC/BOOTSTRAP；FULL 仅清所属服务的 SERVICE_SYNC 映射，不从资源来源或 extra 推断；存量迁移保守回填 MANUAL';
 COMMENT ON COLUMN resource_api_mapping.http_method IS 'HTTP 方法，如 GET/POST/PUT/DELETE';
 COMMENT ON COLUMN resource_api_mapping.path_pattern IS '接口路径模式（完整路径含前缀）';
@@ -874,7 +886,7 @@ CREATE TABLE role_resource_permission (
     tenant_id               BIGINT NOT NULL,
     abstract_role_id        BIGINT NOT NULL,
     resource_entity_id      BIGINT,
-    granted_bits            BIGINT NOT NULL,
+    operation_permission_id BIGINT NOT NULL,
     resource_type           INT NOT NULL,
     depend_on               BIGINT,
     scope_all               BOOLEAN NOT NULL DEFAULT false,
@@ -901,35 +913,32 @@ CREATE TABLE role_resource_permission (
     CONSTRAINT ck_role_resource_permission_child_attributes CHECK (
         depend_on IS NULL OR (condition_id IS NULL AND can_grant = false)
     ),
-    -- MANUAL 授权一行只对应一个操作定义；不再写入多操作组合位记录
-    CONSTRAINT ck_role_resource_permission_manual_single_operation CHECK (
-        COALESCE(grant_source, 'MANUAL') <> 'MANUAL'
-        OR (granted_bits > 0 AND (granted_bits & (granted_bits - 1)) = 0)
-    ),
     -- 授权根种子形状焊死（T-PERM-062）：类型生命周期写路径（createType/createOperation/所有者
-    -- 变更迁移）落库的 AUTHORITY_ROOT 行恒为「类型级 scopeAll + 可转授 + 无条件 + 无实例 + 单操作位」
+    -- 变更迁移）落库的 AUTHORITY_ROOT 行恒为「类型级 scopeAll + 可转授 + 无条件 + 无实例 + 无父权限」
     CONSTRAINT ck_role_resource_permission_authority_root CHECK (
         COALESCE(grant_source, 'MANUAL') <> 'AUTHORITY_ROOT'
         OR (scope_all = true AND can_grant = true AND condition_id IS NULL
-            AND resource_entity_id IS NULL AND depend_on IS NULL
-            AND granted_bits > 0 AND (granted_bits & (granted_bits - 1)) = 0)
+            AND resource_entity_id IS NULL AND depend_on IS NULL)
     )
 );
 
--- 通用来源记录仍按来源+条件防止完全重复；不改变 AUTO_DEP 的既有存储语义。
-CREATE UNIQUE INDEX uk_role_resource_permission ON role_resource_permission (tenant_id, abstract_role_id, COALESCE(resource_entity_id, 0), resource_type, granted_bits, COALESCE(depend_on, 0), scope_all, COALESCE(grant_source, 'MANUAL'), COALESCE(condition_id, 0)) WHERE delete_flag = 0;
+-- 每行只对应一个操作定义（operation_permission_id）；通用来源记录按来源+条件防止完全重复，
+-- 不改变 AUTO_DEP 的既有存储语义。
+CREATE UNIQUE INDEX uk_role_resource_permission ON role_resource_permission (tenant_id, abstract_role_id, COALESCE(resource_entity_id, 0), resource_type, operation_permission_id, COALESCE(depend_on, 0), scope_all, COALESCE(grant_source, 'MANUAL'), COALESCE(condition_id, 0)) WHERE delete_flag = 0;
 -- MANUAL 直接授权额外忽略 condition_id/can_grant 做唯一约束：二者是可变属性，
 -- 同一角色 + 资源/范围 + 操作 + 父权限最多一条有效 MANUAL 记录；AUTO_DEP 不受此索引限制。
-CREATE UNIQUE INDEX uk_role_resource_permission_manual_direct ON role_resource_permission (tenant_id, abstract_role_id, COALESCE(resource_entity_id, 0), resource_type, granted_bits, COALESCE(depend_on, 0), scope_all) WHERE delete_flag = 0 AND COALESCE(grant_source, 'MANUAL') = 'MANUAL';
+CREATE UNIQUE INDEX uk_role_resource_permission_manual_direct ON role_resource_permission (tenant_id, abstract_role_id, COALESCE(resource_entity_id, 0), resource_type, operation_permission_id, COALESCE(depend_on, 0), scope_all) WHERE delete_flag = 0 AND COALESCE(grant_source, 'MANUAL') = 'MANUAL';
 CREATE INDEX idx_role_resource_permission_role ON role_resource_permission (abstract_role_id) WHERE delete_flag = 0;
 CREATE INDEX idx_role_resource_permission_resource ON role_resource_permission (resource_entity_id) WHERE delete_flag = 0;
 CREATE INDEX idx_role_resource_permission_depend ON role_resource_permission (depend_on) WHERE delete_flag = 0 AND depend_on IS NOT NULL;
-CREATE INDEX idx_role_resource_permission_type ON role_resource_permission (tenant_id, resource_type) WHERE delete_flag = 0;
-CREATE INDEX idx_role_resource_permission_scope_all ON role_resource_permission (tenant_id, resource_type, granted_bits) WHERE delete_flag = 0 AND scope_all = true;
+-- 操作维度联合索引：实例级与准入候选按（租户 + 角色 + 类型 + 覆盖目标操作的操作 ID 集合）查授权行时下推（T-ACCESS-172）
+CREATE INDEX idx_role_resource_permission_type ON role_resource_permission (tenant_id, abstract_role_id, resource_type, operation_permission_id) WHERE delete_flag = 0;
+-- 类型级（scope_all）候选查询专用部分索引：只索引全量范围行，按角色+类型+操作下推，避免实例授权为主的租户扫全类型行再过滤
+CREATE INDEX idx_role_resource_permission_scope_all ON role_resource_permission (tenant_id, abstract_role_id, resource_type, operation_permission_id) WHERE delete_flag = 0 AND scope_all = true;
 
-COMMENT ON TABLE role_resource_permission IS '角色对某资源某操作位的授权；同一角色+资源/范围+操作+父权限仅允许一条 MANUAL 直接授权，condition_id/can_grant 为可变属性；depend_on 实现子权限（单层）；scope_all=true 表示某资源类型全量范围授权；所属 resource_type 删除时该类型下有效授权行（scope_all 为主）同事务级联软删（T-PERM-050）';
+COMMENT ON TABLE role_resource_permission IS '角色对某资源某操作的授权；同一角色+资源/范围+操作+父权限仅允许一条 MANUAL 直接授权，condition_id/can_grant 为可变属性；depend_on 实现子权限（单层）；scope_all=true 表示某资源类型全量范围授权；所属 resource_type 删除时该类型下有效授权行（scope_all 为主）同事务级联软删（T-PERM-050）';
 COMMENT ON COLUMN role_resource_permission.resource_entity_id IS '资源实体ID；scope_all=false 时必填，scope_all=true 时为空';
-COMMENT ON COLUMN role_resource_permission.granted_bits IS '授予的操作位；MANUAL 记录只存单个 operation_permission.binary_bit（2 的幂），配合 effective_bits / inherit_mask 实现覆盖判定';
+COMMENT ON COLUMN role_resource_permission.operation_permission_id IS '授予的操作 ID（operation_permission.id，无物理外键，T-ACCESS-172）；覆盖判定由引擎按 operation_implication 传递闭包展开，行上只存直接授予的操作';
 COMMENT ON COLUMN role_resource_permission.resource_type IS '资源类型；普通授权时从 resource_entity 自动填充，scope_all=true 时用于标识全量范围资源类型';
 COMMENT ON COLUMN role_resource_permission.depend_on IS '父权限ID（本表自引用），NULL=主权限，非NULL=子权限。单层依赖。删除父权限时级联软删子权限';
 COMMENT ON COLUMN role_resource_permission.scope_all IS '是否覆盖该 resource_type 下全部范围资源；true 时 resource_entity_id 必须为空';
@@ -958,15 +967,15 @@ COMMENT ON COLUMN role_grant_version.grant_version IS '授权版本：从 0 起�
 -- 29. domain_config 已随 T-ACCESS-169 淘汰（CLASSIFY 迁至 biz_domain.classification_declared + biz_domain_resource_type，SUB_PERM 迁至 resource_type_relation）。
 
 -- -----------------------------------------------------------------------------
--- 30. resource_dependency - 资源依赖表（操作位级别触发，支持自动补全）
+-- 30. resource_dependency - 资源依赖表（操作 ID 级别触发，支持自动补全；每条目标操作一行）
 -- -----------------------------------------------------------------------------
 CREATE TABLE resource_dependency (
     id                            BIGSERIAL PRIMARY KEY,
     tenant_id                     BIGINT NOT NULL,
     resource_entity_id            BIGINT NOT NULL,
     depends_on_resource_entity_id BIGINT NOT NULL,
-    source_operation_bits         BIGINT,
-    required_operation_bits       BIGINT NOT NULL,
+    source_operation_id           BIGINT,
+    required_operation_id         BIGINT NOT NULL,
     declaration_id                BIGINT,
     owner_service_code            VARCHAR(128),
     maintain_source               VARCHAR(32) NOT NULL DEFAULT 'MANIFEST',
@@ -981,16 +990,16 @@ CREATE TABLE resource_dependency (
     delete_flag                   BIGINT NOT NULL DEFAULT 0
 );
 
-CREATE UNIQUE INDEX uk_resource_dependency ON resource_dependency (tenant_id, resource_entity_id, depends_on_resource_entity_id, COALESCE(source_operation_bits, 0)) WHERE delete_flag = 0;
+CREATE UNIQUE INDEX uk_resource_dependency ON resource_dependency (tenant_id, resource_entity_id, depends_on_resource_entity_id, COALESCE(source_operation_id, 0), required_operation_id) WHERE delete_flag = 0;
 CREATE INDEX idx_resource_dependency_resource ON resource_dependency (resource_entity_id) WHERE delete_flag = 0;
 CREATE INDEX idx_resource_dependency_target ON resource_dependency (tenant_id, depends_on_resource_entity_id) WHERE delete_flag = 0;
 CREATE INDEX idx_resource_dependency_sync_owner ON resource_dependency (tenant_id, owner_service_code, maintain_source) WHERE delete_flag = 0 AND owner_service_code IS NOT NULL;
 
-COMMENT ON TABLE resource_dependency IS 'MANIFEST 声明的聚合编译图，旧规则仅保全到 resource_dependency_legacy；按角色完整重算物化消费（T-PERM-072 AutoGrantMaterializationDomainService，读取面经 loadCompiledEdges）';
-COMMENT ON COLUMN resource_dependency.resource_entity_id IS '源资源ID（被授权资源）。授权该资源且满足 source_operation_bits 时触发依赖补全';
+COMMENT ON TABLE resource_dependency IS 'MANIFEST 声明的聚合编译图，旧规则仅保全到 resource_dependency_legacy；按角色完整重算物化消费（T-PERM-072 AutoGrantMaterializationDomainService，读取面经 loadCompiledEdges）；每条目标操作展开为独立边行（T-ACCESS-172）';
+COMMENT ON COLUMN resource_dependency.resource_entity_id IS '源资源ID（被授权资源）。授权该资源且满足 source_operation_id 的触发条件时触发依赖补全';
 COMMENT ON COLUMN resource_dependency.depends_on_resource_entity_id IS '被依赖资源ID（自动补全目标资源），即被 resource_entity_id 依赖的资源';
-COMMENT ON COLUMN resource_dependency.source_operation_bits IS '触发条件：源资源授权含这些bit时才触发依赖，NULL=任意操作都触发；唯一约束中按 COALESCE(source_operation_bits,0) 区分同一资源对下不同触发操作';
-COMMENT ON COLUMN resource_dependency.required_operation_bits IS '被依赖目标资源需要自动补全的操作位';
+COMMENT ON COLUMN resource_dependency.source_operation_id IS '触发条件：源资源授权的操作覆盖该操作时才触发依赖，NULL=任意操作都触发；唯一约束中按 COALESCE(source_operation_id,0) 区分同一资源对下不同触发操作';
+COMMENT ON COLUMN resource_dependency.required_operation_id IS '被依赖目标资源需要自动补全的操作 ID（operation_permission.id，无物理外键）';
 COMMENT ON COLUMN resource_dependency.owner_service_code IS '声明所属服务，编译图按租户与服务替换';
 COMMENT ON COLUMN resource_dependency.maintain_source IS '编译器固定为 MANIFEST';
 COMMENT ON COLUMN resource_dependency.sync_key IS '保留诊断字段，编译图不以此键判断声明存续';
@@ -1009,8 +1018,8 @@ CREATE TABLE permission_dependency_declaration (
     reject_reason VARCHAR(64),
     source_resource_id BIGINT,
     target_resource_id BIGINT,
-    source_operation_bits BIGINT,
-    required_operation_bits BIGINT,
+    source_operation_id BIGINT,
+    required_operation_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_by BIGINT,
     updated_by BIGINT,
     deleted_by BIGINT,
@@ -1020,10 +1029,12 @@ CREATE TABLE permission_dependency_declaration (
     delete_flag BIGINT NOT NULL DEFAULT 0,
     -- compile_status 值域 {RESOLVED, REJECTED}：代码侧唯一引用点为实体常量
     -- PermissionDependencyDeclaration.COMPILE_STATUS_*（T-PERM-079 收敛），改值须两处同批。
+    -- required_operation_ids 为正整数操作 ID 的 JSON 数组（元素取值由编译器保证）。
     CONSTRAINT ck_dependency_declaration_state CHECK (
         (compile_status = 'RESOLVED' AND reject_reason IS NULL
          AND source_resource_id IS NOT NULL AND target_resource_id IS NOT NULL
-         AND required_operation_bits IS NOT NULL AND required_operation_bits > 0)
+         AND jsonb_typeof(required_operation_ids) = 'array'
+         AND jsonb_array_length(required_operation_ids) > 0)
         OR (compile_status = 'REJECTED' AND reject_reason IS NOT NULL)
     )
 );
@@ -1279,54 +1290,68 @@ SET managed_mode = 'SYNC',
 WHERE tenant_id = p_tenant_id AND type_key = 'resource_type'
   AND type_code IN ('USER', 'ORG', 'MENU', 'ROLE', 'TYPE_DEFINITION', 'CONDITION', 'API');
 
-INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, created_by, updated_by, delete_flag)
-SELECT p_tenant_id, td.type_value, ops.code, ops.name, ops.binary_bit, ops.inherit_mask, 0, 0, 0
+INSERT INTO operation_permission (tenant_id, resource_type, code, name, created_by, updated_by, delete_flag)
+SELECT p_tenant_id, td.type_value, ops.code, ops.name, 0, 0, 0
 FROM type_definition td
 CROSS JOIN (VALUES
-    ('CREATE', '创建', 1, 0),
-    ('VIEW',   '查看', 2, 0),
-    ('UPDATE', '更新', 4, 2),
-    ('DELETE', '删除', 8, 2)
-) AS ops(code, name, binary_bit, inherit_mask)
+    ('CREATE', '创建'),
+    ('VIEW',   '查看'),
+    ('UPDATE', '更新'),
+    ('DELETE', '删除')
+) AS ops(code, name)
 WHERE td.tenant_id = p_tenant_id AND td.type_key = 'resource_type' AND td.delete_flag = 0
 ON CONFLICT (tenant_id, resource_type, code) WHERE resource_type IS NOT NULL AND delete_flag = 0 DO NOTHING;
 
-INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, created_by, updated_by, delete_flag) VALUES
-    (p_tenant_id, 29, 'CREATE_POSITION',     '创建岗位',       16,  2, 0, 0, 0),
-    (p_tenant_id, 29, 'UPDATE_POSITION',     '编辑/移动/启停岗位', 32, 2, 0, 0, 0),
-    (p_tenant_id, 29, 'DELETE_POSITION',     '删除岗位',       64,  2, 0, 0, 0),
-    (p_tenant_id, 29, 'ASSIGN_POSITION_USER','岗位用户挂载/卸载/设主', 128, 2, 0, 0, 0),
-    (p_tenant_id, 29, 'MANAGE_MEMBER',       '管理组织成员',   256, 2, 0, 0, 0),
-    (p_tenant_id, 29, 'VIEW_POSITION',       '查看岗位',       512, 0, 0, 0, 0),
-    -- USER(6)：启停 + 重置密码（bit 重分配：ENABLE 取 32——16 曾被 MANAGE 占用，
-    -- T-ACCESS-034 退役后空闲不复用；用户列表查看由 CRUD 预置 VIEW 覆盖）
-    (p_tenant_id, 6,  'ENABLE',              '启用/禁用用户',  32,  2, 0, 0, 0),
-    (p_tenant_id, 6,  'RESET_PASSWORD',      '重置密码',       64,  2, 0, 0, 0),
+INSERT INTO operation_permission (tenant_id, resource_type, code, name, created_by, updated_by, delete_flag) VALUES
+    (p_tenant_id, 29, 'CREATE_POSITION',     '创建岗位',       0, 0, 0),
+    (p_tenant_id, 29, 'UPDATE_POSITION',     '编辑/移动/启停岗位', 0, 0, 0),
+    (p_tenant_id, 29, 'DELETE_POSITION',     '删除岗位',       0, 0, 0),
+    (p_tenant_id, 29, 'ASSIGN_POSITION_USER','岗位用户挂载/卸载/设主', 0, 0, 0),
+    (p_tenant_id, 29, 'MANAGE_MEMBER',       '管理组织成员',   0, 0, 0),
+    (p_tenant_id, 29, 'VIEW_POSITION',       '查看岗位',       0, 0, 0),
+    -- USER(6)：启停 + 重置密码（用户列表查看由 CRUD 预置 VIEW 覆盖）
+    (p_tenant_id, 6,  'ENABLE',              '启用/禁用用户',  0, 0, 0),
+    (p_tenant_id, 6,  'RESET_PASSWORD',      '重置密码',       0, 0, 0),
     -- ADMIN_ORG_TREE_CONFIG(27)：切换默认树/单关联
-    (p_tenant_id, 27, 'TOGGLE',              '切换默认树/单关联', 16, 2, 0, 0, 0),
+    (p_tenant_id, 27, 'TOGGLE',              '切换默认树/单关联', 0, 0, 0),
     -- ROLE(5)：双层门禁关键操作码（权限中心内部角色管理）
-    (p_tenant_id, 5,  'MANAGE',              '管理',           16,  2, 0, 0, 0)
+    (p_tenant_id, 5,  'MANAGE',              '管理',           0, 0, 0)
 ON CONFLICT (tenant_id, resource_type, code) WHERE resource_type IS NOT NULL AND delete_flag = 0 DO NOTHING;
 
-INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask, created_by, updated_by, delete_flag) VALUES
-    -- ROLE(5)：角色分配/撤销（MANAGE 已占 16）
-    (p_tenant_id, 5,  'ASSIGN',             '分配角色',         32, 2, 0, 0, 0),
-    (p_tenant_id, 5,  'REVOKE',             '撤销角色',         64, 2, 0, 0, 0),
+INSERT INTO operation_permission (tenant_id, resource_type, code, name, created_by, updated_by, delete_flag) VALUES
+    -- ROLE(5)：角色分配/撤销
+    (p_tenant_id, 5,  'ASSIGN',             '分配角色',         0, 0, 0),
+    (p_tenant_id, 5,  'REVOKE',             '撤销角色',         0, 0, 0),
     -- RESOURCE(7)：更新/删除资源实体门禁
-    (p_tenant_id, 7,  'MANAGE',             '管理资源实体',     16, 2, 0, 0, 0),
+    (p_tenant_id, 7,  'MANAGE',             '管理资源实体',     0, 0, 0),
     -- SERVICE(8)：服务配置/API 映射/接口同步
-    (p_tenant_id, 8,  'MANAGE',             '管理服务配置',     16, 2, 0, 0, 0),
-    (p_tenant_id, 8,  'MANAGE_API_MAPPING', '管理API映射',      32, 2, 0, 0, 0),
-    (p_tenant_id, 8,  'SYNC_INTERFACE',     '同步服务接口',     64, 2, 0, 0, 0),
+    (p_tenant_id, 8,  'MANAGE',             '管理服务配置',     0, 0, 0),
+    (p_tenant_id, 8,  'MANAGE_API_MAPPING', '管理API映射',      0, 0, 0),
+    (p_tenant_id, 8,  'SYNC_INTERFACE',     '同步服务接口',     0, 0, 0),
     -- TYPE_DEFINITION(10)：更新/删除类型定义门禁
-    (p_tenant_id, 10, 'MANAGE',             '管理类型定义',     16, 2, 0, 0, 0),
+    (p_tenant_id, 10, 'MANAGE',             '管理类型定义',     0, 0, 0),
     -- SYSTEM_CONFIG(11)：系统配置/业务域/域配置管理门禁
-    (p_tenant_id, 11, 'MANAGE',             '管理系统配置',     16, 2, 0, 0, 0),
+    (p_tenant_id, 11, 'MANAGE',             '管理系统配置',     0, 0, 0),
     -- OPERATION(12)：更新/删除操作权限门禁
-    (p_tenant_id, 12, 'MANAGE',             '管理操作权限',     16, 2, 0, 0, 0),
+    (p_tenant_id, 12, 'MANAGE',             '管理操作权限',     0, 0, 0),
     -- API(3)：历史 API 操作编码——API 独立授权已随 T-ACCESS-062 退役，本行仅用于识别并拒绝
     -- API:ACCESS 形态的准入要求（ApiMappingWriteDomainServiceImpl 守卫），不再参与任何授权判定
-    (p_tenant_id, 3,  'ACCESS',             '访问接口',         16, 0, 0, 0, 0)
+    (p_tenant_id, 3,  'ACCESS',             '访问接口',         0, 0, 0)
 ON CONFLICT (tenant_id, resource_type, code) WHERE resource_type IS NOT NULL AND delete_flag = 0 DO NOTHING;
+
+-- 操作蕴含种子边（T-ACCESS-172）：写类操作覆盖同类型 VIEW；读类操作
+-- （CREATE、VIEW、VIEW_POSITION、ACCESS）无出边，由管理员按需显式配置。
+INSERT INTO operation_implication (tenant_id, resource_type, parent_op_id, implied_op_id, created_by)
+SELECT p.tenant_id, p.resource_type, p.id, v.id, 0
+FROM operation_permission p
+JOIN operation_permission v
+  ON v.tenant_id = p.tenant_id AND v.resource_type = p.resource_type
+ AND v.code = 'VIEW' AND v.delete_flag = 0
+WHERE p.tenant_id = p_tenant_id AND p.delete_flag = 0
+  AND p.code IN ('UPDATE', 'DELETE',
+                 'CREATE_POSITION', 'UPDATE_POSITION', 'DELETE_POSITION', 'ASSIGN_POSITION_USER', 'MANAGE_MEMBER',
+                 'ENABLE', 'RESET_PASSWORD', 'TOGGLE',
+                 'MANAGE', 'ASSIGN', 'REVOKE', 'MANAGE_API_MAPPING', 'SYNC_INTERFACE')
+ON CONFLICT (tenant_id, resource_type, parent_op_id, implied_op_id) DO NOTHING;
 END;
 $tenant_baseline$;

@@ -100,11 +100,11 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
     }
 
     @Override
-    public Set<Long> selectReferencedOperationBits(Long tenantId, Integer resourceType, Set<Long> operationBits) {
-        if (operationBits == null || operationBits.isEmpty()) {
+    public Set<Long> selectReferencedOperationIds(Long tenantId, Set<Long> operationIds) {
+        if (operationIds == null || operationIds.isEmpty()) {
             return Collections.emptySet();
         }
-        return roleResourcePermissionMapper.selectReferencedOperationBits(tenantId, resourceType, operationBits);
+        return roleResourcePermissionMapper.selectReferencedOperationIds(tenantId, operationIds);
     }
 
     @Override

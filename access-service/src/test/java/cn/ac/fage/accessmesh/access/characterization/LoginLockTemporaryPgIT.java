@@ -157,7 +157,7 @@ class LoginLockTemporaryPgIT extends SharedPgItBase {
         String token = loginBody.get("data").get("accessToken").asText();
 
         // 非法值域校验先于门禁（T-PERM-067 对齐 updateStatus 先验参后门禁）：
-        // 无操作位主体 status=2 仍得 10008 业务拒绝而非安全拒绝
+        // 无操作授权主体 status=2 仍得 10008 业务拒绝而非安全拒绝
         MvcResult rejected = mockMvc.perform(gatewayHeaders(post("/api/access/user/update"), userId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(Map.of("id", userId, "status", 2))))
@@ -169,12 +169,12 @@ class LoginLockTemporaryPgIT extends SharedPgItBase {
         assertThat(rejectBody.get("message").asText()).contains("0(停用)或1(启用)");
         assertThat(dbStatus(userId)).as("status=2 被拒后库值不变").isEqualTo(1);
 
-        // 合法值 1 自身写不豁免：零 USER:ENABLE 操作位 → 安全拒绝且库值不变
+        // 合法值 1 自身写不豁免：零 USER:ENABLE 授权 → 安全拒绝且库值不变
         // （T-PERM-067 Q-002 收窄——旧实现自身全免幂等写回成功，本段为新语义锁）
         mockMvc.perform(gatewayHeaders(post("/api/access/user/update"), userId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(Map.of("id", userId, "status", 1))))
             .andExpect(status().isForbidden());
-        assertThat(dbStatus(userId)).as("无操作位自身启停被拒后库值不变").isEqualTo(1);
+        assertThat(dbStatus(userId)).as("无操作授权自身启停被拒后库值不变").isEqualTo(1);
     }
 }

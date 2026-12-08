@@ -43,6 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * （功能角色候选迁 /abstract-role/list keyword+分页，2026-09-23）；T-ACCESS-164 再删租户审计
  * 日志族（操作日志/权限变更日志/登录日志的查询与导出、网关拒绝审计写入端点，平台审计查询保留）；
  * T-ACCESS-165 再删字典、公告、文件、定时任务四族（非 IAM 平台杂项剥离，system-config 保留）。
+ * T-ACCESS-172 增操作蕴含边三端点（operation-permission/implication/add、remove、list：
+ * 操作覆盖关系改由蕴含边表达，写时禁环，重构方案 §2.1）。
  * 计数不写注释（去计数化）。
  * </p>
  * <p>
@@ -114,6 +116,9 @@ class HttpApiPathSnapshotTest {
 /api/access/conflict-rule/update
 /api/access/operation-permission/create
 /api/access/operation-permission/detail
+/api/access/operation-permission/implication/add
+/api/access/operation-permission/implication/list
+/api/access/operation-permission/implication/remove
 /api/access/operation-permission/list
 /api/access/operation-permission/remove
 /api/access/operation-permission/update
@@ -281,6 +286,9 @@ class HttpApiPathSnapshotTest {
 /api/access/conflict-rule/update|access.rule.dto.req.ConflictRuleUpdateReq|common.model.R<access.rule.dto.resp.ConflictRuleResp>
 /api/access/operation-permission/create|access.type.dto.req.OperationCreateReq|common.model.R<access.type.dto.resp.OperationPermissionResp>
 /api/access/operation-permission/detail|access.type.dto.req.OperationKeyReq|common.model.R<access.type.dto.resp.OperationPermissionResp>
+/api/access/operation-permission/implication/add|access.type.dto.req.OperationImplicationReq|common.model.R<access.type.dto.resp.OperationImplicationResp>
+/api/access/operation-permission/implication/list|perm.common.dto.req.OperationListReq|common.model.R<perm.common.dto.resp.ItemsResp<access.type.dto.resp.OperationImplicationResp>>
+/api/access/operation-permission/implication/remove|access.type.dto.req.OperationImplicationReq|common.model.R<Void>
 /api/access/operation-permission/list|perm.common.dto.req.OperationListReq|common.model.R<perm.common.dto.resp.ItemsResp<access.type.dto.resp.OperationPermissionResp>>
 /api/access/operation-permission/remove|access.type.dto.req.OperationKeysReq|common.model.R<Void>
 /api/access/operation-permission/update|access.type.dto.req.OperationUpdateReq|common.model.R<access.type.dto.resp.OperationPermissionResp>

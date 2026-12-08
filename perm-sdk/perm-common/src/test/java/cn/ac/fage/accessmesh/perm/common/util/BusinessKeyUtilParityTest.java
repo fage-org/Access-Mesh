@@ -40,11 +40,8 @@ class BusinessKeyUtilParityTest {
         assertThat(BusinessKeyUtil.operationCodeKey(6, "VIEW")).isEqualTo("6:VIEW");
     }
 
-    @Test
-    void operationBitKeyShouldLockNullTypeSentinel() {
-        assertThat(BusinessKeyUtil.operationBitKey(6, 16L)).isEqualTo("6:16");
-        assertThat(BusinessKeyUtil.operationBitKey(null, 16L)).isEqualTo("NULL:16");
-    }
+    // 注：operationBitKey 的 golden 已随 T-ACCESS-172 去位掩码退役删除——授权行直接存
+    // operation_permission_id，操作身份不再经位值间接定位（构造器从 BusinessKeyUtil 移除）。
 
     @Test
     void permissionCodeShouldLockExternalContractFormat() {
@@ -88,7 +85,7 @@ class BusinessKeyUtilParityTest {
     }
 
     @Test
-    void dependencyDiffKeyShouldLockZeroBitsSentinel() {
+    void dependencyDiffKeyShouldLockNullTriggerSentinel() {
         assertThat(BusinessKeyUtil.dependencyDiffKey(1L, 2L, 48L)).isEqualTo("1:2:48");
         assertThat(BusinessKeyUtil.dependencyDiffKey(1L, 2L, null)).isEqualTo("1:2:0");
     }
@@ -140,7 +137,6 @@ class BusinessKeyUtilParityTest {
         assertThat(BusinessKeyUtil.typeCodeCacheKey("resource_type", null)).isEqualTo("resource_type:null");
         assertThat(BusinessKeyUtil.operationCodeKey((String) null, "VIEW")).isEqualTo("null:VIEW");
         assertThat(BusinessKeyUtil.operationCodeKey(6, null)).isEqualTo("6:null");
-        assertThat(BusinessKeyUtil.operationBitKey(6, null)).isEqualTo("6:null");
         assertThat(BusinessKeyUtil.permissionCode(null, null)).isEqualTo("null:null");
         assertThat(BusinessKeyUtil.grantEntryKey(6, "VIEW", null)).isEqualTo("6:VIEW:null");
         assertThat(BusinessKeyUtil.userRoleRelationIdKey(null, 22L, 33L)).isEqualTo("null:22:33");

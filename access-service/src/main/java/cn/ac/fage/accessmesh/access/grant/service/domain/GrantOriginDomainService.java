@@ -39,26 +39,21 @@ public interface GrantOriginDomainService {
 
     /**
      * 落授权根种子行（幂等 insert-if-absent；同事务随类型生命周期写路径回滚）。
+     * 每个操作 ID 一行「类型级 scopeAll + 可转授 + 无条件 + 无实例 + 无父权限」（T-ACCESS-172 起以操作 ID 表达）。
      */
     void seedAuthorityRootGrants(Long tenantId, Long ownerRoleId, Integer typeValue,
-                                 Collection<Long> operationBits, Long operatorId);
+                                 Collection<Long> operationIds, Long operatorId);
 
     /**
-     * 所有者变更迁移：先软删该类型全部 AUTHORITY_ROOT 行，再向新所有者补齐全部有效操作位种子。
+     * 所有者变更迁移：先软删该类型全部 AUTHORITY_ROOT 行，再向新所有者补齐全部有效操作 ID 种子。
      */
     Set<Long> rematerializeAuthorityRootGrants(Long tenantId, Integer typeValue,
                                                Long newOwnerRoleId, Long operatorId);
 
     /**
-     * 操作位变更联动迁移：软删旧位种子并向所有者补种新位。
+     * 操作删除级联清理：软删指定「类型 × 操作 ID」的全部种子行。
      */
-    Set<Long> migrateOperationAuthorityRootGrants(Long tenantId, Long ownerRoleId, Integer typeValue,
-                                                  Long fromBit, Long toBit, Long operatorId);
-
-    /**
-     * 操作删除级联清理：软删指定「类型 × 操作位」的全部种子行。
-     */
-    Set<Long> removeOperationAuthorityRootGrants(Long tenantId, Map<Integer, Set<Long>> bitsByTypeValue);
+    Set<Long> removeOperationAuthorityRootGrants(Long tenantId, Map<Integer, Set<Long>> operationIdsByTypeValue);
 
     /** 所有者角色业务键值对象 */
     record GrantOriginRole(String roleTypeCode, String roleExternalId) {}

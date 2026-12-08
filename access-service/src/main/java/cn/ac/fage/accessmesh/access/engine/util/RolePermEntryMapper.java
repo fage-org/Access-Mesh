@@ -2,7 +2,7 @@ package cn.ac.fage.accessmesh.access.engine.util;
 
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
+import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import org.springframework.stereotype.Component;
 
@@ -20,9 +20,9 @@ import java.util.Map;
 public class RolePermEntryMapper {
 
     /** 新事实与既有领域评估能力的边界适配，不附加展示字段。 */
-    public RolePermEntry toEntry(cn.ac.fage.accessmesh.access.engine.query.GrantFact fact) {
+    public RolePermEntry toEntry(GrantFact fact) {
         return new RolePermEntry(fact.permissionId(), fact.roleId(), fact.resourceEntityId(), null,
-            fact.resourceType(), fact.grantedBits(), null, null, fact.grantSource(), fact.canGrant(),
+            fact.resourceType(), fact.operationPermissionId(), null, fact.grantSource(), fact.canGrant(),
             fact.conditionId(), fact.hasCondition(), fact.dependOn(), fact.scopeAll());
     }
 
@@ -39,8 +39,7 @@ public class RolePermEntryMapper {
             p.getResourceEntityId(),
             null,
             p.getResourceType(),
-            p.getGrantedBits(),
-            null,
+            p.getOperationPermissionId(),
             null,
             p.getGrantSource(),
             p.getCanGrant(),
@@ -65,9 +64,8 @@ public class RolePermEntryMapper {
             p.getResourceEntityId(),
             null,
             p.getResourceType(),
-            p.getGrantedBits(),
+            p.getOperationPermissionId(),
             operationCode,
-            null,
             p.getGrantSource(),
             p.getCanGrant(),
             p.getConditionId(),
@@ -98,13 +96,12 @@ public class RolePermEntryMapper {
         List<RolePermEntry> entries,
         Map<Long, OperationPermission> opMap) {
         return entries.stream().map(e -> {
-            OperationPermission op = OperationPermissionUtils.findByResourceTypeAndBinaryBit(opMap, e.resourceType(), e.grantedBits());
+            OperationPermission op = e.operationPermissionId() == null ? null : opMap.get(e.operationPermissionId());
             return new RolePermEntry(
                 e.permissionId(), e.roleId(), e.resourceEntityId(),
                 e.resourceCode(), e.resourceType(),
-                e.grantedBits(),
+                e.operationPermissionId(),
                 op != null ? op.getCode() : null,
-                op != null ? op.getEffectiveBits() : null,
                 e.grantSource(), e.canGrant(), e.conditionId(),
                 e.hasCondition(), e.dependOn(), e.scopeAll()
             );
@@ -125,9 +122,8 @@ public class RolePermEntryMapper {
         return new RolePermEntry(
             entry.permissionId(), entry.roleId(), entry.resourceEntityId(),
             entry.resourceCode(), entry.resourceType(),
-            entry.grantedBits(),
+            entry.operationPermissionId(),
             op.getCode(),
-            op.getEffectiveBits(),
             entry.grantSource(), entry.canGrant(), entry.conditionId(),
             entry.hasCondition(), entry.dependOn(), entry.scopeAll()
         );

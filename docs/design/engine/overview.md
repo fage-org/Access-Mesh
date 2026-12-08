@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 概念模型
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-07   # 2026-12-07 T-ACCESS-170：GROUP_ROLE 类型整体退役、PERSONAL 手工创建冻结；此前 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更日志节同步；此前 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
+last_reviewed: 2026-12-08   # 2026-12-08 T-ACCESS-172：Grant 存储行按操作 ID 表达；资源依赖节 source_operation_id/required_operation_ids 口径；此前 2026-12-07   # 2026-12-07 T-ACCESS-170：GROUP_ROLE 类型整体退役、PERSONAL 手工创建冻结；此前 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更日志节同步；此前 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
 ---
 
 # Permission Center 概念模型
@@ -29,7 +29,7 @@ last_reviewed: 2026-12-07   # 2026-12-07 T-ACCESS-170：GROUP_ROLE 类型整体�
 | ---------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Subject（主体）**                | `abstract_user`, `abstract_role`, `user_role`                   | 抽象用户（人员/服务）和抽象角色（ORG/POSITION/PERSONAL/BASIC_ROLE），主体与角色的多对多关系。用户通过 `user_type + external_id` 对外定位。                                                                                                     |
 | **Resource（资源）**               | `resource_entity`, `operation_permission`                       | 权限资源（菜单、按钮、接口、报表、数据范围等）建模为 `resource_entity`；操作（VIEW/MANAGE/DATA_READ/DATA_EDIT）建模为 `operation_permission`。                                                                                                            |
-| **Grant（授权）**                  | `role_resource_permission`                                      | 角色对资源操作的授权事实（granted 位掩码），支持条件绑定（conditionId）、子权限挂载（dependOn）、全量范围标记（scopeAll）、授权来源追踪（grantSource）。                                                                                                  |
+| **Grant（授权）**                  | `role_resource_permission`                                      | 角色对资源操作的授权事实（每行一个操作 ID），支持条件绑定（conditionId）、子权限挂载（dependOn）、全量范围标记（scopeAll）、授权来源追踪（grantSource）。                                                                                                  |
 | **ServiceIntegration（服务集成）** | `service_config`, `resource_api_mapping`, `resource_dependency` | 接入服务的注册信息和接口清单；接口与 Gateway 路径的映射储存在 `resource_api_mapping`；资源依赖规则表 `resource_dependency` 表达"授权源资源时自动补全目标资源权限"。API 类型资源由同步自动创建，标记 `ownerServiceCode` 和 `maintainSource=SERVICE_SYNC`。 |
 | **DomainConfig（域配置）**         | `biz_domain`, `domain_config`, `type_definition`                | 业务域是管理分区而非子租户；仅用于角色、资源、操作和子权限的分类与后台管理视角隔离；域配置约束域内允许的角色、资源、操作和子权限；类型定义（type_definition）完成 code-to-value 的稳定映射。                                                              |
 | **PermissionRule（权限规则）**     | `permission_condition`, `permission_conflict_rule`              | 可复用权限条件（时间范围/IP 白名单/黑名单）和冲突规则（角色互斥/权限互斥），在权限查询引擎管线中统一评估。                                                                                                                                       |
@@ -89,8 +89,8 @@ AccessMesh 管理端的用户与组织需要使用以下资源建模：
 
 - `resource_dependency.resource_entity_id` 是源资源，即被授权后触发补全的资源。
 - `resource_dependency.depends_on_resource_entity_id` 是被源资源依赖的目标资源，即需要自动补全的资源。
-- `source_operation_bits` 限定源资源哪些操作会触发补全；为空表示源资源任意操作都触发。
-- `required_operation_bits` 表示目标资源需要补全的操作。
+- `source_operation_id` 限定源资源哪个操作会触发补全；为空表示源资源任意操作都触发。
+- `required_operation_ids` 表示目标资源需要补全的操作（编译图按每个目标操作展开为独立边行）。
 - 批量同步依赖规则时，只能清理同一维护方和维护来源范围内的规则，避免 SDK/清单同步覆盖管理端手工配置。
 
 ## 范围权限

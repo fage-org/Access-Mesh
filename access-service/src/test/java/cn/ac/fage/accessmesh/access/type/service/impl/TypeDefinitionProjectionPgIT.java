@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.type.service.impl;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
@@ -72,11 +73,8 @@ class TypeDefinitionProjectionPgIT {
 
     private static final Long TENANT = 1L;
 
-    /** resource_type 种子：TYPE_DEFINITION=10；操作位 CRUD 预置 CREATE=1/VIEW=2 + 扩展 MANAGE=16 */
+    /** resource_type 种子：TYPE_DEFINITION=10；操作 CRUD 预置 + 扩展操作 MANAGE */
     private static final int RESOURCE_TYPE_TYPE_DEFINITION = 10;
-    private static final long CREATE_BIT = 1L;
-    private static final long VIEW_BIT = 2L;
-    private static final long MANAGE_BIT = 16L;
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) {
@@ -151,7 +149,7 @@ class TypeDefinitionProjectionPgIT {
         Long creator = insertSubject("t051-op-create", "类型创建者");
         Long creatorRole = insertBasicRole("t051-role-create", "创建者角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, "CREATE");
         bindOperator(creator);
 
         TypeDefinitionResp created = typeDefinitionAppService.createType(TENANT,
@@ -182,7 +180,7 @@ class TypeDefinitionProjectionPgIT {
         Long creator = insertSubject("t051-op-list", "列表创建者");
         Long creatorRole = insertBasicRole("t051-role-list", "列表创建角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, "CREATE");
         bindOperator(creator);
         TypeDefinitionResp grantedType = typeDefinitionAppService.createType(TENANT,
             new TypeCreateReq("group_type", "PGIT051_LIST_A", "列表授权类型", null, null, null, null, null), creator);
@@ -192,7 +190,7 @@ class TypeDefinitionProjectionPgIT {
         Long viewer = insertSubject("t051-op-viewer", "实例查看者");
         Long viewerRole = insertBasicRole("t051-role-viewer", "实例查看角色");
         insertUserRole(viewer, viewerRole);
-        insertInstanceRolePerm(viewerRole, RESOURCE_TYPE_TYPE_DEFINITION, VIEW_BIT, grantedProjectionId);
+        insertInstanceRolePerm(viewerRole, RESOURCE_TYPE_TYPE_DEFINITION, "VIEW", grantedProjectionId);
         bindOperator(viewer);
 
         assertThat(typeDefinitionAppService.listTypes(TENANT, null, null, 0, 200))
@@ -215,7 +213,7 @@ class TypeDefinitionProjectionPgIT {
         Long creator = insertSubject("t051-op-manage", "管理创建者");
         Long creatorRole = insertBasicRole("t051-role-manage-create", "管理创建角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, "CREATE");
         bindOperator(creator);
         TypeDefinitionResp target = typeDefinitionAppService.createType(TENANT,
             new TypeCreateReq("group_type", "PGIT051_MGR_A", "被管类型", null, null, null, null, null), creator);
@@ -223,13 +221,13 @@ class TypeDefinitionProjectionPgIT {
             new TypeCreateReq("group_type", "PGIT051_MGR_B", "旁观类型", null, null, null, null, null), creator);
         long targetProjectionId = projectionId("group_type:PGIT051_MGR_A");
 
-        // manager：仅对 target 实例有 VIEW 与 MANAGE（无类型级授权）——MANUAL 授权一行单操作位
+        // manager：仅对 target 实例有 VIEW 与 MANAGE（无类型级授权）——MANUAL 授权一行一操作
         // （ck_role_resource_permission_manual_single_operation），两操作拆两行
         Long manager = insertSubject("t051-op-manager", "实例管理员");
         Long managerRole = insertBasicRole("t051-role-manager", "实例管理角色");
         insertUserRole(manager, managerRole);
-        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_TYPE_DEFINITION, VIEW_BIT, targetProjectionId);
-        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_TYPE_DEFINITION, MANAGE_BIT, targetProjectionId);
+        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_TYPE_DEFINITION, "VIEW", targetProjectionId);
+        insertInstanceRolePerm(managerRole, RESOURCE_TYPE_TYPE_DEFINITION, "MANAGE", targetProjectionId);
         bindOperator(manager);
 
         // detail 按复合键命中（旧实现传 type_definition.id 串，ID 空间错位下本组断言必红）
@@ -253,7 +251,7 @@ class TypeDefinitionProjectionPgIT {
         Long creator = insertSubject("t051-op-del", "删除创建者");
         Long creatorRole = insertBasicRole("t051-role-del-create", "删除创建角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, "CREATE");
         bindOperator(creator);
         TypeDefinitionResp doomed = typeDefinitionAppService.createType(TENANT,
             new TypeCreateReq("group_type", "PGIT051_DEL_A", "待删类型", null, null, null, null, null), creator);
@@ -263,7 +261,7 @@ class TypeDefinitionProjectionPgIT {
         Long holder = insertSubject("t051-op-holder", "持权用户");
         Long holderRole = insertBasicRole("t051-role-holder", "持权角色");
         insertUserRole(holder, holderRole);
-        insertInstanceRolePerm(holderRole, RESOURCE_TYPE_TYPE_DEFINITION, VIEW_BIT, doomedProjectionId);
+        insertInstanceRolePerm(holderRole, RESOURCE_TYPE_TYPE_DEFINITION, "VIEW", doomedProjectionId);
         bindOperator(holder);
         assertThat(permQueryEngine.hasPermissionByCode(TENANT, holder, "TYPE_DEFINITION",
             "group_type:PGIT051_DEL_A", "VIEW")).isTrue();
@@ -272,7 +270,7 @@ class TypeDefinitionProjectionPgIT {
         Long deleter = insertSubject("t051-op-deleter", "删除者");
         Long deleterRole = insertBasicRole("t051-role-deleter", "删除角色");
         insertUserRole(deleter, deleterRole);
-        insertScopeAllRolePerm(deleterRole, RESOURCE_TYPE_TYPE_DEFINITION, MANAGE_BIT);
+        insertScopeAllRolePerm(deleterRole, RESOURCE_TYPE_TYPE_DEFINITION, "MANAGE");
         bindOperator(deleter);
         typeDefinitionAppService.deleteTypesByIds(TENANT, List.of(doomed.id()), deleter);
 
@@ -302,29 +300,29 @@ class TypeDefinitionProjectionPgIT {
     @Test
     @DisplayName("T-PERM-050 级联：resource_type 删除同事务清预置操作行 + 类型级授权行；级联失败整体回滚")
     void deleteShouldCascadeOperationsAndTypeLevelGrantsAtomically() {
-        // 创建者：类型级 CREATE——resource_type 创建触发预置 CRUD 四操作位（T-PERM-028 联动）
+        // 创建者：类型级 CREATE——resource_type 创建触发预置 CRUD 四操作（T-PERM-028 联动）
         Long creator = insertSubject("t050-op-create", "资源类型创建者");
         Long creatorRole = insertBasicRole("t050-role-create", "资源类型创建角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, "CREATE");
         bindOperator(creator);
         TypeDefinitionResp doomed = typeDefinitionAppService.createType(TENANT,
             new TypeCreateReq("resource_type", "PGIT050_RT", "待删资源类型", null, null, null, null, null), creator);
         int doomedTypeValue = doomed.typeValue();
         assertThat(countValidRows("operation_permission", "resource_type = " + doomedTypeValue))
-            .as("创建 resource_type 联动预置 CRUD 四操作位").isEqualTo(4);
+            .as("创建 resource_type 联动预置 CRUD 四操作").isEqualTo(4);
 
         // holder 角色持有该类型级 VIEW 授权（scope_all）——删除后须级联软删（T-PERM-050 定案并入）
         Long holder = insertSubject("t050-op-holder", "类型持权用户");
         Long holderRole = insertBasicRole("t050-role-holder", "类型持权角色");
         insertUserRole(holder, holderRole);
-        insertScopeAllRolePerm(holderRole, doomedTypeValue, VIEW_BIT);
+        insertScopeAllRolePerm(holderRole, doomedTypeValue, "VIEW");
 
         // deleter：类型级 MANAGE（批删走 getDeniedResourceCodes 复合键轨，类型级 scopeAll 放行）
         Long deleter = insertSubject("t050-op-deleter", "资源类型删除者");
         Long deleterRole = insertBasicRole("t050-role-deleter", "资源类型删除角色");
         insertUserRole(deleter, deleterRole);
-        insertScopeAllRolePerm(deleterRole, RESOURCE_TYPE_TYPE_DEFINITION, MANAGE_BIT);
+        insertScopeAllRolePerm(deleterRole, RESOURCE_TYPE_TYPE_DEFINITION, "MANAGE");
         bindOperator(deleter);
         typeDefinitionAppService.deleteTypesByIds(TENANT, List.of(doomed.id()), deleter);
 
@@ -359,7 +357,7 @@ class TypeDefinitionProjectionPgIT {
         Long creator = insertSubject("t171-dep-create", "依赖子授权创建者");
         Long creatorRole = insertBasicRole("t171-dep-role-create", "依赖子授权创建角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, "CREATE");
         bindOperator(creator);
         TypeDefinitionResp doomed = typeDefinitionAppService.createType(TENANT,
             new TypeCreateReq("resource_type", "PGIT171_DEP_RT", "待删含子授权类型", null, null, null, null, null), creator);
@@ -369,30 +367,31 @@ class TypeDefinitionProjectionPgIT {
         // 1) 挂在 TYPE_DEFINITION 投影行上的主授权 + 跨类型 depend_on 子权限（落在 API 类型上）
         Long projParentGrantId = jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, false, 'MANUAL') RETURNING id",
-            Long.class, TENANT, holderRole, doomedProjectionId, VIEW_BIT, RESOURCE_TYPE_TYPE_DEFINITION);
+            Long.class, TENANT, holderRole, doomedProjectionId,
+            operationId(RESOURCE_TYPE_TYPE_DEFINITION, "VIEW"), RESOURCE_TYPE_TYPE_DEFINITION);
         Long projChildGrantId = jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, depend_on, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, depend_on, grant_source) "
                 + "VALUES (?, ?, NULL, ?, 2, true, ?, 'MANUAL') RETURNING id",
-            Long.class, TENANT, holderRole, VIEW_BIT, projParentGrantId);
+            Long.class, TENANT, holderRole, operationId(2, "VIEW"), projParentGrantId);
         // 2) 挂在被删 resource_type 上的类型级主授权 + 跨类型 depend_on 子权限（落在 API 类型上）
         Long typeParentGrantId = jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL') RETURNING id",
-            Long.class, TENANT, holderRole, VIEW_BIT, doomed.typeValue());
+            Long.class, TENANT, holderRole, operationId(doomed.typeValue(), "VIEW"), doomed.typeValue());
         Long typeChildGrantId = jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, depend_on, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, depend_on, grant_source) "
                 + "VALUES (?, ?, NULL, ?, 2, true, ?, 'MANUAL') RETURNING id",
-            Long.class, TENANT, holderRole, VIEW_BIT, typeParentGrantId);
+            Long.class, TENANT, holderRole, operationId(2, "VIEW"), typeParentGrantId);
 
         Long deleter = insertSubject("t171-dep-deleter", "删除者");
         Long deleterRole = insertBasicRole("t171-dep-role-deleter", "删除角色");
         insertUserRole(deleter, deleterRole);
-        insertScopeAllRolePerm(deleterRole, RESOURCE_TYPE_TYPE_DEFINITION, MANAGE_BIT);
+        insertScopeAllRolePerm(deleterRole, RESOURCE_TYPE_TYPE_DEFINITION, "MANAGE");
         bindOperator(deleter);
         typeDefinitionAppService.deleteTypesByIds(TENANT, List.of(doomed.id()), deleter);
 
@@ -409,7 +408,7 @@ class TypeDefinitionProjectionPgIT {
         Long creator = insertSubject("t056-op-create", "主体类型创建者");
         Long creatorRole = insertBasicRole("t056-role-create", "主体类型创建角色");
         insertUserRole(creator, creatorRole);
-        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, "CREATE");
         bindOperator(creator);
         TypeDefinitionResp userType = typeDefinitionAppService.createType(TENANT,
             new TypeCreateReq("user_type", "PGIT056_UT", "外包人员类型", null, null, null, null, null), creator);
@@ -420,7 +419,7 @@ class TypeDefinitionProjectionPgIT {
         Long deleter = insertSubject("t056-op-deleter", "主体类型删除者");
         Long deleterRole = insertBasicRole("t056-role-deleter", "主体类型删除角色");
         insertUserRole(deleter, deleterRole);
-        insertScopeAllRolePerm(deleterRole, RESOURCE_TYPE_TYPE_DEFINITION, MANAGE_BIT);
+        insertScopeAllRolePerm(deleterRole, RESOURCE_TYPE_TYPE_DEFINITION, "MANAGE");
         bindOperator(deleter);
 
         // 场景1：user_type 下存在有效用户行 → 20056 整批拒绝（旧实现零检查直接删成孤儿，本段必红）
@@ -463,9 +462,9 @@ class TypeDefinitionProjectionPgIT {
         Long admin = insertSubject("t169-op-admin", "类型管理员");
         Long adminRole = insertBasicRole("t169-role-admin", "类型管理角色");
         insertUserRole(admin, adminRole);
-        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
-        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_TYPE_DEFINITION, VIEW_BIT);
-        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_TYPE_DEFINITION, MANAGE_BIT);
+        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_TYPE_DEFINITION, "CREATE");
+        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_TYPE_DEFINITION, "VIEW");
+        insertScopeAllRolePerm(adminRole, RESOURCE_TYPE_TYPE_DEFINITION, "MANAGE");
         bindOperator(admin);
 
         TypeDefinitionResp childA = typeDefinitionAppService.createType(TENANT,
@@ -553,20 +552,20 @@ class TypeDefinitionProjectionPgIT {
             TENANT, abstractUserId, targetRoleId);
     }
 
-    private void insertScopeAllRolePerm(Long roleId, int resourceType, long grantedBits) {
+    private void insertScopeAllRolePerm(Long roleId, int resourceType, String operationCode) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL')",
-            TENANT, roleId, grantedBits, resourceType);
+            TENANT, roleId, operationId(resourceType, operationCode), resourceType);
     }
 
-    private void insertInstanceRolePerm(Long roleId, int resourceType, long grantedBits, long resourceEntityId) {
+    private void insertInstanceRolePerm(Long roleId, int resourceType, String operationCode, long resourceEntityId) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, false, 'MANUAL')",
-            TENANT, roleId, resourceEntityId, grantedBits, resourceType);
+            TENANT, roleId, resourceEntityId, operationId(resourceType, operationCode), resourceType);
     }
 
     private Map<String, Object> projectionRow(String code) {
@@ -596,5 +595,10 @@ class TypeDefinitionProjectionPgIT {
                 + "AND re.code = td.type_key || ':' || td.type_code)",
             Integer.class, TENANT);
         return missing == null ? 0 : missing;
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
     }
 }

@@ -40,6 +40,19 @@ public interface AutoGrantMaterializationDomainService {
     Set<Long> recomputeByResourceEntities(Long tenantId, Collection<Long> resourceEntityIds);
 
     /**
+     * 资源启停触发面（重构方案 §5.3）：停用资源暂停作为 AUTO_DEP 传播节点（其上的种子不沿出边传播、
+     * 也不接收推导事实），启停改变推导结果。受影响角色 = 持有本资源授权行的角色 ∪ 持有其全部上游
+     * 资源（编译图上可达本资源）授权行的角色——停用期间上游角色在本资源上没有推导行，只按本资源
+     * 反查会漏掉恢复传播的角色。编译图上没有边触及的资源不是传播节点，启停不触发重算。
+     * 触发入口只有同步通道：管理面对 SYNC 类型只读，MANAGED 资源不在依赖图内，不接入本触发面。
+     *
+     * @param tenantId         租户ID
+     * @param resourceEntityIds 状态发生变化的资源实体集合
+     * @return AUTO_DEP 行发生增删的角色集合（供调用方 markRoles）
+     */
+    Set<Long> recomputeForResourceStatusChange(Long tenantId, Collection<Long> resourceEntityIds);
+
+    /**
      * 角色删除级联回收（设计 §7 触发面；2026-09-21 拍板 A）：软删角色集全部有效授权行
      * （MANUAL + AUTO_DEP + AUTHORITY_ROOT）并按引用归零回收 INLINE 条件；被删角色不做重算。
      *

@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.org.service;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import tools.jackson.databind.json.JsonMapper;
 
 import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
@@ -121,8 +122,8 @@ class MemberCandidatesGatePgIT extends SharedPgItBase {
             TENANT, limitedAdminId, limitedRoleId);
         long rootEntityId = orgEntityId(rootOrgId);
         long positionEntityId = orgEntityId(positionOrgId);
-        insertOrgInstanceGrant(limitedRoleId, rootEntityId, 2L);     // VIEW（DDL bit=2）
-        insertOrgInstanceGrant(limitedRoleId, positionEntityId, 128L); // ASSIGN_POSITION_USER（DDL bit=128）
+        insertOrgInstanceGrant(limitedRoleId, rootEntityId, "VIEW");     // VIEW（DDL bit=2）
+        insertOrgInstanceGrant(limitedRoleId, positionEntityId, "ASSIGN_POSITION_USER"); // ASSIGN_POSITION_USER（DDL bit=128）
 
         // —— 阶段 4：有限管理员真实登录拿会话（member-candidates 取操作者走 StpUtil） ——
         String token = loginAs("mcg-limited-" + marker, limitedPassword);
@@ -173,7 +174,7 @@ class MemberCandidatesGatePgIT extends SharedPgItBase {
             "INSERT INTO abstract_role (tenant_id, role_type, external_id, name, status, parent_id, extra) "
                 + "VALUES (?, 6, ?, '只读观察员', 1, NULL, '{}') RETURNING id",
             Long.class, TENANT, viewOnlyRoleExternalId);
-        insertOrgInstanceGrant(viewRoleId, rootEntityId, 2L); // 仅 VIEW@默认根
+        insertOrgInstanceGrant(viewRoleId, rootEntityId, "VIEW"); // 仅 VIEW@默认根
         JsonNode viewOnlyUser = postAsAdmin("/api/access/user/create", adminUserId,
             JSON.objectNode()
                 .put("username", "mcg-viewonly-" + marker)
@@ -276,15 +277,20 @@ class MemberCandidatesGatePgIT extends SharedPgItBase {
             Long.class, TENANT, String.valueOf(orgId));
     }
 
-    /** ORG 实例级 MANUAL 授权行（单操作位，形状对齐 apply-grant-plan 产出行；slice PgIT 直插先例）。 */
-    private void insertOrgInstanceGrant(long roleId, long resourceEntityId, long bit) {
+    /** ORG 实例级 MANUAL 授权行（一行一个操作，形状对齐 apply-grant-plan 产出行；slice PgIT 直插先例）。 */
+    private void insertOrgInstanceGrant(long roleId, long resourceEntityId, String operationCode) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, can_grant, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, can_grant, grant_source) "
                 + "VALUES (?, ?, ?, ?, 29, false, false, 'MANUAL')",
-            TENANT, roleId, resourceEntityId, bit);
+            TENANT, roleId, resourceEntityId, operationId(29, operationCode));
     }
 
 
     private static final JsonNodeFactory JSON = JsonNodeFactory.instance;
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
+    }
 }

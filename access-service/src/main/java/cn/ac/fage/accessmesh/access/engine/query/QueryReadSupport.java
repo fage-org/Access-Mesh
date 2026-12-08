@@ -6,7 +6,7 @@ import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.engine.util.RolePermEntryMapper;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
-import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper.BitMaskEntry;
+import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper.OperationSetEntry;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
@@ -19,7 +19,6 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationD
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationRuntime;
 import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.cache.CacheReadToken;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
@@ -153,57 +152,34 @@ final class QueryReadSupport {
         return Map.copyOf(result);
     }
 
-    /** 完整数据库类型目录；空桶也标记完整，按 ID 读取绝不写这个完整性标记。 */
-    Map<Integer, List<OperationDefinition>> freshOperations(RunState run, Set<Integer> requestedTypes) {
+    /**
+     * 请求内按资源类型装载操作目录（操作定义 + 蕴含边传递闭包，每请求新鲜库读、不缓存）。
+     * 空目录也记忆，同请求同类型只读一次；全批成功后才发布，异常不伪装成空目录。
+     */
+    Map<Integer, OperationCatalog> catalogs(RunState run, Set<Integer> requestedTypes) {
         Memory memory = run.readMemory();
         Set<Integer> requested = nonNull(requestedTypes);
-        Set<Integer> missing = missing(requested, memory.freshByType);
+        Set<Integer> missing = missing(requested, memory.catalogs);
         if (!missing.isEmpty()) {
-            List<OperationPermission> rows = loadOperationRows(run, missing);
-            // 全批成功后再发布完整性标记；异常不伪装成空目录。
-            Map<Integer, Map<Long, OperationDefinition>> loaded = new LinkedHashMap<>();
-            missing.forEach(type -> loaded.put(type, new LinkedHashMap<>()));
-            for (OperationPermission row : rows) {
-                if (loaded.containsKey(row.getResourceType())) {
-                    rememberDefinition(memory, row);
-                }
-            }
-            // 同来源首次读取后复用，包括此前按 ID 已读到的定义；不拼出不同版本的同一行。
-            for (Optional<OperationDefinition> value : memory.freshDefinitionIndex.values()) {
-                value.ifPresent(definition -> {
-                    Map<Long, OperationDefinition> bucket = loaded.get(definition.resourceType());
-                    if (bucket != null) bucket.putIfAbsent(definition.id(), definition);
-                });
-            }
-            loaded.forEach((type, values) -> memory.freshByType.put(type, List.copyOf(values.values())));
+            Map<Integer, OperationCatalog> loaded = new LinkedHashMap<>();
+            // 分块装载、全批成功后才发布记忆；异常不伪装成空目录
+            SqlBatches.forEach(List.copyOf(missing), batch -> {
+                Map<Integer, OperationCatalog> chunk = operations.selectCatalogsByResourceTypes(
+                    run.request().tenantId(), new LinkedHashSet<>(batch));
+                if (chunk != null) loaded.putAll(chunk);
+            });
+            missing.forEach(type -> memory.catalogs.put(type,
+                loaded.getOrDefault(type, OperationCatalog.empty(type))));
         }
-        return subset(memory.freshByType, requested);
+        return subset(memory.catalogs, requested);
     }
 
-    Map<Long, OperationDefinition> freshOperationsByIds(RunState run, Set<Long> ids) {
-        Memory memory = run.readMemory();
-        Set<Long> requested = nonNull(ids);
-        Set<Long> missing = missing(requested, memory.freshDefinitionIndex);
-        if (!missing.isEmpty()) {
-            List<OperationPermission> rows = new ArrayList<>();
-            SqlBatches.forEach(List.copyOf(missing), batch -> rows.addAll(
-                operations.selectValidByIds(run.request().tenantId(), new LinkedHashSet<>(batch))));
-            rows.forEach(row -> rememberDefinition(memory, row));
-            missing.forEach(id -> memory.freshDefinitionIndex.putIfAbsent(id, Optional.empty()));
-        }
-        return present(memory.freshDefinitionIndex, requested);
-    }
-
-    private Optional<OperationDefinition> rememberDefinition(Memory memory, OperationPermission row) {
-        memory.freshDefinitionIndex.putIfAbsent(row.getId(), Optional.of(OperationDefinition.from(row)));
-        return memory.freshDefinitionIndex.get(row.getId());
-    }
-
-    private List<OperationPermission> loadOperationRows(RunState run, Set<Integer> requestedTypes) {
-        List<OperationPermission> rows = new ArrayList<>();
-        SqlBatches.forEach(List.copyOf(requestedTypes), batch -> rows.addAll(
-            operations.selectByTenantAndResourceTypes(run.request().tenantId(), new LinkedHashSet<>(batch))));
-        return rows;
+    /** 完整数据库类型目录（目录装载顺序）；判定与输出都从这里取同源定义。 */
+    Map<Integer, List<OperationDefinition>> freshOperations(RunState run, Set<Integer> requestedTypes) {
+        Map<Integer, List<OperationDefinition>> result = new LinkedHashMap<>();
+        catalogs(run, requestedTypes).forEach((type, catalog) ->
+            result.put(type, List.copyOf(catalog.operations().values())));
+        return Collections.unmodifiableMap(result);
     }
 
     Map<String, Integer> resolveTypes(RunState run, Set<String> codes) {
@@ -217,7 +193,7 @@ final class QueryReadSupport {
         return present(memory.typeValues, requested);
     }
 
-    /** 保留类型—操作配对；仅复用数据库定义，不能从长 TTL 掩码桶反向认定操作存在。 */
+    /** 保留类型—操作配对；仅复用数据库定义，不从缓存桶反向认定操作存在。 */
     Map<TypeOperation, OperationDefinition> resolveOperations(RunState run, Set<TypeOperation> keys) {
         Memory memory = run.readMemory();
         Set<TypeOperation> requested = nonNull(keys);
@@ -358,19 +334,20 @@ final class QueryReadSupport {
         refill.forEach((role, values) -> memory.listByRole.put(role, values.stream().map(GrantFact::from).toList()));
     }
 
-    List<GrantFact> scopeGrants(RunState run, Set<Long> roleIds, Map<Integer, Long> masks) {
-        return targetGrants(run, roleIds, Set.of(), masks, true);
+    List<GrantFact> scopeGrants(RunState run, Set<Long> roleIds, Map<Integer, Set<Long>> operationIds) {
+        return targetGrants(run, roleIds, Set.of(), operationIds, true);
     }
 
-    /** 独立准入读取；完整分块装载后才评估，不读写角色快照（操作定义走请求内新鲜目录，掩码缓存已随 T-PERM-113 退役）。 */
-    List<GrantFact> admissionGrants(RunState run, Map<Integer, Long> masks) {
-        if (run.roles().isEmpty() || masks.isEmpty()) return List.of();
+    /**
+     * 独立准入读取；完整分块装载后才评估，不读写角色快照（操作定义走请求内新鲜目录）。
+     * operationIds 为「资源类型 → 能命中目标操作的授权操作 ID 集合」（含目标自身，按蕴含边闭包展开）。
+     */
+    List<GrantFact> admissionGrants(RunState run, Map<Integer, Set<Long>> operationIds) {
+        if (run.roles().isEmpty() || operationIds.isEmpty()) return List.of();
         Map<Long, GrantFact> loaded = new LinkedHashMap<>();
-        List<BitMaskEntry> bits = masks.entrySet().stream()
-            .filter(e -> e.getKey() != null && e.getValue() != null && e.getValue() != 0)
-            .map(e -> new BitMaskEntry(e.getKey(), e.getValue())).toList();
-        SqlBatches.forEach(List.copyOf(run.roles()), roleBatch -> SqlBatches.forEach(bits, maskBatch ->
-            checkedGrantRows(run, grants.selectAdmissionCandidatesByTypeMasks(run.request().tenantId(), new LinkedHashSet<>(roleBatch), maskBatch))
+        List<List<OperationSetEntry>> batches = operationBatches(operationIds);
+        SqlBatches.forEach(List.copyOf(run.roles()), roleBatch -> batches.forEach(operationBatch ->
+            checkedGrantRows(run, grants.selectAdmissionCandidatesByTypeOperations(run.request().tenantId(), new LinkedHashSet<>(roleBatch), operationBatch))
                 .forEach(row -> loaded.putIfAbsent(row.getId(), databaseFact(run.readMemory(), row)))));
         return List.copyOf(loaded.values());
     }
@@ -407,8 +384,9 @@ final class QueryReadSupport {
         return subset(memory.ancestorClosures, targets);
     }
 
-    List<GrantFact> instanceGrants(RunState run, Set<Long> roleIds, Set<Long> entityIds, Map<Integer, Long> masks) {
-        return targetGrants(run, roleIds, entityIds, masks, false);
+    List<GrantFact> instanceGrants(RunState run, Set<Long> roleIds, Set<Long> entityIds,
+                                  Map<Integer, Set<Long>> operationIds) {
+        return targetGrants(run, roleIds, entityIds, operationIds, false);
     }
 
     /** 展示后代仅在判定完成后读取；按源资源记忆空集合，禁止 scopeAll 展开全表。 */
@@ -434,26 +412,26 @@ final class QueryReadSupport {
     }
 
     private List<GrantFact> targetGrants(RunState run, Set<Long> roleIds, Set<Long> entityIds,
-                                       Map<Integer, Long> masks, boolean scopeAll) {
+                                       Map<Integer, Set<Long>> operationIds, boolean scopeAll) {
         Memory memory = run.readMemory();
         Set<Long> roleSet = nonNull(roleIds);
         Set<Long> entitySet = nonNull(entityIds);
-        Map<Integer, Long> validMasks = new LinkedHashMap<>();
-        masks.forEach((type, mask) -> {
-            if (type != null && mask != null && mask != 0L) validMasks.put(type, mask);
+        Map<Integer, Set<Long>> validOperations = new LinkedHashMap<>();
+        operationIds.forEach((type, ids) -> {
+            if (type != null && ids != null && !ids.isEmpty()) validOperations.put(type, ids);
         });
-        if (roleSet.isEmpty() || validMasks.isEmpty() || (!scopeAll && entitySet.isEmpty())) return List.of();
-        GrantLoad key = new GrantLoad(scopeAll, Set.copyOf(roleSet), Set.copyOf(entitySet), Map.copyOf(validMasks));
+        if (roleSet.isEmpty() || validOperations.isEmpty() || (!scopeAll && entitySet.isEmpty())) return List.of();
+        GrantLoad key = new GrantLoad(scopeAll, Set.copyOf(roleSet), Set.copyOf(entitySet), Map.copyOf(validOperations));
         if (!memory.targetLoads.containsKey(key)) {
             List<RoleResourcePermission> loaded = new ArrayList<>();
-            List<BitMaskEntry> bits = validMasks.entrySet().stream().map(e -> new BitMaskEntry(e.getKey(), e.getValue())).toList();
-            SqlBatches.forEach(List.copyOf(roleSet), roleBatch -> SqlBatches.forEach(bits, maskBatch -> {
+            List<List<OperationSetEntry>> batches = operationBatches(validOperations);
+            SqlBatches.forEach(List.copyOf(roleSet), roleBatch -> batches.forEach(operationBatch -> {
                 Set<Long> batchRoles = new LinkedHashSet<>(roleBatch);
                 if (scopeAll) {
-                    loaded.addAll(checkedGrantRows(run, grants.selectScopeAllPermsByBitsBatch(run.request().tenantId(), batchRoles, maskBatch)));
+                    loaded.addAll(checkedGrantRows(run, grants.selectScopeAllPermsByOperationsBatch(run.request().tenantId(), batchRoles, operationBatch)));
                 } else {
-                    SqlBatches.forEach(List.copyOf(entitySet), entityBatch -> loaded.addAll(checkedGrantRows(run, grants.selectInstancePermsByBitsBatch(
-                        run.request().tenantId(), batchRoles, new LinkedHashSet<>(entityBatch), maskBatch))));
+                    SqlBatches.forEach(List.copyOf(entitySet), entityBatch -> loaded.addAll(checkedGrantRows(run, grants.selectInstancePermsByOperationsBatch(
+                        run.request().tenantId(), batchRoles, new LinkedHashSet<>(entityBatch), operationBatch))));
                 }
             }));
             // 块只负责装载，候选全部就绪后交 Selector/Evaluator，不在块内评估或短路。
@@ -462,6 +440,36 @@ final class QueryReadSupport {
             memory.targetLoads.put(key, List.copyOf(facts.values()));
         }
         return memory.targetLoads.get(key);
+    }
+
+    /**
+     * 按绑定参数预算切分「资源类型 × 覆盖操作 ID 集合」条目：单条 SQL 的操作 ID 绑定数不超过
+     * {@link SqlBatches#BATCH_SIZE}（同一类型的 ID 超限时拆成多条 OR 条目，语义等价）。
+     */
+    private static List<List<OperationSetEntry>> operationBatches(Map<Integer, Set<Long>> operationIds) {
+        List<OperationSetEntry> entries = new ArrayList<>();
+        operationIds.forEach((type, ids) -> {
+            List<Long> values = List.copyOf(ids);
+            for (int offset = 0; offset < values.size(); offset += SqlBatches.BATCH_SIZE) {
+                entries.add(new OperationSetEntry(type,
+                    new LinkedHashSet<>(values.subList(offset, Math.min(offset + SqlBatches.BATCH_SIZE, values.size())))));
+            }
+        });
+        List<List<OperationSetEntry>> batches = new ArrayList<>();
+        List<OperationSetEntry> current = new ArrayList<>();
+        int budget = 0;
+        for (OperationSetEntry entry : entries) {
+            int size = entry.operationIds().size();
+            if (budget + size > SqlBatches.BATCH_SIZE && !current.isEmpty()) {
+                batches.add(current);
+                current = new ArrayList<>();
+                budget = 0;
+            }
+            current.add(entry);
+            budget += size;
+        }
+        if (!current.isEmpty()) batches.add(current);
+        return batches;
     }
 
     private GrantFact databaseFact(Memory memory, RoleResourcePermission row) {
@@ -512,8 +520,7 @@ final class QueryReadSupport {
         final Map<Long, ResourceEntity> associationResources = new LinkedHashMap<>();
         final Map<Integer, List<ResultDetails.ResourceDescription>> exclusiveScopes = new LinkedHashMap<>();
         final Map<String, Optional<Integer>> typeValues = new LinkedHashMap<>();
-        final Map<Long, Optional<OperationDefinition>> freshDefinitionIndex = new LinkedHashMap<>();
-        final Map<Integer, List<OperationDefinition>> freshByType = new LinkedHashMap<>();
+        final Map<Integer, OperationCatalog> catalogs = new LinkedHashMap<>();
         final Map<TypeOperation, Optional<OperationDefinition>> operationKeys = new LinkedHashMap<>();
         final Map<ResourceResolveKey, Optional<Long>> resourceIds = new LinkedHashMap<>();
         final Map<Long, Optional<ResourceEntity>> resourceDescriptions = new LinkedHashMap<>();
@@ -527,7 +534,8 @@ final class QueryReadSupport {
         CacheReadToken<List<RolePermEntry>> snapshotToken;
     }
 
-    private record GrantLoad(boolean scopeAll, Set<Long> roles, Set<Long> entities, Map<Integer, Long> masks) {}
+    private record GrantLoad(boolean scopeAll, Set<Long> roles, Set<Long> entities,
+                             Map<Integer, Set<Long>> operationIds) {}
 
     /** 内存精确匹配用字段元组；code/codeType 可含冒号，不能用跨层编码字符串作身份键。 */
     private record ResourceIdentity(Integer resourceType, String code, String codeType) {}

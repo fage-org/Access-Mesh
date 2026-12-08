@@ -49,14 +49,14 @@ public class ResourceDependency {
     private Long dependsOnResourceEntityId;
 
     /**
-     * 源操作位值，触发依赖的操作权限位
+     * 触发操作 ID（operation_permission.id，无物理外键）；为空表示任意操作都触发
      */
-    private Long sourceOperationBits;
+    private Long sourceOperationId;
 
     /**
-     * 需要的操作位值，依赖关系需要授予的权限位
+     * 被依赖资源需要自动补全的操作 ID（operation_permission.id）；每条目标操作一行
      */
-    private Long requiredOperationBits;
+    private Long requiredOperationId;
 
     /** 聚合编译边的诊断声明 ID，不作完整来源或存续依据。 */
     private Long declarationId;

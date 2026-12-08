@@ -42,19 +42,18 @@ FROM resource_api_mapping
 WHERE delete_flag = 0 AND enabled
 GROUP BY 1, 2, 3 HAVING count(*) > 1;
 
--- ③ 操作引用缺失/悬空或定义损坏（包含停用映射）：操作行缺失/软删、所属类型不可反查、API 类型
---    操作（作准入要求恒无候选）在启用映射命中时快照 20071 配置故障→网关 503；binary_bit 非
---    单个正位是写侧保存入口必拒的脏数据（判定面按位语义不可信）——命中任意一项即不恢复
+-- ③ 操作引用缺失/悬空或定义损坏（包含停用映射）：操作行缺失/软删或编码为空、所属类型不可反查、API 类型
+--    操作（作准入要求恒无候选）在启用映射命中时快照 20071 配置故障→网关 503——命中任意一项即不恢复
+--    （操作以 ID 引用，T-ACCESS-172 去位掩码后不再有位值形状检查）
 SELECT m.tenant_id, m.id, m.service_code, m.http_method, m.path_pattern, m.enabled, m.required_operation_id,
-       op.code AS op_code, td.type_code AS op_type_code, op.binary_bit
+       op.code AS op_code, td.type_code AS op_type_code
 FROM resource_api_mapping m
 LEFT JOIN operation_permission op ON op.id = m.required_operation_id
     AND op.tenant_id = m.tenant_id AND op.delete_flag = 0
 LEFT JOIN type_definition td ON td.tenant_id = m.tenant_id AND td.type_key = 'resource_type'
     AND td.type_value = op.resource_type AND td.delete_flag = 0
 WHERE m.delete_flag = 0
-  AND (op.id IS NULL OR td.id IS NULL OR td.type_code = 'API'
-       OR op.binary_bit IS NULL OR op.binary_bit <= 0 OR bit_count(op.binary_bit::bit(64)) <> 1);
+  AND (op.id IS NULL OR op.code IS NULL OR btrim(op.code) = '' OR td.id IS NULL OR td.type_code = 'API');
 
 -- ④ 独立 API 授权残留（当前应为零；异常存量按 062 手册受控处置）
 SELECT rrp.tenant_id, rrp.abstract_role_id, count(*)

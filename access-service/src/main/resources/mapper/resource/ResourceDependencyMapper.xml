@@ -40,4 +40,17 @@
         <foreach collection="services" item="service" open="(" separator="," close=")">#{service}</foreach>
     </update>
 
+    <!-- 覆盖关系变更定位面（T-ACCESS-172）：查找源资源属于该类型的编译边源实体，供定向重算 AUTO_DEP 而无需重编译声明 -->
+    <select id="selectSourceEntityIdsBySourceResourceType" flushCache="true" resultType="java.lang.Long">
+        SELECT DISTINCT d.resource_entity_id
+        FROM resource_dependency d
+        INNER JOIN resource_entity r
+                ON r.id = d.resource_entity_id
+               AND r.tenant_id = d.tenant_id
+               AND r.delete_flag = 0
+        WHERE d.tenant_id = #{tenantId}
+          AND d.delete_flag = 0
+          AND r.resource_type = #{resourceType}
+    </select>
+
 </mapper>

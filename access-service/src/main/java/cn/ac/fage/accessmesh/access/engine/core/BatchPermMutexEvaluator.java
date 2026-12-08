@@ -14,8 +14,8 @@ import java.util.Set;
  * PERM_MUTEX 剔除语义唯一实现）：
  * </p>
  * <ul>
- *   <li><b>只共享装载，不共享计算</b>：PERM_MUTEX 规则请求级装载一次；操作索引按 distinct
- *       类型 O(K) 惰性扩——计算仍按传入条目集合作（集合语义：对子集整体算 opIds、
+ *   <li><b>只共享装载，不共享计算</b>：PERM_MUTEX 规则请求级惰性装载一次——计算仍按
+ *       传入条目集合作（集合语义：对子集整体算 opIds、
  *       规则两端同场才冲突且两端全丢，合并评估必不等价）；</li>
  *   <li><b>计算不通知</b>：{@link #compute} 仅返回过滤结果与命中规则 ID——互斥命中证据由
  *       新引擎按 ConflictEvidence 受控输出 WARN 日志（T-PERM-088，execution＋item＋stage＋ruleRef 聚合；
@@ -27,10 +27,9 @@ public interface BatchPermMutexEvaluator {
     /**
      * 计算权限互斥过滤（不通知）。
      * <p>
-     * 剔除语义：条目 grantedBits 经 (resourceType, binaryBit) 精确查表解析操作
-     * （无精确匹配的复合位行被静默排除出互斥判定）；规则两端都在条目操作 ID 集合中时
-     * 两端全部剔除。空规则短路（I01，
-     * T-PERM-095）：规则装载为空时直接返回原条目，操作目录零装载。
+     * 剔除语义：条目直接携带授权行的操作权限 ID（T-ACCESS-172 去位掩码，不读取操作目录、
+     * 不展开覆盖关系）；规则两端都在条目操作 ID 集合中时两端全部剔除。空规则短路（I01，
+     * T-PERM-095）：规则装载为空时直接返回原条目。
      * </p>
      *
      * @param entries 待互斥计算的权限条目列表

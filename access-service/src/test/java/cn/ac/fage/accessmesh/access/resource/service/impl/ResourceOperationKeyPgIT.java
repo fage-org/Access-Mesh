@@ -47,6 +47,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.lenient;
@@ -65,8 +66,8 @@ import cn.ac.fage.accessmesh.access.type.service.impl.TypeDefinitionAppServiceIm
  * <li><b>操作权限业务键链路</b>：detail/update/remove 以 (resourceTypeCode, code) 定位；
  *     全局操作概念已退役（2026-08-30 设计定案），DDL CHECK 强制 resource_type 非空，
  *     全局行在数据层被拒（本测试真库断言）。</li>
- * <li><b>resource_type 创建联动预置</b>：createType 同事务插入 CRUD 四操作位，
- *     位值对齐 DDL 预置组模板，真实 uk_operation_permission_typed/_typed_bit 约束生效。</li>
+ * <li><b>resource_type 创建联动预置</b>：createType 同事务插入 CRUD 四操作与 UPDATE/DELETE → VIEW
+ *     蕴含边（T-ACCESS-172），真实 uk_operation_permission_typed / uk_operation_implication 约束生效。</li>
  * </ol>
  * 门禁用 mock 引擎放行（门禁语义由单测锁定）；Docker 不可用时自动跳过。
  */
@@ -116,6 +117,10 @@ class ResourceOperationKeyPgIT {
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired
     private OperationPermissionMapper operationPermissionMapper;
+    @Autowired
+    private cn.ac.fage.accessmesh.access.type.service.domain.OperationImplicationDomainService operationImplications;
+    @Autowired
+    private cn.ac.fage.accessmesh.access.type.mapper.OperationImplicationMapper operationImplicationMapper;
     @Autowired
     private TypeDefinitionMapper typeDefinitionMapper;
     @Autowired
@@ -169,9 +174,11 @@ class ResourceOperationKeyPgIT {
     }
 
     private OperationAppServiceImpl newOperationAppService(QueryGate engine) {
-        return new OperationAppServiceImpl(operationPermissionMapper, typeResolutionService, engine,
-            typeDefinitionMapper,
+        return new OperationAppServiceImpl(operationPermissionMapper,
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.type.service.domain.OperationImplicationDomainService.class),
+            typeResolutionService, engine, typeDefinitionMapper,
             mock(cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService.class),
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService.class),
             mock(TreeWriteLockSupport.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class), admMappingFacts);
     }
@@ -206,14 +213,12 @@ class ResourceOperationKeyPgIT {
         return entity;
     }
 
-    private OperationPermission insertOperation(Integer resourceType, String code, long bit, long mask) {
+    private OperationPermission insertOperation(Integer resourceType, String code) {
         OperationPermission op = new OperationPermission();
         op.setTenantId(TENANT);
         op.setResourceType(resourceType);
         op.setCode(code);
         op.setName(code);
-        op.setBinaryBit(bit);
-        op.setInheritMask(mask);
         op.setCreatedAt(now);
         op.setUpdatedAt(now);
         op.setDeleteFlag(0L);
@@ -303,8 +308,8 @@ class ResourceOperationKeyPgIT {
     @Test
     @DisplayName("操作权限业务键链路：双类型 detail → update → remove（真实 uk 约束）+ 全局行被 CHECK 拒绝")
     void shouldWalkOperationBusinessKeyChainOnRealPostgres() throws Exception {
-        OperationPermission typed = insertOperation(5, "PGIT28_OP_T", 1024L, 0L);
-        OperationPermission userScoped = insertOperation(6, "PGIT28_OP_U", 2048L, 0L);
+        OperationPermission typed = insertOperation(5, "PGIT28_OP_T");
+        OperationPermission userScoped = insertOperation(6, "PGIT28_OP_U");
 
         OperationAppServiceImpl service = newOperationAppService(permitAllEngine());
 
@@ -317,12 +322,12 @@ class ResourceOperationKeyPgIT {
             assertThat(service.getOperation(TENANT, new OperationKeyReq("USER", "PGIT28_OP_U")).id())
                 .isEqualTo(userScoped.getId());
 
-            // update：业务键定位更新位值
-            service.updateOperation(TENANT, new OperationUpdateReq("ROLE", "PGIT28_OP_T", "改名", 4096L, 2L), 100L);
+            // update：业务键定位、仅名称可改（T-ACCESS-172：操作以 ID 为身份，无位值/掩码字段）
+            service.updateOperation(TENANT, new OperationUpdateReq("ROLE", "PGIT28_OP_T", "改名"), 100L);
             OperationPermission updated = operationPermissionMapper.selectValidById(typed.getId(), TENANT);
             assertThat(updated.getName()).isEqualTo("改名");
-            assertThat(updated.getBinaryBit()).isEqualTo(4096L);
-            assertThat(updated.getInheritMask()).isEqualTo(2L);
+            assertThat(updated.getCode()).isEqualTo("PGIT28_OP_T");
+            assertThat(updated.getResourceType()).isEqualTo(5);
         }
 
         // remove：按键批量（双类型混排）
@@ -333,12 +338,12 @@ class ResourceOperationKeyPgIT {
         assertThat(operationPermissionMapper.selectValidById(userScoped.getId(), TENANT)).isNull();
 
         // 全局操作概念退役：DDL CHECK 强制 resource_type 非空，全局行在数据层被拒
-        // （授权行只存 resource_type + granted_bits，全局位与专属位同值时授权身份不可区分）
+        // （操作身份 = resource_type + code；全局行无类型归属，覆盖关系与授权行均无法定位）
         try (var conn = java.sql.DriverManager.getConnection(
                 ItInfra.jdbcUrl(ResourceOperationKeyPgIT.class), ItInfra.username(), ItInfra.password());
              var ps = conn.prepareStatement(
-                "INSERT INTO operation_permission (tenant_id, resource_type, code, name, "
-                    + "binary_bit, inherit_mask, delete_flag) VALUES (?, NULL, 'PGIT28_OP_GLOBAL', 'x', 4096, 0, 0)")) {
+                "INSERT INTO operation_permission (tenant_id, resource_type, code, name, delete_flag) "
+                    + "VALUES (?, NULL, 'PGIT28_OP_GLOBAL', 'x', 0)")) {
             ps.setLong(1, TENANT);
             assertThatThrownBy(ps::executeUpdate)
                 .isInstanceOf(java.sql.SQLException.class)
@@ -347,7 +352,7 @@ class ResourceOperationKeyPgIT {
     }
 
     @Test
-    @DisplayName("resource_type 创建联动预置 CRUD 四操作位（真实 uk 约束 + DDL 模板位值）+ 预置后失效 per-type 操作缓存（T-PERM-047）")
+    @DisplayName("resource_type 创建联动预置 CRUD 四操作 + UPDATE/DELETE → VIEW 蕴含边（真实 uk 约束）+ 预置后失效 per-type 操作缓存（T-PERM-047）")
     void shouldPresetCrudOperationsWhenCreatingResourceTypeOnRealPostgres() {
         var cacheService = mock(cn.ac.fage.accessmesh.common.cache.CacheService.class);
         // 授权根通道走 mock（本 IT 聚焦操作预置行落真实 PG；种子链路由切片 IT 全链路锁定），
@@ -368,7 +373,8 @@ class ResourceOperationKeyPgIT {
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService.class),
             mock(TreeWriteLockSupport.class),
             cacheService,
-            grantOrigin, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
+            grantOrigin, operationImplications,
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
 
@@ -380,15 +386,46 @@ class ResourceOperationKeyPgIT {
         assertThat(preset).hasSize(4);
         assertThat(preset.stream().map(OperationPermission::getCode))
             .containsExactlyInAnyOrder("CREATE", "VIEW", "UPDATE", "DELETE");
-        for (OperationPermission op : preset) {
-            switch (op.getCode()) {
-                case "CREATE" -> { assertThat(op.getBinaryBit()).isEqualTo(1L); assertThat(op.getInheritMask()).isEqualTo(0L); }
-                case "VIEW" -> { assertThat(op.getBinaryBit()).isEqualTo(2L); assertThat(op.getInheritMask()).isEqualTo(0L); }
-                case "UPDATE" -> { assertThat(op.getBinaryBit()).isEqualTo(4L); assertThat(op.getInheritMask()).isEqualTo(2L); }
-                case "DELETE" -> { assertThat(op.getBinaryBit()).isEqualTo(8L); assertThat(op.getInheritMask()).isEqualTo(2L); }
-                default -> throw new AssertionError("意外操作码: " + op.getCode());
-            }
-        }
+        // T-ACCESS-172：预置覆盖关系以蕴含边落库——UPDATE/DELETE 覆盖 VIEW，CREATE/VIEW 无出边
+        // （原预置继承掩码 = 2 的语义）
+        var idByCode = preset.stream().collect(java.util.stream.Collectors.toMap(
+                OperationPermission::getCode, OperationPermission::getId));
+        assertThat(operationImplicationMapper.selectByTenantAndResourceTypes(TENANT, java.util.Set.of(resp.typeValue())))
+            .extracting(cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getParentOpId,
+                cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getImpliedOpId)
+            .containsExactlyInAnyOrder(
+                tuple(idByCode.get("UPDATE"), idByCode.get("VIEW")),
+                tuple(idByCode.get("DELETE"), idByCode.get("VIEW")));
         // T-PERM-113：操作定义缓存目录已退役（判定面每请求新鲜库读），预置路径无缓存失效可锁
+    }
+
+    @Test
+    void shouldListTenantImplicationEdgesDirectlyWhenTypeFilterOmitted() {
+        // 覆盖关系列表不带类型过滤走按租户直查：覆盖全部类型的边、按 ID 升序，且不串租户
+        var foreign = new cn.ac.fage.accessmesh.access.type.entity.OperationImplication();
+        foreign.setTenantId(TENANT + 1);
+        foreign.setResourceType(999);
+        foreign.setParentOpId(1L);
+        foreign.setImpliedOpId(2L);
+        foreign.setCreatedAt(now);
+        operationImplicationMapper.insert(foreign);
+
+        List<cn.ac.fage.accessmesh.access.type.entity.OperationImplication> all =
+            operationImplicationMapper.selectByTenantId(TENANT);
+
+        assertThat(all).isNotEmpty();
+        assertThat(all).extracting(cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getTenantId)
+            .containsOnly(TENANT);
+        assertThat(all).extracting(cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getId).isSorted();
+        // 与按类型查询的并集一致：同一租户的全部边（实体无 equals，按 ID 比较）
+        var typeValues = all.stream().map(cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getResourceType)
+            .collect(java.util.stream.Collectors.toSet());
+        assertThat(operationImplicationMapper.selectByTenantAndResourceTypes(TENANT, typeValues))
+            .extracting(cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getId)
+            .containsExactlyInAnyOrderElementsOf(
+                all.stream().map(cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getId).toList());
+        assertThat(operationImplicationMapper.selectByTenantId(TENANT + 1))
+            .extracting(cn.ac.fage.accessmesh.access.type.entity.OperationImplication::getId)
+            .containsExactly(foreign.getId());
     }
 }

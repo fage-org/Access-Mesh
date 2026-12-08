@@ -4,6 +4,7 @@ import cn.ac.fage.accessmesh.access.engine.query.QueryEvidenceCapture;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionCheckAppService;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionViewAppService;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.perm.common.dto.req.AuthCheckReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.BatchAuthCheckReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.UserEffectivePermissionCodesReq;
@@ -23,6 +24,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code PermissionCheckAppService}（/auth/check 契约入口）、视图经
  * {@code PermissionViewAppService}（GRANT_LIST＋EVALUATE/ENFORCE）。
  * </p>
+ * <p>
+ * T-ACCESS-172 起操作以 operation_permission.id 引用，操作间覆盖关系以蕴含边（DAG）表达：
+ * 本类的 {@code operation(code, impliedCodes...)} 夹具按该口径登记操作与覆盖边。
+ * </p>
  */
 class AutoGrantEngineContractPgIT extends SharedPgItBase {
     private static final long TENANT = 1L;
@@ -37,10 +42,6 @@ class AutoGrantEngineContractPgIT extends SharedPgItBase {
      */
     private static final int CUSTOM_TYPE_VALUE_BASE = 910;
     private static final String TYPE_CODE_PREFIX = "AUTO_TEST_";
-    /** operation_permission.binary_bit 测试位段（VIEW/UPDATE/EXPORT 各占独立位，掩码表达覆盖关系）。 */
-    private static final long BIT_VIEW = 2L;
-    private static final long BIT_UPDATE = 4L;
-    private static final long BIT_EXPORT = 8L;
     private static int nextType = CUSTOM_TYPE_VALUE_BASE;
 
     @Autowired private PermissionCheckAppService appService;
@@ -57,11 +58,11 @@ class AutoGrantEngineContractPgIT extends SharedPgItBase {
     @Test
     void shouldKeepConditionsSpecificToEachCanonicalOperation() {
         Fixture f = fixture();
-        operation(f, "VIEW", BIT_VIEW, 0);
-        operation(f, "EXPORT", BIT_EXPORT, 0);
+        long view = operation(f, "VIEW");
+        long export = operation(f, "EXPORT");
         long denied = condition(false);
-        grant(f, BIT_VIEW, null, "AUTO_DEP");
-        grant(f, BIT_EXPORT, denied, "AUTO_DEP");
+        grant(f, view, null, "AUTO_DEP");
+        grant(f, export, denied, "AUTO_DEP");
         assertThat(check(f, "VIEW")).isTrue();
         assertThat(check(f, "EXPORT")).isFalse();
         assertThat(batch(f, "VIEW", "EXPORT")).containsExactly(true, false);
@@ -70,18 +71,18 @@ class AutoGrantEngineContractPgIT extends SharedPgItBase {
     @Test
     void shouldKeepOrVariantsAndManualPermission_whenUnconditionalAutoFactIsRemoved() {
         Fixture f = fixture();
-        operation(f, "VIEW", BIT_VIEW, 0);
+        long view = operation(f, "VIEW");
         long falseCondition = condition(false);
         long trueCondition = condition(true);
-        long unconditional = grant(f, BIT_VIEW, null, "AUTO_DEP");
-        long falseFact = grant(f, BIT_VIEW, falseCondition, "AUTO_DEP");
-        long trueFact = grant(f, BIT_VIEW, trueCondition, "AUTO_DEP");
+        long unconditional = grant(f, view, null, "AUTO_DEP");
+        long falseFact = grant(f, view, falseCondition, "AUTO_DEP");
+        long trueFact = grant(f, view, trueCondition, "AUTO_DEP");
         assertThat(check(f, "VIEW")).isTrue();
         removeFact(unconditional);
         assertThat(check(f, "VIEW")).as("无条件行移除后仍按条件变体 OR 判定").isTrue();
         removeFact(trueFact);
         assertThat(check(f, "VIEW")).as("仅剩不满足条件的自动事实").isFalse();
-        long manual = grant(f, BIT_VIEW, null, "MANUAL");
+        long manual = grant(f, view, null, "MANUAL");
         assertThat(check(f, "VIEW")).isTrue();
         removeFact(falseFact);
         assertThat(check(f, "VIEW")).as("独立 MANUAL 不依赖 AUTO_DEP 行").isTrue();
@@ -92,10 +93,10 @@ class AutoGrantEngineContractPgIT extends SharedPgItBase {
     @Test
     void shouldApplyMutexToEachEntryPointCollection_withoutCompressingCoveredFacts() {
         Fixture f = fixture();
-        long view = operation(f, "VIEW", BIT_VIEW, 0);
-        long update = operation(f, "UPDATE", BIT_UPDATE, BIT_VIEW);
-        grant(f, BIT_VIEW, null, "AUTO_DEP");
-        grant(f, BIT_UPDATE, null, "AUTO_DEP");
+        long view = operation(f, "VIEW");
+        long update = operation(f, "UPDATE", "VIEW");
+        grant(f, view, null, "AUTO_DEP");
+        grant(f, update, null, "AUTO_DEP");
         jdbc.update("""
                 INSERT INTO permission_conflict_rule(tenant_id,conflict_type,first_operation_permission_id,second_operation_permission_id)
                 VALUES (?,'PERM_MUTEX',?,?)
@@ -117,36 +118,51 @@ class AutoGrantEngineContractPgIT extends SharedPgItBase {
     @Test
     void shouldKeepDistinctConditionIdentities_whenExpressionsAreEqual() {
         Fixture f = fixture();
-        operation(f, "VIEW", BIT_VIEW, 0);
-        long first = grant(f, BIT_VIEW, condition(true), "AUTO_DEP");
-        long second = grant(f, BIT_VIEW, condition(true), "AUTO_DEP");
+        long view = operation(f, "VIEW");
+        long first = grant(f, view, condition(true), "AUTO_DEP");
+        long second = grant(f, view, condition(true), "AUTO_DEP");
         assertThat(checkResp(f, "VIEW").matchedPermissionIds())
             .containsExactlyInAnyOrder(first, second);
     }
 
     @Test
-    void shouldNotInferTransitiveOperationCoverage() {
+    void shouldInferTransitiveOperationCoverageAlongImplicationDag() {
         Fixture f = fixture();
-        operation(f, "VIEW", BIT_VIEW, 0);
-        operation(f, "UPDATE", BIT_UPDATE, BIT_VIEW);
-        operation(f, "EXPORT", BIT_EXPORT, BIT_UPDATE);
-        grant(f, BIT_EXPORT, null, "AUTO_DEP");
-        assertThat(batch(f, "VIEW", "UPDATE", "EXPORT")).containsExactly(false, true, true);
-        // 独立 VIEW 事实必须保留，不能因 EXPORT 覆盖 UPDATE、UPDATE 覆盖 VIEW 将其压缩。
-        grant(f, BIT_VIEW, null, "AUTO_DEP");
-        assertThat(check(f, "VIEW")).isTrue();
+        long view = operation(f, "VIEW");
+        operation(f, "UPDATE", "VIEW");
+        long export = operation(f, "EXPORT", "UPDATE");
+        long exportFact = grant(f, export, null, "AUTO_DEP");
+        // DAG 传递覆盖（T-ACCESS-172）：EXPORT → UPDATE → VIEW，仅持 EXPORT 事实即覆盖三个操作。
+        // 旧位掩码实现不做传递推导（(false, true, true)）——首元素断言在旧实现下必红
+        assertThat(batch(f, "VIEW", "UPDATE", "EXPORT")).containsExactly(true, true, true);
+        // 独立 VIEW 事实必须保留，不能因 EXPORT 传递覆盖 VIEW 将其压缩
+        long viewFact = grant(f, view, null, "AUTO_DEP");
+        assertThat(checkResp(f, "VIEW").matchedPermissionIds()).containsExactlyInAnyOrder(viewFact, exportFact);
     }
 
     @Test
-    void shouldKeepMutuallyCoveringFactsAsDistinctOperations() {
+    void shouldNotCoverAlongReversedImplicationDirection() {
         Fixture f = fixture();
-        operation(f, "VIEW", BIT_VIEW, BIT_UPDATE);
-        operation(f, "UPDATE", BIT_UPDATE, BIT_VIEW);
-        long view = grant(f, BIT_VIEW, null, "AUTO_DEP");
-        long update = grant(f, BIT_UPDATE, null, "AUTO_DEP");
+        long view = operation(f, "VIEW");
+        operation(f, "UPDATE", "VIEW");
+        grant(f, view, null, "AUTO_DEP");
+        // 蕴含边有方向：VIEW 不覆盖覆盖它的 UPDATE
+        assertThat(batch(f, "VIEW", "UPDATE")).containsExactly(true, false);
+    }
+
+    /** 蕴含边互相成环属离线改库造成的脏数据（写入口禁环）：引擎判定须确定且不死循环。 */
+    @Test
+    void shouldStayDeterministicOnCyclicImplicationData() {
+        Fixture f = fixture();
+        long view = operation(f, "VIEW");
+        long update = operation(f, "UPDATE", "VIEW");
+        jdbc.update("INSERT INTO operation_implication (tenant_id, resource_type, parent_op_id, implied_op_id) VALUES (?,?,?,?)",
+                TENANT, f.type(), view, update);
+        long viewFact = grant(f, view, null, "AUTO_DEP");
+        long updateFact = grant(f, update, null, "AUTO_DEP");
         assertThat(batch(f, "VIEW", "UPDATE")).containsExactly(true, true);
         assertThat(checkResp(f, "VIEW").matchedPermissionIds())
-            .containsExactlyInAnyOrder(view, update);
+            .containsExactlyInAnyOrder(viewFact, updateFact);
     }
 
     /** check 服务面（/auth/check 契约入口）。 */
@@ -190,9 +206,9 @@ class AutoGrantEngineContractPgIT extends SharedPgItBase {
         return new Fixture(type, typeCode, role, user, resource, key);
     }
 
-    private long operation(Fixture f, String code, long bit, long mask) {
-        return jdbc.queryForObject("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES (?,?,?,?,?,?) RETURNING id",
-                Long.class, TENANT, f.type(), code, code, bit, mask);
+    /** 登记操作及其直接覆盖的同类型操作（蕴含边），返回操作 ID。 */
+    private long operation(Fixture f, String code, String... impliedCodes) {
+        return OperationFixtures.insertOperation(jdbc, TENANT, f.type(), code, impliedCodes);
     }
 
     private long condition(boolean satisfied) {
@@ -202,12 +218,12 @@ class AutoGrantEngineContractPgIT extends SharedPgItBase {
                 Long.class, TENANT, UUID.randomUUID().toString(), rules);
     }
 
-    private long grant(Fixture f, long bit, Long condition, String source) {
+    private long grant(Fixture f, long operationId, Long condition, String source) {
         return jdbc.queryForObject("""
                 INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,
-                granted_bits,condition_id,scope_all,can_grant,depend_on,grant_source)
+                operation_permission_id,condition_id,scope_all,can_grant,depend_on,grant_source)
                 VALUES (?,?,?,?,?,?,false,false,NULL,?) RETURNING id
-                """, Long.class, TENANT, f.role(), f.resource(), f.type(), bit, condition, source);
+                """, Long.class, TENANT, f.role(), f.resource(), f.type(), operationId, condition, source);
     }
 
     private void removeFact(long id) {

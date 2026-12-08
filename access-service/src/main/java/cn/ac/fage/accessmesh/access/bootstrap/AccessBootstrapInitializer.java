@@ -58,15 +58,15 @@ import java.util.stream.Collectors;
  *       第⑦步"重启后权限仍生效"无法通过；</li>
  *   <li><b>部分存在 / 固定业务键被其他数据占用</b> → 抛 IllegalStateException 报告全部冲突项，
  *       不自动修复、不补权、不扩权（启动失败 fail-fast）。授权属性漂移除外（2026-09-02 口径定案，
- *       T-FE-018 联调暴露：canGrant/condition/操作位等离线维护的属性漂移保留诊断边界）——
- *       身份行存在而属性不符仅 warn 放行，不构成冲突、不重种覆盖；授权缺行 + 同身份键软删墓碑
- *       亦除外（2026-09-05 三分定案 T-ACCESS-029：离线整行撤销 → WARN 放行不补回，仅
- *       无任何历史记录的缺行维持 fail-fast）。</li>
+ *       T-FE-018 联调暴露：canGrant/condition/dependOn 等离线维护的属性漂移保留诊断边界）——
+ *       身份行（资源实体/范围 + 类型 + 操作 ID）存在而属性不符仅 warn 放行，不构成冲突、不重种覆盖；
+ *       授权缺行 + 同身份键软删墓碑亦除外（2026-09-05 三分定案 T-ACCESS-029：离线整行撤销 → WARN
+ *       放行不补回，仅无任何历史记录的缺行维持 fail-fast）。</li>
  * </ol>
  * 复用既有领域服务：主体+投影（{@link LocalProjectionDomainService#createLocalUserSubject}）、
  * sys_user（{@link UserDomainService}）、角色（{@link SubjectDomainService#createRole} + ROLE 投影）、
  * 授权/资源/绑定（{@link BootstrapSeedWriter}，其授权写入复用 PermissionGrantPlanDomainService.apply）。
- * 不走带操作者权限校验的管理 AppService。类型值与操作位一律经 type_definition / operation_permission
+ * 不走带操作者权限校验的管理 AppService。类型值与操作 ID 一律经 type_definition / operation_permission
  * 解析，禁止硬编码内部数值。
  * </p>
  */
@@ -75,8 +75,8 @@ public class AccessBootstrapInitializer {
 
     private static final Logger log = LoggerFactory.getLogger(AccessBootstrapInitializer.class);
 
-    /** 固定图授权涉及的资源类型码全集（类型解析与操作位查询范围；须与
-     * BootstrapGraphDefinition.businessGrants 涉及的类型同步增减，缺项会导致操作位 fail-fast） */
+    /** 固定图授权涉及的资源类型码全集（类型解析与操作定义查询范围；须与
+     * BootstrapGraphDefinition.businessGrants 涉及的类型同步增减，缺项会导致操作定义 fail-fast） */
     private static final Set<String> GRANT_RESOURCE_TYPES = Set.of(
         ResourceTypeCode.API, ResourceTypeCode.SERVICE, ResourceTypeCode.USER, ResourceTypeCode.ROLE,
         ResourceTypeCode.ORG,
@@ -170,10 +170,10 @@ public class AccessBootstrapInitializer {
         Map<String, Integer> resourceTypes = resolveGrantResourceTypes(tenantId);
         Integer basicRoleType = requireType(tenantId, TYPE_KEY_ROLE, BootstrapGraphDefinition.ADMIN_ROLE_TYPE_CODE);
         Integer localUserType = requireType(tenantId, TYPE_KEY_USER, LocalProjectionOwner.SUBJECT_LOCAL_USER);
-        Map<String, Long> operationBits = loadOperationBits(tenantId, resourceTypes);
+        Map<String, Long> operationIds = loadOperationIds(tenantId, resourceTypes);
 
         List<String> conflicts = new ArrayList<>();
-        boolean complete = inspect(tenantId, resourceTypes, basicRoleType, localUserType, operationBits, conflicts);
+        boolean complete = inspect(tenantId, resourceTypes, basicRoleType, localUserType, operationIds, conflicts);
         if (!conflicts.isEmpty()) {
             throw new IllegalStateException("bootstrap 固定图冲突（不自动修复，请人工核对）: "
                 + String.join("; ", conflicts));
@@ -182,7 +182,7 @@ public class AccessBootstrapInitializer {
             log.info("Bootstrap graph already present and matching — no-op (password untouched)");
             return;
         }
-        createGraph(tenantId, resourceTypes, basicRoleType, operationBits, adminPassword);
+        createGraph(tenantId, resourceTypes, basicRoleType, operationIds, adminPassword);
     }
 
     // ===== 三状态检测（固定图子集匹配） =====
@@ -194,7 +194,7 @@ public class AccessBootstrapInitializer {
      *         有冲突时返回值无意义（调用方以 conflicts 非空先行 fail-fast）
      */
     private boolean inspect(Long tenantId, Map<String, Integer> resourceTypes, Integer basicRoleType,
-                            Integer localUserType, Map<String, Long> operationBits, List<String> conflicts) {
+                            Integer localUserType, Map<String, Long> operationIds, List<String> conflicts) {
         boolean adminPresent = false;
         Long adminSubjectId = null;
 
@@ -347,10 +347,10 @@ public class AccessBootstrapInitializer {
         }
 
         // —— 授权（固定图全量，子集匹配：固定图条目齐全即可，角色上的多余授权不冲突；
-        //    2026-09-02 口径定案【T-FE-018 联调暴露】：缺行 fail-fast、属性漂移放行——
-        //    身份键 =（资源实体/范围 + 类型）判定「行」是否存在；grantedBits/canGrant/
-        //    conditionId/dependOn 为历史漂移属性，BOOTSTRAP_SEED 来源必须匹配；离线修改（加条件、
-        //    关转授、改操作位）不属于授权页能力，漂移仅 warn 不阻断启动、不重种覆盖；
+        //    2026-09-02 口径定案【T-FE-018 联调暴露】+ T-ACCESS-172 操作 ID 身份收紧：
+        //    身份键 =（资源实体/范围 + 类型 + 操作 ID）判定「行」是否存在（与授权计划写守卫
+        //    TombstoneIdentity 同口径）；canGrant/conditionId/dependOn 为历史漂移属性，
+        //    BOOTSTRAP_SEED 来源必须匹配；离线修改（加条件、改转授）漂移仅 warn 不阻断启动、不重种覆盖；
         //    2026-09-05 墓碑三分【T-ACCESS-029，§14.2 收缩通道】：缺行 + 同身份键软删墓碑
         //    （delete_flag=id 历史行）= 离线整行撤销 → WARN 放行不补回；缺行 + 无任何
         //    历史记录 = 初始化残缺/键被占用/硬删 → 维持 fail-fast ——
@@ -372,7 +372,7 @@ public class AccessBootstrapInitializer {
             Set<GrantIdentity> seedTombstones = seedTombstoneIdentities(tenantId, roleId);
             List<String> tombstoneTwinKeys = new ArrayList<>();
             for (RoleResourcePermission grant : buildExpectedGrants(
-                    tenantId, roleId, resourceTypes, operationBits)) {
+                    tenantId, roleId, resourceTypes, operationIds)) {
                 List<GrantKey> candidates = existingByIdentity.get(GrantIdentity.of(grant));
                 if (candidates == null) {
                     missingGrants.add(grant);
@@ -553,9 +553,9 @@ public class AccessBootstrapInitializer {
         }
     }
 
-    /** 授权键描述（缺行冲突与墓碑告警共用）：资源类型#操作位@范围+资源实体（scopeAll 无实体段）。 */
+    /** 授权键描述（缺行冲突与墓碑告警共用）：资源类型#操作 ID@范围+资源实体（scopeAll 无实体段）。 */
     private static String grantIdentityDesc(RoleResourcePermission grant) {
-        return grant.getResourceType() + "#bits=" + grant.getGrantedBits()
+        return grant.getResourceType() + "#op=" + grant.getOperationPermissionId()
             + (Boolean.TRUE.equals(grant.getScopeAll()) ? "@ALL" : "@instance")
             + (grant.getResourceEntityId() == null ? "" : grant.getResourceEntityId());
     }
@@ -563,7 +563,7 @@ public class AccessBootstrapInitializer {
     // ===== 状态①：单事务创建固定图 =====
 
     private void createGraph(Long tenantId, Map<String, Integer> resourceTypes, Integer basicRoleType,
-                             Map<String, Long> operationBits, String adminPassword) {
+                             Map<String, Long> operationIds, String adminPassword) {
         // 主体 + USER 投影（同 ID 双表的前半：abstract_user + resource_entity(USER)）
         Long subjectId = localProjectionDomainService.createLocalUserSubject(
             tenantId, BootstrapGraphDefinition.ADMIN_NAME, true);
@@ -621,7 +621,7 @@ public class AccessBootstrapInitializer {
 
         // 授权（业务门禁全 scopeAll；API 登记不产生授权，T-ACCESS-062；清单见 BootstrapGraphDefinition，计数以 AccessBootstrapPgIT 断言为准）
         List<RoleResourcePermission> grants = buildExpectedGrants(
-            tenantId, roleId, resourceTypes, operationBits);
+            tenantId, roleId, resourceTypes, operationIds);
         seedWriter.insertGrants(tenantId, roleId, grants);
 
         // 菜单种子（T-FE-015；逐行 insert 回填主键，种子清单「先父后子」排序保证 parentPath
@@ -722,19 +722,19 @@ public class AccessBootstrapInitializer {
      */
     private List<RoleResourcePermission> buildExpectedGrants(Long tenantId, Long roleId,
                                                              Map<String, Integer> resourceTypes,
-                                                             Map<String, Long> operationBits) {
+                                                             Map<String, Long> operationIds) {
         LocalDateTime now = LocalDateTime.now();
         List<RoleResourcePermission> grants = new ArrayList<>();
         for (BootstrapGraphDefinition.GrantSpec spec : BootstrapGraphDefinition.allGrants()) {
-            Long bits = operationBits.get(BusinessKeyUtil.operationCodeKey(spec.resourceTypeCode(), spec.operationCode()));
-            if (bits == null) {
+            Long operationId = operationIds.get(BusinessKeyUtil.operationCodeKey(spec.resourceTypeCode(), spec.operationCode()));
+            if (operationId == null) {
                 continue;
             }
             RoleResourcePermission grant = new RoleResourcePermission();
             grant.setTenantId(tenantId);
             grant.setAbstractRoleId(roleId);
             grant.setResourceEntityId(null);
-            grant.setGrantedBits(bits);
+            grant.setOperationPermissionId(operationId);
             grant.setResourceType(resourceTypes.get(spec.resourceTypeCode()));
             grant.setScopeAll(true);
             grant.setCanGrant(spec.canGrant());
@@ -748,29 +748,31 @@ public class AccessBootstrapInitializer {
     }
 
     /**
-     * 授权身份键（2026-09-02 口径定案：缺行判定、属性漂移放行）：资源实体/范围 + 类型——
-     * 判定固定图要求的授权「行」是否存在；行在而属性不符属离线维护产生的属性漂移，仅 warn 不冲突；
+     * 授权身份键（资源实体/范围 + 类型 + 操作 ID；与授权计划写守卫 TombstoneIdentity 同口径，T-ACCESS-172）：
+     * 判定固定图要求的单操作授权「行」是否存在——同类型多操作（如 USER:VIEW 与 USER:DELETE）各自独立判定，
+     * 任一操作缺行不会被同类型其他操作掩盖为属性漂移；行在而可变属性不符仅 warn 不冲突；
      * 行缺（无有效行）的处置按 {@link #classifyMissingGrants} 三分（T-ACCESS-029：
      * 同身份键软删墓碑 WARN 放行 / 无任何历史 fail-fast）。
      */
-    private record GrantIdentity(Long resourceEntityId, Integer resourceType, boolean scopeAll) {
+    private record GrantIdentity(Long resourceEntityId, Integer resourceType, Long operationPermissionId,
+                                 boolean scopeAll) {
         static GrantIdentity of(RoleResourcePermission p) {
             return new GrantIdentity(p.getResourceEntityId(), p.getResourceType(),
-                Boolean.TRUE.equals(p.getScopeAll()));
+                p.getOperationPermissionId(), Boolean.TRUE.equals(p.getScopeAll()));
         }
     }
 
     /**
-     * 授权完整属性键（漂移检测与 warn 明细用）：grantedBits/canGrant/conditionId/dependOn/
-     * grantSource 全量参与——身份行存在但与本键不符即漂移（离线改操作位/加条件/关转授/
+     * 授权完整属性键（漂移检测与 warn 明细用）：operationPermissionId/canGrant/conditionId/dependOn/
+     * grantSource 全量参与——身份行存在但与本键不符即漂移（离线加条件/关转授/
      * AUTO_DEP 行并存等），放行并告警；仅身份键无匹配（缺行）进入
      * {@link #classifyMissingGrants} 三分（墓碑 WARN 放行 / 无历史 fail-fast）。
      */
-    private record GrantKey(Long resourceEntityId, Integer resourceType, Long grantedBits,
+    private record GrantKey(Long resourceEntityId, Integer resourceType, Long operationPermissionId,
                             boolean scopeAll, boolean canGrant, Long conditionId, Long dependOn,
                             String grantSource) {
         static GrantKey of(RoleResourcePermission p) {
-            return new GrantKey(p.getResourceEntityId(), p.getResourceType(), p.getGrantedBits(),
+            return new GrantKey(p.getResourceEntityId(), p.getResourceType(), p.getOperationPermissionId(),
                 Boolean.TRUE.equals(p.getScopeAll()), Boolean.TRUE.equals(p.getCanGrant()),
                 p.getConditionId(), p.getDependOn(), p.getGrantSource());
         }
@@ -807,8 +809,8 @@ public class AccessBootstrapInitializer {
         return value;
     }
 
-    /** 固定图全部授权所需操作位（resourceTypeCode:operationCode → binary_bit，缺失 fail-fast）。 */
-    private Map<String, Long> loadOperationBits(Long tenantId, Map<String, Integer> resourceTypes) {
+    /** 固定图全部授权所需操作 ID（resourceTypeCode:operationCode → operation_permission.id，缺失 fail-fast）。 */
+    private Map<String, Long> loadOperationIds(Long tenantId, Map<String, Integer> resourceTypes) {
         Set<Integer> typeValues = new HashSet<>(resourceTypes.values());
         Set<String> operationCodes = BootstrapGraphDefinition.allGrants().stream()
             .map(BootstrapGraphDefinition.GrantSpec::operationCode)
@@ -816,19 +818,19 @@ public class AccessBootstrapInitializer {
         Map<Integer, String> typeValueToCode = new HashMap<>();
         resourceTypes.forEach((code, value) -> typeValueToCode.put(value, code));
 
-        Map<String, Long> bits = new HashMap<>();
+        Map<String, Long> operationIds = new HashMap<>();
         for (OperationPermission op : seedWriter.findOperations(tenantId, typeValues, operationCodes)) {
             String typeCode = typeValueToCode.get(op.getResourceType());
             if (typeCode != null) {
-                bits.put(BusinessKeyUtil.operationCodeKey(typeCode, op.getCode()), op.getBinaryBit());
+                operationIds.put(BusinessKeyUtil.operationCodeKey(typeCode, op.getCode()), op.getId());
             }
         }
         for (BootstrapGraphDefinition.GrantSpec spec : BootstrapGraphDefinition.allGrants()) {
             String key = BusinessKeyUtil.operationCodeKey(spec.resourceTypeCode(), spec.operationCode());
-            if (!bits.containsKey(key)) {
+            if (!operationIds.containsKey(key)) {
                 throw new IllegalStateException("operation_permission 种子缺失: " + key + SEED_MISSING_HINT);
             }
         }
-        return bits;
+        return operationIds;
     }
 }

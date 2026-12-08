@@ -1,15 +1,15 @@
 package cn.ac.fage.accessmesh.access.rule.service.domain.impl;
 
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.rule.entity.PermissionConflictRule;
 import cn.ac.fage.accessmesh.access.rule.enums.ConflictType;
-import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
 import cn.ac.fage.accessmesh.access.engine.core.BatchPermMutexEvaluator;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
+import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
+import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
+import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.common.cache.CacheReadToken;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
@@ -52,7 +52,6 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
     private final PermissionConflictRuleMapper conflictRuleMapper;
     private final CacheService cacheService;
     private final ObjectMapper objectMapper;
-    private final OperationPermissionDomainService operationPermissionDomainService;
     private final SubjectDomainService subjectDomainService;
 
     /**
@@ -71,18 +70,15 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
      * @param conflictRuleMapper        权限冲突规则数据访问层
      * @param cacheService              统一缓存服务，用于缓存角色互斥规则
      * @param objectMapper              JSON解析器
-     * @param operationPermissionDomainService 操作定义事实领域服务，用于查找冲突操作权限（Q-009 收敛注入）
      * @param subjectDomainService      主体领域服务，用于按角色反查用户与有效角色解析（存量双持判定与运行时同源）
      */
     public PermissionConflictDomainServiceImpl(PermissionConflictRuleMapper conflictRuleMapper,
                                                 CacheService cacheService,
                                                 ObjectMapper objectMapper,
-                                                OperationPermissionDomainService operationPermissionDomainService,
                                                 SubjectDomainService subjectDomainService) {
         this.conflictRuleMapper = conflictRuleMapper;
         this.cacheService = cacheService;
         this.objectMapper = objectMapper;
-        this.operationPermissionDomainService = operationPermissionDomainService;
         this.subjectDomainService = subjectDomainService;
     }
 
@@ -361,23 +357,31 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
 
     @Override
     public BatchPermMutexEvaluator openBatchMutexEvaluator(Long tenantId) {
-        return openBatchMutexEvaluator(tenantId,
-            types -> operationPermissionDomainService.selectByTenantAndResourceTypes(tenantId, types));
+        return new BatchPermMutexEvaluatorImpl(tenantId);
     }
 
     @Override
-    public BatchPermMutexEvaluator openBatchMutexEvaluator(Long tenantId,
-        java.util.function.Function<Set<Integer>, List<OperationPermission>> operationReader) {
-        return new BatchPermMutexEvaluatorImpl(tenantId, operationReader);
+    public void assertOperationsUnreferenced(Long tenantId, Set<Long> operationIds) {
+        if (operationIds == null || operationIds.isEmpty()) {
+            return;
+        }
+        List<PermissionConflictRule> referencing = new ArrayList<>();
+        SqlBatches.forEach(List.copyOf(operationIds), batch -> referencing.addAll(
+            conflictRuleMapper.selectPermMutexByOperationIds(tenantId, new LinkedHashSet<>(batch))));
+        if (!referencing.isEmpty()) {
+            throw new BizException(AccessErrorCode.OPERATION_REFERENCED.getCode(),
+                AccessErrorCode.OPERATION_REFERENCED.getMessage()
+                    + " (PERM_MUTEX rules=" + referencing.stream().map(PermissionConflictRule::getId).sorted().toList() + ")");
+        }
     }
 
     /**
      * 请求级批量互斥评估器（T-PERM-061：静态数据共享装载 + 计算通知解耦）。
      * <p>
-     * 规则惰性装载一次、操作索引按 distinct 类型惰性扩；剔除语义＝条目 grantedBits 经
-     * (resourceType, binaryBit) 精确查表解析操作、规则两端都在条目操作 ID 集合中时
+     * 规则惰性装载一次；剔除语义＝条目直接携带操作 ID，规则两端都在条目操作 ID 集合中时
      * 两端全部剔除（真实 triggeredRuleIds 由 AND 判定直返），不通知——互斥命中证据
-     * 由新引擎按 ConflictEvidence 受控输出日志（T-PERM-088）。
+     * 由新引擎按 ConflictEvidence 受控输出日志（T-PERM-088）。入口评估集合已由引擎按操作
+     * 覆盖闭包选定，本评估器不展开覆盖关系（T-ACCESS-172 去位掩码后不再按位查表解析操作）。
      * </p>
      */
     private final class BatchPermMutexEvaluatorImpl implements BatchPermMutexEvaluator {
@@ -385,15 +389,9 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
         private final Long tenantId;
         private List<PermissionConflictRule> rules;
         private Map<Long, PermissionConflictRule> ruleById = Map.of();
-        /** (resourceType, binaryBit) → 操作索引，按已见类型惰性扩（distinct 类型 O(K)） */
-        private final Map<String, OperationPermission> opByTypeAndBit = new LinkedHashMap<>();
-        private final Set<Integer> indexedTypes = new HashSet<>();
-        private final java.util.function.Function<Set<Integer>, List<OperationPermission>> operationReader;
 
-        BatchPermMutexEvaluatorImpl(Long tenantId,
-            java.util.function.Function<Set<Integer>, List<OperationPermission>> operationReader) {
+        BatchPermMutexEvaluatorImpl(Long tenantId) {
             this.tenantId = tenantId;
-            this.operationReader = Objects.requireNonNull(operationReader);
         }
 
         @Override
@@ -402,18 +400,15 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
                 return new PermMutexComputation(List.of(), Set.of());
             }
             ensureRulesLoaded();
-            // I01（T-PERM-095）：空规则租户直接返回原条目，操作目录零装载——getDenied*
-            // 切换本评估器通道（PQ-01 逐 item 修复）后不得多付一次裸 DB 操作目录查询
+            // I01（T-PERM-095）：空规则租户直接返回原条目——getDenied*
+            // 切换本评估器通道（PQ-01 逐 item 修复）后不得多付一次数据库查询
             if (rules.isEmpty()) {
                 return new PermMutexComputation(List.copyOf(entries), Set.of());
             }
-            ensureOperationIndex(entries);
             // 集合语义：对子集整体算 opIds，两端同场才冲突且两端全丢
             Set<Long> opIds = entries.stream()
-                .map(entry -> OperationPermissionUtils.findIndexedByResourceTypeAndBinaryBit(
-                    opByTypeAndBit, entry.resourceType(), entry.grantedBits()))
+                .map(RolePermEntry::operationPermissionId)
                 .filter(Objects::nonNull)
-                .map(OperationPermission::getId)
                 .collect(Collectors.toSet());
             Set<Long> triggeredRuleIds = new LinkedHashSet<>();
             Set<Long> conflictingOpIds = new HashSet<>();
@@ -427,12 +422,8 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
                 }
             }
             List<RolePermEntry> filtered = entries.stream()
-                .filter(entry -> {
-                    OperationPermission granted = OperationPermissionUtils
-                        .findIndexedByResourceTypeAndBinaryBit(opByTypeAndBit,
-                            entry.resourceType(), entry.grantedBits());
-                    return granted == null || !conflictingOpIds.contains(granted.getId());
-                })
+                .filter(entry -> entry.operationPermissionId() == null
+                    || !conflictingOpIds.contains(entry.operationPermissionId()))
                 .collect(Collectors.toList());
             return new PermMutexComputation(filtered, triggeredRuleIds);
         }
@@ -462,20 +453,6 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
                 index.put(rule.getId(), rule);
             }
             ruleById = Map.copyOf(index);
-        }
-
-        private void ensureOperationIndex(List<RolePermEntry> entries) {
-            Set<Integer> missing = entries.stream()
-                .map(RolePermEntry::resourceType)
-                .filter(Objects::nonNull)
-                .filter(type -> !indexedTypes.contains(type))
-                .collect(Collectors.toSet());
-            if (missing.isEmpty()) {
-                return;
-            }
-            List<OperationPermission> loaded = operationReader.apply(missing);
-            opByTypeAndBit.putAll(OperationPermissionUtils.indexByResourceTypeAndBinaryBit(loaded));
-            indexedTypes.addAll(missing);
         }
     }
 

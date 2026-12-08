@@ -66,7 +66,7 @@ class BatchConditionEvaluatorTest {
 
     private RolePermEntry conditionedEntry(Long conditionId) {
         return new RolePermEntry(401L, 20L, 200L, "sys:user", 1, 2L,
-            "VIEW", 2L, "MANUAL", false, conditionId, true, null, false);
+            "VIEW", "MANUAL", false, conditionId, true, null, false);
     }
 
     private PermissionCondition dbCondition(Long id, boolean enabled, String rules) {

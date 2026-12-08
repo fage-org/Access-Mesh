@@ -118,10 +118,11 @@ class AccessServiceSchemaPostgresTest {
                  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
                      + "AND table_name <> 'flyway_schema_history'")) {
             rs.next();
-            assertEquals(31, rs.getLong(1));
+            assertEquals(32, rs.getLong(1));
         }
         assertTrue(tableExists("resource_type_relation"), "T-ACCESS-169 新增 resource_type_relation");
         assertTrue(tableExists("biz_domain_resource_type"), "T-ACCESS-169 新增 biz_domain_resource_type");
+        assertTrue(tableExists("operation_implication"), "T-ACCESS-172 新增 operation_implication");
         assertTrue(tableExists("role_grant_version"), "T-ACCESS-171 新增 role_grant_version");
     }
 
@@ -176,6 +177,10 @@ class AccessServiceSchemaPostgresTest {
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM operation_permission WHERE tenant_id=27")) {
                 rows.next();
                 assertEquals(92, rows.getLong(1));
+            }
+            try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM operation_implication WHERE tenant_id=27")) {
+                rows.next();
+                assertEquals(54, rows.getLong(1), "新租户初始化须同时种入操作蕴含边");
             }
             try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM type_definition WHERE tenant_id=1")) {
                 rows.next();
@@ -333,6 +338,9 @@ class AccessServiceSchemaPostgresTest {
         // ADMIN_DICT/ADMIN_DICT_DATA/ADMIN_NOTICE/ADMIN_FILE/ADMIN_JOB 五个资源类型及其 3 条扩展操作码
         // 随 T-ACCESS-165 移除
         assertEquals(0, countRows("sys_oauth2_client"));
+        // T-ACCESS-172：每个 resource_type 的 UPDATE/DELETE 两条 + 18 个写类扩展操作各覆盖同类型 VIEW，
+        // 共 54 条蕴含边种子（读类操作无出边）
+        assertEquals(54, countRows("operation_implication"));
     }
 
     @Test
@@ -524,19 +532,88 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
-    @DisplayName("操作定义：跨类型复用 code/bit，同类型唯一且禁止全局行")
+    @DisplayName("操作定义：跨类型复用 code，同类型唯一且禁止全局行；位列随 T-ACCESS-172 退役")
     void shouldKeepPartialUniqueIndexSemantics() throws SQLException {
+        assertFalse(columnExists("operation_permission", "binary_bit"), "操作位列不得再出现在最终 DDL");
+        assertFalse(columnExists("operation_permission", "inherit_mask"), "继承掩码列不得再出现在最终 DDL");
         try (Statement s = conn.createStatement()) {
-            s.execute("INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, delete_flag) VALUES (1, 100, 'VIEW', '测试A', 1024, 0)");
-            s.execute("INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, delete_flag) VALUES (1, 101, 'VIEW', '测试B', 1024, 0)");
+            s.execute("INSERT INTO operation_permission (tenant_id, resource_type, code, name, delete_flag) VALUES (1, 100, 'VIEW', '测试A', 0)");
+            s.execute("INSERT INTO operation_permission (tenant_id, resource_type, code, name, delete_flag) VALUES (1, 101, 'VIEW', '测试B', 0)");
         }
-        // code 冲突使用不同 bit，避免另一唯一索引掩盖目标约束缺失。
         assertConstraintViolation("23505", "uk_operation_permission_typed",
-            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit) VALUES (1, 100, 'VIEW', '重复码', 2048)");
-        assertConstraintViolation("23505", "uk_operation_permission_typed_bit",
-            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit) VALUES (1, 100, 'EXPORT', '重复位', 1024)");
+            "INSERT INTO operation_permission (tenant_id, resource_type, code, name) VALUES (1, 100, 'VIEW', '重复码')");
         assertConstraintViolation("23514", "ck_operation_permission_resource_type_required",
-            "INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit) VALUES (1, NULL, 'VIEW', '全局行', 1024)");
+            "INSERT INTO operation_permission (tenant_id, resource_type, code, name) VALUES (1, NULL, 'VIEW', '全局行')");
+    }
+
+    @Test
+    @DisplayName("操作模型去位掩码（T-ACCESS-172）：授权行与依赖图以操作 ID 引用，蕴含边唯一且禁自环，编译边按目标操作各一行")
+    void shouldEnforceOperationIdentityWithoutBits() throws SQLException {
+        assertTrue(tableExists("operation_implication"), "操作蕴含边表必须存在");
+        assertFalse(columnExists("role_resource_permission", "granted_bits"), "授权位列不得再出现在最终 DDL");
+        assertFalse(columnExists("permission_dependency_declaration", "source_operation_bits"), "声明触发操作位列不得再出现在最终 DDL");
+        assertFalse(columnExists("permission_dependency_declaration", "required_operation_bits"), "声明目标操作位列不得再出现在最终 DDL");
+        assertFalse(columnExists("resource_dependency", "source_operation_bits"), "编译边触发操作位列不得再出现在最终 DDL");
+        assertFalse(columnExists("resource_dependency", "required_operation_bits"), "编译边目标操作位列不得再出现在最终 DDL");
+        // 授权行必须引用操作 ID（NOT NULL 无约束名：按 SQLState + 错误消息指向的列定位）
+        assertNotNullViolation("operation_permission_id",
+            "INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, resource_type, scope_all) "
+                + "VALUES (1, 1, NULL, 1, TRUE)");
+
+        try (Statement s = conn.createStatement()) {
+            s.execute("INSERT INTO operation_permission (tenant_id, resource_type, code, name) "
+                + "VALUES (1, 100, 'VIEW', '测试A'), (1, 100, 'UPDATE', '测试U')");
+        }
+        String edge = "INSERT INTO operation_implication (tenant_id, resource_type, parent_op_id, implied_op_id) "
+            + "SELECT 1, 100, parent.id, implied.id FROM operation_permission parent, operation_permission implied "
+            + "WHERE parent.tenant_id = 1 AND parent.resource_type = 100 AND parent.code = 'UPDATE' "
+            + "AND implied.tenant_id = 1 AND implied.resource_type = 100 AND implied.code = 'VIEW'";
+        try (Statement s = conn.createStatement()) {
+            s.execute(edge);
+        }
+        assertConstraintViolation("23505", "uk_operation_implication", edge);
+        assertConstraintViolation("23514", "ck_operation_implication_not_self",
+            "INSERT INTO operation_implication (tenant_id, resource_type, parent_op_id, implied_op_id) "
+                + "SELECT 1, 100, id, id FROM operation_permission "
+                + "WHERE tenant_id = 1 AND resource_type = 100 AND code = 'VIEW'");
+
+        // 编译边：同（源, 目标, 触发操作）下不同目标操作各一行；同目标操作重复被唯一索引拒绝
+        try (Statement s = conn.createStatement()) {
+            s.execute("INSERT INTO resource_entity (id, tenant_id, resource_type, code, name) "
+                + "VALUES (980001, 1, 100, 'dep-a', 'A'), (980002, 1, 100, 'dep-b', 'B')");
+        }
+        String viewOp = "(SELECT id FROM operation_permission WHERE tenant_id = 1 AND resource_type = 100 AND code = 'VIEW')";
+        String updateOp = "(SELECT id FROM operation_permission WHERE tenant_id = 1 AND resource_type = 100 AND code = 'UPDATE')";
+        String compiledView = "INSERT INTO resource_dependency (tenant_id, resource_entity_id, depends_on_resource_entity_id, "
+            + "source_operation_id, required_operation_id) VALUES (1, 980001, 980002, " + viewOp + ", " + viewOp + ")";
+        String compiledUpdate = "INSERT INTO resource_dependency (tenant_id, resource_entity_id, depends_on_resource_entity_id, "
+            + "source_operation_id, required_operation_id) VALUES (1, 980001, 980002, " + viewOp + ", " + updateOp + ")";
+        try (Statement s = conn.createStatement()) {
+            s.execute(compiledView);
+            s.execute(compiledUpdate);
+        }
+        assertConstraintViolation("23505", "uk_resource_dependency", compiledView);
+
+        // 操作维度联合索引与类型级（scope_all）部分索引均须带 abstract_role_id + resource_type + operation_permission_id，
+        // 匹配运行态角色+类型+操作下推查询（T-ACCESS-172）
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery("SELECT indexdef FROM pg_indexes "
+                 + "WHERE schemaname = 'public' AND indexname = 'idx_role_resource_permission_type'")) {
+            assertTrue(rs.next(), "操作维度联合索引应存在");
+            String definition = rs.getString(1);
+            assertTrue(definition.contains("abstract_role_id") && definition.contains("operation_permission_id"),
+                "操作维度联合索引须带角色与操作维度列: " + definition);
+        }
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery("SELECT indexdef FROM pg_indexes "
+                 + "WHERE schemaname = 'public' AND indexname = 'idx_role_resource_permission_scope_all'")) {
+            assertTrue(rs.next(), "类型级候选查询的 scope_all 部分索引应存在");
+            String definition = rs.getString(1);
+            assertTrue(definition.contains("abstract_role_id")
+                    && definition.contains("operation_permission_id")
+                    && definition.contains("scope_all = true"),
+                "scope_all 部分索引须带角色、操作维度列并保持部分谓词: " + definition);
+        }
     }
 
     @Test
@@ -550,10 +627,12 @@ class AccessServiceSchemaPostgresTest {
     @DisplayName("scope_all=false 必须指定实例，scope_all=true 允许 NULL 实例")
     void shouldEnforceRoleResourcePermissionCheck() throws SQLException {
         try (Statement s = conn.createStatement()) {
-            s.execute("INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all) VALUES (1, 1, NULL, 1, 1, TRUE)");
+            s.execute("INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all) "
+                + "VALUES (1, 1, NULL, (SELECT id FROM operation_permission WHERE tenant_id = 1 AND resource_type = 1 AND code = 'VIEW' AND delete_flag = 0), 1, TRUE)");
         }
         assertConstraintViolation("23514", "ck_role_resource_permission_scope_all",
-            "INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type) VALUES (1, 1, NULL, 1, 1)");
+            "INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type) "
+                + "VALUES (1, 1, NULL, (SELECT id FROM operation_permission WHERE tenant_id = 1 AND resource_type = 1 AND code = 'VIEW' AND delete_flag = 0), 1)");
     }
 
     @Test
@@ -593,16 +672,26 @@ class AccessServiceSchemaPostgresTest {
         assertTypeValue("resource_type", "USER", 6);
     }
 
-    private void assertOperationBit(String typeCode, String opCode, long expectedBit, long expectedMask) throws SQLException {
+    /**
+     * 断言操作种子的覆盖关系（T-ACCESS-172）：覆盖方 → 被覆盖方的蕴含边恰一条；被覆盖方传 null 表示覆盖方无出边。
+     */
+    private void assertImplication(String typeCode, String parentOpCode, String impliedOpCode) throws SQLException {
+        String joins = "FROM operation_implication i "
+            + "JOIN operation_permission parent ON parent.tenant_id = i.tenant_id AND parent.id = i.parent_op_id ";
+        String filter = "WHERE i.tenant_id = 1 AND td.type_key = 'resource_type' AND td.type_code = '" + typeCode + "' "
+            + "AND parent.code = '" + parentOpCode + "'";
+        String sql = impliedOpCode == null
+            ? "SELECT COUNT(*) " + joins
+                + "JOIN type_definition td ON td.tenant_id = parent.tenant_id AND td.type_value = parent.resource_type " + filter
+            : "SELECT COUNT(*) " + joins
+                + "JOIN operation_permission implied ON implied.tenant_id = i.tenant_id AND implied.id = i.implied_op_id "
+                + "JOIN type_definition td ON td.tenant_id = parent.tenant_id AND td.type_value = parent.resource_type " + filter
+                + " AND implied.code = '" + impliedOpCode + "'";
         try (Statement s = conn.createStatement();
-             ResultSet rs = s.executeQuery(
-                 "SELECT op.binary_bit, op.inherit_mask FROM operation_permission op " +
-                 "JOIN type_definition td ON td.tenant_id = op.tenant_id AND td.type_value = op.resource_type " +
-                 "WHERE op.tenant_id = 1 AND td.type_key = 'resource_type' AND td.type_code = '" + typeCode + "' " +
-                 "  AND op.code = '" + opCode + "' AND op.delete_flag = 0")) {
-            assertTrue(rs.next(), typeCode + ":" + opCode + " 操作种子缺失");
-            assertEquals(expectedBit, rs.getLong(1), typeCode + ":" + opCode + " binary_bit");
-            assertEquals(expectedMask, rs.getLong(2), typeCode + ":" + opCode + " inherit_mask");
+             ResultSet rs = s.executeQuery(sql)) {
+            assertTrue(rs.next(), typeCode + ":" + parentOpCode + " 蕴含边查询无结果");
+            assertEquals(impliedOpCode == null ? 0L : 1L, rs.getLong(1),
+                typeCode + ":" + parentOpCode + (impliedOpCode == null ? " 不得有出边" : " → " + impliedOpCode + " 蕴含边数量"));
         }
     }
 
@@ -616,16 +705,17 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
-    @DisplayName("MENU/ORG/USER 操作位与继承掩码终值")
-    void shouldHaveAuthoritativeOperationBits() throws SQLException {
-        assertOperationBit("MENU", "CREATE", 1, 0);
-        assertOperationBit("MENU", "VIEW", 2, 0);
-        assertOperationBit("MENU", "UPDATE", 4, 2);
-        assertOperationBit("MENU", "DELETE", 8, 2);
-        assertOperationBit("ORG", "CREATE", 1, 0);
-        assertOperationBit("ORG", "VIEW_POSITION", 512, 0);
-        assertOperationBit("USER", "ENABLE", 32, 2);
-        assertOperationBit("USER", "RESET_PASSWORD", 64, 2);
+    @DisplayName("MENU/ORG/USER 操作种子与蕴含边终值（T-ACCESS-172：写类操作覆盖同类型 VIEW，读类操作无出边）")
+    void shouldHaveAuthoritativeOperationImplications() throws SQLException {
+        assertImplication("MENU", "CREATE", null);
+        assertImplication("MENU", "VIEW", null);
+        assertImplication("MENU", "UPDATE", "VIEW");
+        assertImplication("MENU", "DELETE", "VIEW");
+        assertImplication("ORG", "CREATE", null);
+        assertImplication("ORG", "VIEW_POSITION", null);
+        assertImplication("ORG", "MANAGE_MEMBER", "VIEW");
+        assertImplication("USER", "ENABLE", "VIEW");
+        assertImplication("USER", "RESET_PASSWORD", "VIEW");
     }
 
     @Test
@@ -678,7 +768,8 @@ class AccessServiceSchemaPostgresTest {
     @DisplayName("带条件的主权限允许不可转授，拒绝 can_grant=true")
     void shouldEnforceConditionCanGrantCheck() throws SQLException {
         try (Statement s = conn.createStatement()) {
-            s.execute("INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, condition_id, can_grant) VALUES (1, 1, 101, 1, 1, 30, FALSE)");
+            s.execute("INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, condition_id, can_grant) "
+                + "VALUES (1, 1, 101, (SELECT id FROM operation_permission WHERE tenant_id = 1 AND resource_type = 1 AND code = 'VIEW' AND delete_flag = 0), 1, 30, FALSE)");
         }
         assertConstraintViolation("23514", "ck_role_resource_permission_condition_can_grant",
             "UPDATE role_resource_permission SET can_grant = TRUE WHERE tenant_id = 1 AND abstract_role_id = 1 AND resource_entity_id = 101 AND condition_id = 30");

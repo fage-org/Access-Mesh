@@ -120,11 +120,22 @@ public record ResultDetails(Set<DetailSection> loadedSections, List<Long> matche
                                Map<TypeOperation, OperationDefinition> requestedOperations,
                                Map<Integer, List<ResourceDescription>> exclusiveScopes) {
         public Descriptions {
-            resources = Map.copyOf(resources); roles = Map.copyOf(roles);
-            operations = Map.copyOf(operations); requestedOperations = Map.copyOf(requestedOperations);
+            // 保持装载顺序的只读视图：消费方按目录顺序展开覆盖操作，输出需要稳定
+            var orderedResources = new java.util.LinkedHashMap<Long, ResourceDescription>();
+            resources.forEach(orderedResources::put);
+            resources = java.util.Collections.unmodifiableMap(orderedResources);
+            var orderedRoles = new java.util.LinkedHashMap<Long, RoleDescription>();
+            roles.forEach(orderedRoles::put);
+            roles = java.util.Collections.unmodifiableMap(orderedRoles);
+            var orderedOperations = new java.util.LinkedHashMap<Long, OperationDefinition>();
+            operations.forEach(orderedOperations::put);
+            operations = java.util.Collections.unmodifiableMap(orderedOperations);
+            var orderedRequested = new java.util.LinkedHashMap<TypeOperation, OperationDefinition>();
+            requestedOperations.forEach(orderedRequested::put);
+            requestedOperations = java.util.Collections.unmodifiableMap(orderedRequested);
             var scopes = new java.util.LinkedHashMap<Integer, List<ResourceDescription>>();
             exclusiveScopes.forEach((type, rows) -> scopes.put(type, List.copyOf(rows)));
-            exclusiveScopes = Map.copyOf(scopes);
+            exclusiveScopes = java.util.Collections.unmodifiableMap(scopes);
         }
         public Descriptions(Map<Long, ResourceDescription> resources, Map<Long, RoleDescription> roles,
                             Map<Long, OperationDefinition> operations, Map<TypeOperation, OperationDefinition> requestedOperations) {
@@ -153,11 +164,12 @@ public record ResultDetails(Set<DetailSection> loadedSections, List<Long> matche
      * 覆盖操作保留真实授权引用；不把不同角色/条件/父绑定的授权合成一行。
      * derivation 优先保留 PARENT/CHILD；操作覆盖应比较 grantedOperationCode 与 operationCode，
      * 不能仅筛选 OPERATION_COVERAGE（该标记只用于源资源上的覆盖行）。
+     * operationPermissionId 为授权行直接授予的操作，operationCode/coveredOperationId 为其传递覆盖到的操作。
      */
     public record EffectiveOperationEntry(Long sourcePermissionId, Long sourceRoleId, Long displayedEntityId,
                                           PresentationEntry.Derivation derivation, Integer resourceType,
-                                          Long grantedBits, String grantedOperationCode, long effectiveBits,
-                                          String operationCode, Long operationBinaryBit) {}
+                                          Long operationPermissionId, String grantedOperationCode,
+                                          String operationCode, Long coveredOperationId) {}
 
     /** 输出块（与 OutputSpec 请求面对齐）。 */
     public enum DetailSection {

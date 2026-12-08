@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.role.service.impl;
 
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
@@ -49,9 +50,6 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
     private static final int ROLE_TYPE_BASIC = 6;
     private static final int RESOURCE_TYPE_ROLE = 5;
     private static final int RESOURCE_TYPE_CONFLICT_RULE = 14;
-    private static final long VIEW_BIT = 2L;
-    private static final long CREATE_BIT = 1L;
-    private static final long MANAGE_BIT = 16L;
 
     @Autowired
     private ConflictRuleAppService conflictRuleAppService;
@@ -80,8 +78,8 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
         Long operator = insertSubject("t063-op-assign");
         Long operatorRole = insertBasicRole("t063-holder-assign");
         insertUserRole(operator, operatorRole);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, CREATE_BIT);
+        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_ROLE, "MANAGE");
+        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, "CREATE");
         bindOperator(operator);
 
         Long roleA = insertBasicRole("t063-role-a");
@@ -127,7 +125,7 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
         Long operator = insertSubject("t063-op-rule");
         Long operatorRole = insertBasicRole("t063-holder-rule");
         insertUserRole(operator, operatorRole);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, CREATE_BIT);
+        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, "CREATE");
         bindOperator(operator);
 
         Long roleC = insertBasicRole("t063-role-c");
@@ -163,7 +161,7 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
         Long operator = insertSubject("t063-op-detect");
         Long operatorRole = insertBasicRole("t063-holder-detect");
         insertUserRole(operator, operatorRole);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, VIEW_BIT);
+        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, "VIEW");
         bindOperator(operator);
 
         Long roleE = insertBasicRole("t063-role-e");
@@ -190,7 +188,7 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
         Long operator = insertSubject("t064-op-structural");
         Long operatorRole = insertBasicRole("t064-holder-structural");
         insertUserRole(operator, operatorRole);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, CREATE_BIT);
+        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, "CREATE");
         bindOperator(operator);
 
         // role_type 种子：ORG=1、POSITION=2；抽象角色行经 jdbc 直插（结构角色无管理面写入口）
@@ -221,8 +219,8 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
         Long operator = insertSubject("t075-op-future");
         Long operatorRole = insertBasicRole("t075-holder-future");
         insertUserRole(operator, operatorRole);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, CREATE_BIT);
+        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_ROLE, "MANAGE");
+        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, "CREATE");
         bindOperator(operator);
 
         Long roleA = insertBasicRole("t075-fa");
@@ -260,8 +258,8 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
         Long operator = insertSubject("t075-op-dis");
         Long operatorRole = insertBasicRole("t075-holder-dis");
         insertUserRole(operator, operatorRole);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
-        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, CREATE_BIT);
+        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_ROLE, "MANAGE");
+        insertScopeAllRolePerm(operatorRole, RESOURCE_TYPE_CONFLICT_RULE, "CREATE");
         bindOperator(operator);
 
         Long roleA = insertBasicRole("t075-da");
@@ -301,7 +299,7 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
     void judgementEntriesShouldAgreeOnMutexDualHolding() {
         Long roleA = insertBasicRole("t075-ja");
         Long roleB = insertBasicRole("t075-jb");
-        insertScopeAllRolePerm(roleA, RESOURCE_TYPE_ROLE, VIEW_BIT);
+        insertScopeAllRolePerm(roleA, RESOURCE_TYPE_ROLE, "VIEW");
         Long holder = insertSubject("t075-u-judge");
         insertUserRole(holder, roleA);
 
@@ -346,7 +344,7 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
     void roleEnableShouldTriggerDualDrop() {
         Long roleA = insertBasicRole("t075-ea");
         Long roleB = insertDisabledBasicRole("t075-eb");
-        insertScopeAllRolePerm(roleA, RESOURCE_TYPE_ROLE, VIEW_BIT);
+        insertScopeAllRolePerm(roleA, RESOURCE_TYPE_ROLE, "VIEW");
         Long holder = insertSubject("t075-u-enable");
         insertUserRole(holder, roleA);
 
@@ -431,12 +429,12 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
             TENANT, abstractUserId, targetRoleId);
     }
 
-    private void insertScopeAllRolePerm(Long roleId, int resourceType, long grantedBits) {
+    private void insertScopeAllRolePerm(Long roleId, int resourceType, String operationCode) {
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL')",
-            TENANT, roleId, grantedBits, resourceType);
+            TENANT, roleId, operationId(resourceType, operationCode), resourceType);
     }
 
     private long countUserRole(Long abstractUserId, Long targetRoleId) {
@@ -453,5 +451,10 @@ class RoleMutexGuardPgIT extends SharedPgItBase {
                 + "AND first_abstract_role_id = ? AND second_abstract_role_id = ? AND delete_flag = 0",
             Long.class, TENANT, Math.min(firstRoleId, secondRoleId), Math.max(firstRoleId, secondRoleId));
         return count == null ? 0 : count;
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(int resourceType, String operationCode) {
+        return OperationFixtures.operationId(jdbc, TENANT, resourceType, operationCode);
     }
 }

@@ -7,6 +7,7 @@ import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
 import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -35,7 +36,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * <p>
  * 固化「接入方声明自有数据维度」的完整扩展场景（extension-guide §资源类型扩展的回归锁）：
  * 管理员注册外部服务 → 声明 SYNC 所有权资源类型（type_definition.extra，创建即向引导角色
- * 落 AUTHORITY_ROOT 首授基座，T-PERM-062）→ 定义该类型的操作（操作位按类型隔离，追加操作
+ * 落 AUTHORITY_ROOT 首授基座，T-PERM-062）→ 定义该类型的操作（操作按类型隔离，追加操作
  * 同事务补种）→ 外部服务身份经 resource-entity/sync 同步资源（X-Internal-Secret 凭证 +
  * sourceService 一致性校验）→ 管理员经 apply-grant-plan 授予 BASIC_ROLE 实例级权限
  *（创建即建基座，无需部署方种子）→ 接入方经 auth/check 得到引擎判定（allowed）。
@@ -44,8 +45,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * AUTHORITY_ROOT 行经 apply-grant-plan 改删拒绝（20061）、所有者变更同事务先清后种迁移、
  * 种子被直改库清除后 20040 reason=TYPE_GRANT_ORIGIN_MISSING、所有者解析失败整单回滚、
  * 非 resource_type 类型键不触发钩子、DDL CHECK 焊死种子形状；
- * T-PERM-077 锁：追加操作省略 inheritMask 真 INSERT 落 0（归一）、补种失败（所有者停用
- * 20003）整单回滚零残留。
+ * T-PERM-077 锁：补种失败（所有者停用 20003）整单回滚零残留（原「追加操作省略掩码归一」
+ * 锁随位掩码字段退役，T-ACCESS-172）。
  * 主体/角色装配走 jdbc 直插，被测对象是 HTTP API 链路本身。
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  * </p>
@@ -125,9 +126,9 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
         Integer typeValue = jdbc.queryForObject(
             "SELECT type_value FROM type_definition WHERE id = ?", Integer.class, typeId);
         assertThat(typeValue).as("自定义资源类型必须成功建号（type_value 自动分配）").isNotNull();
-        assertThat(authorityRootBits(adminRoleId, typeValue))
-            .as("创建 resource_type 必须向缺省所有者（bootstrap-admin）落 CRUD 四操作位首授行")
-            .containsExactlyInAnyOrder(1L, 2L, 4L, 8L);
+        assertThat(authorityRootOperations(adminRoleId, typeValue))
+            .as("创建 resource_type 必须向缺省所有者（bootstrap-admin）落 CRUD 四操作首授行")
+            .containsExactlyInAnyOrder("CREATE", "VIEW", "UPDATE", "DELETE");
         Long storedOwnerRoleId = jdbc.queryForObject(
             "SELECT grant_origin_role_id FROM type_definition WHERE id = ?", Long.class, typeId);
         assertThat(storedOwnerRoleId)
@@ -135,31 +136,26 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
             .isEqualTo(adminRoleId);
 
         // —— 阶段 3：为自有类型追加自定义操作（创建类型时已自动预置 CRUD 四操作，断言预置后再追加 EXPORT；
-        //     操作位空间按类型隔离，binaryBit 类型内唯一且避开预置位 1/2/4/8） ——
-        Integer seededView = jdbc.queryForObject(
-            "SELECT binary_bit FROM operation_permission WHERE tenant_id = ? AND resource_type = ? "
-                + "AND code = 'VIEW' AND delete_flag = 0",
-            Integer.class, TENANT, typeValue);
-        assertThat(seededView).as("resource_type 创建必须自动预置 CRUD 操作（VIEW 在列）").isEqualTo(2);
-        // T-PERM-077：省略 inheritMask——旧实现显式 NULL 覆盖 DDL DEFAULT 0，本请求在真库上
-        // 必以 NOT NULL 违例失败（F013）；省略与显式 0 等价由 OperationAppServiceImplTest 归一锁覆盖
+        //     操作按（类型, 编码）隔离，T-ACCESS-172 起无位值/掩码字段） ——
+        assertThat(jdbc.queryForList(
+            "SELECT code FROM operation_permission WHERE tenant_id = ? AND resource_type = ? "
+                + "AND delete_flag = 0 ORDER BY code",
+            String.class, TENANT, typeValue))
+            .as("resource_type 创建必须自动预置 CRUD 操作").containsExactly("CREATE", "DELETE", "UPDATE", "VIEW");
         JsonNode exportResp = postAsAdmin("/api/access/operation-permission/create", adminUserId,
             JSON.objectNode()
                 .put("resourceTypeCode", CUSTOM_TYPE)
                 .put("code", OP_EXPORT)
-                .put("name", "导出订单")
-                .put("binaryBit", 16L));
-        assertThat(exportResp.path("inheritMask").asText())
-            .as("省略 inheritMask 必须归一为 0 回显（T-PERM-077）").isEqualTo("0");
-        Long storedMask = jdbc.queryForObject(
-            "SELECT inherit_mask FROM operation_permission WHERE tenant_id = ? AND resource_type = ? "
+                .put("name", "导出订单"));
+        assertThat(exportResp.path("code").asText()).as("响应回显操作编码").isEqualTo(OP_EXPORT);
+        assertThat(jdbc.queryForObject(
+            "SELECT count(*) FROM operation_permission WHERE tenant_id = ? AND resource_type = ? "
                 + "AND code = ? AND delete_flag = 0",
-            Long.class, TENANT, typeValue, OP_EXPORT);
-        assertThat(storedMask).as("真库行 inherit_mask 必须落 0（不再显式写 NULL）").isEqualTo(0L);
-        // T-PERM-062 锁②：追加操作同事务向同一所有者补种该操作位（不钩则第五个操作死锁）
-        assertThat(authorityRootBits(adminRoleId, typeValue))
-            .as("追加操作必须同事务补种该操作位首授行")
-            .containsExactlyInAnyOrder(1L, 2L, 4L, 8L, 16L);
+            Integer.class, TENANT, typeValue, OP_EXPORT)).as("真库必须落操作行").isEqualTo(1);
+        // T-PERM-062 锁②：追加操作同事务向同一所有者补种该操作首授行（不钩则第五个操作死锁）
+        assertThat(authorityRootOperations(adminRoleId, typeValue))
+            .as("追加操作必须同事务补种该操作首授行")
+            .containsExactlyInAnyOrder("CREATE", "VIEW", "UPDATE", "DELETE", OP_EXPORT);
 
         // —— 阶段 4：接入方服务身份同步资源（内部凭证 → SERVICE 上下文 + sourceService 一致性） ——
         JsonNode syncResult = postAsService("/api/access/resource-entity/sync",
@@ -246,14 +242,11 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
         Integer roleTypeValue = jdbc.queryForObject(
             "SELECT type_value FROM type_definition WHERE tenant_id = ? AND type_key = 'resource_type' "
                 + "AND type_code = 'ROLE' AND delete_flag = 0", Integer.class, TENANT);
-        Long manageBit = jdbc.queryForObject(
-            "SELECT binary_bit FROM operation_permission WHERE tenant_id = ? AND resource_type = ? "
-                + "AND code = 'MANAGE' AND delete_flag = 0", Long.class, TENANT, roleTypeValue);
         jdbc.update(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, can_grant, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, can_grant, grant_source) "
                 + "VALUES (?, ?, NULL, ?, ?, true, false, 'MANUAL')",
-            TENANT, nonOwnerRoleId, manageBit, roleTypeValue);
+            TENANT, nonOwnerRoleId, OperationFixtures.operationId(jdbc, TENANT, roleTypeValue, "MANAGE"), roleTypeValue);
         performExpectCode("/api/access/role-resource-permission/apply-grant-plan", nonOwnerUserId,
             grantPlanReq(roleExternalId, "VIEW"), 20040);
 
@@ -262,8 +255,8 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
         //     ROLE:MANAGE 可达入口门禁，20043/20036 等前置校验全部放行后命中只读边界） ——
         Long seedRowId = jdbc.queryForObject(
             "SELECT id FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
-                + "AND resource_type = ? AND grant_source = 'AUTHORITY_ROOT' AND granted_bits = 16 AND delete_flag = 0",
-            Long.class, TENANT, adminRoleId, typeValue);
+                + "AND resource_type = ? AND grant_source = 'AUTHORITY_ROOT' AND operation_permission_id = ? AND delete_flag = 0",
+            Long.class, TENANT, adminRoleId, typeValue, OperationFixtures.operationId(jdbc, TENANT, typeValue, OP_EXPORT));
         performExpectCode("/api/access/role-resource-permission/apply-grant-plan", adminUserId,
             updatePlanReq(BootstrapGraphDefinition.ADMIN_ROLE_EXTERNAL_ID, seedRowId), 20061);
         performExpectCode("/api/access/role-resource-permission/apply-grant-plan", adminUserId,
@@ -287,11 +280,11 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
                 .put("syncSourceService", SOURCE_SERVICE)
                 .put("ownerRoleTypeCode", "BASIC_ROLE")
                 .put("ownerRoleExternalId", NEW_OWNER_EXTERNAL_ID));
-        assertThat(authorityRootBits(adminRoleId, typeValue))
+        assertThat(authorityRootOperations(adminRoleId, typeValue))
             .as("所有者变更后旧所有者（bootstrap-admin）种子行必须全部清空").isEmpty();
-        assertThat(authorityRootBits(newOwnerRoleId, typeValue))
-            .as("新所有者必须补齐该类型全部有效操作位（含追加操作 EXPORT）")
-            .containsExactlyInAnyOrder(1L, 2L, 4L, 8L, 16L);
+        assertThat(authorityRootOperations(newOwnerRoleId, typeValue))
+            .as("新所有者必须补齐该类型全部有效操作（含追加操作 EXPORT）")
+            .containsExactlyInAnyOrder("CREATE", "VIEW", "UPDATE", "DELETE", OP_EXPORT);
         // 旧所有者成员（首管理员）随之失去该类型转授资格——转移而非叠加
         performExpectCode("/api/access/role-resource-permission/apply-grant-plan", adminUserId,
             grantPlanReq(roleExternalId, "VIEW"), 20040);
@@ -341,14 +334,15 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
             Integer.class, TENANT, teamTypeValue);
         assertThat(teamSeeds).as("非 resource_type 类型不得落授权根种子行").isZero();
 
-        // —— 锁⑨：DDL CHECK 焊死种子形状——非「类型级 scopeAll + 可转授 + 无条件 + 无实例 + 单 bit」
-        //     形态的 AUTHORITY_ROOT 行在数据层被拒（多操作位组合 3=1|2 违反单 bit 焊死；
+        // —— 锁⑨：DDL CHECK 焊死种子形状——非「类型级 scopeAll + 可转授 + 无条件 + 无实例 + 无父权限」
+        //     形态的 AUTHORITY_ROOT 行在数据层被拒（不可转授形态违反 can_grant 焊死；原「多操作
+        //     组合 3=1|2」违反单 bit 焊死，一行一操作后由列结构保证——T-ACCESS-172；
         //     scope_all/entity 形状保持合法以隔离被测约束） ——
         assertThatThrownBy(() -> jdbc.update(
             "INSERT INTO role_resource_permission "
-            + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, can_grant, grant_source) "
-            + "VALUES (?, ?, NULL, 3, ?, true, true, 'AUTHORITY_ROOT')",
-            TENANT, newOwnerRoleId, typeValue))
+            + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, can_grant, grant_source) "
+            + "VALUES (?, ?, NULL, ?, ?, true, false, 'AUTHORITY_ROOT')",
+            TENANT, newOwnerRoleId, OperationFixtures.operationId(jdbc, TENANT, typeValue, OP_EXPORT), typeValue))
             .isInstanceOf(DataIntegrityViolationException.class)
             .hasMessageContaining("ck_role_resource_permission_authority_root");
 
@@ -370,35 +364,35 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
             "SELECT type_value FROM type_definition WHERE tenant_id = ? AND type_key = 'resource_type' "
                 + "AND type_code = 'E2E_STALE_OWNER' AND delete_flag = 0", Integer.class, TENANT);
         jdbc.update("UPDATE abstract_role SET status = 0 WHERE tenant_id = ? AND id = ?", TENANT, staleOwnerRoleId);
-        // 追加操作同样省略 inheritMask（T-PERM-077 主链形态）；失败点在操作行落库之后的补种环节
+        // 追加操作的失败点在操作行落库之后的补种环节
         performExpectCode("/api/access/operation-permission/create", adminUserId,
             JSON.objectNode()
                 .put("resourceTypeCode", "E2E_STALE_OWNER")
                 .put("code", "EXPORT")
-                .put("name", "导出")
-                .put("binaryBit", 16L), 20003);
+                .put("name", "导出"), 20003);
         Integer staleOpRows = jdbc.queryForObject(
             "SELECT count(*) FROM operation_permission WHERE tenant_id = ? AND resource_type = ? "
                 + "AND code = 'EXPORT' AND delete_flag = 0", Integer.class, TENANT, staleTypeValue);
         assertThat(staleOpRows).as("补种失败必须整单回滚（操作行零残留）").isZero();
-        assertThat(authorityRootBits(staleOwnerRoleId, staleTypeValue))
-            .as("补种失败必须整单回滚（种子仍为创建时 CRUD 四位，无 EXPORT）")
-            .containsExactlyInAnyOrder(1L, 2L, 4L, 8L);
+        assertThat(authorityRootOperations(staleOwnerRoleId, staleTypeValue))
+            .as("补种失败必须整单回滚（种子仍为创建时 CRUD 四操作，无 EXPORT）")
+            .containsExactlyInAnyOrder("CREATE", "VIEW", "UPDATE", "DELETE");
     }
 
     // ===== 查询助手 =====
 
-    /** 指定角色在指定类型上的有效 AUTHORITY_ROOT 种子操作位集合 */
-    private Set<Long> authorityRootBits(Long roleId, Integer typeValue) {
+    /** 指定角色在指定类型上的有效 AUTHORITY_ROOT 种子操作编码集合 */
+    private Set<String> authorityRootOperations(Long roleId, Integer typeValue) {
         return jdbc.queryForList(
-            "SELECT granted_bits FROM role_resource_permission WHERE tenant_id = ? AND abstract_role_id = ? "
-                + "AND resource_type = ? AND grant_source = 'AUTHORITY_ROOT' AND delete_flag = 0",
-            Long.class, TENANT, roleId, typeValue).stream().collect(Collectors.toSet());
+            "SELECT op.code FROM role_resource_permission p JOIN operation_permission op ON op.id = p.operation_permission_id "
+                + "WHERE p.tenant_id = ? AND p.abstract_role_id = ? "
+                + "AND p.resource_type = ? AND p.grant_source = 'AUTHORITY_ROOT' AND p.delete_flag = 0",
+            String.class, TENANT, roleId, typeValue).stream().collect(Collectors.toSet());
     }
 
     // ===== 请求助手 =====
 
-    /** apply-grant-plan 请求体（BASIC_ROLE + 目标资源实例级单条 create，操作位可指定）。 */
+    /** apply-grant-plan 请求体（BASIC_ROLE + 目标资源实例级单条 create，操作可指定）。 */
     private ObjectNode grantPlanReq(String roleExternalId, String operationCode) {
         var key = JSON.objectNode();
         key.put("resourceTypeCode", CUSTOM_TYPE);

@@ -6,6 +6,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.PermInvalidationPublisher;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.resource.dto.RequiredPermission;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ApiMappingAddReq;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ServiceConfigReq;
@@ -133,6 +134,7 @@ class InterfaceAdmissionPgIT {
         jdbc.update("DELETE FROM service_config WHERE service_code IN (?, ?)", SERVICE, SERVICE_OTHER);
         jdbc.update("DELETE FROM role_resource_permission WHERE resource_type IN (?, ?)", TYPE_VALUE, TYPE_VALUE2);
         jdbc.update("DELETE FROM permission_condition WHERE code LIKE 'admit-it:%'");
+        jdbc.update("DELETE FROM operation_implication WHERE resource_type IN (?, ?)", TYPE_VALUE, TYPE_VALUE2);
         jdbc.update("DELETE FROM operation_permission WHERE resource_type IN (?, ?)", TYPE_VALUE, TYPE_VALUE2);
         jdbc.update("DELETE FROM resource_entity WHERE resource_type IN (?, ?)", TYPE_VALUE, TYPE_VALUE2);
         jdbc.update("DELETE FROM resource_entity WHERE code LIKE 'admit-it:%'");
@@ -144,10 +146,8 @@ class InterfaceAdmissionPgIT {
             + "VALUES (1, 'resource_type', ?, ?, '准入验收', false) ON CONFLICT DO NOTHING", TYPE, TYPE_VALUE);
         jdbc.update("INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name, is_system) "
             + "VALUES (1, 'resource_type', ?, ?, '准入负向类型', false) ON CONFLICT DO NOTHING", TYPE2, TYPE_VALUE2);
-        viewOpId = jdbc.queryForObject("INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask) "
-            + "VALUES (1, ?, 'VIEW', '查看', 2, 0) RETURNING id", Long.class, TYPE_VALUE);
-        exportOpId = jdbc.queryForObject("INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask) "
-            + "VALUES (1, ?, 'EXPORT', '导出', 4, 2) RETURNING id", Long.class, TYPE_VALUE);
+        viewOpId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "VIEW");
+        exportOpId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "EXPORT", "VIEW");
         jdbc.update("INSERT INTO service_config (tenant_id, service_code, name, status) "
             + "VALUES (1, ?, '准入验收服务', 1)", SERVICE);
         // 每用例唯一 subject/role ID：引擎 EFFECTIVE_ROLES/ROLE_PERM_SNAPSHOT 为 L2 缓存，
@@ -175,11 +175,12 @@ class InterfaceAdmissionPgIT {
             + "VALUES (1, ?, 'ROLE', ?)", subjectId, roleId);
     }
 
-    private Long grant(Long entityId, long bits, boolean scopeAll, Long conditionId, Long dependOn) {
+    private Long grant(Long entityId, String operationCode, boolean scopeAll, Long conditionId, Long dependOn) {
         return jdbc.queryForObject("INSERT INTO role_resource_permission "
-            + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, condition_id, depend_on, grant_source) "
+            + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, condition_id, depend_on, grant_source) "
             + "VALUES (1, ?, ?, ?, ?, ?, ?, ?, 'MANUAL') RETURNING id",
-            Long.class, roleId, entityId, bits, TYPE_VALUE, scopeAll, conditionId, dependOn);
+            Long.class, roleId, entityId, OperationFixtures.operationId(jdbc, 1L, TYPE_VALUE, operationCode),
+            TYPE_VALUE, scopeAll, conditionId, dependOn);
     }
 
     private Long registerApi(String routeKey) {
@@ -201,8 +202,7 @@ class InterfaceAdmissionPgIT {
 
     /** 建负向类型（ADMIT3）的 VIEW 操作并返回操作 ID（N19 负向服务映射消费）。 */
     private Long otherTypeViewOp() {
-        return jdbc.queryForObject("INSERT INTO operation_permission (tenant_id, resource_type, code, name, binary_bit, inherit_mask) "
-            + "VALUES (1, ?, 'VIEW', '查看', 2, 0) RETURNING id", Long.class, TYPE_VALUE2);
+        return OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE2, "VIEW");
     }
 
     /** 捕获最近一次失效广播的 serviceCodes（调用前先 clearInvocations 隔离前序发布）。 */
@@ -258,27 +258,29 @@ class InterfaceAdmissionPgIT {
     }
 
     @Test
-    void should_keepSnapshotBuildable_whenApiRejectsCollidingOperationBits() throws Exception {
+    void should_keepSnapshotBuildable_whenOperationIsWrittenThroughInternalApi() throws Exception {
         bindRole();
-        grant(null, 2L, true, null, null);
-        insertMapping(registerApi("single-bit"), "POST", "/api/demo/view", viewOpId);
+        grant(null, "VIEW", true, null, null);
+        insertMapping(registerApi("api-write"), "POST", "/api/demo/view", viewOpId);
         // 模拟内置类型：跳过自定义类型的 AUTHORITY_ROOT 补种 CHECK，覆盖原缺口。
         jdbc.update("UPDATE type_definition SET is_system = true WHERE tenant_id = 1 "
             + "AND type_key = 'resource_type' AND type_code = ?", TYPE);
         try {
+            // T-ACCESS-172：操作以 ID 为身份，不再有「新操作位碰撞破坏既有覆盖关系」的面
+            //（原位模型下位 3 覆盖 VIEW=2，写入口 20044 拒绝才能保住快照）；经内部密钥形态
+            // 写入口新增/改名后，快照照常构建、判定不受影响
             var createResult = mvc.perform(operationRequest("create", Map.of("resourceTypeCode", TYPE,
-                    "code", "COLLISION", "name", "碰撞位", "binaryBit", "3", "inheritMask", "0")))
+                    "code", "ADDITIONAL", "name", "新增操作")))
                 .andExpect(status().isOk()).andReturn();
-            // 先走真实快照构建：旧写入口允许位 3 入库，此处会因覆盖 VIEW=2 而失败。
             assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).operationCandidates()).isNotEmpty();
             assertThat(json.readTree(createResult.getResponse().getContentAsString()).path("code").asInt())
-                .isEqualTo(20044);
-            mvc.perform(operationRequest("update", Map.of("resourceTypeCode", TYPE, "code", "EXPORT", "binaryBit", "3")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(20044));
+                .isEqualTo(200);
+            mvc.perform(operationRequest("update", Map.of("resourceTypeCode", TYPE, "code", "EXPORT", "name", "导出改名")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
             assertThat(jdbc.queryForObject("SELECT count(*) FROM operation_permission WHERE resource_type = ? "
-                + "AND binary_bit = 3 AND delete_flag = 0", Integer.class, TYPE_VALUE)).isZero();
-            assertThat(jdbc.queryForObject("SELECT binary_bit FROM operation_permission WHERE id = ?",
-                Long.class, exportOpId)).isEqualTo(4L);
+                + "AND code = 'ADDITIONAL' AND delete_flag = 0", Integer.class, TYPE_VALUE)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT name FROM operation_permission WHERE id = ?",
+                String.class, exportOpId)).isEqualTo("导出改名");
             assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).operationCandidates()).isNotEmpty();
             assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/view", null)).decision())
                 .isEqualTo("MAY_ENTER");
@@ -289,15 +291,17 @@ class InterfaceAdmissionPgIT {
     }
 
     @Test
-    void should_report20071OnlyForRelatedDamagedBits_whenBuildingSnapshot() throws Exception {
+    void should_report20071OnlyWhenRouteRequiredOperationIsMissing_whenBuildingSnapshot() throws Exception {
         bindRole();
-        grant(null, 2L, true, null, null);
-        insertMapping(registerApi("legacy-bit"), "POST", "/api/demo/view", viewOpId);
-        Long damagedId = jdbc.queryForObject("INSERT INTO operation_permission "
-            + "(tenant_id, resource_type, code, name, binary_bit, inherit_mask) "
-            + "VALUES (1, ?, 'DAMAGED', '存量坏位', 12, 0) RETURNING id", Long.class, TYPE_VALUE);
+        grant(null, "VIEW", true, null, null);
+        insertMapping(registerApi("missing-op"), "POST", "/api/demo/view", viewOpId);
+        Long unrelatedId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "UNRELATED");
         assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).operationCandidates()).isNotEmpty();
-        jdbc.update("UPDATE operation_permission SET binary_bit = 3 WHERE id = ?", damagedId);
+        // 与路由要求无关的操作缺失（绕过写入口守卫的存量脏数据）：快照照常构建
+        jdbc.update("UPDATE operation_permission SET delete_flag = id, deleted_at = now() WHERE id = ?", unrelatedId);
+        assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).operationCandidates()).isNotEmpty();
+        // 路由所需操作行缺失：快照与在线判定均报 20071 配置故障（不猜默认操作）
+        jdbc.update("UPDATE operation_permission SET delete_flag = id, deleted_at = now() WHERE id = ?", viewOpId);
         mvc.perform(post("/api/access/auth/interface-admission-snapshot")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("X-Internal-Secret", "test-internal-secret-for-access-service")
@@ -320,13 +324,13 @@ class InterfaceAdmissionPgIT {
         Long apiAll = registerApi("wild");
         insertMapping(apiAll, "POST", "/api/demo/**", exportOpId);
         jdbc.update("DELETE FROM role_resource_permission WHERE resource_type = ? AND scope_all = true", TYPE_VALUE);
-        grant(null, 2L, true, null, null);                       // 类型级 VIEW（ALL 候选）
+        grant(null, "VIEW", true, null, null);                       // 类型级 VIEW（ALL 候选）
         conditionId = insertIpWhitelistCondition("10.0.0.0/8");
         Long instance = jdbc.queryForObject("INSERT INTO resource_entity (tenant_id, resource_type, code, code_type, name, status) "
             + "VALUES (1, ?, 'admit-r1', 'default', '实例', 1) RETURNING id", Long.class, TYPE_VALUE);
-        // 条件实例候选：bits=EXPORT 专属位 4（不与类型级 VIEW 位重叠——VIEW 经 inheritMask
-        // 覆盖 EXPORT 有效位，若实例行也用位 2 两要求候选会互相串档）
-        grant(instance, 4L, false, conditionId, null);
+        // 条件实例候选授 EXPORT（授权行一行一操作；若实例行也授 VIEW，VIEW 要求会同时出现
+        // ALL 与条件实例两类候选，两要求的候选互相串档）
+        grant(instance, "EXPORT", false, conditionId, null);
 
         var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
 
@@ -362,12 +366,12 @@ class InterfaceAdmissionPgIT {
         bindRole();
         Long api = registerApi("view");
         insertMapping(api, "POST", "/api/demo/view", viewOpId);
-        Long parent = grant(null, 2L, true, insertIpWhitelistCondition("10.0.0.0/8"), null);
+        Long parent = grant(null, "VIEW", true, insertIpWhitelistCondition("10.0.0.0/8"), null);
         jdbc.update("INSERT INTO resource_entity (tenant_id, resource_type, code, code_type, name, status) "
             + "VALUES (1, ?, 'admit-child', 'default', '子行', 1)", TYPE_VALUE);
         Long childEntity = jdbc.queryForObject(
             "SELECT id FROM resource_entity WHERE tenant_id = 1 AND code = 'admit-child'", Long.class);
-        grant(childEntity, 2L, false, null, parent);             // 结构合法上下文子行
+        grant(childEntity, "VIEW", false, null, parent);             // 结构合法上下文子行
 
         var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
         // 主授权条件分支（可评估，内联）与 CONTEXT_DEFERRED 分支（恒不可本地评估）各自独立
@@ -442,7 +446,7 @@ class InterfaceAdmissionPgIT {
         bindRole();
         Long api = registerApi("view");
         insertMapping(api, "POST", "/api/demo/view", viewOpId);
-        grant(null, 2L, true, null, null);
+        grant(null, "VIEW", true, null, null);
 
         var resp = admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/view", null));
         assertThat(resp.decision()).isEqualTo("MAY_ENTER");
@@ -475,7 +479,7 @@ class InterfaceAdmissionPgIT {
             "USER", String.valueOf(subjectB), SERVICE, "POST", "/api/demo/view", Map.of("clientIp", "10.1.2.3"));
         assertThat(admission.interfaceAdmission(TENANT, reqB).reason()).isEqualTo("NO_CANDIDATE");
         // 有候选但条件不通过 → CONDITION_NOT_MET
-        grant(null, 2L, true, insertIpWhitelistCondition("10.0.0.0/8"), null);
+        grant(null, "VIEW", true, insertIpWhitelistCondition("10.0.0.0/8"), null);
         assertThat(admission.interfaceAdmission(TENANT, reqBip).reason()).isEqualTo("CONDITION_NOT_MET");
         // 同候选同 IP 通过 → MAY_ENTER（本地与在线同规则）
         assertThat(admission.interfaceAdmission(TENANT, reqBok).decision()).isEqualTo("MAY_ENTER");
@@ -484,7 +488,7 @@ class InterfaceAdmissionPgIT {
     @Test
     void onlineAdmissionShouldDenyUnregisteredPathEvenForAllHolder() {
         bindRole();
-        grant(null, 2L, true, null, null);
+        grant(null, "VIEW", true, null, null);
         // 无任何映射：未注册路径拒绝，ALL 不放行未注册
         assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/unknown", null)).reason())
             .isEqualTo("API_NOT_REGISTERED");
@@ -507,7 +511,7 @@ class InterfaceAdmissionPgIT {
                 e -> assertThat(e.getErrorCode()).isEqualTo(20070));
         // 同要求多匹配去重为正常判定（/api/demo/other 仅命中通配）
         bindRole();
-        grant(null, 2L, true, null, null);
+        grant(null, "VIEW", true, null, null);
         assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/other", null)).decision())
             .isEqualTo("MAY_ENTER");
     }
@@ -547,7 +551,7 @@ class InterfaceAdmissionPgIT {
         // 统一资源删除入口（T-ACCESS-171）删掉带映射的 API 资源：映射行随行软删。准入快照与在线判定组装
         // 路由只看映射行与操作定义、不解析资源行有效性，映射行留着，被删资源的路由就仍是注册状态
         bindRole();
-        grant(null, 2L, true, null, null);
+        grant(null, "VIEW", true, null, null);
         Long removed = registerApi("removed");
         insertMapping(removed, "POST", "/api/demo/removed", viewOpId);
         Long kept = registerApi("kept");
@@ -656,7 +660,7 @@ class InterfaceAdmissionPgIT {
             "INSERT INTO permission_condition (tenant_id, code, name, condition_rules, enabled, gateway_evaluable, source) "
                 + "VALUES (1, ?, 'n19 条件', ?::jsonb, true, true, 'MANAGED') RETURNING id", Long.class, condCode,
             "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"10.0.0.0/8\"]}}]}");
-        grant(null, 2L, true, cond, null);                        // ADMIT2 类型级 VIEW 带条件
+        grant(null, "VIEW", true, cond, null);                        // ADMIT2 类型级 VIEW 带条件
 
         clearInvocations(invalidationPublisher);
         // 真实改规则（外评 P3 处置：仅改名锁不住「规则变化必须失效」——未来把 mark 收窄为

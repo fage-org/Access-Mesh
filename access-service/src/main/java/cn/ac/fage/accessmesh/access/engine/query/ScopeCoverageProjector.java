@@ -1,7 +1,5 @@
 package cn.ac.fage.accessmesh.access.engine.query;
 
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryScopesResp;
 import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
 import java.util.LinkedHashMap;
@@ -29,14 +27,13 @@ public final class ScopeCoverageProjector {
         }
         List<GrantFact> raw = details.stageFacts().stream().flatMap(s -> s.rawAfterContext().stream()).toList();
         List<GrantFact> kept = details.stageFacts().stream().flatMap(s -> s.retainedAfterEvaluation().stream()).toList();
-        Map<String, OperationPermission> index = OperationPermissionUtils.indexByResourceTypeAndBinaryBit(
-            details.descriptions().operations().values().stream().map(OperationDefinition::toCacheRow).toList());
+        Map<Integer, OperationCatalog> catalogs = OperationCatalog.byType(details.descriptions().operations().values());
         return requirements.stream().map(requirement -> {
             OperationDefinition target = details.descriptions().requestedOperations().get(requirement);
-            if (denied || target == null || raw.stream().noneMatch(f -> covers(index, f, target))) {
+            if (denied || target == null || raw.stream().noneMatch(f -> covers(catalogs, f, target))) {
                 return group(requirement, ScopeMode.DENIED, List.of());
             }
-            List<GrantFact> covered = kept.stream().filter(f -> covers(index, f, target)).toList();
+            List<GrantFact> covered = kept.stream().filter(f -> covers(catalogs, f, target)).toList();
             if (covered.stream().anyMatch(f -> Boolean.TRUE.equals(f.scopeAll()) && f.resourceEntityId() == null)) {
                 var scoped = details.descriptions().exclusiveScopes().get(target.resourceType());
                 if (scoped != null) return group(requirement, scoped.isEmpty() ? ScopeMode.EMPTY : ScopeMode.INSTANCE,
@@ -55,11 +52,11 @@ public final class ScopeCoverageProjector {
         }).toList();
     }
 
-    private static boolean covers(Map<String, OperationPermission> index, GrantFact fact, OperationDefinition target) {
-        if (!Objects.equals(fact.resourceType(), target.resourceType())) return false;
-        OperationPermission granted = OperationPermissionUtils.findIndexedByResourceTypeAndBinaryBit(index,
-            fact.resourceType(), fact.grantedBits());
-        return OperationPermissionUtils.covers(granted, target.toCacheRow());
+    /** 覆盖判定与判定面同口径：授权行的操作传递覆盖目标操作（蕴含边闭包）。 */
+    private static boolean covers(Map<Integer, OperationCatalog> catalogs, GrantFact fact, OperationDefinition target) {
+        if (!Objects.equals(fact.resourceType(), target.resourceType()) || fact.operationPermissionId() == null) return false;
+        OperationCatalog catalog = catalogs.get(fact.resourceType());
+        return catalog != null && catalog.covers(fact.operationPermissionId(), target.id());
     }
 
     private static QueryScopesResp.ScopeGroup group(TypeOperation key, ScopeMode mode, List<QueryScopesResp.ScopeItem> items) {

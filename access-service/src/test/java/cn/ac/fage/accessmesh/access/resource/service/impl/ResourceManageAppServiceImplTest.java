@@ -76,6 +76,11 @@ class ResourceManageAppServiceImplTest {
             resourceDeletion);
     }
 
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.clear();
+    }
+
     @Test
     @DisplayName("树写锁无条件先于业务校验：updateResource/moveResource 异常路径同样验证入口已接锁")
     void treeWriteLockTakenBeforeResourceWriteValidation() {
@@ -305,6 +310,26 @@ class ResourceManageAppServiceImplTest {
         assertEquals(null, resp.extra());
         // 置 null 走 UpdateEntity 显式更新列（BaseMapper.update 忽略 null 字段）
         verify(resourceEntityMapper).update(any(ResourceEntity.class));
+    }
+
+    @Test
+    @DisplayName("update 改变资源启停状态：回写新状态并返回（管理面资源不在依赖图内，不接入 AUTO_DEP 重算）")
+    void shouldPersistResourceStatusChange() {
+        ResourceEntity entity = resourceWithKey(10L);
+        entity.setStatus(1);
+        when(typeResolutionService.resolveTypeValue(1L, "resource_type", "MENU")).thenReturn(1);
+        when(resourceEntityMapper.selectByTypeCodeAndCodeType(1L, 1, "x", "default")).thenReturn(entity);
+        when(engine.hasPermissionByEntityId(1L, 100L, ResourceTypeCode.RESOURCE, 10L, OperationCode.MANAGE))
+            .thenReturn(true);
+
+        // 停用：状态回写并体现在响应里
+        var resp = service.updateResource(1L,
+            new cn.ac.fage.accessmesh.perm.common.dto.req.ResourceUpdateReq(
+                "MENU", "x", null, null, null, 0, null, null), 100L);
+
+        assertEquals(0, entity.getStatus());
+        assertEquals(Integer.valueOf(0), resp.status());
+        verify(resourceEntityMapper).update(entity);
     }
 
     @Test

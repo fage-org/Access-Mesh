@@ -1,8 +1,5 @@
 package cn.ac.fage.accessmesh.access.resource.dto.resp;
 
-import tools.jackson.databind.annotation.JsonSerialize;
-import tools.jackson.databind.ser.std.ToStringSerializer;
-
 import java.time.LocalDateTime;
 
 /**
@@ -10,9 +7,9 @@ import java.time.LocalDateTime;
  * <p>
  * 返回资源依赖关系的详细信息，包括源资源、目标资源、操作要求等。
  * 用于资源依赖查询接口的响应。
- * 操作位为 63 位 bigint 位值列，按仓库统一规则以字符串线格式下发
- * （T-PERM-028 binaryBit 同款，避免 JS Number 2^53 以上丢精度）；
- * 操作码数组不做反解（前端经操作列表建 bit 映射拆解，操作软删后残留位反解有歧义）。
+ * 编译图每条目标操作一行（T-ACCESS-172 去位掩码）：sourceOperationId 为空表示任意操作触发；
+ * 操作码由后端批量反查一并回传（sourceOperationCode / requiredOperationCode），便于调用方直接展示，
+ * 无需额外持有 OPERATION:VIEW 权限二次查询操作列表。
  * </p>
  *
  * @param id                    依赖关系ID
@@ -25,8 +22,10 @@ import java.time.LocalDateTime;
  * @param depResourceCode       目标资源编码
  * @param targetResourceTypeCode 目标资源类型编码（type_definition 反查）
  * @param targetResourceName    目标资源名称
- * @param sourceOperationBits   源操作权限位（字符串线格式；null=任意操作触发）
- * @param requiredOperationBits 要求的操作权限位（字符串线格式）
+ * @param sourceOperationId     触发操作 ID（operation_permission.id；null=任意操作触发）
+ * @param sourceOperationCode   触发操作编码（sourceOperationId 为 null 或操作已失效时为 null）
+ * @param requiredOperationId   被依赖资源需要自动补全的操作 ID（operation_permission.id）
+ * @param requiredOperationCode 被依赖资源需要自动补全的操作编码（操作已失效时为 null）
  * @param description           依赖关系描述
  * @param ownerServiceCode      声明所属服务编码
  * @param maintainSource        维护来源（MANIFEST）
@@ -44,8 +43,10 @@ public record ResourceDependencyResp(
     String depResourceCode,
     String targetResourceTypeCode,
     String targetResourceName,
-    @JsonSerialize(using = ToStringSerializer.class) Long sourceOperationBits,
-    @JsonSerialize(using = ToStringSerializer.class) Long requiredOperationBits,
+    Long sourceOperationId,
+    String sourceOperationCode,
+    Long requiredOperationId,
+    String requiredOperationCode,
     String description,
     String ownerServiceCode,
     String maintainSource,

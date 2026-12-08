@@ -418,7 +418,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
      * <p>
      * 删除所有者角色会随 recycleRoleGrants 回收 AUTHORITY_ROOT 种子（T-PERM-072「授权根随角色
      * 消亡」），类型保留即无人能通过该类型首授/转授资格检查（checkCanGrant 20040），悬挂指针另使
-     * 追加操作位解析 20001 整单回滚。命中任一引用（含级联子孙携带与无指针缺省所有者
+     * 追加操作时所有者指针解析 20001 整单回滚。命中任一引用（含级联子孙携带与无指针缺省所有者
      * bootstrap-admin）抛 20073 整批回滚（对齐 rejectIfLocalRole/20056 引用面守卫先例）；
      * 恢复通道=type-definition/update 迁移所有者（先清后种重整化）后再删。
      * </p>

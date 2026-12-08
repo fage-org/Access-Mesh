@@ -95,7 +95,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         twin.setId(9001L);
         twin.setResourceType(30);
         twin.setScopeAll(true);
-        twin.setGrantedBits(2L);
+        twin.setOperationPermissionId(2L);
         twin.setGrantSource("MANUAL");
         when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(twin));
 
@@ -103,7 +103,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         tombstone.setId(9000L);
         tombstone.setResourceType(30);
         tombstone.setScopeAll(true);
-        tombstone.setGrantedBits(2L);
+        tombstone.setOperationPermissionId(2L);
         tombstone.setGrantSource("BOOTSTRAP_SEED");
         when(rolePermissionMapper.selectSoftDeletedByRoleIds(eq(TENANT), anySet()))
             .thenReturn(List.of(tombstone));
@@ -128,7 +128,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         twin.setId(9001L);
         twin.setResourceType(30);
         twin.setScopeAll(true);
-        twin.setGrantedBits(2L);
+        twin.setOperationPermissionId(2L);
         twin.setGrantSource("MANUAL");
         when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(twin));
 
@@ -144,13 +144,13 @@ class PermissionGrantPlanDomainServiceImplTest {
     }
 
     @Test
-    @DisplayName("守卫按操作维度判定：墓碑操作位之外的同身份 MANUAL 行可撤（旧实现按身份整行锁定必红）")
+    @DisplayName("守卫按操作维度判定：墓碑操作之外的同身份 MANUAL 行可撤（旧实现按身份整行锁定必红）")
     void tombstoneGuardMatchesByOperationSoOtherOperationsStayEditable() {
         var other = new RoleResourcePermission();
         other.setId(9002L);
         other.setResourceType(30);
         other.setScopeAll(true);
-        other.setGrantedBits(4L);
+        other.setOperationPermissionId(4L);
         other.setGrantSource("MANUAL");
         when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(other));
 
@@ -158,7 +158,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         tombstone.setId(9000L);
         tombstone.setResourceType(30);
         tombstone.setScopeAll(true);
-        tombstone.setGrantedBits(2L);
+        tombstone.setOperationPermissionId(2L);
         tombstone.setGrantSource("BOOTSTRAP_SEED");
         when(rolePermissionMapper.selectSoftDeletedByRoleIds(eq(TENANT), anySet()))
             .thenReturn(List.of(tombstone));
@@ -177,13 +177,13 @@ class PermissionGrantPlanDomainServiceImplTest {
     }
 
     @Test
-    @DisplayName("同身份多枚墓碑按操作位合并：行命中其中任一墓碑操作位即只读")
+    @DisplayName("同身份多枚墓碑按操作合并：行命中其中任一墓碑操作即只读")
     void tombstonesOnTheSameIdentityMergeByOperation() {
         var twin = new RoleResourcePermission();
         twin.setId(9003L);
         twin.setResourceType(30);
         twin.setScopeAll(true);
-        twin.setGrantedBits(8L);
+        twin.setOperationPermissionId(8L);
         twin.setGrantSource("MANUAL");
         when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(twin));
 
@@ -205,12 +205,12 @@ class PermissionGrantPlanDomainServiceImplTest {
         org.mockito.Mockito.verifyNoInteractions(permissionGrantDomainService);
     }
 
-    private static RoleResourcePermission tombstone(long id, long grantedBits) {
+    private static RoleResourcePermission tombstone(long id, long operationId) {
         var tombstone = new RoleResourcePermission();
         tombstone.setId(id);
         tombstone.setResourceType(30);
         tombstone.setScopeAll(true);
-        tombstone.setGrantedBits(grantedBits);
+        tombstone.setOperationPermissionId(operationId);
         tombstone.setGrantSource("BOOTSTRAP_SEED");
         return tombstone;
     }
@@ -299,7 +299,8 @@ class PermissionGrantPlanDomainServiceImplTest {
         permission.setAbstractRoleId(ROLE);
         permission.setResourceType(4);
         permission.setResourceEntityId(101L);
-        permission.setGrantedBits(2L);
+        // 授权行按操作 ID 引用定义：与 stubUpdateRemoveBase 装载的 DATA(4) VIEW 定义（dataView，id 9）一致
+        permission.setOperationPermissionId(9L);
         permission.setScopeAll(false);
         permission.setDependOn(dependOn);
         permission.setGrantSource(grantSource);
@@ -335,19 +336,15 @@ class PermissionGrantPlanDomainServiceImplTest {
         view.setId(9L);
         view.setResourceType(4);
         view.setCode("VIEW");
-        view.setBinaryBit(2L);
-        view.setInheritMask(0L);
         return view;
     }
 
-    /** 指定类型+码的操作定义（bit 自定，构造缺码或多类型场景用） */
-    private static OperationPermission typedOp(Integer resourceType, String code, long bit) {
+    /** 指定类型+码的操作定义（主键 90，构造缺码或多类型场景用） */
+    private static OperationPermission typedOp(Integer resourceType, String code) {
         OperationPermission op = new OperationPermission();
         op.setId(90L);
         op.setResourceType(resourceType);
         op.setCode(code);
-        op.setBinaryBit(bit);
-        op.setInheritMask(0L);
         return op;
     }
 
@@ -466,7 +463,7 @@ class PermissionGrantPlanDomainServiceImplTest {
 
         @Test
         void shouldPrepareMainPermissionUpdateWithCanGrantChange() {
-            // 只含更新的计划：被更新行的类型必须在操作定义读取入参内，否则操作位反查不到、被 20036 误拒
+            // 只含更新的计划：被更新行的类型必须在操作定义读取入参内，否则操作定义反查不到、被 20036 误拒
             //（T-PERM-125 按类型读取的回归锁——桩的入参集合精确匹配 DATA(4)）
             stubUpdateRemoveBase(existing(5L, null, "MANUAL"));
             stubDelegationAllowed();
@@ -940,7 +937,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         void shouldRejectCreateWithOperationOfAnotherType() {
             // VIEW 只在 USER(7) 下有定义，DATA 主权限写 VIEW：按类型读取只拿到 DATA 的定义
             //（有 EXPORT、没有 VIEW）→ 20005（T-PERM-125 前此处返回 20008）
-            stubApplicabilityBase(List.of(typedOp(4, "EXPORT", 4L)));
+            stubApplicabilityBase(List.of(typedOp(4, "EXPORT")));
             ApplyGrantPlanReq.GrantPlan plan = new ApplyGrantPlanReq.GrantPlan(
                 List.of(new ApplyGrantPlanReq.CreateItem(
                     dataKey("report:sales", "VIEW"), null, List.of())),
@@ -955,7 +952,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         void shouldRejectNestedChildCreateWithOperationOfAnotherType() {
             // 主权限 DATA/VIEW 命中；嵌套子权限 DATA/EXPORT 的 EXPORT 只在 USER(7) 下有定义，
             // DATA 的读取结果里没有 → 20005（T-PERM-125 前此处返回 20008）
-            stubApplicabilityBase(List.of(typedOp(4, "VIEW", 2L)));
+            stubApplicabilityBase(List.of(typedOp(4, "VIEW")));
             ApplyGrantPlanReq.GrantPlan plan = new ApplyGrantPlanReq.GrantPlan(
                 List.of(new ApplyGrantPlanReq.CreateItem(
                     dataKey("report:sales", "VIEW"), null,
@@ -992,7 +989,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         @Test
         void shouldRejectCreateWithUnknownOperationCodeAsOperationNotFound() {
             // SYNC 任何类型都没有 → 20005（与「存在于其他类型」同码，T-PERM-125 起不再区分）
-            stubApplicabilityBase(List.of(typedOp(4, "VIEW", 2L)));
+            stubApplicabilityBase(List.of(typedOp(4, "VIEW")));
             ApplyGrantPlanReq.GrantPlan plan = new ApplyGrantPlanReq.GrantPlan(
                 List.of(new ApplyGrantPlanReq.CreateItem(
                     dataKey("report:sales", "SYNC"), null, List.of())),
@@ -1021,7 +1018,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         @Test
         void shouldReadOperationsOfCreateAndUpdateTypes() {
             // 读取入参 = 新建项的类型 DATA(4) + 被更新行 USER(7)。
-            // 只读新建项的类型时，被更新行按操作位反查不到、被 20036 误拒（T-PERM-125）
+            // 只读新建项的类型时，被更新行按操作定义反查不到、被 20036 误拒（T-PERM-125）
             when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE))
                 .thenReturn(List.of(scopeAllRow(5L, 7), scopeAllRow(6L, 5)));
             when(typeResolutionService.batchResolveTypeValues(TENANT, "resource_type", java.util.Set.of("DATA")))
@@ -1029,7 +1026,7 @@ class PermissionGrantPlanDomainServiceImplTest {
             when(typeResolutionService.batchResolveResourceIds(eq(TENANT), any()))
                 .thenReturn(Map.of(new ResourceResolveKey("DATA", "report:sales", "default", null), 101L));
             when(operationPermissionMapper.selectByTenantAndResourceTypes(TENANT, java.util.Set.of(4, 7)))
-                .thenReturn(List.of(dataView(), typedOp(7, "VIEW", 2L)));
+                .thenReturn(List.of(dataView(), typedOp(7, "VIEW")));
             when(typeResolutionService.batchResolveTypeCodes(TENANT, "resource_type", java.util.Set.of(7)))
                 .thenReturn(Map.of(7, "USER"));
             stubDelegationAllowed();

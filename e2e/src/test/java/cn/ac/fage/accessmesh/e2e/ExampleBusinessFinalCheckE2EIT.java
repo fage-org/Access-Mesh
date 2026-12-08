@@ -209,17 +209,17 @@ class ExampleBusinessFinalCheckE2EIT {
         adminToken = realLogin("admin", BOOTSTRAP_ADMIN_PASSWORD);
         assertThat(adminToken).isNotBlank();
 
-        // EXAMPLE 类型：自动预置 CRUD 四操作 CREATE(1)/VIEW(2)/UPDATE(4,inherit2)/DELETE(8,inherit2)；
-        // 仅补登记 EXPORT/SUB_VIEW 两操作（位 16/32 无 uk_typed_bit 冲突，无继承掩码）
+        // EXAMPLE 类型：自动预置 CRUD 四操作（UPDATE/DELETE 经蕴含边覆盖 VIEW）；
+        // 仅补登记 EXPORT/SUB_VIEW 两操作（不覆盖任何操作）
         postForData(gateway() + "/api/access/type-definition/create", adminToken,
             JSON.createObjectNode()
                 .put("typeKey", "resource_type")
                 .put("typeCode", TYPE)
                 .put("name", "E2E 业务最终检查示例类型"));
         postForData(gateway() + "/api/access/operation-permission/create", adminToken,
-            JSON.createObjectNode().put("resourceTypeCode", TYPE).put("code", "EXPORT").put("name", "导出").put("binaryBit", 16));
+            JSON.createObjectNode().put("resourceTypeCode", TYPE).put("code", "EXPORT").put("name", "导出"));
         postForData(gateway() + "/api/access/operation-permission/create", adminToken,
-            JSON.createObjectNode().put("resourceTypeCode", TYPE).put("code", "SUB_VIEW").put("name", "子权限查看").put("binaryBit", 32));
+            JSON.createObjectNode().put("resourceTypeCode", TYPE).put("code", "SUB_VIEW").put("name", "子权限查看"));
 
         for (String code : List.of("report-1", "report-2", "report-3", "report-1-detail")) {
             postForData(gateway() + "/api/access/resource-entity/create", adminToken,
@@ -621,22 +621,21 @@ class ExampleBusinessFinalCheckE2EIT {
                 + " AND type_key = 'resource_type' AND type_code = '" + TYPE + "' AND delete_flag = 0");
             long subEntityId = scalar(st, "SELECT id FROM resource_entity WHERE tenant_id = 1"
                 + " AND resource_type = " + typeId + " AND code = '" + subCode + "' AND delete_flag = 0");
-            // 父行必须真正持有 VIEW 位：JOIN 操作定义需带位过滤（仅 JOIN code='VIEW' 不过滤 granted_bits，
-            // 同角色同实例多操作行并存时 LIMIT 1 无序选行可能选中不含 VIEW 位的行——2026-10-01 执行计划
+            // 父行必须真正持有 VIEW：按操作 ID 关联操作定义（仅按 code 关联不过滤授权行操作，
+            // 同角色同实例多操作行并存时 LIMIT 1 无序选行可能选中非 VIEW 行——2026-10-01 执行计划
             // 变化实证选中 CREATE 行致 depend_on 指错父，判定恒 DEPENDENT_NOT_IN_PARENT_CONTEXT）
             long parentId = scalar(st,
                 "SELECT rrp.id FROM role_resource_permission rrp"
                 + " JOIN resource_entity re ON re.id = rrp.resource_entity_id AND re.code = '" + parentCode + "'"
-                + " JOIN operation_permission op ON op.resource_type = rrp.resource_type AND op.code = 'VIEW'"
-                + " AND (rrp.granted_bits & op.binary_bit) <> 0"
+                + " JOIN operation_permission op ON op.id = rrp.operation_permission_id AND op.code = 'VIEW'"
                 + " WHERE rrp.tenant_id = 1 AND rrp.abstract_role_id = " + roleId
                 + " AND rrp.resource_type = " + typeId + " AND rrp.delete_flag = 0 LIMIT 1");
-            long subViewOpBit = scalar(st, "SELECT binary_bit FROM operation_permission WHERE tenant_id = 1"
+            long subViewOpId = scalar(st, "SELECT id FROM operation_permission WHERE tenant_id = 1"
                 + " AND resource_type = " + typeId + " AND code = 'SUB_VIEW' AND delete_flag = 0");
             st.executeUpdate("INSERT INTO role_resource_permission"
-                + " (tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all,"
+                + " (tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all,"
                 + " condition_id, depend_on, grant_source, created_at, updated_at, delete_flag)"
-                + " VALUES (1, " + roleId + ", " + subEntityId + ", " + subViewOpBit + ", " + typeId
+                + " VALUES (1, " + roleId + ", " + subEntityId + ", " + subViewOpId + ", " + typeId
                 + ", false, NULL, " + parentId + ", 'MANUAL', now(), now(), 0)");
         }
     }
@@ -660,8 +659,16 @@ class ExampleBusinessFinalCheckE2EIT {
              var st = conn.createStatement()) {
             st.executeUpdate("INSERT INTO type_definition (tenant_id,type_key,type_code,type_value,name,is_system,sort_order,extra) "
                 + "SELECT 2,type_key,type_code,type_value,name,is_system,sort_order,extra FROM type_definition WHERE tenant_id=1 AND delete_flag=0 AND type_code='EXAMPLE'");
-            st.executeUpdate("INSERT INTO operation_permission (tenant_id,resource_type,code,name,binary_bit,inherit_mask) "
-                + "SELECT 2,resource_type,code,name,binary_bit,inherit_mask FROM operation_permission WHERE tenant_id=1 AND delete_flag=0 AND resource_type=(SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_code='EXAMPLE' AND type_key='resource_type' AND delete_flag=0)");
+            st.executeUpdate("INSERT INTO operation_permission (tenant_id,resource_type,code,name) "
+                + "SELECT 2,resource_type,code,name FROM operation_permission WHERE tenant_id=1 AND delete_flag=0 AND resource_type=(SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_code='EXAMPLE' AND type_key='resource_type' AND delete_flag=0)");
+            // 蕴含边随操作克隆到第二租户（类型值与租户 1 相同，端点按操作码重新对齐）
+            st.executeUpdate("INSERT INTO operation_implication (tenant_id,resource_type,parent_op_id,implied_op_id) "
+                + "SELECT 2,edge.resource_type,p2.id,i2.id FROM operation_implication edge"
+                + " JOIN operation_permission p1 ON p1.id = edge.parent_op_id"
+                + " JOIN operation_permission i1 ON i1.id = edge.implied_op_id"
+                + " JOIN operation_permission p2 ON p2.tenant_id = 2 AND p2.resource_type = edge.resource_type AND p2.code = p1.code"
+                + " JOIN operation_permission i2 ON i2.tenant_id = 2 AND i2.resource_type = edge.resource_type AND i2.code = i1.code"
+                + " WHERE edge.tenant_id = 1 AND edge.resource_type = (SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_key='resource_type' AND type_code='EXAMPLE' AND delete_flag=0)");
             st.executeUpdate("INSERT INTO abstract_user(id,tenant_id,user_type,external_id,name,enabled) "
                 + "VALUES (9820001,2,3,'9820001','shared tenant user',true)");
             long role = scalar(st, "INSERT INTO abstract_role(tenant_id,role_type,external_id,name,status) "
@@ -670,8 +677,8 @@ class ExampleBusinessFinalCheckE2EIT {
             long type = scalar(st, "SELECT type_value FROM type_definition WHERE tenant_id=2 AND type_key='resource_type' AND type_code='EXAMPLE'");
             st.executeUpdate("INSERT INTO resource_entity(tenant_id,resource_type,code,code_type,name,status) "
                 + "VALUES (2," + type + ",'report-1','default','tenant two report',1)");
-            long view = scalar(st, "SELECT binary_bit FROM operation_permission WHERE tenant_id=2 AND resource_type=" + type + " AND code='VIEW'");
-            st.executeUpdate("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_type,granted_bits,scope_all,grant_source) "
+            long view = scalar(st, "SELECT id FROM operation_permission WHERE tenant_id=2 AND resource_type=" + type + " AND code='VIEW'");
+            st.executeUpdate("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_type,operation_permission_id,scope_all,grant_source) "
                 + "VALUES (2," + role + "," + type + "," + view + ",true,'MANUAL')");
         }
         String url = "http://localhost:" + exampleService.port() + "/api/example/report/view";
@@ -695,19 +702,18 @@ class ExampleBusinessFinalCheckE2EIT {
             postForData(gateway()+"/api/access/type-definition/create", adminToken, demoTypeCreateBody(type));
             postForData(gateway()+"/api/access/operation-permission/create", adminToken,
                 JSON.createObjectNode().put("resourceTypeCode",type).put("code",type.equals("DEMO_TASK") ? "TRIGGER" : List.of("DEMO_POLICY", "DEMO_DATASET").contains(type) ? "MANAGE" : "DATA_READ")
-                    .put("name","demo operation").put("binaryBit",16).put("inheritMask",0));
+                    .put("name","demo operation"));
             if(type.equals("DEMO_REPORT")) {
                 postForData(gateway()+"/api/access/operation-permission/create",adminToken,
-                    JSON.createObjectNode().put("resourceTypeCode",type).put("code","EXPORT").put("name","export data").put("binaryBit",64).put("inheritMask",0));
+                    JSON.createObjectNode().put("resourceTypeCode",type).put("code","EXPORT").put("name","export data"));
             }
             if(type.equals("DEMO_TASK")) {
                 postForData(gateway()+"/api/access/operation-permission/create",adminToken,
-                    JSON.createObjectNode().put("resourceTypeCode",type).put("code","ENABLE").put("name","enable task").put("binaryBit",32).put("inheritMask",0));
+                    JSON.createObjectNode().put("resourceTypeCode",type).put("code","ENABLE").put("name","enable task"));
             }
             if(List.of("DEMO_REPORT","DEMO_REPORT_FIELD","DEMO_DATA_SCOPE").contains(type)) {
                 postForData(gateway()+"/api/access/operation-permission/create",adminToken,
-                    JSON.createObjectNode().put("resourceTypeCode",type).put("code","DATA_EDIT").put("name","edit data")
-                        .put("binaryBit",32).put("inheritMask",0));
+                    JSON.createObjectNode().put("resourceTypeCode",type).put("code","DATA_EDIT").put("name","edit data"));
             }
         }
         var domainBody = JSON.createObjectNode()
@@ -970,9 +976,8 @@ class ExampleBusinessFinalCheckE2EIT {
             boolean synced=List.of("DEMO_REPORT","DEMO_REPORT_FIELD","DEMO_DATA_SCOPE").contains(type);
             postForData(gateway()+"/api/access/type-definition/create",token,demoTypeCreateBody(type));
             var operations=synced?List.of("DATA_READ","DATA_EDIT"):type.equals("DEMO_TASK")?List.of("TRIGGER","ENABLE"):List.of("MANAGE");
-            long bit=16;
             for(String operation:operations) {
-                postForData(gateway()+"/api/access/operation-permission/create",token,JSON.createObjectNode().put("resourceTypeCode",type).put("code",operation).put("name",operation).put("binaryBit",bit).put("inheritMask",0)); bit<<=1;
+                postForData(gateway()+"/api/access/operation-permission/create",token,JSON.createObjectNode().put("resourceTypeCode",type).put("code",operation).put("name",operation));
             }
         }
         var manifest=JSON.readTree(Files.readString(Path.of("..","example-service","examples","permission-demo-interfaces.json")));

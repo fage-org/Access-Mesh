@@ -94,11 +94,11 @@ class PermissionViewAppServiceImplTest {
 
         GrantFact entry = new GrantFact(501L, 20L, 1, 200L, 4L, false, false, null, false, null, "DIRECT");
         // 有效操作投影（方向优先口径，设计 §6.4）：源行授予 UPDATE（derivation=ORIGINAL），
-        // 经 inheritMask 覆盖 VIEW 的投影行 derivation=OPERATION_COVERAGE——消费不按
+        // 经蕴含边覆盖 VIEW 的投影行 derivation=OPERATION_COVERAGE——消费不按
         // derivation 筛选，覆盖操作与原授操作都进权限码（T-PERM-091 验收第 3 条回归锁）
         List<EffectiveOperationEntry> effectiveEntries = List.of(
-            new EffectiveOperationEntry(501L, 20L, 200L, Derivation.ORIGINAL, 1, 4L, "UPDATE", 6L, "UPDATE", 4L),
-            new EffectiveOperationEntry(501L, 20L, 200L, Derivation.OPERATION_COVERAGE, 1, 4L, "UPDATE", 6L, "VIEW", 2L));
+            new EffectiveOperationEntry(501L, 20L, 200L, Derivation.ORIGINAL, 1, 4L, "UPDATE", "UPDATE", 4L),
+            new EffectiveOperationEntry(501L, 20L, 200L, Derivation.OPERATION_COVERAGE, 1, 4L, "UPDATE", "VIEW", 2L));
         GrantSetResult item = grantSetResult(List.of(entry), effectiveEntries);
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(queryResult(item));
         when(permViewAssembler.assemble(eq(1L), eq(item), any()))
@@ -126,8 +126,8 @@ class PermissionViewAppServiceImplTest {
         GrantFact scopeAllFact = new GrantFact(501L, 20L, 2, null, 4L, true, false, null, false, null, "DIRECT");
         GrantFact instanceFact = new GrantFact(502L, 20L, 1, 200L, 2L, false, false, null, false, null, "DIRECT");
         List<EffectiveOperationEntry> effectiveEntries = List.of(
-            new EffectiveOperationEntry(501L, 20L, null, Derivation.ORIGINAL, 2, 4L, "VIEW", 4L, "VIEW", 2L),
-            new EffectiveOperationEntry(502L, 20L, 200L, Derivation.ORIGINAL, 1, 2L, "VIEW", 2L, "VIEW", 1L));
+            new EffectiveOperationEntry(501L, 20L, null, Derivation.ORIGINAL, 2, 4L, "VIEW", "VIEW", 2L),
+            new EffectiveOperationEntry(502L, 20L, 200L, Derivation.ORIGINAL, 1, 2L, "VIEW", "VIEW", 1L));
         GrantSetResult item = grantSetResult(List.of(scopeAllFact, instanceFact), effectiveEntries);
         when(queryEngine.execute(any(QueryRequest.class))).thenReturn(queryResult(item));
         when(permViewAssembler.assemble(eq(1L), eq(item), any()))

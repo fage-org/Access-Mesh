@@ -1,8 +1,6 @@
 package cn.ac.fage.accessmesh.access.engine.query;
 
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -42,7 +40,7 @@ final class QueryProjector {
                 raw.stream().map(GrantFact::roleId).filter(Objects::nonNull).forEach(roleIds::add);
             }
         }
-        // 完整输出定义合批；各项随后只取同来源子集，不覆盖判定掩码桶。
+        // 完整输出定义合批；各项随后只取同来源子集，不覆盖判定用的操作目录桶。
         OutputSpec definitions = new OutputSpec(FactDetail.NONE, false, true, false,
             PresentationExpansion.NONE, extraKeys, false);
         reads.outputOperations(run, definitions, operationTypes);
@@ -160,15 +158,13 @@ final class QueryProjector {
         Map<TypeOperation, OperationDefinition> targets = reads.resolveOperations(run, requirements);
         Set<Integer> types = new LinkedHashSet<>();
         targets.values().forEach(target -> types.add(target.resourceType()));
-        Map<String, OperationPermission> grantedIndex = OperationPermissionUtils.indexByResourceTypeAndBinaryBit(
-            reads.freshOperations(run, types).values().stream().flatMap(List::stream)
-                .map(OperationDefinition::toCacheRow).toList());
+        Map<Integer, OperationCatalog> catalogs = reads.catalogs(run, types);
         List<String> matched = targets.entrySet().stream().filter(target -> {
-            OperationPermission requested = target.getValue().toCacheRow();
-            return retained.stream().filter(fact -> Objects.equals(fact.resourceType(), requested.getResourceType()))
-                .anyMatch(fact -> OperationPermissionUtils.covers(
-                    OperationPermissionUtils.findIndexedByResourceTypeAndBinaryBit(grantedIndex,
-                        fact.resourceType(), fact.grantedBits()), requested));
+            OperationDefinition requested = target.getValue();
+            OperationCatalog catalog = catalogs.get(requested.resourceType());
+            return catalog != null && retained.stream()
+                .filter(fact -> Objects.equals(fact.resourceType(), requested.resourceType()))
+                .anyMatch(fact -> catalog.covers(fact.operationPermissionId(), requested.id()));
         }).map(target -> target.getKey().operationCode()).distinct().sorted().toList();
         return new ResultDetails.ParentCheckSummary(matched);
     }
@@ -215,24 +211,25 @@ final class QueryProjector {
         List<PresentationEntry> presentation, Map<Integer, List<OperationDefinition>> definitions) {
         Map<Long, GrantFact> sources = new LinkedHashMap<>();
         facts.forEach(f -> sources.put(f.permissionId(), f));
-        Map<Integer, List<OperationPermission>> operations = new LinkedHashMap<>();
-        definitions.forEach((type, values) -> operations.put(type, values.stream().map(OperationDefinition::toCacheRow).toList()));
+        // 覆盖关系按蕴含边传递闭包展开（持有 MANAGE 即覆盖 UPDATE 覆盖 VIEW）；条目顺序=目录装载顺序
+        Map<Integer, OperationCatalog> catalogs = OperationCatalog.byType(
+            definitions.values().stream().flatMap(List::stream).toList());
         List<ResultDetails.EffectiveOperationEntry> result = new ArrayList<>();
         for (PresentationEntry entry : presentation) {
             run.budget().checkpoint();
             GrantFact fact = sources.get(entry.sourcePermissionId());
-            List<OperationPermission> catalog = operations.getOrDefault(fact.resourceType(), List.of());
-            OperationPermission granted = OperationPermissionUtils.findByResourceTypeAndBinaryBit(catalog,
-                fact.resourceType(), fact.grantedBits());
+            OperationCatalog catalog = catalogs.get(fact.resourceType());
+            if (catalog == null || fact.operationPermissionId() == null) continue;
+            OperationDefinition granted = catalog.operations().get(fact.operationPermissionId());
             if (granted == null) continue;
-            for (OperationPermission covered : OperationPermissionUtils.coveredOperations(granted, catalog)) {
-                if (covered.getCode() == null || covered.getBinaryBit() == null) continue;
-                var derivation = entry.derivation() == ORIGINAL && !Objects.equals(granted.getId(), covered.getId())
+            for (Long coveredId : catalog.covers().getOrDefault(granted.id(), Set.of())) {
+                OperationDefinition covered = catalog.operations().get(coveredId);
+                var derivation = entry.derivation() == ORIGINAL && !Objects.equals(granted.id(), covered.id())
                     ? OPERATION_COVERAGE : entry.derivation();
                 run.budget().outputs(1);
                 result.add(new ResultDetails.EffectiveOperationEntry(fact.permissionId(), fact.roleId(),
-                    entry.displayedEntityId(), derivation, fact.resourceType(), fact.grantedBits(), granted.getCode(),
-                    OperationPermissionUtils.effectiveBits(granted), covered.getCode(), covered.getBinaryBit()));
+                    entry.displayedEntityId(), derivation, fact.resourceType(), granted.id(), granted.code(),
+                    covered.code(), covered.id()));
             }
         }
         return List.copyOf(result);

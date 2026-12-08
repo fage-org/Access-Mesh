@@ -11,20 +11,20 @@ import java.time.LocalDateTime;
  * 用于角色权限配置的响应。
  * </p>
  *
- * @param id               权限配置ID
- * @param resourceTypeCode 资源类型编码
- * @param resourceCode     资源编码
- * @param codeType         编码类型
- * @param resourceName     资源名称
- * @param operationCode    操作编码
- * @param canGrant         是否可授予他人
- * @param conditionCode    条件编码，无条件时为null
- * @param scopeMode        范围模式
- * @param dependOn         依赖的权限ID，无依赖时为null
- * @param grantSource      授权来源：MANUAL（手工授权）/ AUTO_DEP（依赖自动）/ AUTHORITY_ROOT（授权根种子，只读）/ BOOTSTRAP_SEED（平台初始化种子，只读）
- * @param grantedBits      授予操作位的十进制字符串
- * @param createdAt        创建时间
- * @param childCount       直接子权限数量
+ * @param id                   权限配置ID
+ * @param resourceTypeCode     资源类型编码
+ * @param resourceCode         资源编码
+ * @param codeType             编码类型
+ * @param resourceName         资源名称
+ * @param operationPermissionId 授予的操作 ID（operation_permission.id，T-ACCESS-172 取代 grantedBits）
+ * @param operationCode        操作编码
+ * @param canGrant             是否可授予他人
+ * @param conditionCode        条件编码，无条件时为null
+ * @param scopeMode            范围模式
+ * @param dependOn             依赖的权限ID，无依赖时为null
+ * @param grantSource          授权来源：MANUAL（手工授权）/ AUTO_DEP（依赖自动）/ AUTHORITY_ROOT（授权根种子，只读）/ BOOTSTRAP_SEED（平台初始化种子，只读）
+ * @param createdAt            创建时间
+ * @param childCount           直接子权限数量
  */
 public record RolePermissionItemResp(
     Long id,
@@ -32,13 +32,13 @@ public record RolePermissionItemResp(
     String resourceCode,
     String codeType,
     String resourceName,
+    Long operationPermissionId,
     String operationCode,
     Boolean canGrant,
     String conditionCode,
     ScopeMode scopeMode,
     Long dependOn,
     String grantSource,
-    String grantedBits,
     LocalDateTime createdAt,
     long childCount
 ) {}

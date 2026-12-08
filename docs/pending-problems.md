@@ -1,7 +1,7 @@
 ---
 doc_type: problems
 title: 待解决问题清单
-counter: Q-096           # 已分配最大问题号；分配后冻结，不复用不重排
+counter: Q-098           # 已分配最大问题号；分配后冻结，不复用不重排
 last_updated: 2026-12-08
 ---
 
@@ -125,6 +125,34 @@ last_updated: 2026-12-08
 **影响与边界**：Redis 故障期间用户与运维看到的是 500 而不是 503，按「503 表示门禁未就绪」排查会误判。属网关存量行为，与门禁协议改造无关；当前运维口径见[租户运营](ops/tenant-operations.md)。
 
 **设想方向（未定案）**：在网关为会话存储不可用单独定义映射（503 加固定业务码），与门禁未就绪区分；或维持现状、只靠文档说明。是否统一须单独决策。
+
+<a id="q-097"></a>
+## Q-097 资源类型删除后引用其操作的 PERM_MUTEX 规则未清理
+
+- **状态**：open
+- **登记**：2026-12-08
+- **来源**：T-ACCESS-172 评审核实为存量行为；该卡只给单操作删除入口补了 PERM_MUTEX 引用守卫，未改类型删除路径
+- **关联**：—
+
+**现象与证据**：类型删除路径 `TypeDefinitionAppServiceImpl.deleteTypesByIds` 内对被删资源类型的操作处理段只做接口映射守卫（`apiMappingDomainService.assertOperationsUnreferenced`），随后软删操作并物理删除蕴含边，既不检查也不清理 `permission_conflict_rule` 中 `first_operation_permission_id` / `second_operation_permission_id` 指向这些操作的 PERM_MUTEX 行。对照面：单操作删除入口 `OperationAppServiceImpl.deleteOperations` 对授权行、接口映射、蕴含边、PERM_MUTEX 规则、依赖声明与编译边任一引用即整批拒绝，PERM_MUTEX 方向由 `OperationPermissionFreshnessPgIT.deleteShouldBeRejectedWhileOperationIsAnEndpointOfPermMutexRule` 锁定。
+
+**影响与边界**：删除类型后规则表留下两端操作均已删除的互斥规则。操作 ID 不复用，类型删除前置校验要求类型下没有有效资源行，这些规则不参与任何判定；是否出现在不带类型过滤的规则列表里未核。属存量行为，与 T-ACCESS-175 的范围（规则写入口实时失效、按类型与操作 ID 精确匹配）不重叠。
+
+**设想方向（未定案）**：类型删除时对引用其操作的 PERM_MUTEX 规则二选一——同事务软删，或作为不可删除条件拒绝；可并入 T-ACCESS-175，是否处理须单独决策。
+
+<a id="q-098"></a>
+## Q-098 auth/query-resources 按被覆盖的操作查询时条目消失
+
+- **状态**：open
+- **登记**：2026-12-08
+- **来源**：T-ACCESS-172 评审核实为存量行为（基线提交 `282da414a` 的同名方法同形）；该卡只把匹配判定切到操作 ID + 蕴含闭包
+- **关联**：—
+
+**现象与证据**：`PermissionQueryAppServiceImpl.queryResources` 先按覆盖关系匹配授权行（`opMatch`：授权操作覆盖请求操作即命中），再组装条目的 `operations`——只取授权行直接授予的操作码（`grantedOperationCode`，注释写明不展开覆盖），并再按请求操作码过滤一遍；过滤后为空且请求带了操作码时整条丢弃。推导示例（按代码推导，未做运行时复现）：主体在资源 R 上只有 `UPDATE` 授权，类型上有 `UPDATE → VIEW` 蕴含边。`auth/check`（R，VIEW）为允许；`auth/query-resources`（`operationCodes=[VIEW]`）的结果里没有 R；不传 `operationCodes` 时 R 出现且 `operations=["UPDATE"]`。
+
+**影响与边界**：清单面与判定面口径不一致——调用方按被覆盖的操作查「能访问哪些资源」会漏掉靠覆盖关系取得该操作的条目。管理面典型用法是按 `MANAGE` 查询且授权行直接授予的就是 `MANAGE`，所以现有调用不暴露。契约总册 §18.5 没有定义 `operationCodes` 过滤与 `operations` 输出对覆盖关系的口径。`auth/query-resources` 的执行器接管归 T-ACCESS-173（范围是引擎拆解，不含本语义）。
+
+**设想方向（未定案）**：`operations` 改为输出「请求操作码中被该授权覆盖的那些」，与匹配口径对齐；或维持只列直接操作码、把匹配改成精确相等。两种都不改线格式，差别只在条目是否出现。可在 T-ACCESS-173 接管该路径时一并定。
 
 ## 已收敛（含合并索引；详情在关联问题/任务或历史来源）
 

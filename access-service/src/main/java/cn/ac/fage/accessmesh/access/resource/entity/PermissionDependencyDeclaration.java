@@ -33,8 +33,11 @@ public class PermissionDependencyDeclaration {
     private String rejectReason;
     private Long sourceResourceId;
     private Long targetResourceId;
-    private Long sourceOperationBits;
-    private Long requiredOperationBits;
+    /** 触发操作 ID（operation_permission.id，无物理外键）；空=任意操作触发。 */
+    private Long sourceOperationId;
+    /** 目标操作 ID 的 JSON 数组文本（RESOLVED 时非空；jsonb 列经 TypeHandler 写入）。 */
+    @Column(typeHandler = JsonbStringTypeHandler.class)
+    private String requiredOperationIds;
     private Long createdBy;
     private Long updatedBy;
     private Long deletedBy;

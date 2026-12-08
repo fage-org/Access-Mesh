@@ -4,6 +4,7 @@ package cn.ac.fage.accessmesh.access.characterization;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import cn.ac.fage.accessmesh.access.engine.query.CallerContext;
 import cn.ac.fage.accessmesh.access.engine.query.Evaluation;
@@ -52,11 +53,12 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
 
     private static final int USER_TYPE_ADMIN = 3;
     private static final int ROLE_TYPE_BASIC = 6;
-    /** resource_type 种子：ROLE = 5、SERVICE = 8；ROLE:MANAGE binary_bit = 16、SERVICE:VIEW = 2 */
+    /** resource_type 种子：ROLE = 5、SERVICE = 8（操作经基线种子按业务键解析 ID） */
     private static final int RESOURCE_TYPE_ROLE = 5;
     private static final int RESOURCE_TYPE_SERVICE = 8;
-    private static final long ROLE_MANAGE_BIT = 16L;
-    private static final long SERVICE_VIEW_BIT = 2L;
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，每个用例前按当前库解析） */
+    private long roleManageOp;
+    private long serviceViewOp;
 
     @Autowired
     private PermissionGrantAppService permissionGrantAppService;
@@ -84,20 +86,20 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
         Long operatorSubject = insertAbstractUserWithId(operatorSysUserId, "特征测试-撤销操作者");
         Long operatorRole = insertAbstractRole("op-role-920101", "特征测试-操作者角色");
         insertUserRole(operatorSubject, "ROLE", operatorRole);
-        insertRolePerm(operatorRole, RESOURCE_TYPE_ROLE, ROLE_MANAGE_BIT, true, null);
+        insertRolePerm(operatorRole, RESOURCE_TYPE_ROLE, roleManageOp, true, null);
 
         Long affectedUser = insertAbstractUser("920002", "特征测试-受影响用户");
         Long targetRole = insertAbstractRole("target-role-920201", "特征测试-目标角色");
         insertUserRole(affectedUser, "ROLE", targetRole);
         // 被撤销的授权行 P + 保留的授权行 P2（revoke 后角色仍有权限，视图断言新状态）
-        Long revokedPermId = insertRolePerm(targetRole, RESOURCE_TYPE_SERVICE, SERVICE_VIEW_BIT, false, 929001L);
-        Long keptPermId = insertRolePerm(targetRole, RESOURCE_TYPE_SERVICE, SERVICE_VIEW_BIT, false, 929002L);
+        Long revokedPermId = insertRolePerm(targetRole, RESOURCE_TYPE_SERVICE, serviceViewOp, false, 929001L);
+        Long keptPermId = insertRolePerm(targetRole, RESOURCE_TYPE_SERVICE, serviceViewOp, false, 929002L);
 
         // -- 预热缓存：EFFECTIVE_ROLES 走真实回源；ROLE_PERM_SNAPSHOT 写入撤销前旧值（含 P）--
         assertThat(subjectDomainService.resolveEffectiveRoles(TENANT, affectedUser))
             .containsExactlyInAnyOrder(targetRole);
         RolePermEntry revokedEntry = new RolePermEntry(revokedPermId, targetRole, 929001L, null,
-            RESOURCE_TYPE_SERVICE, SERVICE_VIEW_BIT, null, SERVICE_VIEW_BIT, "MANUAL", false, null, false, null, false);
+            RESOURCE_TYPE_SERVICE, serviceViewOp, null, "MANUAL", false, null, false, null, false);
         cacheService.put(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, TENANT, targetRole, List.of(revokedEntry));
         assertThat(cacheService.getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, TENANT, Set.of(affectedUser)))
             .containsKey(affectedUser);
@@ -153,9 +155,9 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
         insertUserRole(operatorSubject, "ROLE", operatorRole);
         // 操作者持 ROLE:MANAGE scopeAll 可转授 + SERVICE:VIEW scopeAll 可转授（update 委托需要）
         jdbc.update("UPDATE role_resource_permission SET can_grant = true WHERE id = ?",
-            insertRolePerm(operatorRole, RESOURCE_TYPE_ROLE, ROLE_MANAGE_BIT, true, null));
+            insertRolePerm(operatorRole, RESOURCE_TYPE_ROLE, roleManageOp, true, null));
         jdbc.update("UPDATE role_resource_permission SET can_grant = true WHERE id = ?",
-            insertRolePerm(operatorRole, RESOURCE_TYPE_SERVICE, SERVICE_VIEW_BIT, true, null));
+            insertRolePerm(operatorRole, RESOURCE_TYPE_SERVICE, serviceViewOp, true, null));
 
         Long affectedUser = insertAbstractUser("920012", "特征测试-成功提交受影响用户");
         Long targetRole = insertAbstractRole("target-role-920211", "特征测试-成功提交目标角色");
@@ -163,7 +165,7 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
         // update 路径按严格口径解析权限业务键，被更新行必须引用真实资源实体
         jdbc.update("INSERT INTO resource_entity (id, tenant_id, resource_type, code, code_type, name, status) "
             + "VALUES (929011, ?, ?, 'svc-929011', 'default', '特征测试-成功提交资源', 1)", TENANT, RESOURCE_TYPE_SERVICE);
-        Long updatedPermId = insertRolePerm(targetRole, RESOURCE_TYPE_SERVICE, SERVICE_VIEW_BIT, false, 929011L);
+        Long updatedPermId = insertRolePerm(targetRole, RESOURCE_TYPE_SERVICE, serviceViewOp, false, 929011L);
 
         // 预热缓存（afterCommit 失效断言用）
         assertThat(subjectDomainService.resolveEffectiveRoles(TENANT, affectedUser))
@@ -210,20 +212,19 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
         Long operatorRole = insertAbstractRole("op-role-920121", "特征测试-失败回滚操作者角色");
         insertUserRole(operatorSubject, "ROLE", operatorRole);
         jdbc.update("UPDATE role_resource_permission SET can_grant = true WHERE id = ?",
-            insertRolePerm(operatorRole, RESOURCE_TYPE_ROLE, ROLE_MANAGE_BIT, true, null));
-        // 操作者补持触发位操作的可转授权限（否则预检 20040 先拒绝，到不了写入阶段）
-        jdbc.update("INSERT INTO operation_permission "
-            + "(tenant_id, resource_type, code, name, binary_bit, inherit_mask, delete_flag) "
-            + "VALUES (?, ?, 'TRIGGER_OP', '触发位', 16384, 0, 0)", TENANT, RESOURCE_TYPE_ROLE);
+            insertRolePerm(operatorRole, RESOURCE_TYPE_ROLE, roleManageOp, true, null));
+        // 操作者补持触发操作的可转授权限（否则预检 20040 先拒绝，到不了写入阶段）
+        long triggerOp = OperationFixtures.insertOperation(jdbc, TENANT, RESOURCE_TYPE_ROLE, "TRIGGER_OP");
         jdbc.update("UPDATE role_resource_permission SET can_grant = true WHERE id = ?",
-            insertRolePerm(operatorRole, RESOURCE_TYPE_ROLE, 16384L, true, null));
+            insertRolePerm(operatorRole, RESOURCE_TYPE_ROLE, triggerOp, true, null));
 
         // 故障注入（在操作者权限种子落库之后建触发器，避免误伤种子自身）：
-        // granted_bits=16384 的插入触发 DB 异常（第二笔 create 落库时炸）
+        // 引用触发操作的授权行插入触发 DB 异常（第二笔 create 落库时炸）
         jdbc.update("CREATE OR REPLACE FUNCTION golden_fail_insert() RETURNS trigger AS $$ "
             + "BEGIN RAISE EXCEPTION 'injected failure'; END $$ LANGUAGE plpgsql");
         jdbc.update("CREATE TRIGGER trg_golden_fail BEFORE INSERT ON role_resource_permission "
-            + "FOR EACH ROW WHEN (NEW.granted_bits = 16384) EXECUTE FUNCTION golden_fail_insert()");
+            + "FOR EACH ROW WHEN (NEW.operation_permission_id = " + triggerOp
+            + ") EXECUTE FUNCTION golden_fail_insert()");
         try {
             Long affectedUser = insertAbstractUser("920022", "特征测试-失败回滚受影响用户");
             Long targetRole = insertAbstractRole("target-role-920221", "特征测试-失败回滚目标角色");
@@ -302,12 +303,18 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
             TENANT, abstractUserId, targetType, targetId);
     }
 
-    private Long insertRolePerm(Long roleId, int resourceType, long grantedBits, boolean scopeAll, Long resourceEntityId) {
+    private Long insertRolePerm(Long roleId, int resourceType, long operationId, boolean scopeAll, Long resourceEntityId) {
         return jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, ?, 'MANUAL') RETURNING id",
-            Long.class, TENANT, roleId, resourceEntityId, grantedBits, resourceType, scopeAll);
+            Long.class, TENANT, roleId, resourceEntityId, operationId, resourceType, scopeAll);
+    }
+
+    @org.junit.jupiter.api.BeforeEach
+    void resolveOperationIds() {
+        roleManageOp = OperationFixtures.operationId(jdbc, TENANT, RESOURCE_TYPE_ROLE, "MANAGE");
+        serviceViewOp = OperationFixtures.operationId(jdbc, TENANT, RESOURCE_TYPE_SERVICE, "VIEW");
     }
 
     /** 目标角色的当前授权版本：提交授权计划时作为期望版本携带（T-ACCESS-171）。 */

@@ -3,6 +3,7 @@ package cn.ac.fage.accessmesh.access.resource.service.impl;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.resource.service.PermissionManifestAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.credential.service.domain.ServiceCredentialDomainService;
 import cn.ac.fage.accessmesh.perm.common.dto.req.PermissionManifestReq;
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /** 声明事务与真实编译存储；角色物化由 072 验证。 */
@@ -71,22 +73,28 @@ class PermissionManifestPgIT extends SharedPgItBase {
     }
 
     @Test
-    void shouldMergeDeclarationsAndPreserveGraphOnRepeat_whileSavingDescriptions() {
+    void shouldCompileOneEdgePerRequiredOperationAndPreserveGraphOnRepeat_whileSavingDescriptions() {
         Fixture f = fixture(true);
         var original = request("1", List.of(dependency(f, "first", "b", "VIEW", "initial"),
                 dependency(f, "second", "b", "UPDATE", null)));
         assertThat(publish(f, original).detail().appliedCount()).isEqualTo(2);
-        assertThat(edgeCount(f)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT required_operation_bits FROM resource_dependency WHERE owner_service_code=? AND delete_flag=0",
-                Long.class, f.service())).isEqualTo(6);
-        long edgeId = jdbc.queryForObject("SELECT id FROM resource_dependency WHERE owner_service_code=? AND delete_flag=0", Long.class, f.service());
+        // T-ACCESS-172：同一（源, 目标, 触发操作）下不同目标操作各出一条边（原按位 OR 合并为一条），
+        // 每条边的声明引用与描述取自声明了该目标操作的那条声明
+        assertThat(edgeCount(f)).isEqualTo(2);
+        // 两段断言都按目标操作码排序：无序查询的返回序由执行计划决定，操作 ID 的相对大小不是契约
+        assertThat(requiredEdges(f)).containsExactly(tuple("UPDATE", null), tuple("VIEW", "initial"));
+        assertThat(jdbc.queryForList("SELECT required.code || ':' || edge.declaration_id FROM resource_dependency edge "
+                + "JOIN operation_permission required ON required.id = edge.required_operation_id "
+                + "WHERE edge.owner_service_code=? AND edge.delete_flag=0 ORDER BY required.code", String.class, f.service()))
+            .containsExactly("UPDATE:" + declarationId(f, "second"), "VIEW:" + declarationId(f, "first"));
+        List<Long> edgeIds = edgeIds(f);
         assertThat(publish(f, original).detail().staleCount()).isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT description FROM resource_dependency WHERE owner_service_code=? AND delete_flag=0", String.class, f.service())).isEqualTo("initial");
+        assertThat(edgeIds(f)).isEqualTo(edgeIds);
         var renamed = request("2", List.of(dependency(f, "first", "b", "VIEW", "renamed"),
                 dependency(f, "second", "b", "UPDATE", null)));
         assertThat(publish(f, renamed).applied()).isTrue();
-        assertThat(jdbc.queryForObject("SELECT id FROM resource_dependency WHERE owner_service_code=? AND delete_flag=0", Long.class, f.service())).isEqualTo(edgeId);
-        assertThat(jdbc.queryForObject("SELECT description FROM resource_dependency WHERE owner_service_code=? AND delete_flag=0", String.class, f.service())).isEqualTo("renamed");
+        assertThat(edgeIds(f)).isEqualTo(edgeIds);
+        assertThat(requiredEdges(f)).containsExactly(tuple("UPDATE", null), tuple("VIEW", "renamed"));
         assertThat(jdbc.queryForObject("SELECT declaration_payload->>'description' FROM permission_dependency_declaration WHERE source_service=? AND declaration_key='first' AND delete_flag=0",
                 String.class, f.service())).isEqualTo("renamed");
         var stale = publish(f, original);
@@ -95,7 +103,7 @@ class PermissionManifestPgIT extends SharedPgItBase {
         assertThat(stale.detail().failedCount()).isZero();
         assertThat(stale.detail().itemResults()).hasSize(2).allMatch(item -> item.stale() && !item.applied());
         assertThat(publish(f, request("2", List.of())).reason()).isEqualTo("PUBLICATION_GENERATION_CONFLICT");
-        assertThat(edgeCount(f)).isEqualTo(1);
+        assertThat(edgeCount(f)).isEqualTo(2);
     }
 
     @Test
@@ -226,6 +234,25 @@ class PermissionManifestPgIT extends SharedPgItBase {
         try { return service.fullSync(1L, request); }
         finally { AccessRequestContext.clear(); }
     }
+    /** 生效编译边的（目标操作码, 描述）对，按目标操作码排序。 */
+    private List<org.assertj.core.groups.Tuple> requiredEdges(Fixture f) {
+        return jdbc.queryForList("""
+                SELECT required.code AS required_code, edge.description AS description
+                FROM resource_dependency edge
+                JOIN operation_permission required ON required.id = edge.required_operation_id
+                WHERE edge.tenant_id=1 AND edge.owner_service_code=? AND edge.delete_flag=0
+                ORDER BY required.code
+                """, f.service()).stream()
+                .map(row -> tuple(row.get("required_code"), row.get("description"))).toList();
+    }
+    private List<Long> edgeIds(Fixture f) {
+        return jdbc.queryForList("SELECT id FROM resource_dependency WHERE owner_service_code=? AND delete_flag=0 ORDER BY id",
+                Long.class, f.service());
+    }
+    private Long declarationId(Fixture f, String key) {
+        return jdbc.queryForObject("SELECT id FROM permission_dependency_declaration WHERE source_service=? AND declaration_key=? AND delete_flag=0",
+                Long.class, f.service(), key);
+    }
     private long edgeCount(Fixture f) {
         return jdbc.queryForObject("SELECT count(*) FROM resource_dependency WHERE tenant_id=1 AND owner_service_code=? AND delete_flag=0", Long.class, f.service());
     }
@@ -236,7 +263,8 @@ class PermissionManifestPgIT extends SharedPgItBase {
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES (1,?,'manifest')", serviceCode);
         jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES (1,'resource_type',?,?,'manifest','SYNC',?)",
                 typeCode, type, serviceCode);
-        jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit) VALUES (1,?,'VIEW','view',2),(1,?,'UPDATE','update',4)", type, type);
+        OperationFixtures.insertOperation(jdbc, 1L, type, "VIEW");
+        OperationFixtures.insertOperation(jdbc, 1L, type, "UPDATE");
         var result = new Fixture(serviceCode, type, typeCode);
         resource(result, "a");
         if (targetExists) resource(result, "b");

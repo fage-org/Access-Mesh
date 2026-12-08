@@ -4,12 +4,10 @@ import java.util.stream.Collectors;
 
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.engine.query.EvaluationCoverage.*;
-import cn.ac.fage.accessmesh.access.engine.util.OperationPermissionUtils;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveRequest;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
-import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -198,30 +196,23 @@ public final class QueryExecutionEngine {
         Map<TypeOperation, OperationDefinition> targets = reads.resolveOperations(run, requested);
         Set<Integer> types = new LinkedHashSet<>();
         targets.values().forEach(op -> types.add(op.resourceType()));
-        Map<Integer, List<OperationDefinition>> catalogs = reads.freshOperations(run, types);
+        // 覆盖目标操作的操作 ID 集合按蕴含边闭包展开（含目标自身）；操作 ID 恒为有效主键，无目录损坏形态
+        Map<Integer, OperationCatalog> catalogs = reads.catalogs(run, types);
         Map<QueryItem, List<CandidateSelector.Clause>> clauses = new LinkedHashMap<>();
         for (QueryItem item : run.items().keySet()) {
             TypeOperation requirement = ((OperationAdmission) item.selection()).requirement();
             OperationDefinition target = targets.get(requirement);
-            if (target == null || !validOperationBit(target.binaryBit())) {
+            if (target == null) {
                 throw new AdmissionConfigurationException("准入要求不存在或损坏: " + requirement);
             }
-            List<OperationDefinition> catalog = catalogs.get(target.resourceType());
-            // 掩码只看位、不看正负；不覆盖当前要求的坏行不能阻断该要求。
-            if (catalog.stream().filter(op -> (OperationPermissionUtils.effectiveBits(
-                    op.binaryBit(), op.inheritMask()) & target.binaryBit()) != 0)
-                .anyMatch(op -> !validOperationBit(op.binaryBit()) || op.inheritMask() == null)) {
-                throw new AdmissionConfigurationException("准入操作目录损坏: " + requirement.resourceTypeCode());
-            }
-            long mask = OperationPermissionUtils.computeCoveringBitMask(
-                catalog.stream().map(OperationDefinition::toCacheRow).toList(), target.binaryBit());
-            clauses.put(item, List.of(new CandidateSelector.Clause(target.resourceType(), mask, Set.of())));
+            clauses.put(item, List.of(new CandidateSelector.Clause(target.resourceType(),
+                catalogs.get(target.resourceType()).covering(target.id()), Set.of())));
         }
         return clauses;
     }
 
     private void processAdmissionStage(RunState run, Map<QueryItem, List<CandidateSelector.Clause>> clauses) {
-        List<GrantFact> loaded = reads.admissionGrants(run, masks(clauses));
+        List<GrantFact> loaded = reads.admissionGrants(run, operationIds(clauses));
         Set<Long> parentIds = new LinkedHashSet<>();
         loaded.stream().map(GrantFact::dependOn).filter(Objects::nonNull).forEach(parentIds::add);
         Map<Long, GrantFact> parents = reads.admissionParents(run, parentIds);
@@ -250,10 +241,6 @@ public final class QueryExecutionEngine {
             Stage.ADMISSION_CANDIDATES, clauses.get(item), raw));
     }
 
-    private static boolean validOperationBit(Long bit) {
-        return bit != null && bit > 0 && (bit & (bit - 1)) == 0;
-    }
-
     private static boolean validScope(GrantFact fact) {
         return Boolean.TRUE.equals(fact.scopeAll()) ? fact.resourceEntityId() == null
             : Boolean.FALSE.equals(fact.scopeAll()) && fact.resourceEntityId() != null;
@@ -265,15 +252,14 @@ public final class QueryExecutionEngine {
         Map<TypeOperation, OperationDefinition> targets = reads.resolveOperations(run, keys);
         Set<Integer> types = new LinkedHashSet<>();
         targets.values().forEach(op -> types.add(op.resourceType()));
-        Map<Integer, List<OperationPermission>> catalogs = new LinkedHashMap<>();
         // T-PERM-113：普通判定与准入口径一致——复用请求内新鲜操作目录（与 resolveOperations 同桶，
-        // 冷/热形态不产生第二次目录读取）；长 TTL 掩码缓存 OPERATION_PERMISSIONS_BY_TYPE 已退役
-        reads.freshOperations(run, types).forEach((type, values) ->
-            catalogs.put(type, values.stream().map(OperationDefinition::toCacheRow).toList()));
+        // 冷/热形态不产生第二次目录读取）；覆盖关系按蕴含边闭包展开为操作 ID 集合
+        Map<Integer, OperationCatalog> catalogs = reads.catalogs(run, types);
         Map<TypeOperation, ResolvedOperation> resolved = new LinkedHashMap<>();
         targets.forEach((key, target) -> {
-            long mask = OperationPermissionUtils.computeCoveringBitMask(catalogs.get(target.resourceType()), target.binaryBit());
-            if (mask != 0) resolved.put(key, new ResolvedOperation(target.resourceType(), mask));
+            OperationCatalog catalog = catalogs.get(target.resourceType());
+            Set<Long> operationIds = catalog == null ? Set.of() : catalog.covering(target.id());
+            if (!operationIds.isEmpty()) resolved.put(key, new ResolvedOperation(target.resourceType(), operationIds));
         });
         return Map.copyOf(resolved);
     }
@@ -293,9 +279,10 @@ public final class QueryExecutionEngine {
                 ? target.clauses().stream().filter(c -> !executions.get(item).excludedAssociationTargets.contains(c))
                     .map(TargetClause::operation).toList() : requirements(item.selection());
             clauses.put(item, requirements.stream().map(operations::get).filter(Objects::nonNull)
-                .map(op -> new CandidateSelector.Clause(op.type(), op.mask(), Set.of())).toList());
+                .map(op -> new CandidateSelector.Clause(op.type(), op.operationIds(), Set.of())).toList());
         }
-        evaluateStage(run, Stage.TYPE_GRANT, clauses, reads.scopeGrants(run, run.roles(), masks(clauses)), executions);
+        evaluateStage(run, Stage.TYPE_GRANT, clauses,
+            reads.scopeGrants(run, run.roles(), operationIds(clauses)), executions);
         clauses.keySet().forEach(item -> {
             RunState.ItemExecution state = executions.get(item);
             if (item.selection() instanceof TargetSet && item.resultForm() == ResultForm.DECISION && state.retained()) {
@@ -348,12 +335,13 @@ public final class QueryExecutionEngine {
                 ResolvedOperation op = operations.get(clause.operation());
                 Map<Long, Set<Long>> applicableClosures = selection.parent() != null && context != null && context.related(op.type()) ? relatedClosures : closures;
                 Set<Long> closure = selection.inheritance() == Inheritance.SELF ? Set.of(id) : applicableClosures.getOrDefault(id, Set.of());
-                resolved.add(new CandidateSelector.Clause(op.type(), op.mask(), closure));
+                resolved.add(new CandidateSelector.Clause(op.type(), op.operationIds(), closure));
                 allEntities.addAll(closure);
             }
             clauses.put(item, List.copyOf(resolved));
         });
-        evaluateStage(run, Stage.INSTANCE, clauses, reads.instanceGrants(run, run.roles(), allEntities, masks(clauses)), executions);
+        evaluateStage(run, Stage.INSTANCE, clauses,
+            reads.instanceGrants(run, run.roles(), allEntities, operationIds(clauses)), executions);
     }
 
     private static ResourceResolveRequest resourceRequest(TypeOperation op, ByCode code) {
@@ -389,10 +377,12 @@ public final class QueryExecutionEngine {
         });
     }
 
-    private static Map<Integer, Long> masks(Map<QueryItem, List<CandidateSelector.Clause>> clauses) {
-        Map<Integer, Long> masks = new LinkedHashMap<>();
-        clauses.values().forEach(values -> values.forEach(c -> masks.merge(c.type(), c.mask(), (a, b) -> a | b)));
-        return masks;
+    /** 同请求各子句按资源类型合并覆盖操作 ID 集合（一次装载全部类型的候选行）。 */
+    private static Map<Integer, Set<Long>> operationIds(Map<QueryItem, List<CandidateSelector.Clause>> clauses) {
+        Map<Integer, Set<Long>> operationIds = new LinkedHashMap<>();
+        clauses.values().forEach(values -> values.forEach(c ->
+            operationIds.computeIfAbsent(c.type(), ignored -> new LinkedHashSet<>()).addAll(c.operationIds())));
+        return operationIds;
     }
 
     private void evaluateStage(RunState run, Stage stage,
@@ -605,5 +595,8 @@ public final class QueryExecutionEngine {
     }
 
     record ResolvedSubject(Set<Long> roles, SubjectResolution resolution) {}
-    private record ResolvedOperation(int type, long mask) {}
+    /** 已解析的目标操作：资源类型 + 能命中它的授权操作 ID 集合（含自身，按蕴含边闭包展开）。 */
+    private record ResolvedOperation(int type, Set<Long> operationIds) {
+        ResolvedOperation { operationIds = Set.copyOf(operationIds); }
+    }
 }

@@ -3,7 +3,7 @@ doc_type: design
 title: 项目开发规范（PROJECT RULES）
 status: adopted
 domain: common
-last_reviewed: 2026-12-06
+last_reviewed: 2026-12-08（T-ACCESS-172：§7.4 bigint 十进制字符串策略去掉位值首例、§8.4.5/§8.4.6 重复判定示例换离位运算用例、文档治理去计数化保留项去掉「63 位掩码」）；此前 2026-12-06
 ---
 
 # 项目开发规范（PROJECT RULES）
@@ -480,9 +480,9 @@ private LocalDateTime deletedAt;
 - **禁止**使用 `java.util.Date`、`java.sql.Timestamp`、`java.sql.Date`。
 - **时间语义全链路 UTC（T-ACCESS-024）**：JVM 默认时区由平台应用各自 `spring.factories` 注册的 `UtcTimezoneEnvironmentPostProcessor`（类在 common、注册在平台应用，T-ACCESS-100 迁移——外部宿主引入权限 SDK 不受影响）启动即强制 UTC（代码级，应用与 `@SpringBootTest` 同源生效，部署无需 `-Duser.timezone`/`TZ`）；`LocalDateTime` ↔ TIMESTAMPTZ 由全局 `TimestamptzLocalDateTimeTypeHandler` 显式按 UTC 换算（经 `OffsetDateTime`，不经 `java.sql.Timestamp`/JVM 时区漂移；handler 落位 access-service、经 `MybatisFlexTypeHandlerConfig` 全局注册，新服务模块引入 DB 实体时须复制同等 handler——不上提 common 以免引入 ORM 依赖）；JDBC URL 禁止携带 `serverTimezone`（MySQL 语义参数，pgjdbc 忽略且误导）。未来多时区部署另立任务，本项目不做跨时区支持。
 - Jackson 序列化配置：`LocalDateTime` 序列化为 ISO-8601 字符串（`"2026-04-21T10:00:00"`，无偏移，语义=UTC 墙钟）；全局 ObjectMapper（common `cacheObjectMapper`）时区固定 UTC。前端展示时区转换按需另行处理，服务端不做「应用层转本地时区」。
-- **63 位 bigint 列 JSON 序列化为十进制字符串（T-PERM-028 定策略，首例 `OperationPermissionResp.binaryBit/inheritMask`）**：JSON number 在 >2^53 丢精度，暴露该类列的响应 DTO 字段加 `@JsonSerialize(using = ToStringSerializer.class)`（内部类型保持 `Long`）；请求侧 `Long` 组件由 Jackson 宽容接受十进制字符串，前端线格式统一 string、位运算用 BigInt。新增暴露 bigint 位值/大数列的 DTO 沿用此策略。
+- **63 位 bigint 列 JSON 序列化为十进制字符串（T-PERM-028 定策略）**：JSON number 在 >2^53 丢精度，暴露该类列的响应 DTO 字段加 `@JsonSerialize(using = ToStringSerializer.class)`（内部类型保持 `Long`）；请求侧 `Long` 组件由 Jackson 宽容接受十进制字符串，前端线格式统一 string。新增暴露 bigint 大数列的 DTO 沿用此策略（现存用例如 `DependencyDeclarationStatusResp` 的发布代次；原首例 `OperationPermissionResp.binaryBit/inheritMask` 已随 T-ACCESS-172 去位掩码退役）。
 
-**主键线格式边界**：BIGSERIAL 主键继续使用 JSON number；上面的十进制字符串策略用于位值及其他大数列，不把现有主键响应一并改为 string。主键分配策略或容量前提变化时另行核实，不把这项现行取舍表述为 JavaScript 可精确表示任意 bigint。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 32 行）。
+**主键线格式边界**：BIGSERIAL 主键继续使用 JSON number；上面的十进制字符串策略用于大数列（如发布代次），不把现有主键响应一并改为 string。主键分配策略或容量前提变化时另行核实，不把这项现行取舍表述为 JavaScript 可精确表示任意 bigint。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 32 行）。
 
 ### 7.5 Record 使用规范
 
@@ -633,7 +633,7 @@ cn.ac.fage.accessmesh.{service}
 | ------------------------------- | ---------------------------------------------- | --------------------------------------- | ----------------------------------------- |
 | 相同 SQL 查询出现在多个 Service | Grep 搜索 `selectListByQuery` 或表名           | 抽取到 DomainService 或 Mapper          |
 | 相同数据转换逻辑出现在多处      | 搜索 `new XxxResp(...)` 或 `stream().map(...)` | 抽取为 DomainService 转换方法或实体方法 |
-| 相同计算公式出现在多处          | 搜索计算表达式（如 `binaryBit                  | inheritMask`）                          | 抽取为实体方法（如 `getEffectiveBits()`） |
+| 相同计算公式出现在多处          | 搜索计算表达式或重复的 SQL 片段（如多处在 SQL 里重复同一 `COALESCE(...)` 过滤条件） | 抽取为单一方法或共享 SQL 片段 |
 | 相同业务校验逻辑出现在多处      | 搜索校验注释或异常抛出                         | 抽取为 DomainService 校验方法           |
 
 #### 8.4.6 实体方法封装标准
@@ -642,7 +642,7 @@ cn.ac.fage.accessmesh.{service}
 
 | 场景           | 实体方法示例                                                  |
 | -------------- | ------------------------------------------------------------- | ------------ |
-| 字段派生计算   | `OperationPermission.getEffectiveBits()` = `binaryBit         | inheritMask` |
+| 字段派生计算   | `TypeDefinition.isSyncManaged()` = `"SYNC".equals(managedMode)` |
 | 状态判断       | `AbstractRole.isEnabled()` = `status == 1 && deleteFlag == 0` |
 | 业务字段格式化 | `ResourceEntity.getFullCode()` = `parentCode + "/" + code`    |
 
@@ -1286,7 +1286,7 @@ phase plan / README 任务行只保留：标题（简短）、状态、直接依
 - 设计、计划、任务、索引和项目规则中**禁止记录“第 N 轮讨论/评审/复审”**，不得把讨论轮次写入标题、状态、验收项、正文注释、frontmatter 注释或变更摘要。**任务卡正文与设计同等适用。**
 - 文档只保留**当前有效结论**（当前口径）及必要的确认日期、责任任务、适用范围和取代关系；需要说明变化时，直接写“原口径已废弃 / 当前口径为 …”，不得用轮次定位。
 - 已采纳的「用户决策」写成当前口径并回写对应 design；任务卡不保留「某日用户决定」过程句。
-- **注释/文档层去计数化（2026-08-28 定规）**：统计型计数（行数/条数/项数等清单总量汇总）不写入注释、javadoc、DisplayName 与叙事文档——它们复制测试已锁的事实且必然漂移；需要总量指引时写「以 X 测试断言为准」或不依赖数字的表述。**保留**：测试内计数断言（行为锁）、结构不变量数字（每类型四操作、63 位掩码）、语义型数字（类型值/bit 位/错误码段/上限值）、完成记录与提交信息中的「从 X 改为 Y」变更叙述。存量统计型计数按触达时清理。
+- **注释/文档层去计数化（2026-08-28 定规）**：统计型计数（行数/条数/项数等清单总量汇总）不写入注释、javadoc、DisplayName 与叙事文档——它们复制测试已锁的事实且必然漂移；需要总量指引时写「以 X 测试断言为准」或不依赖数字的表述。**保留**：测试内计数断言（行为锁）、结构不变量数字（每类型四操作）、语义型数字（类型值/bit 位/错误码段/上限值）、完成记录与提交信息中的「从 X 改为 Y」变更叙述。存量统计型计数按触达时清理。
 - 讨论过程留在 Git 历史或归档材料中；用户定案当轮归所属权威载体，正文表达当前结论与必要来源，按主题组织，修订保留独立有效语义及历史证据。写入与消费依下节统一协议。
 - 触达含轮次标记的存量活跃文档时，应在不改变已确认语义的前提下改写为当前结论；不得继续复制轮次标记到新的权威文档或任务卡。
 - `review → done` 须跑本节轮次词扫描（步骤见 `design-plan-task-lifecycle` skill）；遗留另开任务时必须使用看板计数器新分配、主题一致的未占用 ID。

@@ -4,7 +4,7 @@ title: access-service 目标架构与归并约束
 status: adopted
 domain: cross-service
 supersedes: docs/archive/2026-08-15/admin-permission-sync.md
-last_reviewed: 2026-12-08（T-ACCESS-171：同步通道删除外部主体与外部角色接入统一投影清理，调用方与取锁位置登记，同步入口失效登记口径订正）；此前 2026-12-07（T-ACCESS-170：外部主体删除接入统一投影清理与调用方取锁要求；菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
+last_reviewed: 2026-12-08（T-ACCESS-172：§13.3 bit 终值表标注为历史记录、覆盖关系改蕴含边口径；§14.4/§14.5 固定图与授权页门禁改「经蕴含边覆盖」）；此前 2026-12-08（T-ACCESS-171：同步通道删除外部主体与外部角色接入统一投影清理，调用方与取锁位置登记，同步入口失效登记口径订正）；此前 2026-12-07（T-ACCESS-170：外部主体删除接入统一投影清理与调用方取锁要求；菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
 ---
 
 # access-service 目标架构与归并约束
@@ -468,7 +468,7 @@ Hikari 显式配置（`maximum-pool-size: 10` / `connection-timeout: 30000`，�
 
 ### 13.3 扩展操作归属与 bit 终值
 
-扩展操作码随类型收敛重新归属。`operation_permission` 存在 `(tenant_id, resource_type, binary_bit)` 唯一索引（`uk_operation_permission_typed_bit`）与 `(tenant_id, resource_type, code)` 唯一索引，迁移后同类型内 code 与 bit 均不得与既有操作冲突，因此**不是简单换 `resource_type`**：
+扩展操作码随类型收敛重新归属。`operation_permission` 以 `(tenant_id, resource_type, code)` 唯一索引（`uk_operation_permission_typed`）约束同类型内 code 唯一，迁移后同类型内 code 不得与既有操作冲突，因此**不是简单换 `resource_type`**（原按 `binary_bit` 的唯一索引已随 T-ACCESS-172 去位掩码删除，下表 bit 终值仅作 T-ACCESS-018 的历史记录）：
 
 | 旧归属（code@bit）                                                                                       | 终态归属                       | 说明                                                         |
 | --------------------------------------------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------ |
@@ -478,7 +478,7 @@ Hikari 显式配置（`maximum-pool-size: 10` / `connection-timeout: 30000`，�
 | `ADMIN_ORG:CREATE_POSITION`@16 / `UPDATE_POSITION`@32 / `DELETE_POSITION`@64 / `ASSIGN_POSITION_USER`@128 / `MANAGE_MEMBER`@256 / `VIEW_POSITION`@512 | `ORG:*` 同名同 bit 迁移 | ORG 为新类型，仅 CRUD 预置 1/2/4/8 占用，16-512 空闲无冲突     |
 | `ADMIN_ORG:VIEW` / `ADMIN_USER:VIEW`（与 CRUD 预置 VIEW 完全重复，同 code/bit/mask）                      | 由 CRUD 预置 VIEW 覆盖         | 既有去重语义保持，不单独立行                                  |
 
-`inherit_mask` 语义不变（写类继承 VIEW=2、读类 0）；终态操作码全集与 bit 分配由 T-ACCESS-018 按本表落 DDL 并核对生产消费清单（缺漏补种、无消费者不保留）。
+终态操作码全集与 bit 分配由 T-ACCESS-018 按本表落 DDL 并核对生产消费清单（缺漏补种、无消费者不保留）。T-ACCESS-172 去位掩码后上表 bit 终值仅作历史记录：操作不再占位，原「写类继承 VIEW、读类无继承」的覆盖关系改由 `operation_implication` 蕴含边表达（`UPDATE/DELETE → VIEW` 及各类型写类扩展操作 → VIEW）。
 
 ### 13.4 常量合一与关联模型
 
@@ -562,7 +562,7 @@ Hikari 显式配置（`maximum-pool-size: 10` / `connection-timeout: 30000`，�
 | -------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------- |
 | `USER:CREATE`                          | ALL                | 创建目标用户管理 API 门禁（页面全档见 ORG/USER 段）                                                 |
 | `ROLE:CREATE`                          | ALL                | 创建 BASIC_ROLE                                                                                  |
-| `ROLE:MANAGE`                          | ALL                | 管理新建角色与为用户分配角色；继承掩码已含 VIEW，角色树 `ROLE:VIEW`、授权列表与 sub-perm 查询的 `ROLE:VIEW@目标角色` 均被覆盖，不重复授 `ROLE:VIEW` |
+| `ROLE:MANAGE`                          | ALL                | 管理新建角色与为用户分配角色；ROLE:MANAGE 经蕴含边覆盖 VIEW，角色树 `ROLE:VIEW`、授权列表与 sub-perm 查询的 `ROLE:VIEW@目标角色` 均被覆盖，不重复授 `ROLE:VIEW` |
 | `SERVICE:MANAGE_API_MAPPING`           | ALL + `canGrant=true` | 管理任意接入服务的 API 映射（T-API-001 起类型级：新接入服务的首条映射必须由首管理员创建）；canGrant=T-ACCESS-052 最小集四条（解锁 SERVICE 实例委派首授构造） |
 | `SERVICE:VIEW` / `SERVICE:SYNC_INTERFACE` | ALL | 服务与接口映射页读写门禁（T-PERM-027 死锁防护=持有解锁首管理员页面读写；不可转授，实例粒度由租户自行收紧） |
 | `SERVICE:MANAGE`                       | ALL + `canGrant=true` | 同款死锁防护；canGrant=T-ACCESS-052 最小集四条（service-a 负责人实例委派首授；单持 MANAGE 不能构造 MANAGE_API_MAPPING 转授，见契约 §12.2） |
@@ -575,7 +575,7 @@ Hikari 显式配置（`maximum-pool-size: 10` / `connection-timeout: 30000`，�
 | `DEPENDENCY:VIEW`                     | ALL                | 依赖声明页读取（写档随 T-PERM-071 MANIFEST 独占写入退役） |
 | `ORG:VIEW/CREATE/UPDATE/DELETE`        | ALL                | 组织与用户页读写门禁全档（T-FE-015；菜单种子挂 ORG 走派生同样要求先持有） |
 | `ORG:MANAGE_MEMBER`                   | ALL + `canGrant=true` | 普通组织成员管理（T-FE-015；canGrant=T-ACCESS-052 最小集四条——部门成员管理员实例委派首授） |
-| `ORG:VIEW_POSITION/CREATE_POSITION/UPDATE_POSITION/DELETE_POSITION/ASSIGN_POSITION_USER` | ALL | 岗位族操作位（T-FE-015；成员候选/挂载门禁按目标 orgType 解析，T-ORG-003） |
+| `ORG:VIEW_POSITION/CREATE_POSITION/UPDATE_POSITION/DELETE_POSITION/ASSIGN_POSITION_USER` | ALL | 岗位族操作（T-FE-015；成员候选/挂载门禁按目标 orgType 解析，T-ORG-003） |
 | `USER:VIEW/UPDATE/DELETE/ENABLE/RESET_PASSWORD` | ALL（VIEW 含 canGrant=true） | 用户页读写全档（T-FE-015；USER:VIEW canGrant=T-ACCESS-052 最小集四条——用户目录门票可转授〔门票+组织可见性裁剪，2026-09-23〕） |
 | `SYSTEM_CONFIG:VIEW/MANAGE`           | ALL                | 系统配置页读写门禁（T-FE-015/T-PERM-024；单入口化后唯一消费面=契约 §17.2 族） |
 
@@ -596,7 +596,7 @@ T-ACCESS-116 曾为标准租户初始化增加文件接口准入、文件管理�
 | `/api/access/resource-entity/tree`          | `RESOURCE:VIEW`        |
 | `/api/access/operation-permission/list`     | `OPERATION:VIEW`       |
 
-bootstrap 的 §14.4 最小集（`RESOURCE:VIEW`/`OPERATION:VIEW` scopeAll + `ROLE:MANAGE` 掩码）以本终态为前提闭合。
+bootstrap 的 §14.4 最小集（`RESOURCE:VIEW`/`OPERATION:VIEW` scopeAll + `ROLE:MANAGE` 的覆盖关系）以本终态为前提闭合。
 
 ### 14.6 E2E 目标接口定稿
 

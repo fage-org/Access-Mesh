@@ -8,6 +8,7 @@ import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.resource.dto.req.AutoGrantExplainReq;
 import cn.ac.fage.accessmesh.access.resource.dto.resp.AutoGrantExplainResp;
 import cn.ac.fage.accessmesh.access.resource.dto.resp.DependencyDeclarationStatusResp;
@@ -74,8 +75,6 @@ import static org.mockito.Mockito.doReturn;
 })
 class AutoGrantInsightPgIT {
     private static final LocalDateTime AT = LocalDateTime.of(2026, 9, 21, 0, 0);
-    private static final long VIEW = 2L;
-    private static final long READ = 4L;
     private static int nextType = 2100;
 
     @DynamicPropertySource static void configure(DynamicPropertyRegistry registry) { ItInfra.register(registry, AutoGrantInsightPgIT.class); }
@@ -203,8 +202,8 @@ class AutoGrantInsightPgIT {
         // 漂移①：删掉应有的 AUTO 行（desired 有、actual 无）
         jdbc.update("UPDATE role_resource_permission SET delete_flag=id, deleted_at=now() WHERE tenant_id=1 AND abstract_role_id=? AND grant_source='AUTO_DEP' AND delete_flag=0", f.roleId());
         // 漂移②：直插无来源 AUTO 行（孤立 actual）
-        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,?,?,?,?,false,false,'AUTO_DEP')",
-            f.roleId(), resourceId(f, "d"), f.type(), READ);
+        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,grant_source) VALUES (1,?,?,?,?,false,false,'AUTO_DEP')",
+            f.roleId(), resourceId(f, "d"), f.type(), operationId(f, "READ"));
         AutoGrantExplainResp resp = explain(f, null);
         assertThat(resp.driftDetected()).isTrue();
         AutoGrantExplainResp.Node missing = findNode(resp, "b", "READ");
@@ -259,7 +258,7 @@ class AutoGrantInsightPgIT {
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"), dep(f, "cb", "c", "b", "VIEW", "READ"));
         grantTo(f, "a", "VIEW", null);
         grantTo(f, "c", "VIEW", null);
-        GrantPlanPreviewResp resp = previewRemove(f, manualPermId(f, "a", VIEW));
+        GrantPlanPreviewResp resp = previewRemove(f, manualPermId(f, "a", "VIEW"));
         assertThat(resp.advisory()).isTrue();
         assertThat(resp.driftDetected()).isFalse();
         assertThat(resp.truncated()).isFalse();
@@ -269,7 +268,7 @@ class AutoGrantInsightPgIT {
         // 保留事实的存续来源指向另一显式授权 c:VIEW
         GrantPlanPreviewResp.FactElement retained = resp.retained().get(0);
         assertThat(retained.seeds()).hasSize(1);
-        assertThat(retained.seeds().get(0).permissionId()).isEqualTo(manualPermId(f, "c", VIEW));
+        assertThat(retained.seeds().get(0).permissionId()).isEqualTo(manualPermId(f, "c", "VIEW"));
         assertThat(retained.seeds().get(0).requestItemRef()).isNull();
         assertThat(retained.fact().operationCode()).isEqualTo("READ");
         assertThat(retained.fact().conditionRef().kind()).isEqualTo("NONE");
@@ -280,13 +279,13 @@ class AutoGrantInsightPgIT {
         Fixture f = fixture();
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
         grantTo(f, "a", "VIEW", null);
-        GrantPlanPreviewResp resp = previewRemove(f, manualPermId(f, "a", VIEW));
+        GrantPlanPreviewResp resp = previewRemove(f, manualPermId(f, "a", "VIEW"));
         assertThat(factsOf(resp.retained())).isEmpty();
         assertThat(factsOf(resp.added())).isEmpty();
         assertThat(factsOf(resp.removed())).containsExactly("b:READ");
         assertThat(resp.removed().get(0).seeds()).hasSize(1);
         assertThat(resp.removed().get(0).seeds().get(0).permissionId())
-            .isEqualTo(manualPermId(f, "a", VIEW));
+            .isEqualTo(manualPermId(f, "a", "VIEW"));
     }
 
     @Test void shouldReportPerGroupTotalsUnderTruncation() {
@@ -296,7 +295,7 @@ class AutoGrantInsightPgIT {
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
             new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()),
-                new ApplyGrantPlanReq.GrantPlan(null, null, List.of(manualPermId(f, "a", VIEW)))), 1));
+                new ApplyGrantPlanReq.GrantPlan(null, null, List.of(manualPermId(f, "a", "VIEW")))), 1));
         // removed 全集 {b:READ, c:VIEW} 超预算 1：分组完整数不受截断影响（removedTotal=2 而非输出数 1）
         assertThat(resp.truncated()).isTrue();
         assertThat(resp.totalCount()).isEqualTo(2L);
@@ -335,7 +334,7 @@ class AutoGrantInsightPgIT {
         grantTo(f, "a", "VIEW", null);
         long permCount = jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE tenant_id=1 AND abstract_role_id=? AND delete_flag=0", Long.class, f.roleId());
         long condCount = jdbc.queryForObject("SELECT count(*) FROM permission_condition WHERE tenant_id=1 AND delete_flag=0", Long.class);
-        previewRemove(f, manualPermId(f, "a", VIEW));
+        previewRemove(f, manualPermId(f, "a", "VIEW"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE tenant_id=1 AND abstract_role_id=? AND delete_flag=0", Long.class, f.roleId()))
             .isEqualTo(permCount);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM permission_condition WHERE tenant_id=1 AND delete_flag=0", Long.class))
@@ -348,8 +347,8 @@ class AutoGrantInsightPgIT {
         grantTo(f, "a", "VIEW", null);
         // 现有漂移：直插无来源 AUTO 行；计划本身零影响（移除不存在的种子→ 空计划拒绝，改用合法零影响计划：
         // 对 b 授 MANUAL（creates）不影响自动事实集合）
-        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,?,?,?,?,false,false,'AUTO_DEP')",
-            f.roleId(), resourceId(f, "d"), f.type(), READ);
+        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,grant_source) VALUES (1,?,?,?,?,false,false,'AUTO_DEP')",
+            f.roleId(), resourceId(f, "d"), f.type(), operationId(f, "READ"));
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
             new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()), new ApplyGrantPlanReq.GrantPlan(
@@ -363,10 +362,25 @@ class AutoGrantInsightPgIT {
         assertThat(resp.retained()).isEmpty();
     }
 
+    @Test void shouldRenderOperationCodeForOrphanAutoDepWhenTypeHasNoCompiledEdges() {
+        // 未发布任何依赖边：该资源类型不在 graph.catalogs() 内；直插漂移的孤立 AUTO_DEP 行后，
+        // explain 仍须经兜底反查渲染出完整 operationCode（不得为 null）
+        Fixture f = fixture();
+        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,grant_source) VALUES (1,?,?,?,?,false,false,'AUTO_DEP')",
+            f.roleId(), resourceId(f, "d"), f.type(), operationId(f, "READ"));
+        AutoGrantExplainResp resp = explain(f, null);
+        assertThat(resp.driftDetected()).isTrue();
+        assertThat(resp.nodes()).hasSize(1);
+        AutoGrantExplainResp.Node orphan = resp.nodes().get(0);
+        assertThat(orphan.desired()).isFalse();
+        assertThat(orphan.fact().resource().resourceCode()).isEqualTo("d");
+        assertThat(orphan.fact().operationCode()).isEqualTo("READ");
+    }
+
     @Test void shouldEnforcePreviewGateAndDisabledRole() {
         Fixture f = fixture();
         grantTo(f, "a", "VIEW", null);
-        long permissionId = manualPermId(f, "a", VIEW);
+        long permissionId = manualPermId(f, "a", "VIEW");
         doReturn(false).when(engine).hasPermissionByCode(anyLong(), any(), eq("ROLE"), anyString(), eq("MANAGE"));
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         assertThatThrownBy(() -> previewRemove(f, permissionId))
@@ -409,9 +423,9 @@ class AutoGrantInsightPgIT {
 
     @Test void shouldAttributeEdgeDeclarationsToTheirTargetOperation() {
         Fixture f = fixture();
-        jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(1,?,'DELETE','Delete',8,0)", f.type());
-        // 同编译键（a→b@VIEW）两条声明：目标位分别为 READ 与 DELETE——编译器 OR 聚合为一条边、
-        // 推导出两个目标事实；每条推导边的声明引用只能挂声明了该目标操作位的原始声明
+        OperationFixtures.insertOperation(jdbc, 1L, f.type(), "DELETE");
+        // 同资源对（a→b@VIEW）两条声明：目标操作分别为 READ 与 DELETE——编译器按目标操作各出一条边、
+        // 推导出两个目标事实；每条推导边的声明引用只能挂声明了该目标操作的原始声明
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"), dep(f, "ab2", "a", "b", "VIEW", "DELETE"));
         grantTo(f, "a", "VIEW", null);
         AutoGrantExplainResp resp = explain(f, null);
@@ -451,7 +465,7 @@ class AutoGrantInsightPgIT {
             new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                 new ApplyGrantPlanReq.GrantRecordKey(f.code(), "a", "default", "VIEW",
                     ScopeMode.INSTANCE, oldCode, null, null), null, null)), null, null)));
-        long permissionId = manualPermId(f, "a", VIEW);
+        long permissionId = manualPermId(f, "a", "VIEW");
 
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
             new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()), new ApplyGrantPlanReq.GrantPlan(
@@ -478,13 +492,14 @@ class AutoGrantInsightPgIT {
         jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,?,'insight')", source);
         jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES(1,'resource_type',?,?,'insight','SYNC',?)",
             code, type, source);
-        jdbc.update("INSERT INTO operation_permission(tenant_id,resource_type,code,name,binary_bit,inherit_mask) VALUES(1,?,'VIEW','View',2,0),(1,?,'READ','Read',4,0)", type, type);
+        OperationFixtures.insertOperation(jdbc, 1L, type, "VIEW");
+        OperationFixtures.insertOperation(jdbc, 1L, type, "READ");
         long roleId = jdbc.queryForObject("INSERT INTO abstract_role(tenant_id,role_type,external_id,name) VALUES(1,6,?,'in role') RETURNING id", Long.class, roleExternal);
         long operatorRoleId = jdbc.queryForObject("SELECT id FROM abstract_role WHERE tenant_id=1 AND role_type=6 AND external_id='bootstrap-admin' AND delete_flag=0", Long.class);
         jdbc.update("INSERT INTO user_role(tenant_id,abstract_user_id,target_type,target_id) VALUES (1,100,'ROLE',?) ON CONFLICT DO NOTHING", operatorRoleId);
-        for (long bit : new long[] {VIEW, READ}) {
-            jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,scope_all,can_grant,grant_source) VALUES (1,?,NULL,?,?,true,true,'MANUAL')",
-                operatorRoleId, type, bit);
+        for (String operationCode : List.of("VIEW", "READ")) {
+            jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,grant_source) VALUES (1,?,NULL,?,?,true,true,'MANUAL')",
+                operatorRoleId, type, OperationFixtures.operationId(jdbc, 1L, type, operationCode));
         }
         Fixture f = new Fixture(source, code, type, roleId, roleExternal);
         bind(f);
@@ -561,8 +576,13 @@ class AutoGrantInsightPgIT {
         return jdbc.queryForObject("SELECT id FROM resource_entity WHERE tenant_id=1 AND resource_type=? AND code=? AND code_type='default' AND delete_flag=0", Long.class, f.type(), code);
     }
 
-    private long manualPermId(Fixture f, String resourceCode, long bit) {
-        return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND granted_bits=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), bit);
+    private long manualPermId(Fixture f, String resourceCode, String operationCode) {
+        return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), operationId(f, operationCode));
+    }
+
+    /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */
+    private long operationId(Fixture f, String operationCode) {
+        return OperationFixtures.operationId(jdbc, 1L, f.type(), operationCode);
     }
 
     private long conditionCount(Fixture f, String name) {

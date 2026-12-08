@@ -48,9 +48,9 @@ public interface PermissionGrantPlanDomainService {
      * 「在委托不变量之外建立引导」的专用入口：跳过 prevalidate/verifyDelegation
      * （无操作者、无委托校验），但保留 {@code validateSingleManualGrants} 与
      * {@code validateGrantAttributes} 两条领域校验，并复用 {@link #apply} 落库管线。
-     * 幂等 insert-if-absent：与既有有效行同身份键（资源/范围+操作位+父权限+来源）的
-     * 种子行跳过不写、不覆盖（operation 软删后同位重建场景旧种子行仍有效，直插会撞
-     * uk_role_resource_permission 误报 20033）。
+     * 幂等 insert-if-absent：与既有有效行同身份键（资源/范围+操作+父权限+来源）的
+     * 种子行跳过不写、不覆盖（种子重放时该行已存在，直插会撞 uk_role_resource_permission
+     * 误报 20033）。
      * 仅限种子类写入调用方（bootstrap / 类型生命周期钩子）；通用授权链禁止经本入口
      * 绕过委托校验（architecture §14.1/§14.2，种子类写入措辞随 T-PERM-062 扩为
      * 「bootstrap / 类型首授」）。种子行实际落库时同事务递增接收角色的授权版本

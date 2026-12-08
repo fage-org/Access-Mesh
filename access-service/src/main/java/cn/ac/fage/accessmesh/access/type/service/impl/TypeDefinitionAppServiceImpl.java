@@ -29,6 +29,7 @@ import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomai
 import cn.ac.fage.accessmesh.access.type.dto.req.TypeCreateReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq;
 import cn.ac.fage.accessmesh.access.type.dto.resp.TypeDefinitionResp;
+import cn.ac.fage.accessmesh.access.type.entity.OperationImplication;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.entity.ResourceTypeRelation;
 import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
@@ -36,6 +37,7 @@ import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;
 import cn.ac.fage.accessmesh.access.type.mapper.TypeDefinitionMapper;
 import cn.ac.fage.accessmesh.access.type.service.TypeDefinitionAppService;
+import cn.ac.fage.accessmesh.access.type.service.domain.OperationImplicationDomainService;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceAssociationDeclaration;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceAssociationDeclaration.Mode;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard;
@@ -50,8 +52,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -86,6 +90,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
     private final TreeWriteLockSupport treeWriteLockSupport;
     private final CacheService cacheService;
     private final GrantOriginDomainService grantOriginDomainService;
+    private final OperationImplicationDomainService operationImplicationDomainService;
 
     public TypeDefinitionAppServiceImpl(TypeDefinitionMapper typeDefinitionMapper,
                                         OperationPermissionMapper operationPermissionMapper,
@@ -103,6 +108,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
                                         TreeWriteLockSupport treeWriteLockSupport,
                                         CacheService cacheService,
                                         GrantOriginDomainService grantOriginDomainService,
+                                        OperationImplicationDomainService operationImplicationDomainService,
                                         DependencyCompilationDomainService compilation,
                                         AutoGrantMaterializationDomainService autoGrantMaterializationDomainService,
                                         ResourceAssociationDomainService associations) {
@@ -125,6 +131,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
         this.treeWriteLockSupport = treeWriteLockSupport;
         this.cacheService = cacheService;
         this.grantOriginDomainService = grantOriginDomainService;
+        this.operationImplicationDomainService = operationImplicationDomainService;
     }
 
     @Override
@@ -237,9 +244,9 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
 
         localProjectionDomainService.upsertTypeDefinitionResource(tenantId, req.typeKey(), typeCode, req.name());
         if ("resource_type".equals(req.typeKey())) {
-            List<Long> presetBits = insertPresetOperations(tenantId, typeValue, operatorId, now);
+            List<Long> presetOperationIds = insertPresetOperations(tenantId, typeValue, operatorId, now);
             grantOriginDomainService.seedAuthorityRootGrants(
-                tenantId, grantOriginRoleId, typeValue, presetBits, operatorId);
+                tenantId, grantOriginRoleId, typeValue, presetOperationIds, operatorId);
             PermissionChangeContext.markRoles(tenantId, grantOriginRoleId);
         }
         evictTypeResolutionCachesAfterCommit(tenantId, req.typeKey(), typeCode, typeValue);
@@ -253,32 +260,55 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
         }
     }
 
+    /**
+     * 预置 CRUD 四操作并种入 UPDATE/DELETE → VIEW 的覆盖边（与 initialize_tenant_baseline 的静态类型
+     * 种子同口径，T-ACCESS-172），返回四操作 ID（按 CREATE/VIEW/UPDATE/DELETE 顺序，供授权根补种）。
+     * 批量插入不回填自增主键，插入后按类型与编码批量读回。
+     */
     private List<Long> insertPresetOperations(Long tenantId, int typeValue, Long operatorId, LocalDateTime now) {
         String[][] preset = {
-            {"CREATE", "创建", "1", "0"},
-            {"VIEW", "查看", "2", "0"},
-            {"UPDATE", "更新", "4", "2"},
-            {"DELETE", "删除", "8", "2"}
+            {"CREATE", "创建"},
+            {"VIEW", "查看"},
+            {"UPDATE", "更新"},
+            {"DELETE", "删除"}
         };
         List<OperationPermission> toInsert = new ArrayList<>(preset.length);
-        List<Long> presetBits = new ArrayList<>(preset.length);
         for (String[] row : preset) {
             OperationPermission op = new OperationPermission();
             op.setTenantId(tenantId);
             op.setResourceType(typeValue);
             op.setCode(row[0]);
             op.setName(row[1]);
-            op.setBinaryBit(Long.parseLong(row[2]));
-            op.setInheritMask(Long.parseLong(row[3]));
             op.setCreatedBy(operatorId);
             op.setCreatedAt(now);
             op.setUpdatedAt(now);
             op.setDeleteFlag(0L);
             toInsert.add(op);
-            presetBits.add(Long.parseLong(row[2]));
         }
         operationPermissionMapper.insertBatch(toInsert);
-        return presetBits;
+        Map<String, OperationPermission> insertedByCode = new LinkedHashMap<>();
+        for (OperationPermission op : operationPermissionMapper.selectByResourceTypeAndCodes(tenantId, typeValue,
+            Arrays.stream(preset).map(row -> row[0]).collect(Collectors.toSet()))) {
+            insertedByCode.put(op.getCode(), op);
+        }
+        OperationPermission view = insertedByCode.get("VIEW");
+        List<OperationImplication> implications = new ArrayList<>();
+        for (String writeCode : List.of("UPDATE", "DELETE")) {
+            OperationPermission write = insertedByCode.get(writeCode);
+            if (view == null || write == null) {
+                throw new IllegalStateException("preset operation rows missing after insert: " + writeCode);
+            }
+            OperationImplication edge = new OperationImplication();
+            edge.setTenantId(tenantId);
+            edge.setResourceType(typeValue);
+            edge.setParentOpId(write.getId());
+            edge.setImpliedOpId(view.getId());
+            edge.setCreatedAt(now);
+            edge.setCreatedBy(operatorId);
+            implications.add(edge);
+        }
+        operationImplicationDomainService.insertImplications(implications);
+        return Arrays.stream(preset).map(row -> insertedByCode.get(row[0]).getId()).toList();
     }
 
     private boolean isUniqueViolationOn(DataIntegrityViolationException e, String constraintName) {
@@ -663,6 +693,8 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             if (!operationIds.isEmpty()) {
                 apiMappingDomainService.assertOperationsUnreferenced(tenantId, new HashSet<>(operationIds));
                 operationPermissionMapper.softDeleteBatch(tenantId, operationIds, now);
+                // 两端操作随类型下线：蕴含边物理删除（引用守卫只放行映射已解绑的类型级删除）
+                operationImplicationDomainService.removeByResourceTypes(tenantId, new HashSet<>(deletableTypeValues));
             }
             Set<Long> typeGrantRoleIds = roleResourcePermissionDomainService.selectRoleIdsByResourceTypes(tenantId, deletableTypeValues);
             if (!typeGrantRoleIds.isEmpty()) {

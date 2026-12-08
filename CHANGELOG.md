@@ -6,6 +6,8 @@
 
 ### Added
 
+- **操作蕴含边接口（T-ACCESS-172）**：新增 `POST /api/access/operation-permission/implication/{list,add,remove}`——操作覆盖关系改由同类型 `operation_implication` 有向无环图表达（写时禁环：成环/自环/互相覆盖 20083、重复边 20084）；资源类型创建时随 CRUD 预置 `UPDATE/DELETE → VIEW` 蕴含边，自定义操作默认无出边、由管理员显式配置。
+
 - **example 有界快照与本人定时任务（T-ACCESS-141/143/142）**：UTC 分钟 cron、手动键重放、执行时行列权限重查、稳定字段引用、三次有界技术重试、attempt 防旧结果覆盖和重启恢复。CSV 结果最多 1,000 行/1 MiB，保存 7 天，按本人归属领取；后台不携带用户 IP。提供完整联合 API 场景、导出脚本及可执行 JAR 验收。
 
 - **example 普通用户行列验收（T-PERM-036）**：真实授权、导入与 SQL 链路验证行列四态、撤权重授、盲写与混合回滚、跨报表字段身份、动态地区配置和同编号/请求号的双租户隔离。
@@ -28,10 +30,12 @@
 - **权限查询容量保护与候选加速（T-PERM-093）**：大批量稀疏候选按实测门槛选择索引，可通过服务端开关回退扫描；新增可配置的结构预算和协作式执行期限，超限返回整体技术失败，不截断事实或准入快照。默认限额与调整说明见 [R2 设计 §5.5](docs/design/r2-unified-query-and-admission.md#55-sql候选算法与预算)。
 
 - **公告撤回端点与受众生命周期（T-ADMIN-029）**：新增 `POST /api/access/notice/revoke`（已发布 1→已撤回 2；撤回后受众不可读不可标已读、已读记录保留——重新发布已读延续）；新增错误码 **10402** `NOTICE_STATUS_CONFLICT`（严格状态机：对已发布重复发布、对草稿/已撤回撤回均拒绝，不做幂等 no-op）。`my-notices`/`read` 进 Gateway 白名单（普通用户自服务，服务层登录态+可见性校验；管理面七端点进 bootstrap 固定图+`ADMIN_NOTICE` 五档类型级授权——此前公告全族 8 端点因固定图零注册被网关 fail-closed 403，行为验证只能以门禁拒绝冒充）。公告能力已随 T-ACCESS-165 整体移除。
-- **自动授权物化与共享推导（T-PERM-072）**：`apply-grant-plan` / manifest 发布 / 资源 DELETE 与 FULL 缺失删除 / 操作位与继承掩码变更 / 类型删除与所有权变更 / 角色删除六类写入口同事务触发按角色完整重算——MANUAL 实例主授权种子沿编译图逻辑闭包推导 AUTO_DEP 行（`grant_source=AUTO_DEP`、单 canonical 操作位、条件变体直传含 NULL 并存、完整事实键精确去重），desired 与 actual diff 落库，无来源自动行同事务回收（共享来源单源保留、末源回收；中间事实继续传播；独立 MANUAL 不受物化删除）；资源停用/恢复不改变传播。新增错误码 **20069** `OPERATION_REFERENCED_BY_GRANTS`（操作位变更/删除存在有效 MANUAL/AUTO_DEP 引用时整批拒绝，AUTHORITY_ROOT 基座不算用户引用）。角色删除级联回收全部有效授权行与 INLINE 条件孤儿（授权根随角色消亡，边界修订见 [历史定案原文](docs/archive/2026-09-26/decision-registry-before.md) 2026-09-21 行）。
+- **自动授权物化与共享推导（T-PERM-072）**：`apply-grant-plan` / manifest 发布 / 资源 DELETE 与 FULL 缺失删除 / 操作位与继承掩码变更 / 类型删除与所有权变更 / 角色删除六类写入口同事务触发按角色完整重算——MANUAL 实例主授权种子沿编译图逻辑闭包推导 AUTO_DEP 行（`grant_source=AUTO_DEP`、单 canonical 操作位、条件变体直传含 NULL 并存、完整事实键精确去重），desired 与 actual diff 落库，无来源自动行同事务回收（共享来源单源保留、末源回收；中间事实继续传播；独立 MANUAL 不受物化删除）；资源停用/恢复不改变传播（该传播口径后由 T-ACCESS-172 修订，见下方同日条目）。新增错误码 **20069** `OPERATION_REFERENCED_BY_GRANTS`（操作位变更/删除存在有效 MANUAL/AUTO_DEP 引用时整批拒绝，AUTHORITY_ROOT 基座不算用户引用）。角色删除级联回收全部有效授权行与 INLINE 条件孤儿（授权根随角色消亡，边界修订见 [历史定案原文](docs/archive/2026-09-26/decision-registry-before.md) 2026-09-21 行）。
 - **独立依赖 manifest 发布通道与可选 SDK（T-PERM-071）**：新增 M2M 端点 `POST /api/access/integration/permission-manifest/full-sync`（服务凭证认证，所属服务发布依赖声明清单，逐项 RESOLVED/REJECTED 诊断）；SDK 新增 `perm-registration-spring-boot-starter`（静态 JSON 启动发布/动态 Provider 固定快照/显式资源前置与两步协调，默认关闭）；资源与清单发布引入发布源递增代次（平台按 scope 原子拒旧、同代次同指纹重试放行）。
 
 ### Changed
+
+- **操作模型去位掩码（T-ACCESS-172）**：`operation_permission` 移除 `binary_bit`/`inherit_mask`，操作以 ID 为身份，覆盖沿蕴含边传递；`role_resource_permission` 以 `operation_permission_id` 取代 `granted_bits`（一行一个操作）；`OperationPermissionResp` 以 `impliedOperationIds` 取代两个位字段，`RolePermissionItemResp` 以 `operationPermissionId` 取代 `grantedBits`，携带旧字段的请求按未知字段拒绝。操作删除的引用守卫扩到授权行、接口映射、蕴含边、互斥规则与依赖声明/编译图（20069），系统类型与自定义类型同口径；错误码 20069 更名为 `OPERATION_REFERENCED`，原「操作位与继承掩码变更」重算触发面由蕴含边增删取代（移除不存在的边不触发重算与失效）。依赖声明与编译图改以操作 ID 表达（每个目标操作一条边），判环改迭代式增量拓扑序；资源停用暂停其作为自动授权传播节点，经同步通道（DISABLE / UPSERT / FULL）启停时同事务重算受影响角色；管理面 `resource-entity/update` 的启停不触发（管理面资源不在依赖图内）。T-PERM-077「操作创建掩码缺省归一」与 T-PERM-098「操作独占位写入约束与自动填写」随位掩码模型退役。前端来源链与操作覆盖页的切换随 T-ACCESS-174 交付，在此之前前端 DTO 字段对账（`contracts:check`）对上述两个 DTO 报不一致。
 
 - **example-service 业务库前置**：服务接入独立 PostgreSQL 业务库，启动需配置 `EXAMPLE_DB_*` 并先完成空库初始化；新增 `tools/init-example-db.ps1`，不自动清库或迁移旧表。既有 hello/report 路由仍为内存探针，新动态行列权限 API 按演示计划继续交付。
 
