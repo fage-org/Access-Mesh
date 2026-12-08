@@ -107,6 +107,12 @@ class ConditionProjectionDualTrackPgIT {
     @MockitoSpyBean
     private PermissionConditionDomainService conditionDomainSpy;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService grantVersionTypeResolution;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
+
     @AfterEach
     void tearDown() {
         AccessRequestContext.clear();
@@ -273,7 +279,7 @@ class ConditionProjectionDualTrackPgIT {
         ApplyGrantPlanReq.InlineConditionDef def =
             new ApplyGrantPlanReq.InlineConditionDef("内联工作时间", RULES_IP, false);
         permissionGrantAppService.applyGrantPlan(TENANT, new ApplyGrantPlanReq(
-            null, "BASIC_ROLE", ctx.targetRoleExternalId(),
+            null, "BASIC_ROLE", ctx.targetRoleExternalId(), grantVersion("BASIC_ROLE", ctx.targetRoleExternalId()),
             new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                 new ApplyGrantPlanReq.GrantRecordKey("CONDITION", null, null, "VIEW",
                     ScopeMode.ALL, null, def, null), null, List.of())),
@@ -300,7 +306,7 @@ class ConditionProjectionDualTrackPgIT {
 
         // 编辑：update inlineCondition → 同 code 就地更新规则（1:1 保持）
         permissionGrantAppService.applyGrantPlan(TENANT, new ApplyGrantPlanReq(
-            null, "BASIC_ROLE", ctx.targetRoleExternalId(),
+            null, "BASIC_ROLE", ctx.targetRoleExternalId(), grantVersion("BASIC_ROLE", ctx.targetRoleExternalId()),
             new ApplyGrantPlanReq.GrantPlan(List.of(),
                 List.of(new ApplyGrantPlanReq.UpdateItem(jdbc.queryForObject(
                     "SELECT id FROM role_resource_permission WHERE tenant_id = ? "
@@ -320,7 +326,7 @@ class ConditionProjectionDualTrackPgIT {
                 + "AND abstract_role_id = ? AND resource_type = 13 AND scope_all = true AND delete_flag = 0",
             Long.class, TENANT, ctx.targetRoleId());
         permissionGrantAppService.applyGrantPlan(TENANT, new ApplyGrantPlanReq(
-            null, "BASIC_ROLE", ctx.targetRoleExternalId(),
+            null, "BASIC_ROLE", ctx.targetRoleExternalId(), grantVersion("BASIC_ROLE", ctx.targetRoleExternalId()),
             new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(permissionId))));
         assertThat(countValidRows("permission_condition", "id = " + inlineId)).isZero();
 
@@ -328,7 +334,7 @@ class ConditionProjectionDualTrackPgIT {
         doThrow(new RuntimeException("inline boom"))
             .when(conditionDomainSpy).createInlineCondition(anyLong(), anyLong(), any());
         assertThatThrownBy(() -> permissionGrantAppService.applyGrantPlan(TENANT, new ApplyGrantPlanReq(
-            null, "BASIC_ROLE", ctx.targetRoleExternalId(),
+            null, "BASIC_ROLE", ctx.targetRoleExternalId(), grantVersion("BASIC_ROLE", ctx.targetRoleExternalId()),
             new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                 new ApplyGrantPlanReq.GrantRecordKey("CONDITION", null, null, "VIEW",
                     ScopeMode.ALL, null, def, null), null, List.of())),
@@ -346,7 +352,7 @@ class ConditionProjectionDualTrackPgIT {
         ApplyGrantPlanReq.InlineConditionDef def =
             new ApplyGrantPlanReq.InlineConditionDef("内联被拒", RULES_IP, false);
         permissionGrantAppService.applyGrantPlan(TENANT, new ApplyGrantPlanReq(
-            null, "BASIC_ROLE", ctx.targetRoleExternalId(),
+            null, "BASIC_ROLE", ctx.targetRoleExternalId(), grantVersion("BASIC_ROLE", ctx.targetRoleExternalId()),
             new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                 new ApplyGrantPlanReq.GrantRecordKey("CONDITION", null, null, "VIEW",
                     ScopeMode.ALL, null, def, null), null, List.of())),
@@ -380,7 +386,7 @@ class ConditionProjectionDualTrackPgIT {
         // conditionCode 引用轨焊点：另一角色 plan 显式引用 INLINE code → 20060（1:1 不可共享）
         GrantContext other = prepareGrantContext("t048-reject-other");
         assertThatThrownBy(() -> permissionGrantAppService.applyGrantPlan(TENANT, new ApplyGrantPlanReq(
-            null, "BASIC_ROLE", other.targetRoleExternalId(),
+            null, "BASIC_ROLE", other.targetRoleExternalId(), grantVersion("BASIC_ROLE", other.targetRoleExternalId()),
             new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                 new ApplyGrantPlanReq.GrantRecordKey("CONDITION", null, null, "VIEW",
                     ScopeMode.ALL, inlineCode, null, null), null, List.of())),
@@ -482,5 +488,11 @@ class ConditionProjectionDualTrackPgIT {
             "SELECT COUNT(*) FROM " + table + " WHERE tenant_id = ? AND delete_flag = 0 AND " + condition,
             Long.class, TENANT);
         return count == null ? 0 : count;
+    }
+
+    /** 目标角色的当前授权版本：提交授权计划时作为期望版本携带（T-ACCESS-171）。 */
+    private long grantVersion(String roleTypeCode, String roleExternalId) {
+        return roleGrantVersionDomainService.currentVersion(TENANT,
+            grantVersionTypeResolution.resolveRoleId(TENANT, roleTypeCode, roleExternalId, null));
     }
 }

@@ -738,7 +738,10 @@ public enum AccessErrorCode {
 
     // 资源归属与通用类型引用
     RESOURCE_ASSOCIATION_REQUIRED(20080, "资源缺少适用的专属归属或通用类型引用"),
-    RESOURCE_ASSOCIATION_CONFLICT(20081, "资源关系或类型声明与现有使用冲突");
+    RESOURCE_ASSOCIATION_CONFLICT(20081, "资源关系或类型声明与现有使用冲突"),
+
+    // 授权并发控制
+    GRANT_VERSION_CONFLICT(20082, "角色授权已被他人修改，请刷新后重试");
 
     private final int code;
     private final String message;

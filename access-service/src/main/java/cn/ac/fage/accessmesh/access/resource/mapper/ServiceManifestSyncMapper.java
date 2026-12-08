@@ -11,4 +11,8 @@ public interface ServiceManifestSyncMapper extends BaseMapper<ServiceManifestSyn
 
     /** 租户全部有效发布状态行（T-PERM-073 声明诊断 declaration-status）。 */
     java.util.List<ServiceManifestSync> selectByTenantId(@Param("tenantId") Long tenantId);
+
+    /** 服务删除：软删这些服务的 manifest 发布状态行（T-ACCESS-171）。 */
+    int softDeleteByServices(@Param("tenantId") Long tenantId, @Param("services") java.util.List<String> services,
+                             @Param("now") java.time.LocalDateTime now);
 }

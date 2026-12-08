@@ -516,8 +516,7 @@ class ExampleBusinessFinalCheckE2EIT {
 
     /** 单条授权（creates）；ALL 语义 resourceCode=null/codeType=null。 */
     private static JsonNode grant(String op, String scopeMode, String resourceCode) {
-        return postForData(gateway() + "/api/access/role-resource-permission/apply-grant-plan", adminToken,
-            grantPlan(List.of(grantKey(op, scopeMode, resourceCode)), List.of()));
+        return applyGrantPlan(grantPlan(List.of(grantKey(op, scopeMode, resourceCode)), List.of()));
     }
 
     private static tools.jackson.databind.node.ObjectNode grantPlan(
@@ -549,8 +548,21 @@ class ExampleBusinessFinalCheckE2EIT {
 
     /** 撤销授权行（apply-grant-plan removes）。 */
     private static void revoke(long permissionId) {
-        postForData(gateway() + "/api/access/role-resource-permission/apply-grant-plan", adminToken,
-            grantPlan(List.of(), List.of(permissionId)));
+        applyGrantPlan(grantPlan(List.of(), List.of(permissionId)));
+    }
+
+    /** 授权计划提交：先读取目标角色当前授权版本作为期望版本——与授权页「加载后提交」同一客户端行为（T-ACCESS-171）。 */
+    private static JsonNode applyGrantPlan(JsonNode requestBody) {
+        ((tools.jackson.databind.node.ObjectNode) requestBody)
+            .put("expectedGrantVersion", grantVersion(requestBody.path("roleExternalId").asText()));
+        return postForData(gateway() + "/api/access/role-resource-permission/apply-grant-plan", adminToken, requestBody);
+    }
+
+    /** 目标角色当前授权版本（role-resource-permission/list 响应的 grantVersion）。 */
+    private static long grantVersion(String roleExternalId) {
+        return postForData(gateway() + "/api/access/role-resource-permission/list", adminToken, JSON.createObjectNode()
+            .putNull("domainCode").put("roleTypeCode", ROLE_TYPE).put("roleExternalId", roleExternalId).put("includeChildren", false))
+            .path("grantVersion").asLong();
     }
 
     /** 定位角色当前 EXAMPLE 类型指定操作/资源的授权行 id（授权列表按业务键匹配）。 */
@@ -736,8 +748,7 @@ class ExampleBusinessFinalCheckE2EIT {
         var create=JSON.createObjectNode(); create.set("key",parentKey);
         create.set("children",JSON.createArrayNode().add(childKey));
         var plan=JSON.createObjectNode().set("creates",JSON.createArrayNode().add(create));
-        postForData(gateway()+"/api/access/role-resource-permission/apply-grant-plan",adminToken,
-            JSON.createObjectNode().put("roleTypeCode",ROLE_TYPE).put("roleExternalId",ROLE_EXTERNAL_ID).set("plan",plan));
+        applyGrantPlan(JSON.createObjectNode().put("roleTypeCode",ROLE_TYPE).put("roleExternalId",ROLE_EXTERNAL_ID).set("plan",plan));
         var check=JSON.createObjectNode().put("subjectTypeCode","LOCAL_USER").put("subjectExternalId",Long.toString(targetUserId))
             .put("resourceTypeCode","DEMO_REPORT_FIELD").put("resourceCode",fieldCode).put("operationCode","DATA_READ")
             .put("parentResourceTypeCode","DEMO_REPORT").put("parentResourceCode","persistent")
@@ -893,6 +904,7 @@ class ExampleBusinessFinalCheckE2EIT {
         var forbiddenChild=JSON.createObjectNode().put("parentPermissionId",isolatedParent).set("key",dataKey("DEMO_REPORT_FIELD",productCode,"DATA_READ","INSTANCE"));
         var forbiddenPlan=JSON.createObjectNode().set("creates",JSON.createArrayNode().add(forbiddenChild));
         var forbiddenBody=JSON.createObjectNode().put("roleTypeCode",ROLE_TYPE).put("roleExternalId",ROLE_EXTERNAL_ID).set("plan",forbiddenPlan);
+        forbiddenBody.put("expectedGrantVersion",grantVersion(ROLE_EXTERNAL_ID));
         assertThat(parseEnvelope(postEnvelope(gateway()+"/api/access/role-resource-permission/apply-grant-plan",adminToken,forbiddenBody.toString())).path("code").asInt()).isEqualTo(20080);
         awaitBusinessResult("/api/example/demo-data/page","{\"reportCode\":\"isolated-view\"}",r -> r.path("code").asInt()==30004,"foreign report field grant must be rejected before any data access");
         createDataGrant(dataKey("DEMO_REPORT_FIELD",isolated.path("resourceCode").asText(),"DATA_READ","INSTANCE"),isolatedParent);
@@ -1239,7 +1251,7 @@ class ExampleBusinessFinalCheckE2EIT {
             fieldCodes.get(report).forEach(code -> children.add(dataKey("DEMO_REPORT_FIELD",code,"DATA_READ","INSTANCE")));
             children.add(dataKey("DEMO_DATA_SCOPE",report.equals("assoc-a")?"region-r1":"region-r2","DATA_READ","INSTANCE"));
         }
-        postForData(gateway()+"/api/access/role-resource-permission/apply-grant-plan",adminToken,JSON.createObjectNode()
+        applyGrantPlan(JSON.createObjectNode()
             .put("roleTypeCode",ROLE_TYPE).put("roleExternalId",role).set("plan",JSON.createObjectNode().set("creates",creates)));
         String token=realLogin(username,created.path("initialPassword").asText());
         assertAssociationRows(token,"assoc-a",List.of("A","C")); assertAssociationRows(token,"assoc-b",List.of("B","D"));
@@ -1254,7 +1266,7 @@ class ExampleBusinessFinalCheckE2EIT {
         long parentId=0; for(var grant:grants) if(grant.path("resourceTypeCode").asText().equals("DEMO_REPORT") && grant.path("resourceCode").asText().equals("assoc-a")) parentId=grant.path("id").asLong();
         assertThat(parentId).isPositive();
         var child=JSON.createObjectNode().put("parentPermissionId",parentId).set("key",dataKey("DEMO_DATA_SCOPE","region-r1","DATA_READ","INSTANCE"));
-        postForData(gateway()+"/api/access/role-resource-permission/apply-grant-plan",adminToken,JSON.createObjectNode().put("roleTypeCode",ROLE_TYPE).put("roleExternalId",role)
+        applyGrantPlan(JSON.createObjectNode().put("roleTypeCode",ROLE_TYPE).put("roleExternalId",role)
             .set("plan",JSON.createObjectNode().set("creates",JSON.createArrayNode().add(child))));
         assertAssociationRows(token,"assoc-a",List.of("A","C"));
         var region=JSON.createObjectNode().put("resourceTypeCode","DEMO_DATA_SCOPE").put("code","region-r1").put("codeType","default").put("status",0);
@@ -1398,8 +1410,7 @@ class ExampleBusinessFinalCheckE2EIT {
     private static void removeDataGrant(long id) { dataGrantPlan(JSON.createArrayNode(),JSON.createArrayNode().add(id)); }
     private static void dataGrantPlan(JsonNode creates,JsonNode removes) {
         var plan=JSON.createObjectNode(); plan.set("creates",creates); plan.set("removes",removes);
-        postForData(gateway()+"/api/access/role-resource-permission/apply-grant-plan",adminToken,
-            JSON.createObjectNode().put("roleTypeCode",ROLE_TYPE).put("roleExternalId",ROLE_EXTERNAL_ID).set("plan",plan));
+        applyGrantPlan(JSON.createObjectNode().put("roleTypeCode",ROLE_TYPE).put("roleExternalId",ROLE_EXTERNAL_ID).set("plan",plan));
     }
     private static long dataGrantId(String type,String code,String operation,Long parent) {
         var rows=postForData(gateway()+"/api/access/role-resource-permission/list",adminToken,

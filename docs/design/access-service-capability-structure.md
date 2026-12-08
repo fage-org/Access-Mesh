@@ -3,7 +3,7 @@ doc_type: design
 title: access-service 能力包结构与两域融合
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-07（T-ACCESS-170：菜单双轨对移除，projection 包增 ProjectionCleanupDomainService）；此前 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
+last_reviewed: 2026-12-07（T-ACCESS-171：grant/resource 包登记授权版本与统一资源删除入口类）；此前 2026-12-07（T-ACCESS-170：菜单双轨对移除，projection 包增 ProjectionCleanupDomainService）；此前 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
 ---
 
 # access-service 能力包结构与两域融合
@@ -248,12 +248,12 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 | permission.controller.PermissionGrantController | grant.controller | |
 | permission.dto.req：ApplyGrantPlanReq、RolePermissionListReq、SubPermAllowedTypesReq；resp：RolePermissionItemResp、RolePermissionItemsResp、SubPermAllowedTypesResp | grant.dto | |
 | permission.service.PermissionGrantAppService/Impl | grant.service | |
-| permission.service.domain：PermissionGrantDomainService、PermissionGrantPlanDomainService、GrantOriginDomainService（各含 Impl） | grant.service.domain | AUTHORITY_ROOT 种子（seedGrants）同链 |
+| permission.service.domain：PermissionGrantDomainService、PermissionGrantPlanDomainService、GrantOriginDomainService（各含 Impl） | grant.service.domain | AUTHORITY_ROOT 种子（seedGrants）同链；同包 `RoleGrantVersionDomainService/Impl` 与 `RoleGrantVersionMapper` 承载授权版本读写（T-ACCESS-171） |
 | permission.entity.RoleResourcePermission + Mapper | grant | |
 | permission.enums：GrantSource、TargetMode | grant.enums | TargetMode 已随 T-PERM-092 旧执行体删除 |
 | permission.util.DatabaseExceptionSupport | grant.util | 唯一消费方 GrantPlanDomainServiceImpl |
 
-表：`role_resource_permission`。
+表：`role_resource_permission`、`role_grant_version`（授权版本，T-ACCESS-171）。
 
 #### resource
 
@@ -263,7 +263,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 | permission.dto.req：ResourceListReq、ResourceMoveReq、ResourceDetailReq、ResourceResolveKey、ResourceResolveRequest、ResourceTreeReq、DependencyListReq、ResourceDependencyCheckReq、ApiMappingAddReq、ApiMappingListReq、ApiMappingUpdateReq、ServiceConfigReq、ServiceConfigGetReq、ServiceConfigApisReq、ServiceConfigSyncReq | resource.dto.req | |
 | permission.dto.resp：ResourceResp、ResourceTreeResp、ResourceDependencyResp、DependencyCycleCheckResp、ApiMappingResp、ServiceConfigResp、ServiceConfigSyncResp | resource.dto.resp | |
 | permission.service：ResourceManageAppService/Impl、ResourceEntitySyncAppService/Impl（sync 执行层）、ServiceConfigAppService/Impl、ServiceSyncAppService/Impl、DependencyAppService/Impl | resource.service | |
-| permission.service.domain：ResourceEntityDomainService/Impl、MappingSyncHandler/Impl、ResourceSyncHandler/Impl | resource.service.domain | |
+| permission.service.domain：ResourceEntityDomainService/Impl、MappingSyncHandler/Impl、ResourceSyncHandler/Impl | resource.service.domain | 同包 `ResourceDeletionDomainService/Impl` 为统一资源删除入口（T-ACCESS-171） |
 | permission.entity：ResourceEntity、ResourceApiMapping、ResourceDependency、**ServiceConfig** + 4 Mapper | resource | 裁决 3 |
 
 表：`resource_entity`、`resource_association`（专属实例归属与通用类型引用）、`resource_api_mapping`、`resource_dependency`、`service_config`、`permission_dependency_declaration`、`service_manifest_sync`（依赖声明与服务发布状态，T-PERM-071）。关系领域及 Mapper 留在 resource，类型与授权消费者经领域接口访问，不新增跨能力 Mapper 依赖。

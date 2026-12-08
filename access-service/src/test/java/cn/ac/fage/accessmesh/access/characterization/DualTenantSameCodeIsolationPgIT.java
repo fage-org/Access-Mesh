@@ -247,7 +247,7 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
 
         // —— 阶段 5：跨写——tenant 1 产品通道对同码资源授权，必须命中 tenant 1 资源行 ——
         JsonNode grantItems = postAsAdmin("/api/access/role-resource-permission/apply-grant-plan", adminUserId,
-                grantPlan(sameRoleExternalId, sameResourceCode))
+                grantPlan(TENANT_A, sameRoleExternalId, sameResourceCode))
             .path("items");
         assertThat(grantItems.isArray() && grantItems.size() == 1)
             .as("tenant 1 同码授权必须经产品通道成功（同码资源在 tenant 1 可解析）：%s", grantItems).isTrue();
@@ -320,7 +320,7 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
     // ===== 请求构造 =====
 
     /** tenant 1 实例级授权计划（SERVICE:VIEW@同码资源）。 */
-    private ObjectNode grantPlan(String roleExternalId, String resourceCode) {
+    private ObjectNode grantPlan(Long tenantId, String roleExternalId, String resourceCode) {
         var key = JSON.objectNode();
         key.put("resourceTypeCode", "SERVICE");
         key.put("resourceCode", resourceCode);
@@ -339,6 +339,7 @@ class DualTenantSameCodeIsolationPgIT extends SharedPgItBase {
         req.putNull("domainCode");
         req.put("roleTypeCode", "BASIC_ROLE");
         req.put("roleExternalId", roleExternalId);
+        req.put("expectedGrantVersion", grantVersionOf(jdbc, tenantId, "BASIC_ROLE", roleExternalId));
         req.set("plan", plan);
         return req;
     }

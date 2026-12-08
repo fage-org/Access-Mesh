@@ -18,6 +18,7 @@ import cn.ac.fage.accessmesh.access.resource.mapper.ResourceApiMappingMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ServiceConfigMapper;
 import cn.ac.fage.accessmesh.access.resource.service.ResourceManageAppService;
 import cn.ac.fage.accessmesh.access.resource.service.ServiceConfigAppService;
+import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceSyncHandler;
 import cn.ac.fage.accessmesh.access.sync.guard.SyncTypeGuard;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
@@ -58,6 +59,7 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
     private final ResourceSyncHandler resourceSyncHandler;
     private final TypeResolutionService typeResolutionService;
     private final ResourceManageAppService resourceManageAppService;
+    private final ResourceDeletionDomainService resourceDeletionDomainService;
 
     /**
      * 构造函数注入依赖
@@ -71,6 +73,7 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
      * @param resourceManageAppService 资源管理应用服务（apis 复用映射列表的门禁与资源字段补全）
      * @param locks                    资源树写锁
      * @param serviceCredentials       服务删除时批量退役凭证
+     * @param resourceDeletionDomainService 统一资源删除入口（服务删除清理依赖发布足迹，T-ACCESS-171）
      */
     public ServiceConfigAppServiceImpl(ServiceConfigMapper serviceConfigMapper,
                                         QueryGate queryGate,
@@ -79,7 +82,9 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
                                         ResourceSyncHandler resourceSyncHandler,
                                         TypeResolutionService typeResolutionService,
                                         ResourceManageAppService resourceManageAppService, TreeWriteLockSupport locks,
-                                        ServiceCredentialDomainService serviceCredentials) {
+                                        ServiceCredentialDomainService serviceCredentials,
+                                        ResourceDeletionDomainService resourceDeletionDomainService) {
+        this.resourceDeletionDomainService = resourceDeletionDomainService;
         this.serviceConfigMapper = serviceConfigMapper;
         this.serviceCredentials = serviceCredentials;
         this.locks = locks;
@@ -349,7 +354,11 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
             deletedResources = 0;
         }
 
-        // 级联③：Gateway 本地快照失效广播（映射已变，perm 未变不 markRoles）
+        // 级联③：该服务的依赖发布足迹（manifest 状态行、依赖声明、编译图）同事务清理，并重算受影响
+        // 角色 AUTO_DEP（T-ACCESS-171）；置于资源级联之后——被删资源先收缩其参与的依赖边，重算在最终图上执行
+        resourceDeletionDomainService.deleteServiceDependencies(tenantId, serviceCodes);
+
+        // 级联④：Gateway 本地快照失效广播（映射已变）；授权行与 AUTO_DEP 变化的角色失效由上述两级级联自行登记
         PermissionChangeContext.markServiceCodes(tenantId, serviceCodes);
     }
 

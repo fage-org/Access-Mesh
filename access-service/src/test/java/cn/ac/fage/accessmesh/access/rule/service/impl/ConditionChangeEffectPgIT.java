@@ -174,6 +174,7 @@ class ConditionChangeEffectPgIT extends SharedPgItBase {
         req.putNull("domainCode");
         req.put("roleTypeCode", "BASIC_ROLE");
         req.put("roleExternalId", roleExternalId);
+        req.put("expectedGrantVersion", grantVersionOf(jdbc, TENANT, "BASIC_ROLE", roleExternalId));
         req.set("plan", plan);
         return req;
     }

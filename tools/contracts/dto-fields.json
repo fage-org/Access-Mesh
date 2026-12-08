@@ -20,6 +20,46 @@
     ]
   },
   {
+    "name": "RolePermissionItemsResp",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "perm-sdk/perm-common/src/main/java/cn/ac/fage/accessmesh/perm/common/dto/resp/RolePermissionItemsResp.java",
+        "name": "RolePermissionItemsResp"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/permission-grant.ts",
+        "name": "RolePermissionItemsResp"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "RolePermissionItemsResp"
+      }
+    ]
+  },
+  {
+    "name": "ApplyGrantPlanReq",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/grant/dto/req/ApplyGrantPlanReq.java",
+        "name": "ApplyGrantPlanReq"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/permission-grant.ts",
+        "name": "ApplyGrantPlanReq"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "ApplyGrantPlanReq"
+      }
+    ]
+  },
+  {
     "name": "TypeDefinitionResp",
     "targets": [
       {

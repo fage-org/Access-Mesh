@@ -99,6 +99,8 @@ async function handlePreviewImpact() {
         domainCode: null,
         roleTypeCode: context.roleTypeCode,
         roleExternalId: context.roleExternalId,
+        // 请求与保存同构，版本随基线携带；预览只读，不据此拒绝
+        expectedGrantVersion: grantStore.grantVersion,
         plan
       }
     });

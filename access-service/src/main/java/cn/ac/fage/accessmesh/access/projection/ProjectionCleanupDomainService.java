@@ -5,8 +5,8 @@ import java.util.Set;
 /**
  * 本地投影实体软删的统一级联清理（T-ACCESS-170，重构方案 §4.1）。
  * <p>
- * 凡软删 {@code USER}、{@code ORG}、{@code ROLE} 投影实体（本地投影实体，以及外部主体的 USER 投影行），
- * 调用方在同一事务内、持有入口所需的
+ * 凡软删 {@code USER}、{@code ORG}、{@code ROLE} 投影实体（本地投影实体、外部主体的 USER 投影行，以及
+ * 经同步通道删除的外部角色的 ROLE 投影行，T-ACCESS-171），调用方在同一事务内、持有入口所需的
  * 树写锁（含 RESOURCE_ENTITY——回收授权行前取得）后调用本服务，统一执行：
  * </p>
  * <ol>
@@ -16,8 +16,8 @@ import java.util.Set;
  *   <li>登记受影响角色、用户的缓存失效（afterCommit 由 {@code @PermissionChange} AOP 处理）。</li>
  * </ol>
  * <p>
- * 事务边界在调用方 AppService；本服务不声明独立事务。受影响角色的授权乐观锁版本递增
- * （{@code role_grant_version}）在 T-ACCESS-171 建表后接入同一事务。
+ * 事务边界在调用方 AppService；本服务不声明独立事务。持有目标侧授权行的受影响角色，其授权乐观锁版本
+ * （{@code role_grant_version}）由授权事实门面在同一事务递增（T-ACCESS-171）。
  * </p>
  */
 public interface ProjectionCleanupDomainService {
@@ -52,7 +52,7 @@ public interface ProjectionCleanupDomainService {
     void cleanupOrgProjection(Long tenantId, Long sysOrgId, Integer orgType);
 
     /**
-     * 软删功能角色投影：软删指向被删角色的 {@code user_role} 绑定行、被删角色持有的授权与指向
+     * 软删角色投影（本地功能角色与外部角色）：软删指向被删角色的 {@code user_role} 绑定行、被删角色持有的授权与指向
      * {@code resource_entity(ROLE)} 行的授权，再软删投影行。角色事实行的软删由调用方负责。
      *
      * @param tenantId 租户ID

@@ -53,7 +53,8 @@ public interface PermissionGrantPlanDomainService {
      * uk_role_resource_permission 误报 20033）。
      * 仅限种子类写入调用方（bootstrap / 类型生命周期钩子）；通用授权链禁止经本入口
      * 绕过委托校验（architecture §14.1/§14.2，种子类写入措辞随 T-PERM-062 扩为
-     * 「bootstrap / 类型首授」）。
+     * 「bootstrap / 类型首授」）。种子行实际落库时同事务递增接收角色的授权版本
+     * （T-ACCESS-171），全部跳过时不递增。
      * </p>
      *
      * @param tenantId 租户ID

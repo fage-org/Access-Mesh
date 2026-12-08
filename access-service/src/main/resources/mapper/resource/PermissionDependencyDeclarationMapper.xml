@@ -59,4 +59,10 @@
         WHERE tenant_id=#{tenantId} AND source_service=#{service} AND delete_flag=0 AND id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     </update>
+    <!-- 服务删除：整 Scope 软删这些服务的依赖声明（T-ACCESS-171） -->
+    <update id="softDeleteByServices">
+        UPDATE permission_dependency_declaration SET delete_flag=id,deleted_at=#{now},updated_at=#{now}
+        WHERE tenant_id=#{tenantId} AND delete_flag=0 AND source_service IN
+        <foreach collection="services" item="service" open="(" separator="," close=")">#{service}</foreach>
+    </update>
 </mapper>

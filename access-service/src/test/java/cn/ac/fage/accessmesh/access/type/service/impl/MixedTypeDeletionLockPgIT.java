@@ -129,6 +129,59 @@ class MixedTypeDeletionLockPgIT {
         }
     }
 
+    @Test
+    void pureUserTypeDeletionMustWaitForInFlightAuthorizationWrite() throws Exception {
+        // T-ACCESS-171：纯 user_type 删除的授权级联（授权行软删与角色授权版本递增）隶属 RESOURCE_ENTITY
+        // 锁域，与授权写入口互斥。旧实现（不取该锁）下删除线程不会走到取锁处，取锁闸门等待失败，本用例必红
+        when(gate.getDeniedResourceCodes(anyLong(), anyLong(), any(), any(), any())).thenReturn(Set.of());
+        long userType = insertType("user_type", "LOCK_PURE_USER_TYPE", 923);
+        CountDownLatch resourceHeld = new CountDownLatch(1);
+        CountDownLatch deletionAtLock = new CountDownLatch(1);
+        CountDownLatch continueAuthorization = new CountDownLatch(1);
+        AtomicBoolean deletionPassedLock = new AtomicBoolean(false);
+        doAnswer(invocation -> {
+            if (Thread.currentThread().getName().equals("pure-type-deletion")) {
+                deletionAtLock.countDown();
+                Object acquired = invocation.callRealMethod();
+                deletionPassedLock.set(true);
+                return acquired;
+            }
+            return invocation.callRealMethod();
+        }).when(locks).lockTreeWrites(anyLong(), any());
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var authorization = pool.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+                // 镜像授权写入口：apply-grant-plan 在 RESOURCE_ENTITY 锁内完成授权行写入与版本递增
+                locks.lockTreeWrites(1L, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+                resourceHeld.countDown();
+                await(continueAuthorization);
+                return true;
+            }));
+            try {
+                await(resourceHeld);
+                var deletion = pool.submit(() -> {
+                    Thread.currentThread().setName("pure-type-deletion");
+                    service.deleteTypesByIds(1L, List.of(userType), 100L);
+                });
+                await(deletionAtLock);
+                // 授权写事务仍持锁：删除停在真实取锁处，尚未越过锁、类型行未软删
+                assertThat(deletionPassedLock).isFalse();
+                assertThat(deletion.isDone()).isFalse();
+                assertThat(jdbc.queryForObject("SELECT delete_flag FROM type_definition WHERE id = ?",
+                        Long.class, userType)).isZero();
+                continueAuthorization.countDown();
+                assertThat(authorization.get(20, TimeUnit.SECONDS)).isTrue();
+                deletion.get(20, TimeUnit.SECONDS);
+                // 持锁事务结束后删除继续并完成
+                assertThat(deletionPassedLock).isTrue();
+                assertThat(jdbc.queryForObject("SELECT delete_flag FROM type_definition WHERE id = ?",
+                        Long.class, userType)).isNotZero();
+            } finally {
+                continueAuthorization.countDown();
+            }
+        }
+    }
+
     private long insertType(String key, String code, int value) {
         return jdbc.queryForObject("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name) VALUES (1,?,?,?,?) RETURNING id",
                 Long.class, key, code, value, code);

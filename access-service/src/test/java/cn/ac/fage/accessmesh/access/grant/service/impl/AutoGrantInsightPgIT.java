@@ -86,6 +86,8 @@ class AutoGrantInsightPgIT {
 
     @Autowired private JdbcTemplate jdbc;
     @MockitoSpyBean private QueryGate engine;
+    @Autowired private cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService grantVersionTypeResolution;
+    @Autowired private cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
 
     @BeforeEach void allowManagement() {
         doReturn(true).when(engine).hasPermissionByCode(anyLong(), any(), anyString(), any(), anyString());
@@ -293,7 +295,7 @@ class AutoGrantInsightPgIT {
         grantTo(f, "a", "VIEW", null);
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(),
+            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()),
                 new ApplyGrantPlanReq.GrantPlan(null, null, List.of(manualPermId(f, "a", VIEW)))), 1));
         // removed 全集 {b:READ, c:VIEW} 超预算 1：分组完整数不受截断影响（removedTotal=2 而非输出数 1）
         assertThat(resp.truncated()).isTrue();
@@ -311,7 +313,7 @@ class AutoGrantInsightPgIT {
         publish(f, dep(f, "db", "d", "b", "VIEW", "READ"));
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), new ApplyGrantPlanReq.GrantPlan(
+            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()), new ApplyGrantPlanReq.GrantPlan(
                 List.of(new ApplyGrantPlanReq.CreateItem(new ApplyGrantPlanReq.GrantRecordKey(
                     f.code(), "d", "default", "VIEW", ScopeMode.INSTANCE, null, inline("pv-inline"), null),
                     null, null)), null, null)), null));
@@ -350,7 +352,7 @@ class AutoGrantInsightPgIT {
             f.roleId(), resourceId(f, "d"), f.type(), READ);
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), new ApplyGrantPlanReq.GrantPlan(
+            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()), new ApplyGrantPlanReq.GrantPlan(
                 List.of(new ApplyGrantPlanReq.CreateItem(new ApplyGrantPlanReq.GrantRecordKey(
                     f.code(), "b", "default", "READ", ScopeMode.INSTANCE, null, null, null), null, null)),
                 null, null)), null));
@@ -445,14 +447,14 @@ class AutoGrantInsightPgIT {
         // 种子 a:VIEW 绑定条件 C1 → AUTO b:READ/C1（同一预览事务内 view 装载与 prepare 再装载
         // 同语句命中 SESSION 一级缓存返回同一批实例——before 快照不可被计划构建污染）
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
-        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(),
+        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()),
             new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                 new ApplyGrantPlanReq.GrantRecordKey(f.code(), "a", "default", "VIEW",
                     ScopeMode.INSTANCE, oldCode, null, null), null, null)), null, null)));
         long permissionId = manualPermId(f, "a", VIEW);
 
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), new ApplyGrantPlanReq.GrantPlan(
+            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()), new ApplyGrantPlanReq.GrantPlan(
                 null, List.of(new ApplyGrantPlanReq.UpdateItem(permissionId, null, newCode, null)), null)), null));
 
         assertThat(resp.driftDetected()).isFalse();
@@ -512,7 +514,7 @@ class AutoGrantInsightPgIT {
 
     private void grantTo(Fixture f, String resourceCode, String operationCode, ApplyGrantPlanReq.InlineConditionDef inlineCondition) {
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
-        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(),
+        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()),
             new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                 new ApplyGrantPlanReq.GrantRecordKey(f.code(), resourceCode, "default", operationCode,
                     ScopeMode.INSTANCE, null, inlineCondition, null), null, null)), null, null)));
@@ -521,7 +523,7 @@ class AutoGrantInsightPgIT {
     private GrantPlanPreviewResp previewRemove(Fixture f, long permissionId) {
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         return grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(),
+            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()),
                 new ApplyGrantPlanReq.GrantPlan(null, null, List.of(permissionId))), null));
     }
 
@@ -565,5 +567,11 @@ class AutoGrantInsightPgIT {
 
     private long conditionCount(Fixture f, String name) {
         return jdbc.queryForObject("SELECT count(*) FROM permission_condition WHERE tenant_id=1 AND name=? AND delete_flag=0", Long.class, name);
+    }
+
+    /** 目标角色的当前授权版本：提交授权计划时作为期望版本携带（T-ACCESS-171）。 */
+    private long grantVersion(String roleTypeCode, String roleExternalId) {
+        return roleGrantVersionDomainService.currentVersion(1L,
+            grantVersionTypeResolution.resolveRoleId(1L, roleTypeCode, roleExternalId, null));
     }
 }

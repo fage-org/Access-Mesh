@@ -9,7 +9,6 @@ import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceCreateReq;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceApiMappingMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
-import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
@@ -71,7 +70,7 @@ class ResourceBatchCreateCompositeIdentityPgIT extends SharedPgItBase {
     @Autowired
     private DomainClassifyService domainClassifyService;
     @Autowired
-    private RoleResourcePermissionDomainService rolePermDomainService;
+    private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletionDomainService;
     @Autowired
     private cn.ac.fage.accessmesh.access.resource.service.domain.ServiceConfigDomainService serviceConfigDomainService;
     @Autowired
@@ -90,14 +89,14 @@ class ResourceBatchCreateCompositeIdentityPgIT extends SharedPgItBase {
         return new ResourceManageAppServiceImpl(resourceEntityMapper, resourceApiMappingMapper,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.mapper.ServiceConfigMapper.class),
             resourceEntityDomainService, typeResolutionService, domainClassifyService,
-            engine, rolePermDomainService,
-            mock(cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.class),
+            engine,
             new cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard(
                 typeDefinitionMapper, serviceConfigDomainService, resourceEntityDomainService,
                 JsonMapper.builder().configureForJackson2().build()),
             mock(TreeWriteLockSupport.class), admMappingWriter, admOperations,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class),
-            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService.class));
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService.class),
+            resourceDeletionDomainService);
     }
 
     @BeforeEach

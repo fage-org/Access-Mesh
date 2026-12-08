@@ -217,6 +217,8 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
 // CacheService.evictAfterCommit 等）可封装使用。
 // 已删除 permissionVersionDomainService.increment（审计 S-001 / design-review §A'-3），
 // 缓存失效改由 Redis pub/sub 主动广播 PermInvalidateEvent + TTL 兜底。
+// 注：role_grant_version（T-ACCESS-171）是授权页乐观并发控制的版本，与缓存失效无关——
+// 随授权行写入在改权事务内递增（见本节末「授权行写入边界」），不广播、不登记缓存失效。
 // T-PERM-018（2026-06-20）缓存下沉：INTERFACE_SNAPSHOT(L2)/permissionVersion/notModified 已移除，
 // engine forUserView 激活 ROLE_PERM_SNAPSHOT 读缓存（per-role 精确失效）；事件载荷扩展 serviceCodes。
 //
@@ -224,11 +226,12 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
 @Override
 @Transactional(rollbackFor = Exception.class)
 @PermissionChange
-public List<RolePermissionItemResp> applyGrantPlan(Long tenantId, ApplyGrantPlanReq req) {
+public RolePermissionItemsResp applyGrantPlan(Long tenantId, ApplyGrantPlanReq req) {
     // ... 业务逻辑 ...
     // 登记受影响范围（mark 方法在未绑定时 no-op，越界调用安全）
     PermissionChangeContext.markRoles(tenantId, roleId);
-    return toItemRespList(...);
+    // 响应 = 完整持久化结果 + 保存后的授权版本（条目与 grantVersion，契约 §11.4）
+    return new RolePermissionItemsResp(toItemRespList(...), roleGrantVersionDomainService.currentVersion(tenantId, roleId));
 }
 // AOP afterCommit 自动执行（框架侧 PermissionChangeAspect.flush）：
 //   subjectDomainService.invalidateRoleCacheByRoles(tenantId, roleIds);  // roleIds（批量反查受影响用户）
@@ -259,6 +262,12 @@ if (TransactionSynchronizationManager.isSynchronizationActive()) {
 cacheService.evict(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, tenantId, roleId);
 // 如果后续回滚，缓存已被错误清理
 ```
+
+**MUST** 授权行（`role_resource_permission`）的写入只出现在与授权版本联动的三类之内，新增改权路径复用这三类、不新增直写方（架构测试 `GrantRowWriteBoundaryTest` 双向锁定）：
+
+- 新增、更新手动授权行经授权计划（`PermissionGrantPlanDomainService`）；删除既有授权行一律经授权事实门面 `RoleResourcePermissionDomainService`（`softDeleteBatch`，软删前盘点归属角色并同事务递增其 `role_grant_version`；回收指向某些资源行的授权行及其子权限用 `recycleGrantsOnResources`，资源删除与投影实体删除共用这一处实现）；AUTO_DEP 行只经自动授权物化 `AutoGrantMaterializationDomainService.recompute` 增删。新增直写方而不接入版本递增，授权页会按旧版本静默覆写他人已提交的授权变更（T-ACCESS-171，[重构方案 §6.1](../../docs/design/iam-architecture-refactoring-design.md#s6-1-grant-version)）。
+- 授权版本隶属 `RESOURCE_ENTITY` 锁域：条件递增与批量递增都在调用方已持该锁的事务内完成（含类型删除的 TYPE_DEFINITION 投影级联——`deleteTypesByIds` 对全部类型键取该锁），任何持该锁的入口不得更新 `abstract_role` 行。
+- 资源行软删只经 `ResourceDeletionDomainService`（授权行、关系行、依赖收缩与 AUTO_DEP 重算随行生效，`ResourceSoftDeleteBoundaryTest` 锁定）；USER/ORG/ROLE 投影实体删除只经 `ProjectionCleanupDomainService`。两个入口内部的读取与盘点都在调用方所持的锁内完成、盘点先于首个写入（同步通道在待删集确定后才取 `RESOURCE_ENTITY` 锁；[重构方案 §4.1](../../docs/design/iam-architecture-refactoring-design.md#module-3-subject-org-role) 与 §5.1）。
 
 ## 6. 批量实体加载
 

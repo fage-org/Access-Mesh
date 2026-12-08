@@ -219,6 +219,30 @@ public class DependencyCompilationDomainService {
     }
 
     /**
+     * 服务删除：清理该服务的依赖发布足迹并返回受影响实体（T-ACCESS-171）。
+     * 足迹 = {@code permission_dependency_declaration} 整 Scope、{@code resource_dependency} 编译边与
+     * {@code service_manifest_sync} 状态行；受影响实体 = 清理前这些服务编译边的端点，
+     * 供调用方定位 AUTO_DEP 重算角色（物化重算在足迹清理之后执行，推导不再经过被删服务的边）。
+     */
+    public Set<Long> servicesDeleted(Long tenantId, Set<String> serviceCodes, LocalDateTime now) {
+        if (serviceCodes == null || serviceCodes.isEmpty()) return new HashSet<>();
+        Set<Long> affected = new HashSet<>();
+        for (ResourceDependency edge : edgeMapper.selectByTenantId(tenantId)) {
+            if (serviceCodes.contains(edge.getOwnerServiceCode())) {
+                affected.add(edge.getResourceEntityId());
+                affected.add(edge.getDependsOnResourceEntityId());
+            }
+        }
+        List<String> services = serviceCodes.stream().sorted().toList();
+        SqlBatches.forEach(services, batch -> {
+            declarationMapper.softDeleteByServices(tenantId, batch, now);
+            edgeMapper.softDeleteByOwnerServices(tenantId, batch, now);
+            stateMapper.softDeleteByServices(tenantId, batch, now);
+        });
+        return affected;
+    }
+
+    /**
      * 类型/所有权/操作定义变更：重编译受影响声明并替换图；返回受影响实体
      * （受影响服务新旧边端点并集），供调用方定位 AUTO_DEP 重算角色（T-PERM-072）。
      */

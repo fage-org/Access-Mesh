@@ -117,7 +117,7 @@ public class ServiceSyncAppServiceImpl implements ServiceSyncAppService {
         SyncResult result = strategy.execute(context, resourceSyncHandler, mappingSyncHandler);
 
         // sync 改变 API mapping/资源 → 影响 Gateway 本地快照构建，广播 serviceCode（perm 未变，不 markRoles）
-        // cleanupOrphanedResources 仅软删 resource 不软删 perm，perm 未变不致 ROLE_PERM_SNAPSHOT 陈旧
+        // 孤儿资源清理经统一资源删除入口，受影响角色的失效由入口自行登记（T-ACCESS-171）
         PermissionChangeContext.markServiceCodes(tenantId, req.serviceCode());
 
         return result.toResponse();

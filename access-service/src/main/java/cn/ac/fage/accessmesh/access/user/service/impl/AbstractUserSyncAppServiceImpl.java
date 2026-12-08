@@ -1,6 +1,11 @@
 package cn.ac.fage.accessmesh.access.user.service.impl;
 
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
+import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
+import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
+import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
+import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
+import cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService;
 
 import cn.ac.fage.accessmesh.common.exception.SystemException;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.SyncResultResp;
@@ -29,8 +34,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -57,6 +64,8 @@ public class AbstractUserSyncAppServiceImpl implements AbstractUserSyncAppServic
     private final LocalProjectionGuard localProjectionGuard;
     private final SyncTypeGuard syncTypeGuard;
     private final SubjectDomainService subjects;
+    private final TreeWriteLockSupport locks;
+    private final ProjectionCleanupDomainService projectionCleanup;
 
     public AbstractUserSyncAppServiceImpl(SyncMetadataDomainService syncMetadataDomainService,
                                           TypeResolutionService typeResolutionService,
@@ -64,7 +73,9 @@ public class AbstractUserSyncAppServiceImpl implements AbstractUserSyncAppServic
                                           ObjectMapper objectMapper,
                                           LocalProjectionGuard localProjectionGuard,
                                           SyncTypeGuard syncTypeGuard,
-                                          SubjectDomainService subjects) {
+                                          SubjectDomainService subjects,
+                                          TreeWriteLockSupport locks,
+                                          ProjectionCleanupDomainService projectionCleanup) {
         this.syncMetadataDomainService = syncMetadataDomainService;
         this.typeResolutionService = typeResolutionService;
         this.abstractUserMapper = abstractUserMapper;
@@ -72,10 +83,13 @@ public class AbstractUserSyncAppServiceImpl implements AbstractUserSyncAppServic
         this.localProjectionGuard = localProjectionGuard;
         this.syncTypeGuard = syncTypeGuard;
         this.subjects = subjects;
+        this.locks = locks;
+        this.projectionCleanup = projectionCleanup;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @PermissionChange
     public SyncResultResp sync(Long tenantId, AbstractUserSyncReq req, HttpServletRequest httpRequest) {
         // 1. 服务身份校验（身份由认证链从凭证行派生；X-Service-Code 自报头不参与判定）
         if (!SyncAuthVerifier.verify(req.sourceService(), httpRequest)) {
@@ -146,6 +160,7 @@ public class AbstractUserSyncAppServiceImpl implements AbstractUserSyncAppServic
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @PermissionChange
     public SyncResultResp fullSync(Long tenantId, AbstractUserFullSyncReq req, HttpServletRequest httpRequest) {
         // 1. 服务身份校验（身份由认证链从凭证行派生；X-Service-Code 自报头不参与判定）
         if (!SyncAuthVerifier.verify(req.scope().sourceService(), httpRequest)) {
@@ -269,9 +284,7 @@ public class AbstractUserSyncAppServiceImpl implements AbstractUserSyncAppServic
                     scopeKeyHash, md.getBusinessKeyHash(), STATUS_DELETED);
             deactivated++;
         }
-        if (!deactivateTargetIds.isEmpty()) {
-            abstractUserMapper.softDeleteBatch(tenantId, deactivateTargetIds, LocalDateTime.now());
-        }
+        deleteSubjects(tenantId, deactivateTargetIds, LocalDateTime.now());
 
         return SyncResultBuilder.fullSync(applied, stale, failed, deactivated, itemResults);
     }
@@ -298,6 +311,33 @@ public class AbstractUserSyncAppServiceImpl implements AbstractUserSyncAppServic
     }
 
     /**
+     * 删除外部主体（单条 DELETE 与全量差异校准共用，Q-095）：与经管理入口删除同一业务结果——
+     * 主体行与 {@code user_role} 绑定行软删，指向 USER 投影行的目标侧授权回收与投影行软删经统一
+     * 投影清理完成，受影响用户登记失效。调用方已持主体事务锁。
+     * <p>
+     * {@code RESOURCE_ENTITY} 锁只在本方法取、且先于首个写入：统一清理会软删指向 USER 投影行的
+     * 目标侧授权，须与授权写入口（持该锁）互斥；不删除的同步（UPSERT / DISABLE、无缺失项的全量）
+     * 不取这把锁，也就不与授权写入口互斥。锁前的主体读取由主体事务锁保护——全部主体写入口都持它，
+     * 授权写入口不改主体行，所以这把锁取得晚不会读到会被并发改写的主体事实。
+     * </p>
+     */
+    private void deleteSubjects(Long tenantId, Collection<Long> subjectUserIds, LocalDateTime now) {
+        if (subjectUserIds == null || subjectUserIds.isEmpty()) {
+            return;
+        }
+        locks.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        List<Long> ids = new ArrayList<>(new LinkedHashSet<>(subjectUserIds));
+        SqlBatches.forEach(ids, batch -> abstractUserMapper.softDeleteBatch(tenantId, batch, now));
+        List<Long> bindingIds = new ArrayList<>();
+        SqlBatches.forEach(ids, batch -> subjects
+                .selectValidUserRolesByUserIds(tenantId, new LinkedHashSet<>(batch))
+                .forEach(binding -> bindingIds.add(binding.getId())));
+        SqlBatches.forEach(bindingIds, batch -> subjects.softDeleteUserRolesBatch(tenantId, batch, now));
+        projectionCleanup.cleanupSubjectUserProjections(tenantId, new LinkedHashSet<>(ids));
+        PermissionChangeContext.markUsers(tenantId, new LinkedHashSet<>(ids));
+    }
+
+    /**
      * 与 {@link #applyToTarget} 相同但接受调用方已批量加载的 {@code existing}，避免单条 select。
      * 用于 full-sync 阶段 C。
      */
@@ -306,9 +346,7 @@ public class AbstractUserSyncAppServiceImpl implements AbstractUserSyncAppServic
                                             String name, Boolean enabled, String extra,
                                             AbstractUser existing, LocalDateTime now) {
         if (OP_DELETE.equals(operation)) {
-            if (existing != null) {
-                abstractUserMapper.softDeleteBatch(tenantId, List.of(existing.getId()), now);
-            }
+            deleteSubjects(tenantId, existing == null ? List.of() : List.of(existing.getId()), now);
             return null;
         }
 

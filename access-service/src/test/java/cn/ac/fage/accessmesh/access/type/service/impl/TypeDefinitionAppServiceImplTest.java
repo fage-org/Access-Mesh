@@ -1086,6 +1086,44 @@ class TypeDefinitionAppServiceImplTest {
         verify(subjectDomainService, never()).findRoleTypesWithValidRows(anyLong(), any());
     }
 
+    @Test
+    void shouldTakeResourceLockBeforeGrantCascadeWhenDeletingUserType() {
+        // T-ACCESS-171：纯 user_type 删除的 TYPE_DEFINITION 投影级联（授权行软删与角色授权版本递增）
+        // 隶属 RESOURCE_ENTITY 锁域，取锁先于授权引用读取；旧实现（不取该锁）下本用例必红
+        when(engine.getDeniedResourceCodes(anyLong(), anyLong(), any(), any(), any()))
+            .thenReturn(java.util.Set.of());
+        TypeDefinition contractor = new TypeDefinition();
+        contractor.setId(9L);
+        contractor.setTenantId(1L);
+        contractor.setTypeKey("user_type");
+        contractor.setTypeCode("CONTRACTOR");
+        contractor.setTypeValue(5);
+        contractor.setIsSystem(false);
+        when(typeDefinitionMapper.selectValidByIds(1L, java.util.Set.of(9L))).thenReturn(java.util.List.of(contractor));
+        when(subjectDomainService.findUserTypesWithValidRows(1L, java.util.Set.of(5)))
+            .thenReturn(java.util.Set.of());
+        when(localProjectionDomainService.findTypeDefinitionResourceIds(1L, java.util.Set.of("user_type:CONTRACTOR")))
+            .thenReturn(java.util.List.of(88L));
+        when(rolePermMapper.selectRoleIdsByResourceIds(1L, java.util.List.of(88L)))
+            .thenReturn(java.util.Set.of(5L));
+        when(apiMappingMapper.selectByResourceEntityIds(1L, java.util.Set.of(88L)))
+            .thenReturn(java.util.List.of());
+        when(rolePermMapper.selectValidPermIdsByResourceIds(1L, java.util.List.of(88L)))
+            .thenReturn(java.util.List.of(77L));
+
+        service.deleteTypesByIds(1L, java.util.List.of(9L), 100L);
+
+        // 取锁 → 授权引用读取 → 类型行 → 投影行 → 授权行
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(
+            treeWriteLockSupport, rolePermMapper, resourceEntityDomainService, typeDefinitionMapper);
+        order.verify(treeWriteLockSupport).lockTreeWrites(1L,
+            cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        order.verify(rolePermMapper).selectRoleIdsByResourceIds(1L, java.util.List.of(88L));
+        order.verify(typeDefinitionMapper).softDeleteBatch(eq(1L), any(), any());
+        order.verify(resourceEntityDomainService).softDeleteBatch(eq(1L), eq(java.util.List.of(88L)), any());
+        order.verify(rolePermMapper).softDeleteBatch(eq(1L), eq(java.util.List.of(77L)), any());
+    }
+
     // ========== T-PERM-056：user_type/role_type 删除引用面行数守卫（2026-09-09 用户定案删除保护） ==========
 
     @Test
@@ -1113,10 +1151,15 @@ class TypeDefinitionAppServiceImplTest {
         // 整批拒绝：类型行/投影行零写入
         verify(typeDefinitionMapper, never()).softDeleteBatch(anyLong(), any(), any());
         verify(resourceEntityDomainService, never()).softDeleteBatch(anyLong(), any(), any());
-        // 守卫按 typeKey 分族一次批量查询（循环单查违反 §8.4.8）；user_type 删除不持 RESOURCE_ENTITY 锁
-        verify(subjectDomainService).findUserTypesWithValidRows(1L, java.util.Set.of(5));
+        // 守卫按 typeKey 分族一次批量查询（循环单查违反 §8.4.8）；纯 user_type 删除同样在 RESOURCE_ENTITY
+        // 锁内完成（T-ACCESS-171：类型删除的授权级联与版本递增隶属该锁域），取锁先于守卫读取
+        org.mockito.InOrder lockOrder = org.mockito.Mockito.inOrder(treeWriteLockSupport, subjectDomainService);
+        lockOrder.verify(treeWriteLockSupport).lockTreeWrites(1L,
+            cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        lockOrder.verify(subjectDomainService).findUserTypesWithValidRows(1L, java.util.Set.of(5));
         verify(subjectDomainService, never()).findRoleTypesWithValidRows(anyLong(), any());
-        verify(treeWriteLockSupport, never()).lockTreeWrites(anyLong(), any());
+        verify(treeWriteLockSupport, never()).lockTreeWrites(1L,
+            cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
     }
 
     @Test
@@ -1174,9 +1217,11 @@ class TypeDefinitionAppServiceImplTest {
             () -> service.deleteTypesByIds(1L, java.util.List.of(9L), 100L));
 
         assertEquals(AccessErrorCode.TYPE_OWNERSHIP_CHANGE_CONFLICT.getCode(), ex.getErrorCode());
-        verify(treeWriteLockSupport).lockTreeWrites(1L,
+        // 先角色树锁、后资源树锁：纯 role_type 删除的授权级联同样落在 RESOURCE_ENTITY 锁域（T-ACCESS-171）
+        org.mockito.InOrder lockOrder = org.mockito.Mockito.inOrder(treeWriteLockSupport);
+        lockOrder.verify(treeWriteLockSupport).lockTreeWrites(1L,
             cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
-        verify(treeWriteLockSupport, never()).lockTreeWrites(1L,
+        lockOrder.verify(treeWriteLockSupport).lockTreeWrites(1L,
             cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         verify(typeDefinitionMapper, never()).softDeleteBatch(anyLong(), any(), any());
         verify(subjectDomainService, never()).findUserTypesWithValidRows(anyLong(), any());

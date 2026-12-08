@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 核心流程链路
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
+last_reviewed: 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
 ---
 
 # Permission Center 核心流程链路
@@ -113,20 +113,20 @@ flowchart LR
 | 1    | `POST /api/access/resource-entity/create`        | `resourceTypeCode + resourceCode + codeType + name`              | 创建菜单、按钮、API、DATA 等资源 |
 | 2    | `POST /api/access/operation-permission/list`     | `resourceTypeCode`                                              | 选择当前类型操作定义（按类型隔离，全局操作已退役） |
 | 3    | `POST /api/access/permission-condition/create`   | `conditionCode + conditionRules`                                 | 可选，创建复用条件               |
-| 4    | `POST /api/access/role-resource-permission/list` | `domainCode + roleTypeCode + roleExternalId + resourceTypeCode + includeChildren` | 读取当前类型权限（含跨类型子权限按 depend_on 挂父） |
-| 5    | `POST /api/access/role-resource-permission/apply-grant-plan` | `roleTypeCode + roleExternalId + plan{creates/updates/removes}` | 单事务提交全部写意图             |
+| 4    | `POST /api/access/role-resource-permission/list` | `domainCode + roleTypeCode + roleExternalId + resourceTypeCode + includeChildren` | 读取当前类型权限（含跨类型子权限按 depend_on 挂父）与授权版本 `grantVersion` |
+| 5    | `POST /api/access/role-resource-permission/apply-grant-plan` | `roleTypeCode + roleExternalId + expectedGrantVersion + plan{creates/updates/removes}` | 授权版本一致则单事务提交全部写意图（不一致 20082）             |
 | 6    | `POST /api/access/role-resource-permission/list` | `domainCode + roleTypeCode + roleExternalId + resourceTypeCode`  | 验证角色权限（提交后刷新验证**继续沿用当前 MatrixContext 的单个 `resourceTypeCode`**，与第 4 步同口径） |
 
 关键逻辑（`apply-grant-plan`，详见总册 §11.3/§11.4）：
 
 - **单事务**：`creates`（新建记录：主权限可带 children 一次性建树；子权限用 `parentPermissionId` 挂父）+ `updates`（现有**主权限** canGrant/conditionCode 微变更；**目标为子权限的 update 一律拒绝 -> 20043**，复审）+ `removes`（删除记录：主权限级联删子、子权限单条删）在**同一事务**内执行，任一失败整体回滚，无部分成功。
 - **跨键替换**（范围/资源/操作变化）= removes 旧 + creates 新（同事务原子）；**子权限不迁移**，随旧主权限级联删除（预期行为），新主权限子权限在 creates 中显式配置。
-- **无 CAS/无乐观锁**（收窄）：砍 expectedRevision/grant_revision/20037；后端靠单事务原子 + uk 约束 + 受影响行数断言保证一致性。
+- **授权版本乐观并发控制（T-ACCESS-171）**：原「无 CAS/无乐观锁」口径已由独立版本表 `role_grant_version` 取代——list 响应携带角色当前 `grantVersion`，提交携带 `expectedGrantVersion`，后端在 `RESOURCE_ENTITY` 锁内复核角色有效性后按该版本条件递增，不一致 -> **20082** 整批拒绝（计划一行不落），一致才进入统一预检与执行；仍不使用 `grant_revision` 列与 20037。后端靠授权版本条件递增 + 单事务原子 + uk 约束 + 受影响行数断言保证一致性。
 - **统一预检**：所有规则（记录存在及角色/父归属、段间互斥、AUTO_DEP 只读 20034、canGrant 授权传递、SUB_PERM fail-closed 20011（父域解析走记录自身 resource_type）、MANUAL 单直接授权唯一性 20033、scopeMode/资源兼容、**主权限条件不变量 20041/20042（复审：仅主权限）**、**子权限属性系统不变量 20043（两种 create 形态非 null/false 拒绝、update 目标为子权限拒绝；优先级先于 20041/20042，见总册 §11.4）**）经 `prevalidateGrantPlan` 唯一预检入口执行。
 - **受影响行数断言**：updates/removes 实际影响行数 ≠ 预期（并发删除/修改）-> 20036 整体回滚；plan 至少含一项变更，update 至少改 canGrant/conditionCode，拒绝重复 ID 与 update/remove 交叉 ID。
-- **无 CAS/无幂等表/无 clientRequestId**（收窄）：前端 saving 期间按钮 disabled 防重复点击；超时提示刷新确认；后端靠单事务原子 + uk 约束 + 受影响行数断言。
+- **无幂等表/无 clientRequestId**（收窄；并发覆写防护见上方授权版本乐观并发控制）：前端 saving 期间按钮 disabled 防重复点击；授权版本冲突（20082）时自动重拉基线与版本并保留变更清单，提示核对后重新保存；超时提示刷新确认；后端靠授权版本条件递增 + 单事务原子 + uk 约束 + 受影响行数断言。
 - 授权项用 `domainCode + resourceTypeCode + resourceCode + codeType + operationCode + scopeMode` 定位资源和操作；`operationCode` 必填并按类型专属定义校验适用性（全局操作已退役；操作定义只读取计划涉及的资源类型），该类型下没有同码定义 -> **20005**（不区分操作码是否存在于其他类型，T-PERM-125）；MANUAL 新授权一行只写一个操作位，不接受组合位。同一角色 + 资源/范围 + 操作 + 父权限最多一条 MANUAL 直接授权，`conditionCode/canGrant` 作为该记录的可变属性直接更新，重复 create -> **20033**（conditionCode/canGrant 不参与身份）。**属性不变量按主/子记录分类**：**主权限**条件不可转授（`conditionCode != null` -> `canGrant=false`，creates 主权限 + updates 结果态，违反 -> **20041**）且条件启用状态合规（**20042**，仅新写入/变更时校验——update 同 id 重写=存量保留豁免，见总册 §11.4）；**子权限**不承载条件/再授予（create 的 `conditionCode` 必须 null、`canGrant` 必须 false，违反 -> **20043**；update 目标为子权限一律 **20043**）。条件可选，create 填写 `conditionCode` 时必须存在且启用，update 变更到的新条件必须启用（同 id 重写豁免）。
-- 写入后通过 Redis pub/sub 广播 `PermInvalidateEvent` 失效相关缓存（afterCommit）。（**已删除 `permission_version` 递增**，2026-06-20 审计 S-001/S-018；收窄：apply-grant-plan 单事务原子 + 受影响行数断言，无 CAS/幂等表）
+- 写入后通过 Redis pub/sub 广播 `PermInvalidateEvent` 失效相关缓存（afterCommit）。（**已删除 `permission_version` 递增**，2026-06-20 审计 S-001/S-018；收窄：apply-grant-plan 单事务原子 + 受影响行数断言，无幂等表）。T-ACCESS-171 的 `role_grant_version` 是授权页乐观并发控制用的版本（只做相等比较），不参与缓存失效——递增不广播，缓存失效只经本事件
 
 ## 7. 权限查询引擎（QueryExecutionEngine）
 

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.ac.fage.accessmesh.access.grant.mapper.RoleGrantVersionMapper">
+
+    <select id="selectVersion" resultType="java.lang.Long">
+        SELECT grant_version
+        FROM role_grant_version
+        WHERE tenant_id = #{tenantId} AND abstract_role_id = #{roleId}
+    </select>
+
+    <insert id="insertInitial">
+        INSERT INTO role_grant_version (tenant_id, abstract_role_id, grant_version, updated_at)
+        VALUES (#{tenantId}, #{roleId}, 0, #{now})
+        ON CONFLICT (tenant_id, abstract_role_id) DO NOTHING
+    </insert>
+
+    <update id="incrementWhereVersion">
+        UPDATE role_grant_version
+        SET grant_version = grant_version + 1, updated_at = #{now}
+        WHERE tenant_id = #{tenantId}
+          AND abstract_role_id = #{roleId}
+          AND grant_version = #{expectedVersion}
+    </update>
+
+    <update id="incrementBatch">
+        INSERT INTO role_grant_version (tenant_id, abstract_role_id, grant_version, updated_at)
+        VALUES
+        <foreach collection="roleIds" item="roleId" separator=",">
+            (#{tenantId}, #{roleId}, 1, #{now})
+        </foreach>
+        ON CONFLICT (tenant_id, abstract_role_id) DO UPDATE
+        SET grant_version = role_grant_version.grant_version + 1,
+            updated_at = EXCLUDED.updated_at
+    </update>
+</mapper>

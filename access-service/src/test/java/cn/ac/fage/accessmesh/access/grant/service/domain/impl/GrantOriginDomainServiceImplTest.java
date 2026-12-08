@@ -38,7 +38,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 类型授权根领域服务单测（T-ACCESS-169：全面切换至结构化列 {@code type_definition.grant_origin_role_id}）。
+ * 类型授权根领域服务单测（T-ACCESS-169：全面切换至结构化列 {@code type_definition.grant_origin_role_id}；
+ * T-ACCESS-171：授权根行软删统一经授权事实门面）。
  */
 @ExtendWith(MockitoExtension.class)
 class GrantOriginDomainServiceImplTest {
@@ -49,6 +50,7 @@ class GrantOriginDomainServiceImplTest {
     @Mock private OperationPermissionDomainService operationPermissionMapper;
     @Mock private PermissionGrantPlanDomainService permissionGrantPlanDomainService;
     @Mock private TypeDefinitionDomainService typeDefinitionDomainService;
+    @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService roleResourcePermissionDomainService;
 
     private GrantOriginDomainServiceImpl service;
 
@@ -60,7 +62,8 @@ class GrantOriginDomainServiceImplTest {
             roleResourcePermissionMapper,
             operationPermissionMapper,
             permissionGrantPlanDomainService,
-            typeDefinitionDomainService
+            typeDefinitionDomainService,
+            roleResourcePermissionDomainService
         );
     }
 
@@ -187,7 +190,9 @@ class GrantOriginDomainServiceImplTest {
         Set<Long> affected = service.rematerializeAuthorityRootGrants(1L, 12, 77L, 100L);
 
         assertEquals(Set.of(66L), affected);
-        verify(roleResourcePermissionMapper).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
+        // 授权根行的软删经授权事实门面（归属角色授权版本同事务递增），不再直写 mapper
+        verify(roleResourcePermissionDomainService).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
+        verify(roleResourcePermissionMapper, never()).softDeleteBatch(anyLong(), any(), any());
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<RoleResourcePermission>> captor = ArgumentCaptor.forClass(List.class);
         verify(permissionGrantPlanDomainService).seedGrants(eq(1L), eq(77L), captor.capture());
@@ -206,7 +211,7 @@ class GrantOriginDomainServiceImplTest {
         Set<Long> affected = service.rematerializeAuthorityRootGrants(1L, 12, 77L, 100L);
 
         assertTrue(affected.isEmpty());
-        verify(roleResourcePermissionMapper, never()).softDeleteBatch(anyLong(), any(), any());
+        verify(roleResourcePermissionDomainService, never()).softDeleteBatch(anyLong(), any(), any());
         verify(permissionGrantPlanDomainService).seedGrants(eq(1L), eq(77L), any());
     }
 
@@ -228,7 +233,9 @@ class GrantOriginDomainServiceImplTest {
         Set<Long> affected = service.migrateOperationAuthorityRootGrants(1L, 77L, 12, 16L, 32L, 100L);
 
         assertEquals(Set.of(66L), affected);
-        verify(roleResourcePermissionMapper).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
+        // 授权根行的软删经授权事实门面（归属角色授权版本同事务递增），不再直写 mapper
+        verify(roleResourcePermissionDomainService).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
+        verify(roleResourcePermissionMapper, never()).softDeleteBatch(anyLong(), any(), any());
         verify(permissionGrantPlanDomainService).seedGrants(eq(1L), eq(77L), any());
     }
 
@@ -251,7 +258,9 @@ class GrantOriginDomainServiceImplTest {
             1L, Map.of(12, Set.of(16L)));
 
         assertEquals(Set.of(66L), affected);
-        verify(roleResourcePermissionMapper).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
+        // 授权根行的软删经授权事实门面（归属角色授权版本同事务递增），不再直写 mapper
+        verify(roleResourcePermissionDomainService).softDeleteBatch(eq(1L), eq(List.of(900L)), any());
+        verify(roleResourcePermissionMapper, never()).softDeleteBatch(anyLong(), any(), any());
     }
 
     // ===== 角色删除引用守卫反查（结构化列 + 缺省引导角色引用） =====

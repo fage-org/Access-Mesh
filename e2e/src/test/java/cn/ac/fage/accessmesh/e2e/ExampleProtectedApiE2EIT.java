@@ -347,7 +347,7 @@ class ExampleProtectedApiE2EIT {
      * 单次 API:ACCESS 授权提交（⑤ 首授与 ⑧ 恢复共用同一请求形态）：
      * 提交后记录 30 秒陈旧窗口起点，返回响应 items。
      */
-    private static JsonNode grantApiAccessOnce() {
+    private static tools.jackson.databind.node.ObjectNode grantAccessRequest() {
         // T-ACCESS-059：准入候选=业务操作授权（API:ACCESS 不再参与网关判定）
         var key = JSON.createObjectNode();
         key.put("resourceTypeCode", "EXAMPLE");
@@ -368,12 +368,27 @@ class ExampleProtectedApiE2EIT {
         req.put("roleTypeCode", ROLE_TYPE);
         req.put("roleExternalId", ROLE_EXTERNAL_ID);
         req.set("plan", plan);
+        return req;
+    }
 
-        JsonNode items = postForData(
-            gateway() + "/api/access/role-resource-permission/apply-grant-plan", adminToken, req)
-            .path("items");
+    /** 单次授权：以角色当前授权版本作为期望版本提交，返回授权条目。 */
+    private static JsonNode grantApiAccessOnce() {
+        JsonNode items = applyGrantPlan(grantAccessRequest()).path("items");
         grantResponseAtNanos = System.nanoTime();
         return items;
+    }
+
+    /** 授权计划提交：携带目标角色当前授权版本——与授权页「加载后提交」同一客户端行为（T-ACCESS-171）。 */
+    private static JsonNode applyGrantPlan(JsonNode requestBody) {
+        ((tools.jackson.databind.node.ObjectNode) requestBody).put("expectedGrantVersion", grantVersion());
+        return postForData(gateway() + "/api/access/role-resource-permission/apply-grant-plan", adminToken, requestBody);
+    }
+
+    /** 目标角色当前授权版本（role-resource-permission/list 响应的 grantVersion）。 */
+    private static long grantVersion() {
+        return postForData(gateway() + "/api/access/role-resource-permission/list", adminToken, JSON.createObjectNode()
+            .putNull("domainCode").put("roleTypeCode", ROLE_TYPE).put("roleExternalId", ROLE_EXTERNAL_ID).put("includeChildren", false))
+            .path("grantVersion").asLong();
     }
 
     @Test
@@ -559,8 +574,9 @@ class ExampleProtectedApiE2EIT {
         revokeReq.put("roleTypeCode", ROLE_TYPE);
         revokeReq.put("roleExternalId", ROLE_EXTERNAL_ID);
         revokeReq.set("plan", revokePlan);
-        postForData(gateway() + "/api/access/role-resource-permission/apply-grant-plan",
-            adminToken, revokeReq);
+        // 另一位管理员此刻打开的授权页读到的版本：撤销提交后即陈旧
+        long versionSeenByStalePage = grantVersion();
+        applyGrantPlan(revokeReq);
         long revokeResponseAtNanos = System.nanoTime();
 
         // ② 撤权生效受与授权相同的 30 秒陈旧窗口约束：轮询回 403（令牌仍有效，非 401；
@@ -569,10 +585,17 @@ class ExampleProtectedApiE2EIT {
             revokeResponseAtNanos, 403, status -> status == 200 || status == 503,
             "撤销授权后必须在 30 秒陈旧窗口内回到 403");
 
-        // ③ 恢复：重授同一键（与 ⑤ 首授完全同款请求——撤销是软删，重授即新建行）
+        // ③ 陈旧授权页提交恢复授权：期望版本仍是撤销前的旧值，须明确拒绝（GRANT_VERSION_CONFLICT=20082）
+        //    且不产生授权行——否则下一步重授会撞唯一键（20033）
+        var stalePageReq = grantAccessRequest().put("expectedGrantVersion", versionSeenByStalePage);
+        assertThat(parseEnvelope(postEnvelope(gateway() + "/api/access/role-resource-permission/apply-grant-plan",
+            adminToken, stalePageReq.toString())).path("code").asInt())
+            .as("基于陈旧授权版本的提交必须以 GRANT_VERSION_CONFLICT 拒绝").isEqualTo(20082);
+
+        // ④ 恢复：重授同一键（与 ⑤ 首授完全同款请求——撤销是软删，重授即新建行）
         JsonNode restoredItems = grantApiAccessOnce();
 
-        // ④ 再次轮询回 200 并断言身份回显（恢复语义=与首次授权同口径）
+        // ⑤ 再次轮询回 200 并断言身份回显（恢复语义=与首次授权同口径）
         JsonNode restored = awaitEnvelopeStatus(gateway() + TARGET_API_PATH, targetToken,
             "{\"name\":\"E2E\"}", grantResponseAtNanos, 200, status -> status == 403 || status == 503,
             "恢复授权后必须在 30 秒陈旧窗口内回到 200");

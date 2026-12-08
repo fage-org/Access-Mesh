@@ -86,6 +86,19 @@ public interface RoleResourcePermissionMapper extends BaseMapper<RoleResourcePer
                                          @Param("resourceIds") List<Long> resourceIds);
 
     /**
+     * 查询授权行 ID 集合所属的角色 ID 集合（仅有效行；在软删这些行之前调用）。
+     * <p>
+     * T-ACCESS-171：授权事实门面软删授权行时，按归属角色同事务递增授权版本。
+     * </p>
+     *
+     * @param tenantId      租户ID
+     * @param permissionIds 授权行ID列表
+     * @return 角色 ID 集合（去重）
+     */
+    Set<Long> selectRoleIdsByPermIds(@Param("tenantId") Long tenantId,
+                                     @Param("permissionIds") List<Long> permissionIds);
+
+    /**
      * 租户内持有任意有效授权行的角色全集（T-PERM-073 自动授权对账扫描入口）。
      *
      * @param tenantId 租户ID

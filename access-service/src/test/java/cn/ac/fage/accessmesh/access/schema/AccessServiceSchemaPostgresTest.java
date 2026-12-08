@@ -118,10 +118,11 @@ class AccessServiceSchemaPostgresTest {
                  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
                      + "AND table_name <> 'flyway_schema_history'")) {
             rs.next();
-            assertEquals(30, rs.getLong(1));
+            assertEquals(31, rs.getLong(1));
         }
         assertTrue(tableExists("resource_type_relation"), "T-ACCESS-169 新增 resource_type_relation");
         assertTrue(tableExists("biz_domain_resource_type"), "T-ACCESS-169 新增 biz_domain_resource_type");
+        assertTrue(tableExists("role_grant_version"), "T-ACCESS-171 新增 role_grant_version");
     }
 
     @Test
@@ -234,6 +235,77 @@ class AccessServiceSchemaPostgresTest {
             assertThrows(SQLException.class, () -> statement.executeUpdate(
                 "UPDATE sys_user SET credential_version = 0 WHERE username = 'generation-user'"));
             conn.rollback(point);
+        }
+    }
+
+    @Test
+    @DisplayName("角色授权版本表（T-ACCESS-171）：联合主键、版本默认 0 且非负、同角色同租户唯一")
+    void shouldCarryRoleGrantVersionTable() throws SQLException {
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns "
+                     + "WHERE table_schema = 'public' AND table_name = 'role_grant_version' ORDER BY ordinal_position")) {
+            // 每个非结束的 next() 都是一个独立断言：逐行核对四列的形态
+            assertTrue(rs.next(), "tenant_id 应存在");
+            assertEquals("tenant_id", rs.getString("column_name"));
+            assertEquals("bigint", rs.getString("data_type"));
+            assertEquals("NO", rs.getString("is_nullable"));
+            assertTrue(rs.next(), "abstract_role_id 应存在");
+            assertEquals("abstract_role_id", rs.getString("column_name"));
+            assertEquals("bigint", rs.getString("data_type"));
+            assertEquals("NO", rs.getString("is_nullable"));
+            assertTrue(rs.next(), "grant_version 应存在");
+            assertEquals("grant_version", rs.getString("column_name"));
+            assertEquals("bigint", rs.getString("data_type"));
+            assertEquals("NO", rs.getString("is_nullable"));
+            assertEquals("0", rs.getString("column_default"));
+            assertTrue(rs.next(), "updated_at 应存在");
+            assertEquals("updated_at", rs.getString("column_name"));
+            assertEquals("timestamp with time zone", rs.getString("data_type"));
+            assertEquals("NO", rs.getString("is_nullable"));
+            assertFalse(rs.next(), "role_grant_version 只有四列");
+        }
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT contype, pg_get_constraintdef(oid) FROM pg_constraint "
+                     + "WHERE conrelid = 'role_grant_version'::regclass ORDER BY contype")) {
+            assertTrue(rs.next(), "版本非负检查约束应存在");
+            assertEquals("c", rs.getString("contype"));
+            // pg_get_constraintdef 对表达式整体再加一层括号输出
+            assertEquals("CHECK ((grant_version >= 0))", rs.getString("pg_get_constraintdef"));
+            assertTrue(rs.next(), "联合主键应存在");
+            assertEquals("p", rs.getString("contype"));
+            assertEquals("PRIMARY KEY (tenant_id, abstract_role_id)", rs.getString("pg_get_constraintdef"));
+            assertFalse(rs.next(), "除主键与非负检查外无其他约束（无物理外键）");
+        }
+        try (Statement statement = conn.createStatement()) {
+            // 无记录视为 0：首次写入不显式给版本
+            statement.executeUpdate("INSERT INTO role_grant_version (tenant_id, abstract_role_id) VALUES (901, 7001)");
+            try (ResultSet rs = statement.executeQuery(
+                "SELECT grant_version FROM role_grant_version WHERE tenant_id = 901 AND abstract_role_id = 7001")) {
+                assertTrue(rs.next());
+                assertEquals(0, rs.getLong("grant_version"));
+            }
+            // 每次约束违例后回滚到保存点并重设：违例后的语句须在可用事务内继续
+            Savepoint point = conn.setSavepoint();
+            assertThrows(SQLException.class, () -> statement.executeUpdate(
+                "UPDATE role_grant_version SET grant_version = -1 WHERE tenant_id = 901 AND abstract_role_id = 7001"));
+            conn.rollback(point);
+            point = conn.setSavepoint();
+            assertThrows(SQLException.class, () -> statement.executeUpdate(
+                "INSERT INTO role_grant_version (tenant_id, abstract_role_id) VALUES (901, 7001)"));
+            conn.rollback(point);
+            // 跨租户同角色 ID 互不干扰
+            statement.executeUpdate("INSERT INTO role_grant_version (tenant_id, abstract_role_id, grant_version) VALUES (902, 7001, 5)");
+            try (ResultSet rs = statement.executeQuery(
+                "SELECT tenant_id, grant_version FROM role_grant_version WHERE abstract_role_id = 7001 ORDER BY tenant_id")) {
+                assertTrue(rs.next());
+                assertEquals(901, rs.getLong("tenant_id"));
+                assertEquals(0, rs.getLong("grant_version"));
+                assertTrue(rs.next());
+                assertEquals(902, rs.getLong("tenant_id"));
+                assertEquals(5, rs.getLong("grant_version"));
+            }
         }
     }
 

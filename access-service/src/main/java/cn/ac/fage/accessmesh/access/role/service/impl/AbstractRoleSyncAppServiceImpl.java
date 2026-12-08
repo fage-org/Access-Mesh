@@ -12,8 +12,10 @@ import cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncReq;
 import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
 import cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
+import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
 import cn.ac.fage.accessmesh.access.role.service.AbstractRoleSyncAppService;
+import cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService;
 import cn.ac.fage.accessmesh.access.type.enums.RoleType;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
@@ -47,6 +49,15 @@ import java.util.Set;
  * PARENT_TYPE_MISMATCH 拒绝且不推进版本，对齐资源同步；管理面删除父角色不会级联到其他类型的角色）；
  * 各类型在各入口的支持面见契约总册 §10.6。
  * </p>
+ * <p>
+ * T-ACCESS-171：删除（单条 {@code DELETE} 与全量同步的缺失差异校准）与经管理入口删除角色同一业务
+ * 结果——角色行软删后取 RESOURCE_ENTITY 锁，经 {@link ProjectionCleanupDomainService} 统一回收
+ * {@code user_role} 绑定、授权行与 ROLE 投影行并登记失效；失效广播由入口的 {@code @PermissionChange} 处理。
+ * </p>
+ * <p>
+ * 单条 {@code DELETE} 有子拒绝：目标角色仍有有效子角色时按 {@code CHILDREN_EXIST}（{@code DEPENDENCY_MISSING}）
+ * 返回且不推进版本——父角色被删而子角色留存会让子角色的投影父链断裂（对齐资源同步先例）。
+ * </p>
  */
 @Service
 public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppService {
@@ -77,8 +88,8 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
     private final SyncTypeGuard syncTypeGuard;
     private final SubjectDomainService subjectDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
-    private final cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
     private final cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService;
+    private final ProjectionCleanupDomainService projectionCleanup;
 
     public AbstractRoleSyncAppServiceImpl(SyncMetadataDomainService syncMetadataDomainService,
                                           TypeResolutionService typeResolutionService,
@@ -88,8 +99,9 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
                                           SyncTypeGuard syncTypeGuard,
                                           SubjectDomainService subjectDomainService,
                                           TreeWriteLockSupport treeWriteLockSupport,
-                                           cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService,
-                                           cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService, TenantAdminContinuityDomainService tenantAdminContinuity) {
+                                          cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService,
+                                          TenantAdminContinuityDomainService tenantAdminContinuity,
+                                          ProjectionCleanupDomainService projectionCleanup) {
         this.tenantAdminContinuity = tenantAdminContinuity;
         this.syncMetadataDomainService = syncMetadataDomainService;
         this.typeResolutionService = typeResolutionService;
@@ -99,12 +111,13 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         this.syncTypeGuard = syncTypeGuard;
         this.subjectDomainService = subjectDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
-        this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
         this.grantOriginDomainService = grantOriginDomainService;
+        this.projectionCleanup = projectionCleanup;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @PermissionChange
     public SyncResultResp sync(Long tenantId, AbstractRoleSyncReq req, HttpServletRequest httpRequest) {
         // 1. 服务身份校验
         if (!SyncAuthVerifier.verify(req.sourceService(), httpRequest)) {
@@ -187,7 +200,7 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         }
 
         // T-PERM-099（2026-10-03 拍板扩面）：类型所有者引用守卫——DELETE 目标被 resource_type
-        // 所有权指针引用时拒绝（20073；与预置角色类型拒绝同为 throw 形态）：删除会随 recycleRoleGrants
+        // 所有权指针引用时拒绝（20073；与预置角色类型拒绝同为 throw 形态）：删除会随统一投影清理
         // 回收 AUTHORITY_ROOT 种子，类型保留即首授/转授资格锁死；先于 applyVersion——拒绝路径
         // 不推进同步版本（对齐环路判定先例），上游迁移所有者（type-definition/update）后新版本重试
         if (OP_DELETE.equals(op) && selfExisting != null) {
@@ -197,6 +210,15 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
                 throw new BizException(AccessErrorCode.ROLE_GRANT_ORIGIN_CONFLICT.getCode(),
                     AccessErrorCode.ROLE_GRANT_ORIGIN_CONFLICT.getMessage() + ": " + grantOriginDetail);
             }
+        }
+
+        // DELETE 有子拒绝（对齐资源同步的 CHILDREN_EXIST 先例，T-ACCESS-171）：目标角色仍有有效子角色时按
+        // DEPENDENCY_MISSING 可重试——父角色被删而子角色留存，子角色的投影父链随之断裂（管理面编辑报
+        // 父投影缺失）。拒绝先于 applyVersion 不推进版本：上游先删子或先把子迁走，再按同版本重发即自愈；
+        // full-sync 的缺失校准按整个缺失集删除，不经本判定
+        if (OP_DELETE.equals(op) && selfExisting != null
+                && !subjectDomainService.resolveDescendantRoleIdsBatch(tenantId, Set.of(selfExisting.getId())).isEmpty()) {
+            return SyncResultBuilder.dependencyMissing("CHILDREN_EXIST");
         }
 
         // 6. applyVersion
@@ -236,6 +258,7 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @PermissionChange
     public SyncResultResp fullSync(Long tenantId, AbstractRoleFullSyncReq req, HttpServletRequest httpRequest) {
         if (!SyncAuthVerifier.verify(req.scope().sourceService(), httpRequest)) {
             SyncResultResp.ItemResult denied = new SyncResultResp.ItemResult(
@@ -463,7 +486,7 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         }
         if (!toDeactivate.isEmpty()) {
             // T-PERM-099 拍板扩面（2026-10-03）：漂移删除集命中类型所有者指针引用 → 整单
-            // nonRetryable（对齐 Unknown roleTypeCode 整单拒绝通道）：删除会随 recycleRoleGrants
+            // nonRetryable（对齐 Unknown roleTypeCode 整单拒绝通道）：删除会随统一投影清理
             // 回收 AUTHORITY_ROOT 种子、类型首授/转授资格锁死；已应用 items 随本事务正常提交
             //（幂等，重试 no-op），校准未执行——上游迁移所有者（type-definition/update）后重新校准
             List<Long> deactivateTargetIds = toDeactivate.stream()
@@ -492,10 +515,10 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
             }
             if (!softDeleteIds.isEmpty()) {
                 abstractRoleMapper.softDeleteBatch(tenantId, softDeleteIds, LocalDateTime.now());
-                // §7 触发面（T-PERM-072 外评 P2）：full-sync 漂移删除同事务级联回收授权行（拍板 A 同款）；
-                // §8 全序补 RESOURCE_ENTITY（已持 ABSTRACT_ROLE）后读取授权引用
+                // T-ACCESS-171：与单条 DELETE 同款——RESOURCE_ENTITY 锁内经统一投影清理回收绑定、
+                // 授权与投影行（§7 触发面 T-PERM-072 外评 P2 的授权级联回收仍在清理内）
                 treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
-                autoGrantMaterializationDomainService.recycleRoleGrants(tenantId, new java.util.HashSet<>(softDeleteIds));
+                projectionCleanup.cleanupRoleProjections(tenantId, new HashSet<>(softDeleteIds));
             }
         }
 
@@ -599,11 +622,12 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         if (OP_DELETE.equals(operation)) {
             if (existing != null) {
                 abstractRoleMapper.softDeleteBatch(tenantId, List.of(existing.getId()), now);
-                // §7 触发面（T-PERM-072 外评 P2）：角色同步删除同事务级联回收授权行（拍板 A 同款），
-                // 防已删角色种子行被物化器永久纳入；本入口已持 ABSTRACT_ROLE 锁，按 §8 全序补
-                // RESOURCE_ENTITY（读取授权引用之前）再回收
+                // T-ACCESS-171：与经管理入口删除角色同一业务结果——先取 RESOURCE_ENTITY 锁（本入口已持
+                // ABSTRACT_ROLE 树写锁与主体事务锁，§8 全序；先于清理自身的首个读取与写入），再经统一
+                // 投影清理回收 user_role 绑定、角色持有的授权行与 ROLE 投影行并登记失效。§7 触发面
+                //（T-PERM-072 外评 P2）的授权级联回收仍在清理内，防已删角色种子行被物化器永久纳入
                 treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
-                autoGrantMaterializationDomainService.recycleRoleGrants(tenantId, java.util.Set.of(existing.getId()));
+                projectionCleanup.cleanupRoleProjections(tenantId, Set.of(existing.getId()));
             }
             return null;
         }

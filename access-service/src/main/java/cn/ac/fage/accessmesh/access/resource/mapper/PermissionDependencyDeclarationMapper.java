@@ -18,4 +18,8 @@ public interface PermissionDependencyDeclarationMapper extends BaseMapper<Permis
     int saveAll(@Param("rows") List<PermissionDependencyDeclaration> rows);
     int softDeleteIds(@Param("tenantId") Long tenantId, @Param("service") String service,
                       @Param("ids") List<Long> ids, @Param("now") LocalDateTime now);
+
+    /** 服务删除：整 Scope 软删这些服务的依赖声明（T-ACCESS-171）。 */
+    int softDeleteByServices(@Param("tenantId") Long tenantId, @Param("services") List<String> services,
+                             @Param("now") LocalDateTime now);
 }

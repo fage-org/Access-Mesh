@@ -99,6 +99,8 @@ class AutoGrantMaterializationPgIT {
     @Autowired private JdbcTemplate jdbc;
     @MockitoSpyBean private TreeWriteLockSupport locks;
     @MockitoSpyBean private QueryGate engine;
+    @Autowired private cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService grantVersionTypeResolution;
+    @Autowired private cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
 
     @BeforeEach void allowManagement() {
         doReturn(true).when(engine).hasPermissionByCode(anyLong(), any(), anyString(), any(), anyString());
@@ -295,13 +297,14 @@ class AutoGrantMaterializationPgIT {
         assertThatThrownBy(() -> types.updateType(1L, update, 100L))
             .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
             .hasMessageContaining("不可变更");
-        // 合法完整空清单清空资源：AUTO_DEP 同事务收缩（验收「含合法完整空清单」）；MANUAL 种子现状滞留
+        // 合法完整空清单清空资源：AUTO_DEP 同事务收缩（验收「含合法完整空清单」）；指向已删资源的
+        // MANUAL 种子随统一资源删除入口一并回收（T-ACCESS-171，原「MANUAL 种子滞留到类型删除」缺口收口）
         bind(f);
         assertThat(resources.fullSync(1L, new ResourceEntityFullSyncReq(new ResourceEntitySyncScope(f.source(), f.code()), List.of(), "2"), null)
             .detail().deactivatedCount()).isEqualTo(4);
         assertThat(autoFacts(f)).isEmpty();
-        assertThat(manualFacts(f)).containsExactly("a:VIEW");
-        // 资源清空后所有权变更放行；类型删除收尾清理全部残留授权行（含防御性滞留 MANUAL）
+        assertThat(manualFacts(f)).isEmpty();
+        // 资源清空后所有权变更放行；类型删除收尾清理该类型下全部残留（授权根等类型级行）
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         types.updateType(1L, update, 100L);
         types.deleteTypesByIds(1L, List.of(typeId), 100L);
@@ -510,7 +513,7 @@ class AutoGrantMaterializationPgIT {
 
     private void grantTo(Fixture f, String resourceCode, String operationCode, ApplyGrantPlanReq.InlineConditionDef inlineCondition) {
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
-        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, f.roleTypeCode(), f.roleExternal(),
+        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, f.roleTypeCode(), f.roleExternal(), grantVersion(f.roleTypeCode(), f.roleExternal()),
             new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                 new ApplyGrantPlanReq.GrantRecordKey(f.code(), resourceCode, "default", operationCode,
                     ScopeMode.INSTANCE, null, inlineCondition, null), null, null)), null, null)));
@@ -518,7 +521,7 @@ class AutoGrantMaterializationPgIT {
 
     private void revoke(Fixture f, long permissionId) {
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
-        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, f.roleTypeCode(), f.roleExternal(),
+        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, f.roleTypeCode(), f.roleExternal(), grantVersion(f.roleTypeCode(), f.roleExternal()),
             new ApplyGrantPlanReq.GrantPlan(null, null, List.of(permissionId))));
     }
 
@@ -592,5 +595,11 @@ class AutoGrantMaterializationPgIT {
         bind(f);
         return resources.sync(1L, new ResourceEntitySyncReq(action, f.code(), code, null, code, null, null, null, null,
             status, null, f.source(), null, null, new SyncVersionRef(AT, (long) generation), Integer.toString(generation)), null);
+    }
+
+    /** 目标角色的当前授权版本：提交授权计划时作为期望版本携带（T-ACCESS-171）。 */
+    private long grantVersion(String roleTypeCode, String roleExternalId) {
+        return roleGrantVersionDomainService.currentVersion(1L,
+            grantVersionTypeResolution.resolveRoleId(1L, roleTypeCode, roleExternalId, null));
     }
 }

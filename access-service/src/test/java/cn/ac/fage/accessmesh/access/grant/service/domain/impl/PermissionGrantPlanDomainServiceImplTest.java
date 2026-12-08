@@ -17,6 +17,7 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomain
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService;
+import cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -39,6 +41,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -69,6 +72,7 @@ class PermissionGrantPlanDomainServiceImplTest {
     @Mock private TypeDefinitionDomainService typeDefinitionDomainService;
     @Mock private ResourceTypeRelationDomainService resourceTypeRelationDomainService;
     @Mock private cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService subjectDomainService;
+    @Mock private RoleGrantVersionDomainService roleGrantVersionDomainService;
 
     private PermissionGrantPlanDomainServiceImpl service;
 
@@ -78,7 +82,8 @@ class PermissionGrantPlanDomainServiceImplTest {
             typeResolutionService, permissionGrantDomainService,
             conditionDomainService, rolePermissionMapper, resourceEntityDomainService, operationPermissionMapper,
             typeDefinitionDomainService, resourceTypeRelationDomainService, subjectDomainService,
-            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class),
+            roleGrantVersionDomainService);
     }
 
     // ---- 2026-10-06 bootstrap 校验方案 A（用户拍板）：固定图墓碑身份写守卫 ----
@@ -138,6 +143,78 @@ class PermissionGrantPlanDomainServiceImplTest {
         verify(rolePermissionMapper, never()).selectSoftDeletedByRoleIds(any(), anySet());
     }
 
+    @Test
+    @DisplayName("守卫按操作维度判定：墓碑操作位之外的同身份 MANUAL 行可撤（旧实现按身份整行锁定必红）")
+    void tombstoneGuardMatchesByOperationSoOtherOperationsStayEditable() {
+        var other = new RoleResourcePermission();
+        other.setId(9002L);
+        other.setResourceType(30);
+        other.setScopeAll(true);
+        other.setGrantedBits(4L);
+        other.setGrantSource("MANUAL");
+        when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(other));
+
+        var tombstone = new RoleResourcePermission();
+        tombstone.setId(9000L);
+        tombstone.setResourceType(30);
+        tombstone.setScopeAll(true);
+        tombstone.setGrantedBits(2L);
+        tombstone.setGrantSource("BOOTSTRAP_SEED");
+        when(rolePermissionMapper.selectSoftDeletedByRoleIds(eq(TENANT), anySet()))
+            .thenReturn(List.of(tombstone));
+
+        var role = new cn.ac.fage.accessmesh.access.role.entity.AbstractRole();
+        role.setId(ROLE);
+        role.setExternalId(cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition.ADMIN_ROLE_EXTERNAL_ID);
+        when(subjectDomainService.selectValidRoleById(TENANT, ROLE)).thenReturn(role);
+
+        var plan = new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(9002L));
+
+        service.prevalidate(TENANT, SUBJECT, ROLE, null, plan);
+
+        // 守卫确实执行（查过墓碑），同身份上其他操作的行没有被判成孪生行
+        verify(rolePermissionMapper).selectSoftDeletedByRoleIds(eq(TENANT), anySet());
+    }
+
+    @Test
+    @DisplayName("同身份多枚墓碑按操作位合并：行命中其中任一墓碑操作位即只读")
+    void tombstonesOnTheSameIdentityMergeByOperation() {
+        var twin = new RoleResourcePermission();
+        twin.setId(9003L);
+        twin.setResourceType(30);
+        twin.setScopeAll(true);
+        twin.setGrantedBits(8L);
+        twin.setGrantSource("MANUAL");
+        when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(twin));
+
+        var revokedView = tombstone(9010L, 2L);
+        var revokedDelete = tombstone(9011L, 8L);
+        when(rolePermissionMapper.selectSoftDeletedByRoleIds(eq(TENANT), anySet()))
+            .thenReturn(List.of(revokedView, revokedDelete));
+
+        var role = new cn.ac.fage.accessmesh.access.role.entity.AbstractRole();
+        role.setId(ROLE);
+        role.setExternalId(cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition.ADMIN_ROLE_EXTERNAL_ID);
+        when(subjectDomainService.selectValidRoleById(TENANT, ROLE)).thenReturn(role);
+
+        var plan = new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(9003L));
+        BizException error = assertThrows(BizException.class,
+            () -> service.prevalidate(TENANT, SUBJECT, ROLE, null, plan));
+        assertEquals(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode
+                .BOOTSTRAP_TOMBSTONE_TWIN_READONLY.getCode(), error.getErrorCode());
+        org.mockito.Mockito.verifyNoInteractions(permissionGrantDomainService);
+    }
+
+    private static RoleResourcePermission tombstone(long id, long grantedBits) {
+        var tombstone = new RoleResourcePermission();
+        tombstone.setId(id);
+        tombstone.setResourceType(30);
+        tombstone.setScopeAll(true);
+        tombstone.setGrantedBits(grantedBits);
+        tombstone.setGrantSource("BOOTSTRAP_SEED");
+        return tombstone;
+    }
+
     // ========== 辅助 ==========
 
     @Test
@@ -169,6 +246,29 @@ class PermissionGrantPlanDomainServiceImplTest {
         BizException error = assertThrows(BizException.class, () -> service.seedGrants(TENANT, ROLE, List.of(api)));
         assertEquals(20044, error.getErrorCode());
         org.mockito.Mockito.verifyNoInteractions(rolePermissionMapper);
+    }
+
+    @Test
+    @DisplayName("种子行落库同事务递增角色授权版本；全部种子已存在的幂等重放零写入零递增")
+    void seedGrantsBumpsGrantVersionOnlyWhenRowsAreInserted() {
+        when(typeResolutionService.resolveTypeValue(TENANT, "resource_type", "API")).thenReturn(null);
+        var seed = existing(901L, null, "AUTHORITY_ROOT");
+        when(rolePermissionMapper.selectValidByRoleIds(TENANT, java.util.Set.of(ROLE))).thenReturn(List.of());
+        when(rolePermissionMapper.insert(seed)).thenReturn(1);
+
+        service.seedGrants(TENANT, ROLE, List.of(seed));
+
+        InOrder order = inOrder(rolePermissionMapper, roleGrantVersionDomainService);
+        order.verify(rolePermissionMapper).insert(seed);
+        order.verify(roleGrantVersionDomainService).incrementAll(TENANT, java.util.Set.of(ROLE));
+
+        // 幂等重放：同身份键种子已在 → 不写行、不动版本
+        when(rolePermissionMapper.selectValidByRoleIds(TENANT, java.util.Set.of(ROLE))).thenReturn(List.of(seed));
+        service.seedGrants(TENANT, ROLE, List.of(seed));
+
+        verify(rolePermissionMapper, times(1)).insert(any());
+        verify(rolePermissionMapper, never()).insertBatch(org.mockito.ArgumentMatchers.anyList());
+        verify(roleGrantVersionDomainService, times(1)).incrementAll(any(), any());
     }
 
     @Test

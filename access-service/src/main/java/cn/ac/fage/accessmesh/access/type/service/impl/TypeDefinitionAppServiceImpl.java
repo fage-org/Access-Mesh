@@ -563,19 +563,18 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             throw new SecurityException("Permission denied: MANAGE on TYPE_DEFINITION:" + deniedKeys);
         }
 
-        boolean containsResourceType = entities.stream().anyMatch(e -> "resource_type".equals(e.getTypeKey()));
         boolean containsRoleType = entities.stream().anyMatch(e -> "role_type".equals(e.getTypeKey()));
         if (containsRoleType) {
             treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
         }
-        if (containsResourceType) {
-            treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
-        }
-        if (containsResourceType || containsRoleType) {
-            entities = typeDefinitionMapper.selectValidByIds(tenantId, validInputIds);
-            if (entities.isEmpty()) {
-                return;
-            }
+        // RESOURCE_ENTITY 对全部类型键统一持有（T-ACCESS-171）：类型删除的 TYPE_DEFINITION 投影级联会经授权
+        // 事实门面软删授权行并递增角色授权版本，隶属该锁域——此前只有含 resource_type 的批删取这把锁，
+        // 纯 user_type/role_type 删除不取，与授权写入口（apply-grant-plan）不互斥。含 role_type 时保持
+        // ABSTRACT_ROLE → RESOURCE_ENTITY 的全序；取锁后重读
+        treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        entities = typeDefinitionMapper.selectValidByIds(tenantId, validInputIds);
+        if (entities.isEmpty()) {
+            return;
         }
 
         Set<Long> validIds = entities.stream()

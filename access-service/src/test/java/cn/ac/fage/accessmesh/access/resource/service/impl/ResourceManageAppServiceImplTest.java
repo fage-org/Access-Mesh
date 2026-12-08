@@ -7,7 +7,7 @@ import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceApiMappingMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
-import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
+import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard;
@@ -51,7 +51,7 @@ class ResourceManageAppServiceImplTest {
     @Mock private TypeResolutionService typeResolutionService;
     @Mock private DomainClassifyService domainClassifyService;
     @Mock private QueryGate engine;
-    @Mock private RoleResourcePermissionDomainService rolePermMapper;
+    @Mock private ResourceDeletionDomainService resourceDeletion;
     @Mock private ResourceTypeOwnershipGuard resourceTypeOwnershipGuard;
     @Mock private TreeWriteLockSupport treeWriteLockSupport;
 
@@ -68,13 +68,12 @@ class ResourceManageAppServiceImplTest {
             typeResolutionService,
             domainClassifyService,
             engine,
-            rolePermMapper,
-            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.class),
             resourceTypeOwnershipGuard,
             treeWriteLockSupport
         , org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ApiMappingWriteDomainService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class),
-            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService.class));
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService.class),
+            resourceDeletion);
     }
 
     @Test
@@ -568,8 +567,8 @@ class ResourceManageAppServiceImplTest {
             .thenReturn(List.of(root));
         when(engine.getDeniedEntityIds(1L, 99L, ResourceTypeCode.RESOURCE, Set.of(10L), OperationCode.MANAGE))
             .thenReturn(Set.of());
-        when(resourceEntityDomainService.batchGetDescendantIds(1L, Set.of(10L)))
-            .thenReturn(java.util.Map.of(10L, List.of(11L)));
+        // 波及集由统一删除入口展开（子孙 11 并入），守卫对全集判定
+        when(resourceDeletion.expandDeletionScope(1L, Set.of(10L))).thenReturn(Set.of(10L, 11L));
         when(resourceEntityDomainService.batchSelectByIdsMap(1L, Set.of(10L, 11L)))
             .thenReturn(java.util.Map.of(10L, root, 11L, syncChild));
         org.mockito.Mockito.doThrow(new cn.ac.fage.accessmesh.common.exception.BizException(20055,
@@ -583,6 +582,8 @@ class ResourceManageAppServiceImplTest {
         assertEquals(20055, ex.getErrorCode());
         // 守卫以删除全集（含展开后代）的类型值调用——旧实现无此调用且后代被软删
         verify(resourceTypeOwnershipGuard).rejectIfAnySyncManagedByValues(1L, Set.of(1, 7));
+        // 守卫拒绝后不进入统一删除入口
+        verify(resourceDeletion, org.mockito.Mockito.never()).deleteResources(anyLong(), anySet(), any());
         verify(resourceEntityDomainService, org.mockito.Mockito.never())
             .softDeleteBatch(anyLong(), any(), any());
     }
@@ -1072,8 +1073,7 @@ class ResourceManageAppServiceImplTest {
         service.deleteResources(1L, List.of(
             new cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq("DATA", "a:b", "c")), 99L);
 
-        verify(resourceEntityDomainService, org.mockito.Mockito.never())
-            .softDeleteBatch(anyLong(), any(), any());
+        verifyNoInteractions(resourceDeletion);
     }
 
     @Test
@@ -1087,7 +1087,8 @@ class ResourceManageAppServiceImplTest {
             .thenReturn(Set.of(77L));
         assertThrows(SecurityException.class, () -> service.deleteResources(1L, List.of(
             new cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq("DATA", "report", null)), 99L));
-        verify(resourceEntityDomainService, org.mockito.Mockito.never()).softDeleteBatch(anyLong(), any(), any());
+        // 门禁拒绝先于波及集展开：统一删除入口零交互
+        verifyNoInteractions(resourceDeletion);
     }
 
     @Test
@@ -1097,7 +1098,7 @@ class ResourceManageAppServiceImplTest {
         assertEquals(List.of(new cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq("DATA", "missing", "default")), result.notFound());
         assertEquals(List.of(), result.deleted());
         assertEquals(List.of(), result.denied());
-        verify(resourceEntityDomainService, org.mockito.Mockito.never()).softDeleteBatch(anyLong(), any(), any());
+        verifyNoInteractions(resourceDeletion);
     }
 
     @Test
@@ -1113,10 +1114,14 @@ class ResourceManageAppServiceImplTest {
         var a = new cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq("DATA", "report", "BIZ");
         var b = new cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq("DATA", "report", "default");
         var c = new cn.ac.fage.accessmesh.perm.common.dto.req.ResourceKeyReq("DATA", "missing", "default");
+        // 仅放行的资源进入统一删除入口；响应按入口返回的已删集合分类
+        when(resourceDeletion.expandDeletionScope(1L, Set.of(77L))).thenReturn(Set.of(77L));
+        when(resourceDeletion.deleteResources(1L, Set.of(77L), 99L)).thenReturn(Set.of(77L));
         var result = service.deleteResources(1L, List.of(a, b, c), 99L);
         assertEquals(List.of(a), result.deleted());
         assertEquals(List.of(b), result.denied());
         assertEquals(List.of(c), result.notFound());
-        verify(resourceEntityDomainService).softDeleteBatch(eq(1L), eq(List.of(77L)), any());
+        verify(resourceDeletion).deleteResources(1L, Set.of(77L), 99L);
+        verify(resourceEntityDomainService, org.mockito.Mockito.never()).softDeleteBatch(anyLong(), any(), any());
     }
 }

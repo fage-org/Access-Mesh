@@ -73,6 +73,7 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
     private final TreeWriteLockSupport treeWriteLockSupport;
     private final AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
     private final AutoGrantInsightDomainService autoGrantInsightDomainService;
+    private final cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
 
     public PermissionGrantAppServiceImpl(OperationPermissionDomainService operationPermissionDomainService,
                                       RoleResourcePermissionMapper rolePermMapper,
@@ -85,7 +86,8 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
                                       TreeWriteLockSupport treeWriteLockSupport,
                                       AutoGrantMaterializationDomainService autoGrantMaterializationDomainService,
                                       AutoGrantInsightDomainService autoGrantInsightDomainService,
-                                      cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService associations) {
+                                      cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService associations,
+                                      cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService) {
         this.associations = associations;
         this.operationPermissionDomainService = operationPermissionDomainService;
         this.rolePermMapper = rolePermMapper;
@@ -98,12 +100,14 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
         this.treeWriteLockSupport = treeWriteLockSupport;
         this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
         this.autoGrantInsightDomainService = autoGrantInsightDomainService;
+        this.roleGrantVersionDomainService = roleGrantVersionDomainService;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     @PermissionChange
-    public List<RolePermissionItemResp> applyGrantPlan(Long tenantId, ApplyGrantPlanReq req) {
+    public cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemsResp applyGrantPlan(
+            Long tenantId, ApplyGrantPlanReq req) {
         Long roleId = typeResolutionService.resolveRoleId(
             tenantId, req.roleTypeCode(), req.roleExternalId(), req.domainCode());
         if (roleId == null) {
@@ -129,6 +133,10 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
         if (role.getStatus() != PermissionConstants.ENABLED_STATUS) {
             throw biz(AccessErrorCode.ROLE_DISABLED);
         }
+        // 授权版本乐观并发控制（T-ACCESS-171）：条件递增在 RESOURCE_ENTITY 锁内、角色有效性复核之后、
+        // 读取任何授权事实之前执行——期望版本与当前版本不一致即他人已提交变更，整批拒绝并回滚；
+        // 先于 prevalidate，陈旧授权页不触发任何校验副作用（如内联条件物化）
+        roleGrantVersionDomainService.incrementIfCurrent(tenantId, roleId, req.expectedGrantVersion());
         PermissionGrantPlanDomainService.PreparedGrantPlan prepared =
             permissionGrantPlanDomainService.prevalidate(
                 tenantId, operatorId, roleId, req.domainCode(), req.plan());
@@ -148,7 +156,9 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
             req.plan() == null ? 0 : req.plan().updateItems().size(),
             req.plan() == null ? 0 : req.plan().removeIds().size(),
             allPermissions.size());
-        return toItemRespList(tenantId, allPermissions);
+        return new cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemsResp(
+            toItemRespList(tenantId, allPermissions),
+            roleGrantVersionDomainService.currentVersion(tenantId, roleId));
     }
 
     /**
@@ -191,24 +201,37 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
      *
      * @param tenantId 租户ID
      * @param req      权限列表查询请求，包含角色标识
-     * @return 角色权限项列表，无权限时返回空列表
+     * @return 权限项列表与当前授权版本，无权限时返回空列表
      */
     @Override
-    @Transactional(readOnly = true)
-    public List<RolePermissionItemResp> listPermissions(Long tenantId, RolePermissionListReq req) {
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemsResp listPermissions(
+            Long tenantId, RolePermissionListReq req) {
         Long roleId = typeResolutionService.resolveRoleId(
             tenantId, req.roleTypeCode(), req.roleExternalId(), req.domainCode()
         );
         if (roleId == null) {
-            return List.of();
+            return new cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemsResp(List.of(), 0L);
         }
 
         // 操作者授权校验 - 需要VIEW权限
         Long operatorId = OperatorContext.getOperatorId();
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.VIEW)) {
-            return List.of();
+            return new cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemsResp(List.of(), 0L);
         }
 
+        // 条目与版本须取自同一快照（REPEATABLE READ）：READ COMMITTED 下两条语句各取各的快照，
+        // 并发保存提交后会拼出「旧条目 + 新版本」的响应，授权页据此回传 expectedGrantVersion
+        // 即静默覆写他人刚保存的授权
+        return new cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemsResp(
+            selectPermissionItems(tenantId, req, roleId),
+            roleGrantVersionDomainService.currentVersion(tenantId, roleId));
+    }
+
+    /**
+     * 按请求筛选角色权限条目：类型过滤下沉 Mapper（T-PERM-040），子权限按 depend_on 挂父。
+     */
+    private List<RolePermissionItemResp> selectPermissionItems(Long tenantId, RolePermissionListReq req, Long roleId) {
         List<RoleResourcePermission> selectedPerms;
         if (req.resourceTypeCode() != null && !req.resourceTypeCode().isBlank()) {
             // 类型过滤下沉 Mapper（T-PERM-040）：主权限专用查询（depend_on IS NULL + 类型匹配），

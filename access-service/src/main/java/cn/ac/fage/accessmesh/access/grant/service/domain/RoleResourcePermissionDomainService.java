@@ -111,11 +111,29 @@ public interface RoleResourcePermissionDomainService {
 
     /**
      * 批量软删授权行（删除级联本体；同事务内先盘点登记失效再调用）。
-     *
+     * <p>
+     * T-ACCESS-171：软删前按行盘点归属角色，软删后同事务递增这些角色的授权版本——
+     * 经本门面的删除路径无需各自补递增；入参全是已软删行时不产生版本变更。
+     * </p>
      * @param tenantId  租户ID
      * @param ids       待删除的权限行ID列表
      * @param deletedAt 删除时间戳
      * @return 更新的行数
      */
     int softDeleteBatch(Long tenantId, List<Long> ids, LocalDateTime deletedAt);
+
+    /**
+     * 资源侧授权回收（资源删除入口与投影实体删除共用，T-ACCESS-171）：回收指向给定资源行的全部有效授权行
+     * 及其 {@code depend_on} 子权限。盘点先于授权行软删；软删行数与盘点不一致抛
+     * {@code PERMISSION_NOT_FOUND}（并发改动，调用方事务整体回滚）。归属角色的授权版本随软删递增；
+     * 行上内联条件的归零回收与缓存失效登记由调用方按返回值完成。
+     *
+     * @param tenantId    租户ID
+     * @param resourceIds 资源行ID列表
+     * @return 盘点到的持有角色与被回收行上绑定的条件ID（都没有时为空集）
+     */
+    GrantRecycleResult recycleGrantsOnResources(Long tenantId, List<Long> resourceIds);
+
+    /** 资源侧授权回收的盘点结果：持有角色（授权版本已递增）与被回收行上绑定的条件ID。 */
+    record GrantRecycleResult(Set<Long> holderRoleIds, Set<Long> conditionIds) {}
 }

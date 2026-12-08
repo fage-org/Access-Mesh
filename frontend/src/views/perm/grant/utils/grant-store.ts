@@ -22,6 +22,11 @@
  * - saving 期间 applyChanges/revertChange/revertAll/selectSubject 返回 false 且不改状态
  *   （草稿/submit/context/baseline 冻结）；saveAll 二次调用直接 return false 不发请求。
  * - saveAll 响应除 token 外再核对捕获的 roleTypeCode + roleExternalId（双保险）。
+ *
+ * 授权版本（T-ACCESS-171，契约 §11.2/§11.4）：baseline 与 grantVersion 成对提交——每次基线加载
+ * （list）把响应的 grantVersion 一并记下，saveAll 以 expectedGrantVersion 回传，成功后换成响应里的
+ * 新版本。服务端版本不一致返回 20082（本次计划一行未落）：store 重新加载基线与版本、变更清单原样
+ * 保留并重定基，管理员核对后直接再次保存。
  */
 import { defineStore } from "pinia";
 import {
@@ -29,17 +34,26 @@ import {
   getRolePermissionList,
   GRANT_ERROR_CODE,
   GRANT_ERROR_MESSAGES,
-  type RolePermissionItem
+  type RolePermissionItem,
+  type RolePermissionItemsResp
 } from "@/api/permission-grant";
 import { RequestError } from "@/api/_envelope";
-import { buildGrantPlan } from "./grant-plan";
+import { buildGrantPlan, rebaseUpdateChangesOnBaseline } from "./grant-plan";
 import type { DraftChange, GrantContext, SubmitState } from "./types";
+
+/** 一次基线读取的结果：条目与授权版本取自同一快照，必须成对提交 */
+export type GrantBaseline = Pick<
+  RolePermissionItemsResp,
+  "items" | "grantVersion"
+>;
 
 export type GrantStoreState = {
   /** 主体上下文（GrantContext，左栏选中节点派生；domainCode 恒 null） */
   context: GrantContext | null;
   /** 基线（list includeChildren=true 全量：主权限 + 子权限；来源链仅消费主权限） */
   baseline: RolePermissionItem[];
+  /** 基线对应的角色授权版本（list 响应 grantVersion）：saveAll 作为 expectedGrantVersion 回传 */
+  grantVersion: number;
   /** 草稿变更（右栏清单；有序） */
   changes: DraftChange[];
   /** 提交状态（四态 discriminated union） */
@@ -131,11 +145,12 @@ export function classifySaveError(error: unknown): {
 /**
  * 拉取主体基线（selectSubject/loadBaseline/switchMatrixType 共用；问题 3 共享 baselineToken 代域）。
  * list includeChildren=true 一次取全量；resourceTypeCode 按当前矩阵类型过滤主权限（T-PERM-040 契约 总册 §11.2）。
+ * 条目与授权版本来自同一响应快照，调用方须成对提交。
  */
 async function fetchBaseline(
   context: GrantContext,
   resourceTypeCode: string | null
-): Promise<RolePermissionItem[]> {
+): Promise<GrantBaseline> {
   const resp = await getRolePermissionList({
     domainCode: context.domainCode,
     roleTypeCode: context.roleTypeCode,
@@ -143,13 +158,23 @@ async function fetchBaseline(
     resourceTypeCode,
     includeChildren: true
   });
-  return resp.items ?? [];
+  return { items: resp.items ?? [], grantVersion: resp.grantVersion };
+}
+
+/** 是否为授权版本冲突（20082）：他人已先提交，本次计划一行未落 */
+export function isGrantVersionConflict(error: unknown): boolean {
+  return (
+    error instanceof RequestError &&
+    error.kind === "business" &&
+    error.appCode === GRANT_ERROR_CODE.GRANT_VERSION_CONFLICT
+  );
 }
 
 export const useGrantStore = defineStore("perm-grant", {
   state: (): GrantStoreState => ({
     context: null,
     baseline: [],
+    grantVersion: 0,
     changes: [],
     submit: { kind: "idle" },
     baselineLoading: false,
@@ -186,12 +211,12 @@ export const useGrantStore = defineStore("perm-grant", {
     async prepareBaseline(
       context: GrantContext,
       resourceTypeCode: string | null
-    ): Promise<RolePermissionItem[] | null> {
+    ): Promise<GrantBaseline | null> {
       const token = ++this.baselineToken;
       try {
-        const items = await fetchBaseline(context, resourceTypeCode);
+        const baseline = await fetchBaseline(context, resourceTypeCode);
         if (token !== this.baselineToken) return null;
-        return items;
+        return baseline;
       } catch (error) {
         if (token !== this.baselineToken) return null;
         throw error;
@@ -200,12 +225,13 @@ export const useGrantStore = defineStore("perm-grant", {
 
     /**
      * 提交已预取的主体（T-FE-038 review P2-4：prepareBaseline 成功后同步调用，无网络）。
-     * 原子提交 context/baseline/changes/submit；saving 期间拒绝（返回 false，不改状态）。
+     * 原子提交 context/baseline/grantVersion/changes/submit；saving 期间拒绝（返回 false，不改状态）。
      */
-    commitSubject(context: GrantContext, items: RolePermissionItem[]): boolean {
+    commitSubject(context: GrantContext, baseline: GrantBaseline): boolean {
       if (this.submit.kind === "saving") return false;
       this.context = context;
-      this.baseline = items;
+      this.baseline = baseline.items;
+      this.grantVersion = baseline.grantVersion;
       this.changes = [];
       this.submit = { kind: "idle" };
       return true;
@@ -227,12 +253,13 @@ export const useGrantStore = defineStore("perm-grant", {
       const token = ++this.baselineToken;
       this.baselineLoading = true;
       try {
-        const items = await fetchBaseline(context, resourceTypeCode);
+        const baseline = await fetchBaseline(context, resourceTypeCode);
         // 过期请求不写状态（切换/刷新/重置竞争）
         if (token !== this.baselineToken) return false;
-        // 原子提交：context 与 baseline/changes/submit 一起切换
+        // 原子提交：context 与 baseline/grantVersion/changes/submit 一起切换
         this.context = context;
-        this.baseline = items;
+        this.baseline = baseline.items;
+        this.grantVersion = baseline.grantVersion;
         this.changes = [];
         this.submit = { kind: "idle" };
         return true;
@@ -259,9 +286,10 @@ export const useGrantStore = defineStore("perm-grant", {
       const token = ++this.baselineToken;
       this.baselineLoading = true;
       try {
-        const items = await fetchBaseline(context, resourceTypeCode);
+        const baseline = await fetchBaseline(context, resourceTypeCode);
         if (token !== this.baselineToken) return false;
-        this.baseline = items;
+        this.baseline = baseline.items;
+        this.grantVersion = baseline.grantVersion;
         this.changes = [];
         this.submit = { kind: "idle" };
         return true;
@@ -286,13 +314,15 @@ export const useGrantStore = defineStore("perm-grant", {
       if (this.submit.kind === "saving" || !context) return false;
       const token = ++this.baselineToken;
       this.baseline = [];
+      this.grantVersion = 0;
       this.changes = [];
       this.submit = { kind: "idle" };
       this.baselineLoading = true;
       try {
-        const items = await fetchBaseline(context, resourceTypeCode);
+        const baseline = await fetchBaseline(context, resourceTypeCode);
         if (token !== this.baselineToken) return false;
-        this.baseline = items;
+        this.baseline = baseline.items;
+        this.grantVersion = baseline.grantVersion;
         return true;
       } catch (error) {
         if (token !== this.baselineToken) return false;
@@ -361,6 +391,7 @@ export const useGrantStore = defineStore("perm-grant", {
      * 代际令牌 + 上下文身份双保险（问题 4）：过期响应不覆盖 baseline/changes/submit。
      * resourceTypeCode = 当前矩阵类型（T-FE-038）：响应按类型过滤为
      * "当前类型主权限 + 其全部子权限"（filterBaselineByType），null/缺省 = 不过滤。
+     * 请求携带基线加载时的授权版本（expectedGrantVersion）；冲突处理见 reloadBaselineAfterConflict。
      */
     async saveAll(resourceTypeCode: string | null = null): Promise<boolean> {
       if (this.submit.kind === "saving" || this.baselineLoading) return false;
@@ -378,6 +409,7 @@ export const useGrantStore = defineStore("perm-grant", {
           domainCode: context.domainCode,
           roleTypeCode,
           roleExternalId,
+          expectedGrantVersion: this.grantVersion,
           plan
         });
         // 过期请求（二次保存/重置竞争）不写状态
@@ -392,13 +424,62 @@ export const useGrantStore = defineStore("perm-grant", {
         this.baseline = resourceTypeCode
           ? filterBaselineByType(resp.items ?? [], resourceTypeCode)
           : (resp.items ?? []);
+        this.grantVersion = resp.grantVersion;
         this.changes = [];
         this.submit = { kind: "idle" };
         return true;
       } catch (error) {
         if (token !== this.saveToken) return false;
+        if (isGrantVersionConflict(error)) {
+          const reloaded = await this.reloadBaselineAfterConflict(
+            resourceTypeCode,
+            token
+          );
+          if (token !== this.saveToken) return false;
+          if (
+            this.context?.roleTypeCode !== roleTypeCode ||
+            this.context?.roleExternalId !== roleExternalId
+          ) {
+            return false;
+          }
+          this.submit = {
+            kind: "saveFailed",
+            message: reloaded
+              ? `该角色的授权已被他人修改，已加载最新授权；你的 ${this.changes.length} 条变更已保留，请核对后重新保存`
+              : GRANT_ERROR_MESSAGES[GRANT_ERROR_CODE.GRANT_VERSION_CONFLICT],
+            unknownOutcome: false
+          };
+          return false;
+        }
         const classified = classifySaveError(error);
         this.submit = { kind: "saveFailed", ...classified };
+        return false;
+      }
+    },
+
+    /**
+     * 授权版本冲突后的重定基（T-ACCESS-171）：重新读取当前类型的基线与版本，变更清单原样保留，
+     * update 变更的 before 对齐最新基线行（与草稿恢复同一重定基语义；行已被他人删除的变更保持
+     * 原快照，再次保存由后端 20036 拒绝并提示）。
+     * 返回是否重载成功；失败时保持旧基线与旧版本——再次保存仍会被拒绝并重试重定基。
+     * 写入前核对调用方传入的保存代际：重载期间页面被重置（resetAll 递增 saveToken）时，
+     * 迟到的响应直接丢弃，不得把基线写回已清空的页面。
+     * 调用方保证处于 saving 冻结。
+     */
+    async reloadBaselineAfterConflict(
+      resourceTypeCode: string | null,
+      saveToken: number
+    ): Promise<boolean> {
+      const context = this.context as GrantContext | null;
+      if (!context) return false;
+      try {
+        const latest = await fetchBaseline(context, resourceTypeCode);
+        if (saveToken !== this.saveToken) return false;
+        this.baseline = latest.items;
+        this.grantVersion = latest.grantVersion;
+        rebaseUpdateChangesOnBaseline(this.changes, latest.items);
+        return true;
+      } catch {
         return false;
       }
     },
@@ -419,6 +500,7 @@ export const useGrantStore = defineStore("perm-grant", {
       this.saveToken += 1;
       this.context = null;
       this.baseline = [];
+      this.grantVersion = 0;
       this.changes = [];
       this.submit = { kind: "idle" };
       this.baselineLoading = false;

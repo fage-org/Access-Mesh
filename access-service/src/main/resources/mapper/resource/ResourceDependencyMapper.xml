@@ -33,4 +33,11 @@
           </if>
     </select>
 
+    <!-- 服务删除：软删这些服务名下的全部编译边（T-ACCESS-171） -->
+    <update id="softDeleteByOwnerServices">
+        UPDATE resource_dependency SET delete_flag=id,deleted_at=#{now},updated_at=#{now}
+        WHERE tenant_id=#{tenantId} AND delete_flag=0 AND owner_service_code IN
+        <foreach collection="services" item="service" open="(" separator="," close=")">#{service}</foreach>
+    </update>
+
 </mapper>

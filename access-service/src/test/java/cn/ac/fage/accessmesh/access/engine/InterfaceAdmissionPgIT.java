@@ -108,6 +108,8 @@ class InterfaceAdmissionPgIT {
     @Autowired ServiceConfigAppService serviceConfigs;
     @Autowired ConditionAppService conditions;
     @Autowired ResourceApiMappingDomainService apiMappingReads;
+    @Autowired cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletion;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @MockitoBean cn.ac.fage.accessmesh.access.engine.query.QueryGate gate;
@@ -538,6 +540,36 @@ class InterfaceAdmissionPgIT {
         // ③ 删除
         resources.removeApiMappingsByIds(TENANT, List.of(saved.id()), 100L);
         assertThat(generation()).isEqualTo(base + 3);
+    }
+
+    @Test
+    void resourceDeletionShouldSoftDeleteMappingsBumpGenerationAndUnregisterRoutes() {
+        // 统一资源删除入口（T-ACCESS-171）删掉带映射的 API 资源：映射行随行软删。准入快照与在线判定组装
+        // 路由只看映射行与操作定义、不解析资源行有效性，映射行留着，被删资源的路由就仍是注册状态
+        bindRole();
+        grant(null, 2L, true, null, null);
+        Long removed = registerApi("removed");
+        insertMapping(removed, "POST", "/api/demo/removed", viewOpId);
+        Long kept = registerApi("kept");
+        insertMapping(kept, "POST", "/api/demo/kept", viewOpId);
+        long base = generation();
+        assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/removed", null)).decision())
+            .isEqualTo("MAY_ENTER");
+
+        // 入口取真实树写锁，须在事务内执行（应用服务入口由 @Transactional 保证）
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager)
+            .executeWithoutResult(status -> resourceDeletion.deleteResources(TENANT, Set.of(removed), 100L));
+
+        // 被删资源的路由不再注册：快照不含它，类型级 ALL 持有者也被按未注册路由拒绝
+        assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/removed", null))
+            .reason()).isEqualTo("API_NOT_REGISTERED");
+        assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).routes())
+            .extracting(cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.RouteEntry::pathPattern)
+            .containsExactly("/api/demo/kept");
+        // 路由集变化：该服务的准入快照配置代次递增一次（T-ACCESS-059 映射写路径口径）
+        assertThat(generation()).isEqualTo(base + 1);
+        assertThat(apiMappingReads.selectByResourceEntityIds(TENANT, Set.of(removed))).isEmpty();
+        assertThat(apiMappingReads.selectByResourceEntityIds(TENANT, Set.of(kept))).hasSize(1);
     }
 
     @Test

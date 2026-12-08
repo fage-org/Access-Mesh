@@ -99,6 +99,7 @@ class ServiceConfigAppServiceImplTest {
     @Mock private ResourceSyncHandler resourceSyncHandler;
     @Mock private TypeResolutionService typeResolutionService;
     @Mock private ResourceManageAppService resourceManageAppService;
+    @Mock private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletion;
 
     private ServiceConfigAppServiceImpl service;
 
@@ -108,7 +109,8 @@ class ServiceConfigAppServiceImplTest {
         //（guard 依赖的 ServiceConfigDomainService 用真实实现包 mock mapper——域服务零逻辑纯委托）
         service = new ServiceConfigAppServiceImpl(serviceConfigMapper, engine, resourceApiMappingMapper,
                 new SyncTypeGuard(new ServiceConfigDomainServiceImpl(serviceConfigMapper), JsonMapper.builder().configureForJackson2().build()),
-                resourceSyncHandler, typeResolutionService, resourceManageAppService, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.class), serviceCredentials);
+                resourceSyncHandler, typeResolutionService, resourceManageAppService, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.class), serviceCredentials,
+            resourceDeletion);
     }
 
     /**
@@ -253,8 +255,11 @@ class ServiceConfigAppServiceImplTest {
         verify(serviceConfigMapper).softDeleteBatch(eq(1L), eq(List.of(10L)), any(LocalDateTime.class));
         // 全部映射软删（含 MANUAL，一次批量，非逐条）
         verify(resourceApiMappingMapper).softDeleteBatch(eq(1L), eq(List.of(301L, 302L)), any(LocalDateTime.class));
-        // SERVICE_SYNC 孤立资源清理走领域处理器（FULL diff 同边界）
-        verify(resourceSyncHandler).cleanupServiceOwnedResources(1L, Set.of("svc-a"), 3);
+        // SERVICE_SYNC 孤立资源清理走领域处理器（FULL diff 同边界）；随后清理该服务的依赖发布足迹
+        //（manifest 状态、依赖声明、编译图）——资源先级联，重算在最终图上执行（T-ACCESS-171）
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(resourceSyncHandler, resourceDeletion);
+        order.verify(resourceSyncHandler).cleanupServiceOwnedResources(1L, Set.of("svc-a"), 3);
+        order.verify(resourceDeletion).deleteServiceDependencies(1L, Set.of("svc-a"));
     }
 
     @Test
@@ -274,6 +279,8 @@ class ServiceConfigAppServiceImplTest {
 
         verify(resourceApiMappingMapper, never()).softDeleteBatch(anyLong(), any(), any());
         verify(resourceSyncHandler, never()).cleanupServiceOwnedResources(anyLong(), any(), any());
+        // 依赖发布足迹的清理不依赖 API 类型值
+        verify(resourceDeletion).deleteServiceDependencies(1L, Set.of("svc-b"));
     }
 
     @Test

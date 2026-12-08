@@ -3,14 +3,14 @@ doc_type: design
 title: DTO 字段对账覆盖
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-06（T-ACCESS-169：TypeDefinition/BizDomain 强类型结构化字段同步，淘汰 DomainConfigResp/DomainConfigReq）；此前 2026-12-06（T-ACCESS-168：SystemConfigResp/SystemConfigReq 随零消费 system_config 移除）；此前 2026-12-05
+last_reviewed: 2026-12-07（T-ACCESS-171：登记 RolePermissionItemsResp 与 ApplyGrantPlanReq——授权版本随条目信封返回、提交时回传）；此前 2026-12-06（T-ACCESS-169：TypeDefinition/BizDomain 强类型结构化字段同步，淘汰 DomainConfigResp/DomainConfigReq）；此前 2026-12-06（T-ACCESS-168：SystemConfigResp/SystemConfigReq 随零消费 system_config 移除）；此前 2026-12-05
 ---
 
 # DTO 字段对账覆盖
 
 `pnpm -C frontend contracts:check` 对比下面的公开字段集合、服务端 Java record、前端 TypeScript 导出及存在的 SDK 副本。注册入口为 `tools/contracts/dto-fields.json`，新增或删除字段须同步调用方与本表；CI 不自动改写任何一方。Java 只取 record 组件，TypeScript 经编译器解析别名/交集，不按同名自动猜配。该检查锁定字段名称，不代替类型、可空性、嵌套形状和序列化行为测试。
 
-RolePermissionItemResp 与其列表信封已由 perm-common 单源供服务端和 SDK 使用；AuthCheckResp/BatchAuthCheckResp 保留双副本，另由 CheckFamilyWireShapeTest 检查包括子项在内的形状。共用 perm-common 的请求与分页信封无需再造 Java 副本。
+RolePermissionItemResp 与其列表信封 RolePermissionItemsResp（条目 + 授权版本 grantVersion）已由 perm-common 单源供服务端和 SDK 使用；授权提交请求 ApplyGrantPlanReq 的 expectedGrantVersion 与该信封成对登记（T-ACCESS-171，契约 §11.2/§11.4）；AuthCheckResp/BatchAuthCheckResp 保留双副本，另由 CheckFamilyWireShapeTest 检查包括子项在内的形状。共用 perm-common 的请求与分页信封无需再造 Java 副本。
 
 资源关系页面消费已登记的 ResourceTreeNode、ResourceAssociationOwnerResp、ResourceAssociationDetailResp；候选分页沿现有 ResourceResp。T-FE-080 同步现有子权限拒绝原因 `ASSOCIATION_NOT_AVAILABLE`，未另建同构响应或未登记的字段副本。
 
@@ -19,6 +19,8 @@ RolePermissionItemResp 与其列表信封已由 perm-common 单源供服务端�
 | DTO | 字段集合 |
 |---|---|
 | `RolePermissionItemResp` | canGrant, childCount, codeType, conditionCode, createdAt, dependOn, grantSource, grantedBits, id, operationCode, resourceCode, resourceName, resourceTypeCode, scopeMode |
+| `RolePermissionItemsResp` | grantVersion, items |
+| `ApplyGrantPlanReq` | domainCode, expectedGrantVersion, plan, roleExternalId, roleTypeCode |
 | `TypeDefinitionResp` | associationMode, associationParentTypeCodes, createdAt, description, extra, grantOriginRoleId, id, isSystem, managedMode, name, ownerRoleExternalId, ownerRoleTypeCode, sortOrder, subPermChildTypeCodes, syncSourceService, tenantId, typeCode, typeKey, typeValue |
 | `RoleResp` | createdAt, externalId, extra, id, name, parentId, roleTypeCode, roleTypeName, sortOrder, status, tenantId, updatedAt |
 | `ResourceResp` | code, codeType, createdAt, extra, id, name, parentId, path, resourceTypeCode, resourceTypeName, status, tenantId, updatedAt |

@@ -5,6 +5,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestExecutionListeners;
 import org.springframework.test.context.TestPropertySource;
@@ -52,5 +53,21 @@ public abstract class SharedPgItBase {
     @DynamicPropertySource
     static void registerSharedInfra(DynamicPropertyRegistry registry) {
         ItInfra.registerShared(registry);
+    }
+
+    /**
+     * 目标角色的当前授权版本：{@code apply-grant-plan} 必填 {@code expectedGrantVersion}（T-ACCESS-171），
+     * 与授权页「读取后提交」同源；无版本行视为 0。按角色类型与外部标识定位，调用方在构造请求体时读取。
+     */
+    protected static long grantVersionOf(JdbcTemplate jdbc, Long tenantId, String roleTypeCode,
+                                        String roleExternalId) {
+        return jdbc.queryForObject(
+            "SELECT coalesce((SELECT v.grant_version FROM role_grant_version v"
+                + " JOIN abstract_role r ON r.tenant_id = v.tenant_id AND r.id = v.abstract_role_id"
+                + " WHERE v.tenant_id = ? AND r.external_id = ? AND r.delete_flag = 0"
+                + " AND r.role_type = (SELECT type_value FROM type_definition"
+                + " WHERE tenant_id = v.tenant_id AND type_key = 'role_type' AND type_code = ?"
+                + " AND delete_flag = 0)), 0)",
+            Long.class, tenantId, roleExternalId, roleTypeCode);
     }
 }

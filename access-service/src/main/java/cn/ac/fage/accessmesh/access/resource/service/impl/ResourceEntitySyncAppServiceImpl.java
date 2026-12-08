@@ -1,9 +1,6 @@
 package cn.ac.fage.accessmesh.access.resource.service.impl;
 
-import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
-import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
-import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
 import cn.ac.fage.accessmesh.access.sync.PublicationGeneration;
 import cn.ac.fage.accessmesh.access.sync.ResourcePublicationNormalizer;
 import cn.ac.fage.accessmesh.access.sync.metadata.ResourcePublicationDomainService;
@@ -65,7 +62,6 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
     private static final String STATUS_DELETED = "DELETED";
     private static final String MAINTAIN_SOURCE_SYNC = "SYNC";
 
-    private final DependencyCompilationDomainService compilation;
     private final SyncMetadataDomainService syncMetadataDomainService;
     private final SyncMetadataMapper syncMetadataMapper;
     private final TypeResolutionService typeResolutionService;
@@ -77,7 +73,7 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
     private final TreeWriteLockSupport treeWriteLockSupport;
     private final ResourcePublicationDomainService publications;
     private final ResourcePublicationNormalizer publicationNormalizer;
-    private final AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
+    private final cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletionDomainService;
 
     public ResourceEntitySyncAppServiceImpl(SyncMetadataDomainService syncMetadataDomainService,
                                              SyncMetadataMapper syncMetadataMapper,
@@ -89,11 +85,9 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
                                              ResourceEntityDomainService resourceEntityDomainService,
                                              TreeWriteLockSupport treeWriteLockSupport,
                                              ResourcePublicationDomainService publications,
-                                             DependencyCompilationDomainService compilation,
-                                             AutoGrantMaterializationDomainService autoGrantMaterializationDomainService,
+                                             cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletionDomainService,
                                              cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService associations) {
         this.associations = associations;
-        this.compilation = compilation;
         this.syncMetadataDomainService = syncMetadataDomainService;
         this.syncMetadataMapper = syncMetadataMapper;
         this.typeResolutionService = typeResolutionService;
@@ -105,7 +99,7 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
         this.treeWriteLockSupport = treeWriteLockSupport;
         this.publications = publications;
         this.publicationNormalizer = new ResourcePublicationNormalizer(objectMapper);
-        this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
+        this.resourceDeletionDomainService = resourceDeletionDomainService;
     }
 
     @Override
@@ -362,18 +356,11 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
         String scopeSource = req.scope().sourceService();
         SqlBatches.forEach(missingHashes,
                 batch -> publications.markDeleted(tenantId, scopeSource, scopeKey, batch));
-        deactivateTargetIds.addAll(associations.expandResourceDeletion(tenantId, deactivateTargetIds));
-        List<Long> deleteIds = new ArrayList<>(deactivateTargetIds);
-        SqlBatches.forEach(deleteIds,
-                batch -> resourceEntityMapper.softDeleteBatch(tenantId, batch, now));
-        associations.removeResourceAssociations(tenantId, deactivateTargetIds, null);
-        syncMetadataDomainService.invalidateResourceTargets(tenantId, deactivateTargetIds);
-        // 资源 FULL 漂移删除触发面（§7/T-PERM-072）：依赖贡献收缩同事务完整重算受影响角色 AUTO_DEP
-        if (!deleteIds.isEmpty()) {
-            var affectedEntities = compilation.resourcesDeleted(tenantId, deleteIds, now);
-            var changedRoles = autoGrantMaterializationDomainService.recomputeByResourceEntities(tenantId, affectedEntities);
-            PermissionChangeContext.markRoles(tenantId, changedRoles);
-        }
+        // 漂移删除经统一资源删除入口（T-ACCESS-171）：波及集展开、授权行与关系行回收、依赖收缩、
+        // AUTO_DEP 重算、授权版本递增与失效登记在入口内完成（资源 FULL 漂移删除触发面，§7/T-PERM-072）
+        Set<Long> deletedIds = resourceDeletionDomainService.deleteResources(tenantId, deactivateTargetIds, null);
+        // 元数据目标失效覆盖整个波及集：后代与专属子资源同样不再是同步目标
+        syncMetadataDomainService.invalidateResourceTargets(tenantId, deletedIds);
         associations.finishPublications(tenantId, associationPlans.values());
         publications.acceptFull(tenantId, req.scope().sourceService(), scopeKey, generation, fullHash, failed > 0);
         return SyncResultBuilder.fullSync(applied, stale, failed, deactivated, itemResults);
@@ -638,16 +625,10 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
                     scopeKeyHash, businessKeyHash, STATUS_DISABLED);
         } else { // DELETE
             if (existing != null) {
-                Set<Long> deletedIds = new HashSet<>(Set.of(existing.getId()));
-                deletedIds.addAll(associations.expandResourceDeletion(tenantId, deletedIds));
-                List<Long> deleted = new ArrayList<>(deletedIds);
-                SqlBatches.forEach(deleted, ids -> resourceEntityMapper.softDeleteBatch(tenantId, ids, now));
-                associations.removeResourceAssociations(tenantId, deletedIds, null);
+                // 单条 DELETE 经统一资源删除入口（T-ACCESS-171）；元数据目标失效覆盖整个波及集
+                Set<Long> deletedIds = resourceDeletionDomainService.deleteResources(
+                    tenantId, Set.of(existing.getId()), null);
                 syncMetadataDomainService.invalidateResourceTargets(tenantId, deletedIds);
-                // 资源单条 DELETE 触发面（§7/T-PERM-072）：依赖贡献收缩同事务重算受影响角色 AUTO_DEP
-                var affectedEntities = compilation.resourcesDeleted(tenantId, deleted, now);
-                var changedRoles = autoGrantMaterializationDomainService.recomputeByResourceEntities(tenantId, affectedEntities);
-                PermissionChangeContext.markRoles(tenantId, changedRoles);
             }
             syncMetadataDomainService.markStatus(tenantId, ENTITY_KIND, req.sourceService(),
                     scopeKeyHash, businessKeyHash, STATUS_DELETED);

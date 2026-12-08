@@ -169,6 +169,7 @@ class PositionDisablePruneObservationPgIT extends SharedPgItBase {
         req.putNull("domainCode");
         req.put("roleTypeCode", "POSITION");
         req.put("roleExternalId", containerExternalId);
+        req.put("expectedGrantVersion", grantVersionOf(jdbc, TENANT, "POSITION", containerExternalId));
         req.set("plan", plan);
         return req;
     }

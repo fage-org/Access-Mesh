@@ -96,6 +96,8 @@ class FullSyncN1GuardTest {
     private cn.ac.fage.accessmesh.access.sync.guard.SyncTypeGuard syncTypeGuard;
     @Mock
     private cn.ac.fage.accessmesh.access.type.service.domain.ResourceTypeOwnershipGuard resourceTypeOwnershipGuard;
+    @Mock
+    private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletion;
     @org.junit.jupiter.api.AfterEach
     void tearDown() {
         AccessRequestContext.clear();
@@ -133,7 +135,7 @@ class FullSyncN1GuardTest {
 
         AbstractUserSyncAppServiceImpl service = new AbstractUserSyncAppServiceImpl(
                 syncMetadataDomainService, typeResolutionService, abstractUserMapper, JsonMapper.builder().configureForJackson2().build(),
-                new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(), syncTypeGuard, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService.class));
+                new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(), syncTypeGuard, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService.class));
 
         List<AbstractUserSyncItem> items = new ArrayList<>(ITEM_COUNT);
         for (int i = 0; i < ITEM_COUNT; i++) {
@@ -192,8 +194,7 @@ class FullSyncN1GuardTest {
                 resourceEntityMapper, JsonMapper.builder().configureForJackson2().build(),
                 new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(), resourceTypeOwnershipGuard,
                 org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService.class),
-                org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.sync.metadata.ResourcePublicationDomainService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
-                org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
+                org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.sync.metadata.ResourcePublicationDomainService.class), resourceDeletion,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
 
         List<ResourceEntitySyncItem> items = new ArrayList<>(ITEM_COUNT);
@@ -227,8 +228,10 @@ class FullSyncN1GuardTest {
 
         long softDeleteBatchCalls = countInvocations(resourceEntityMapper, "softDeleteBatch");
         assertThat(softDeleteBatchCalls)
-                .as("差异校准必须批量 softDelete")
-                .isLessThan(5);
+                .as("资源行软删只经统一资源删除入口，应用服务不得直写 mapper")
+                .isZero();
+        // 差异校准经统一资源删除入口：整批缺失项一次调用（无差异时为 0），T-ACCESS-171
+        assertThat(countInvocations(resourceDeletion, "deleteResources")).isLessThan(2);
 
         long typeResolutionCalls = countInvocations(typeResolutionService, "resolveTypeValue")
                 + countInvocations(typeResolutionService, "resolveResourceId")

@@ -20,6 +20,7 @@ public interface AutoGrantMaterializationDomainService {
 
     /**
      * 重算角色集的 AUTO_DEP 授权（完整 desired 重算 + actual diff 落库 + INLINE 归零回收）。
+     * AUTO_DEP 行发生增删的角色同事务递增授权版本（T-ACCESS-171），无变化的角色版本不动。
      *
      * @param tenantId                租户ID
      * @param roleIds                 待重算角色集合（内部按 ID 升序处理以固定写入顺序）

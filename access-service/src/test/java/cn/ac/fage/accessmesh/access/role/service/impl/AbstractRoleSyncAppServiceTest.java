@@ -131,13 +131,16 @@ class AbstractRoleSyncAppServiceTest {
     @Mock
     private cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService;
 
+    @Mock
+    private cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService projectionCleanup;
+
     @BeforeEach
     void setUp() {
         service = new AbstractRoleSyncAppServiceImpl(syncMetadataDomainService,
                 typeResolutionService, abstractRoleMapper, JsonMapper.builder().configureForJackson2().build(),
                 new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(), syncTypeGuard,
-                subjectDomainService, treeWriteLockSupport, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
-                grantOriginDomainService, tenantAdminContinuity);
+                subjectDomainService, treeWriteLockSupport,
+                grantOriginDomainService, tenantAdminContinuity, projectionCleanup);
         org.mockito.Mockito.lenient().when(syncTypeGuard.validate(org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         // 版本预判领域判定的 mock 默认：无现存元数据（Map 空取 null）= 新版本放行；
@@ -757,6 +760,137 @@ class AbstractRoleSyncAppServiceTest {
         verify(syncMetadataDomainService).backfillTargetId(
                 eq(TENANT_ID), eq("ABSTRACT_ROLE"), eq(SOURCE_SERVICE),
                 anyString(), anyString(), eq(9999L));
+    }
+
+    // ===== T-ACCESS-171：同步删除经统一投影清理（与管理面删除外部角色同一业务结果） =====
+
+    /** 同步 DELETE：角色行软删，取 RESOURCE_ENTITY 锁后经统一投影清理回收绑定、授权与投影行。 */
+    @Test
+    void deleteTakesResourceLockRightBeforeCleanupThenRunsUnifiedProjectionCleanup() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        AbstractRole existing = role(123L, null);
+        existing.setExternalId("pm-admin");
+        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 21, "pm-admin")).thenReturn(existing);
+        when(syncMetadataDomainService.applyVersion(eq(TENANT_ID), eq("ABSTRACT_ROLE"),
+                eq(SOURCE_SERVICE), anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyString(), eq(OCCURRED_AT), eq(1L)))
+                .thenReturn(SyncMetadataDomainService.ApplyVersionResult.APPLIED);
+        AbstractRoleSyncReq deleteReq = new AbstractRoleSyncReq("DELETE", "TEAM_ROLE", "pm-admin",
+                null, null, null, "ROOT", null, null, null,
+                SOURCE_SERVICE, "x", "1", new SyncVersionRef(OCCURRED_AT, 1L));
+
+        SyncResultResp resp = service.sync(TENANT_ID, deleteReq, httpRequest);
+
+        assertThat(resp.applied()).isTrue();
+        verify(abstractRoleMapper).softDeleteBatch(eq(TENANT_ID), eq(java.util.List.of(123L)), any());
+        // 锁序：ABSTRACT_ROLE 树写锁与主体事务锁（入口）-> RESOURCE_ENTITY -> 统一投影清理，
+        // 清理内的首个读取（受影响用户、投影行）在锁内
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(treeWriteLockSupport, projectionCleanup);
+        order.verify(treeWriteLockSupport).lockTreeWrites(TENANT_ID,
+                cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        order.verify(projectionCleanup).cleanupRoleProjections(TENANT_ID, java.util.Set.of(123L));
+    }
+
+    /** 全量同步的缺失差异校准删除：与单条 DELETE 同款，RESOURCE_ENTITY 锁内经统一投影清理。 */
+    @Test
+    void fullSyncDriftDeletionRunsUnifiedCleanupForMissingRoles() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        // scope 内 pm-admin 缺失（target 123）
+        cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata md =
+                new cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata();
+        md.setBusinessKeyHash(cn.ac.fage.accessmesh.access.sync.SyncKeyCodecUtil.sha256Hex(businessKey("pm-admin")));
+        md.setTargetId(123L);
+        md.setTargetStatus("ACTIVE");
+        when(syncMetadataDomainService.listScopeForFullSync(eq(TENANT_ID), eq("ABSTRACT_ROLE"),
+                eq(SOURCE_SERVICE), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(java.util.List.of(md));
+
+        SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of()), httpRequest);
+
+        assertThat(resp.detail().deactivatedCount()).isEqualTo(1);
+        verify(abstractRoleMapper).softDeleteBatch(eq(TENANT_ID), eq(java.util.List.of(123L)), any());
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(treeWriteLockSupport, projectionCleanup);
+        order.verify(treeWriteLockSupport).lockTreeWrites(TENANT_ID,
+                cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        order.verify(projectionCleanup).cleanupRoleProjections(TENANT_ID, java.util.Set.of(123L));
+    }
+
+    /** 不删除的同步只持 ABSTRACT_ROLE 树写锁与主体事务锁：RESOURCE_ENTITY 锁只在删除路径取，不与授权写入口互斥。 */
+    @Test
+    void upsertTakesNoResourceLockAndRunsNoCleanup() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(syncMetadataDomainService.applyVersion(eq(TENANT_ID), eq("ABSTRACT_ROLE"),
+                eq(SOURCE_SERVICE), anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyString(), eq(OCCURRED_AT), eq(1L)))
+                .thenReturn(SyncMetadataDomainService.ApplyVersionResult.APPLIED);
+        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 21, "org-100")).thenReturn(null);
+        lenient().when(abstractRoleMapper.insert(any(AbstractRole.class))).thenReturn(1);
+
+        SyncResultResp resp = service.sync(TENANT_ID, upsertReqNoParent(), httpRequest);
+
+        assertThat(resp.applied()).isTrue();
+        verify(treeWriteLockSupport).lockTreeWrites(TENANT_ID,
+                cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
+        org.mockito.Mockito.verifyNoMoreInteractions(treeWriteLockSupport);
+        org.mockito.Mockito.verifyNoInteractions(projectionCleanup);
+    }
+
+    /** 全量同步没有缺失差异时不进入删除清理：不取 RESOURCE_ENTITY 锁、不触发统一投影清理。 */
+    @Test
+    void fullSyncWithNothingToDeactivateTakesNoResourceLock() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        when(abstractRoleMapper.selectByTypeAndExternalIds(eq(TENANT_ID), eq(21), any()))
+                .thenReturn(java.util.List.of());
+
+        SyncResultResp resp = service.fullSync(TENANT_ID,
+                fullSyncReq(java.util.List.of(item("org-new", null, null, 1L))), httpRequest);
+
+        assertThat(resp.detail().appliedCount()).isEqualTo(1);
+        assertThat(resp.detail().deactivatedCount()).isZero();
+        verify(treeWriteLockSupport).lockTreeWrites(TENANT_ID,
+                cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
+        org.mockito.Mockito.verifyNoMoreInteractions(treeWriteLockSupport);
+        org.mockito.Mockito.verifyNoInteractions(projectionCleanup);
+    }
+
+    /**
+     * 角色同步 DELETE 有子拒绝：目标角色仍有有效子角色时按 DEPENDENCY_MISSING/CHILDREN_EXIST 拒绝——
+     * 父角色被删而子角色留存会让子角色的投影父链断裂（管理面编辑报父投影缺失）。
+     */
+    @Test
+    void shouldRejectSyncDeleteWhileChildRolesRemain() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        AbstractRole existing = role(123L, null);
+        existing.setExternalId("pm-admin");
+        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 21, "pm-admin")).thenReturn(existing);
+        when(subjectDomainService.resolveDescendantRoleIdsBatch(TENANT_ID, java.util.Set.of(123L)))
+                .thenReturn(java.util.List.of(124L));
+        AbstractRoleSyncReq deleteReq = new AbstractRoleSyncReq("DELETE", "TEAM_ROLE", "pm-admin",
+                null, null, null, "ROOT", null, null, null,
+                SOURCE_SERVICE, "x", "1", new SyncVersionRef(OCCURRED_AT, 1L));
+
+        SyncResultResp resp = service.sync(TENANT_ID, deleteReq, httpRequest);
+
+        assertThat(resp.applied()).isFalse();
+        assertThat(resp.retryClass()).isEqualTo(SyncResultBuilder.RETRY_DEPENDENCY_MISSING);
+        assertThat(resp.reason()).isEqualTo("CHILDREN_EXIST");
+        // 拒绝先于版本推进：不消耗同步版本（上游先删子后同版本重发即自愈）；零软删零清理
+        org.mockito.Mockito.verify(syncMetadataDomainService, org.mockito.Mockito.never()).applyVersion(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(abstractRoleMapper, org.mockito.Mockito.never())
+                .softDeleteBatch(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verifyNoInteractions(projectionCleanup);
     }
 
     // ===== T-PERM-099 拍板扩面（2026-10-03）：sync 通道类型所有者引用守卫 =====

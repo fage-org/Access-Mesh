@@ -61,11 +61,13 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
     private final ResourceEntityDomainService resourceEntities;
     private final OperationPermissionDomainService operations;
     private final PermissionConditionDomainService conditionDomainService;
+    private final cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
 
     public AutoGrantMaterializationDomainServiceImpl(RoleResourcePermissionMapper rolePermissionMapper,
             AutoGrantDerivation derivation, DependencyCompilationDomainService compilation, SubjectDomainService subjectDomainService,
             ResourceEntityDomainService resourceEntities, OperationPermissionDomainService operations,
-            PermissionConditionDomainService conditionDomainService) {
+            PermissionConditionDomainService conditionDomainService,
+            cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService) {
         this.rolePermissionMapper = rolePermissionMapper;
         this.derivation = derivation;
         this.compilation = compilation;
@@ -73,6 +75,7 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         this.resourceEntities = resourceEntities;
         this.operations = operations;
         this.conditionDomainService = conditionDomainService;
+        this.roleGrantVersionDomainService = roleGrantVersionDomainService;
     }
 
     @Override
@@ -179,6 +182,11 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         }
 
         recycleQuietly(tenantId, candidates);
+        // AUTO_DEP 行真实增删的角色同事务递增授权版本（T-ACCESS-171）：依赖重编译、资源删除收缩等
+        // 不经 apply-grant-plan 的改权路径由此携带版本；无 diff 的角色不动
+        if (!changedRoles.isEmpty()) {
+            roleGrantVersionDomainService.incrementAll(tenantId, changedRoles);
+        }
         return changedRoles;
     }
 

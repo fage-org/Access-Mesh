@@ -10,8 +10,11 @@
  * T-PERM-034 已实现的契约要点：
  * - `RolePermissionItem` 统一返回 14 字段；list 支持 resourceTypeCode/includeChildren。
  * - `apply-grant-plan` 是授权页面唯一写入口（记录级 creates/updates/removes，
- *   单事务原子 + 受影响行数断言；无 CAS/幂等表/clientRequestId，第十四轮收窄），
+ *   单事务原子 + 受影响行数断言；无幂等表/clientRequestId，第十四轮收窄），
  *   旧写端点 save/revoke/children/add-child/remove-child 已删除（网关 403——注册清单外拦截，请求不达后端；§11.2 端点退役收口）。
+ * - 授权版本乐观并发控制（T-ACCESS-171，契约 §11.2/§11.4）：list 与 apply-grant-plan 响应携带
+ *   角色 `grantVersion`（与条目取自同一快照），提交时以 `expectedGrantVersion` 原样回传；
+ *   版本不一致返回 20082，服务端一行不落。
  * - grantedBits 为 63 位位图十进制字符串（避免 JSON number 精度丢失），前端 BigInt 解析。
  */
 import { http } from "@/utils/http";
@@ -67,7 +70,9 @@ export const GRANT_ERROR_CODE = {
   SUB_PERMISSION_ATTRIBUTE_NOT_ALLOWED: 20043,
   /** 🔧 T-PERM-062：授权根种子行只读（updates/removes/挂子权限拒绝；随类型生命周期维护） */
   AUTHORITY_ROOT_READONLY: 20061,
-  BOOTSTRAP_SEED_READONLY: 20074
+  BOOTSTRAP_SEED_READONLY: 20074,
+  /** 🔧 T-ACCESS-171：授权版本冲突——他人已先提交，本次计划一行未落（契约 §11.4） */
+  GRANT_VERSION_CONFLICT: 20082
 } as const;
 
 export const GRANT_SOURCE_LABELS: Readonly<Record<string, string>> = {
@@ -116,7 +121,9 @@ export const GRANT_ERROR_MESSAGES: Readonly<Record<number, string>> = {
   [GRANT_ERROR_CODE.SUB_PERMISSION_ATTRIBUTE_NOT_ALLOWED]:
     "子权限不承载条件与再授予属性（系统不变量），仅可删除，请修正后重试",
   [GRANT_ERROR_CODE.AUTHORITY_ROOT_READONLY]:
-    "授权根种子行只读（随类型生命周期维护：创建类型/追加操作补种、所有者变更迁移、类型删除清理），不可在授权页修改或删除"
+    "授权根种子行只读（随类型生命周期维护：创建类型/追加操作补种、所有者变更迁移、类型删除清理），不可在授权页修改或删除",
+  [GRANT_ERROR_CODE.GRANT_VERSION_CONFLICT]:
+    "该角色的授权已被他人修改，请刷新后重新保存"
 };
 
 // ========== 类型定义 ==========
@@ -242,7 +249,18 @@ export type ApplyGrantPlanReq = {
   domainCode?: string | null;
   roleTypeCode: string;
   roleExternalId: string;
+  /** 期望的授权版本：取自 list 响应的 grantVersion（授权页基线加载时的值），不一致返回 20082 */
+  expectedGrantVersion: number;
   plan: GrantPlan;
+};
+
+/**
+ * 角色权限条目与授权版本（对齐后端 RolePermissionItemsResp；list 与 apply-grant-plan 响应同构）。
+ * grantVersion 与 items 取自同一快照，授权页以响应对整体更新基线，提交时回传 expectedGrantVersion。
+ */
+export type RolePermissionItemsResp = ItemsResp<RolePermissionItem> & {
+  /** 角色当前授权版本；尚未发生过授权变更的角色为 0 */
+  grantVersion: number;
 };
 
 // ========== API 函数 ==========
@@ -252,11 +270,12 @@ export type ApplyGrantPlanReq = {
  * 门禁：目标抽象角色 ROLE:VIEW（失败返回空列表）。
  * 本页调用约定：includeChildren=true 一次取全量（主+子），来源链计算仅消费 dependOn==null
  * 主权限，详情层按 dependOn 分组子权限（免逐项懒加载，对齐设计 §12 缺口 5）。
+ * 响应的 grantVersion 与条目取自同一快照，授权页保存时作为 expectedGrantVersion 回传。
  */
 export const getRolePermissionList = async (
   params: RolePermissionListReq
-): Promise<ItemsResp<RolePermissionItem>> => {
-  const res = await http.request<R<ItemsResp<RolePermissionItem>>>(
+): Promise<RolePermissionItemsResp> => {
+  const res = await http.request<R<RolePermissionItemsResp>>(
     "post",
     "/api/access/role-resource-permission/list",
     { data: params }
@@ -269,12 +288,13 @@ export const getRolePermissionList = async (
  * 记录级 plan = creates（主权限可带 children 一次性建树 / 子权限 parentPermissionId 挂父）
  * + updates（canGrant/conditionCode 微变更）+ removes（主权限级联删子/子权限单条删），
  * 单事务原子执行（任一失败整体回滚）。
- * 响应 = 完整持久化结果（结构同 list 响应 data），成功后前端整体替换 baseline。
+ * expectedGrantVersion 与当前版本不一致时整批拒绝（20082）；响应 = 完整持久化结果 + 保存后的
+ * 授权版本，成功后前端整体替换 baseline 与版本。
  */
 export const applyGrantPlan = async (
   params: ApplyGrantPlanReq
-): Promise<ItemsResp<RolePermissionItem>> => {
-  const res = await http.request<R<ItemsResp<RolePermissionItem>>>(
+): Promise<RolePermissionItemsResp> => {
+  const res = await http.request<R<RolePermissionItemsResp>>(
     "post",
     "/api/access/role-resource-permission/apply-grant-plan",
     { data: params }
@@ -336,7 +356,8 @@ export type GrantPlanPreviewResp = {
   driftDetected: boolean;
 };
 
-/** preview-grant-plan 请求：request 复用 ApplyGrantPlanReq 全量结构 + 可选展示预算 */
+/** preview-grant-plan 请求：request 复用 ApplyGrantPlanReq 全量结构 + 可选展示预算。
+ *  request.expectedGrantVersion 随同构结构必填，但预览不据此拒绝（只读，仅供参考）。 */
 export type PreviewGrantPlanReq = {
   request: ApplyGrantPlanReq;
   maxItems?: number;

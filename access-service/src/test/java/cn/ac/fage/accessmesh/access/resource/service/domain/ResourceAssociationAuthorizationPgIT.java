@@ -57,6 +57,12 @@ class ResourceAssociationAuthorizationPgIT {
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport locks;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService grantVersionTypeResolution;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
+
     @BeforeEach void prepare() {
         cache.evictAll(AccessCacheCatalog.EFFECTIVE_ROLES, 1L);
         cache.evictAll(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, 1L);
@@ -159,12 +165,12 @@ class ResourceAssociationAuthorizationPgIT {
     @Test void shouldRejectWrongOwnerAndUnreferencedChildrenWithAtomicGrantPlan() {
         var wrong = new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(key(REPORT,"report-a"), null,
             List.of(key(FIELD,"field-a"), key(FIELD,"field-b")))), List.of(), List.of());
-        assertThatThrownBy(() -> grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null,"BASIC_ROLE","runtime-reader",wrong)))
+        assertThatThrownBy(() -> grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null,"BASIC_ROLE","runtime-reader", grantVersion("BASIC_ROLE", "runtime-reader"),wrong)))
             .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getErrorCode()).isEqualTo(20080));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE abstract_role_id=?", Long.class, READER_ROLE)).isZero();
         var missing = new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(key(REPORT,"report-b"), null,
             List.of(key(SCOPE,"region-x")))), List.of(), List.of());
-        assertThatThrownBy(() -> grants.applyGrantPlan(1L,new ApplyGrantPlanReq(null,"BASIC_ROLE","runtime-reader",missing)))
+        assertThatThrownBy(() -> grants.applyGrantPlan(1L,new ApplyGrantPlanReq(null,"BASIC_ROLE","runtime-reader", grantVersion("BASIC_ROLE", "runtime-reader"),missing)))
             .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getErrorCode()).isEqualTo(20080));
     }
 
@@ -255,7 +261,7 @@ class ResourceAssociationAuthorizationPgIT {
             List.of(key(SCOPE,"region-x")))),List.of(),List.of());
         Runnable grant = () -> {
             AccessRequestContext.bind(RequestContext.user(1L,OPERATOR));
-            grants.applyGrantPlan(1L,new ApplyGrantPlanReq(null,"BASIC_ROLE","runtime-reader",plan));
+            grants.applyGrantPlan(1L,new ApplyGrantPlanReq(null,"BASIC_ROLE","runtime-reader", grantVersion("BASIC_ROLE", "runtime-reader"),plan));
         };
         Runnable unlink = () -> publishReferences(List.of(),1);
         var written = new java.util.concurrent.CountDownLatch(1);
@@ -325,5 +331,11 @@ class ResourceAssociationAuthorizationPgIT {
             "report","a-id",new SyncVersionRef(LocalDateTime.of(2026,10,22,0,0),version),null,null,references);
         assertThat(sync.sync(1L,request,null).applied()).isTrue();
         AccessRequestContext.bind(RequestContext.user(1L,OPERATOR));
+    }
+
+    /** 目标角色的当前授权版本：提交授权计划时作为期望版本携带（T-ACCESS-171）。 */
+    private long grantVersion(String roleTypeCode, String roleExternalId) {
+        return roleGrantVersionDomainService.currentVersion(1L,
+            grantVersionTypeResolution.resolveRoleId(1L, roleTypeCode, roleExternalId, null));
     }
 }

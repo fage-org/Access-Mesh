@@ -8,6 +8,7 @@ import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceApiMappingMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
+import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceSyncHandler;
 import cn.ac.fage.accessmesh.access.sync.strategy.SyncContext;
 import cn.ac.fage.accessmesh.access.sync.strategy.SyncResourcesResult;
@@ -33,17 +34,21 @@ public class ResourceSyncHandlerImpl implements ResourceSyncHandler {
 
     private final ResourceEntityMapper resourceEntityMapper;
     private final ResourceApiMappingMapper resourceApiMappingMapper;
+    private final ResourceDeletionDomainService resourceDeletionDomainService;
 
     /**
      * 构造函数
      *
-     * @param resourceEntityMapper     资源实体Mapper
-     * @param resourceApiMappingMapper API映射Mapper
+     * @param resourceEntityMapper         资源实体Mapper
+     * @param resourceApiMappingMapper     API映射Mapper
+     * @param resourceDeletionDomainService 统一资源删除入口（孤立资源删除经其级联，T-ACCESS-171）
      */
     public ResourceSyncHandlerImpl(ResourceEntityMapper resourceEntityMapper,
-                                    ResourceApiMappingMapper resourceApiMappingMapper) {
+                                    ResourceApiMappingMapper resourceApiMappingMapper,
+                                    ResourceDeletionDomainService resourceDeletionDomainService) {
         this.resourceEntityMapper = resourceEntityMapper;
         this.resourceApiMappingMapper = resourceApiMappingMapper;
+        this.resourceDeletionDomainService = resourceDeletionDomainService;
     }
 
     /**
@@ -161,8 +166,7 @@ public class ResourceSyncHandlerImpl implements ResourceSyncHandler {
             .stream().collect(Collectors.groupingBy(ResourceApiMapping::getResourceEntityId));
 
         // 删除孤立资源（没有剩余映射的资源）
-        // 性能优化：收集ID并批量软删除
-        LocalDateTime now = LocalDateTime.now();
+        // 性能优化：收集ID后批量删除
         List<Long> idsToDelete = new ArrayList<>();
         for (ResourceEntity resource : syncedResources) {
             List<ResourceApiMapping> remainMappings = mappingsByResourceId.getOrDefault(
@@ -172,7 +176,8 @@ public class ResourceSyncHandlerImpl implements ResourceSyncHandler {
             }
         }
         if (!idsToDelete.isEmpty()) {
-            resourceEntityMapper.softDeleteBatch(tenantId, idsToDelete, now);
+            // 经统一资源删除入口：授权行、关系行、依赖收缩与 AUTO_DEP 重算随行生效（T-ACCESS-171）
+            resourceDeletionDomainService.deleteResources(tenantId, new HashSet<>(idsToDelete), null);
             deletedCount = idsToDelete.size();
         }
 
@@ -229,7 +234,8 @@ public class ResourceSyncHandlerImpl implements ResourceSyncHandler {
             return 0;
         }
 
-        resourceEntityMapper.softDeleteBatch(tenantId, idsToDelete, LocalDateTime.now());
+        // 经统一资源删除入口：授权行、关系行、依赖收缩与 AUTO_DEP 重算随行生效（T-ACCESS-171）
+        resourceDeletionDomainService.deleteResources(tenantId, new HashSet<>(idsToDelete), null);
         return idsToDelete.size();
     }
 

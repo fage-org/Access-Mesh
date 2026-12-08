@@ -298,7 +298,7 @@ describe("预选失败状态清理（T-FE-037 评审修正回归锁）", () => {
         roleExternalId: "1",
         displayName: "旧角色"
       },
-      []
+      { items: [], grantVersion: 0 }
     );
     expect(committed).toBe(true);
     hook.activeKey.value = "role:1";
@@ -336,7 +336,7 @@ describe("预选失败状态清理（T-FE-037 评审修正回归锁）", () => {
       roleExternalId: "1",
       displayName: "旧角色"
     };
-    store.commitSubject(context, []);
+    store.commitSubject(context, { items: [], grantVersion: 0 });
     const recordKey = {
       resourceTypeCode: "DATA",
       resourceCode: "data:new",
@@ -447,7 +447,10 @@ describe("授权草稿会话恢复", () => {
 
   it("401 终结会话后卸载不删除草稿；同账号重新选角色可确认恢复，且不自动提交", async () => {
     const api = await import("@/api/permission-grant");
-    vi.mocked(api.getRolePermissionList).mockResolvedValue({ items: [] });
+    vi.mocked(api.getRolePermissionList).mockResolvedValue({
+      items: [],
+      grantVersion: 0
+    });
     const context = {
       domainCode: null,
       roleTypeCode: "BASIC_ROLE",
@@ -496,7 +499,10 @@ describe("授权草稿会话恢复", () => {
   });
   it("确认放弃变更即清内存 changes：切换完成前的窗口内不再存活（2026-10-06 逐任务评审 P2，旧实现只删存储项必红）", async () => {
     const api = await import("@/api/permission-grant");
-    vi.mocked(api.getRolePermissionList).mockResolvedValue({ items: [] });
+    vi.mocked(api.getRolePermissionList).mockResolvedValue({
+      items: [],
+      grantVersion: 0
+    });
     const contextA = {
       domainCode: null,
       roleTypeCode: "BASIC_ROLE",
@@ -556,7 +562,10 @@ describe("授权草稿会话恢复", () => {
       createdAt: "2026-08-01T10:00:00",
       childCount: 0
     };
-    vi.mocked(api.getRolePermissionList).mockResolvedValue({ items: [row] });
+    vi.mocked(api.getRolePermissionList).mockResolvedValue({
+      items: [row],
+      grantVersion: 0
+    });
     const context = {
       domainCode: null,
       roleTypeCode: "BASIC_ROLE",
@@ -585,7 +594,8 @@ describe("授权草稿会话恢复", () => {
 
     // 会话 2：同主体基线已漂移（行 301 canGrant=false），恢复草稿
     vi.mocked(api.getRolePermissionList).mockResolvedValue({
-      items: [{ ...row, canGrant: false }]
+      items: [{ ...row, canGrant: false }],
+      grantVersion: 0
     });
     setActivePinia(createPinia());
     const reopened = usePermissionGrant();
@@ -604,7 +614,10 @@ describe("授权草稿会话恢复", () => {
     "%s 不同不会恢复或清除其他上下文草稿",
     async different => {
       const api = await import("@/api/permission-grant");
-      vi.mocked(api.getRolePermissionList).mockResolvedValue({ items: [] });
+      vi.mocked(api.getRolePermissionList).mockResolvedValue({
+        items: [],
+        grantVersion: 0
+      });
       const { draftKey, writeDraft } = await import("./draft-storage");
       const context = {
         domainCode: null,

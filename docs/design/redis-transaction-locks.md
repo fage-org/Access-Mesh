@@ -3,7 +3,7 @@ doc_type: design
 title: 公共 Redis 事务锁与后端并发接入规范
 status: adopted
 domain: common
-last_reviewed: 2026-12-07（T-ACCESS-170：SYS_MENU 退出联合锁序；deleteRoles 的 RESOURCE_ENTITY 锁先于一切 resource_entity 写；用户删除两条路径的取锁要求）；此前 2026-12-06
+last_reviewed: 2026-12-08（T-ACCESS-171：明示例外扩到外部角色同步的删除清理；类型定义删除对全部类型键取 RESOURCE_ENTITY 锁）；此前 2026-12-07（T-ACCESS-171：登记统一资源删除入口的取锁位置，与外部主体同步删除清理「锁先于首次读取」的明示例外）；此前 2026-12-07（T-ACCESS-170：SYS_MENU 退出联合锁序；deleteRoles 的 RESOURCE_ENTITY 锁先于一切 resource_entity 写；用户删除两条路径的取锁要求）；此前 2026-12-06
 ---
 
 # 公共 Redis 事务锁与后端并发接入规范
@@ -80,6 +80,8 @@ public static boolean tryLock(RedissonClient client, String key);
 
 资源关系写生命周期（T-ACCESS-146）复用 RESOURCE_ENTITY 边界：资源 single/FULL、类型用途变更与删除、归属/引用应用、删除集合扩展与关系回收均在同一事务持锁；不新增锁键或另一套释放机制。关系批量读取与类型/实体锁内读取显式避开 MyBatis 会话旧值。`ResourceAssociationDomainPgIT` 使用真实提交闸门覆盖竞争绑定、未提交字段发布与主资源删除、未提交引用与类型用途修改；授权提交和失效消费由 T-ACCESS-148 接入同一边界。
 
+统一资源删除入口（`ResourceDeletionDomainService`，T-ACCESS-171）复用 RESOURCE_ENTITY 边界：管理面删除、资源 single `DELETE`、FULL 缺失差异校准、接口同步与服务删除的孤立资源清理都在入口内最先取锁，先于波及集展开的首次读取；服务删除的依赖足迹清理同样先取锁再读编译边。波及集与失效范围的盘点全部先于首个写入，授权行只经授权事实门面软删并同事务递增授权版本；调用方已持同一把可重入锁时，入口内重取不改变锁序。
+
 现有公共实现与树写/重置门面迁移已完成，真实 Redis 中断迟到成功、事务提交/回滚、重入和身份键隔离证据保持。新增接入须覆盖相互竞争入口是否共用锁、锁是否持续到真实提交/回滚、锁内读取是否新鲜，以及所选竞争模式和适用异常路径；公共机制已有的证据优先复用，不为每个调用方重复整套底层测试。修复并发缺陷的新增用例必须在旧实现下稳定失败；使用闩锁/提交闸门安排交错，不依靠裸 sleep。等待式接入另须覆盖等待耗尽路径：持锁方以闩锁停在事务内，等待方用短等待上限（100~300ms）取同一把锁，断言抛 `LockBusyException`、持有者的锁未被释放、持有者事务结束后锁恢复可取（先例 `TreeCycleHardeningPgIT`）。数据库行为使用既有 ItInfra，单元模拟不能代替持久化结果。
 
 common API 变化后先 install 刷新上游 SNAPSHOT；各批先定向验证，实施收口执行根 reactor 的 mvn test -T 1C（包含 E2E/heavy），输出整文件保存且运行时不得改源码。实现完成再按代码轨、文档轨独立本地评审；不会自动追加外部评审。
@@ -136,7 +138,7 @@ OAuth2 客户端、条件、互斥规则、域配置以及类型编辑，在更�
 
 2026-11-30 用户确认维持租户级主体锁（T-PERM-117）：主体、角色、成员三个通道的全量同步是低频的对账与初始化动作，真实对接出现排队问题再立项细化，不以现有串行直接认定为吞吐缺陷。执行期间的排队表现与单次条目数上限见[运维手册 §1.1](../ops/runbook-full-sync.md#11-规模与分批纪律)。
 
-联合锁序为 **SYS_ORG → ABSTRACT_ROLE → 主体事务锁 → RESOURCE_ENTITY**，只获取入口需要的部分（SYS_MENU 只保护菜单树自身，不在联合锁序内，T-ACCESS-170）。已有角色删除/sync 的角色树→主体事务锁→资源树顺序保持；角色批量删除（`RoleManageAppServiceImpl.deleteRoles`）的 RESOURCE_ENTITY 锁先于一切 resource_entity 写与授权引用读取，紧随 ABSTRACT_ROLE 锁与主体事务锁之后（T-ACCESS-170 修正）。用户删除的两条路径（本地租户用户 `UserWriteAppServiceImpl.deleteUser`、外部主体 `UserManageAppServiceImpl.deleteUsers`）经统一清理回收目标侧授权，同样在主体事务锁之后、入口内首次读取之前取 RESOURCE_ENTITY 锁，与持该锁的授权写入口互斥（T-ACCESS-170）。原生创建带组织时先取 SYS_ORG，再取得主体锁，不得先写主体再等待组织锁；已持有 RESOURCE_ENTITY 的新入口不得首次反向请求主体锁。
+联合锁序为 **SYS_ORG → ABSTRACT_ROLE → 主体事务锁 → RESOURCE_ENTITY**，只获取入口需要的部分（SYS_MENU 只保护菜单树自身，不在联合锁序内，T-ACCESS-170）。已有角色删除/sync 的角色树→主体事务锁→资源树顺序保持；角色批量删除（`RoleManageAppServiceImpl.deleteRoles`）的 RESOURCE_ENTITY 锁先于一切 resource_entity 写与授权引用读取，紧随 ABSTRACT_ROLE 锁与主体事务锁之后（T-ACCESS-170 修正）。类型定义删除（`TypeDefinitionAppServiceImpl.deleteTypesByIds`）对全部类型键都取 RESOURCE_ENTITY 锁：类型删除的 TYPE_DEFINITION 投影级联会软删授权行并递增角色授权版本，隶属该锁域；含 role_type 时按 ABSTRACT_ROLE → RESOURCE_ENTITY 的顺序，取锁后重读类型行（T-ACCESS-171，原「纯 user_type/role_type 删除尚未共持该锁」的边界随之关闭）。用户删除的两条路径（本地租户用户 `UserWriteAppServiceImpl.deleteUser`、外部主体 `UserManageAppServiceImpl.deleteUsers`）经统一清理回收目标侧授权，同样在主体事务锁之后、入口内首次读取之前取 RESOURCE_ENTITY 锁，与持该锁的授权写入口互斥（T-ACCESS-170）。原生创建带组织时先取 SYS_ORG，再取得主体锁，不得先写主体再等待组织锁；已持有 RESOURCE_ENTITY 的新入口不得首次反向请求主体锁。外部主体与外部角色的同步删除清理（`AbstractUserSyncAppServiceImpl`、`AbstractRoleSyncAppServiceImpl`：单条 `DELETE` 与全量缺失差异校准）是「锁先于首次读取」的明示例外：待删集确定后才取 RESOURCE_ENTITY 锁，先于清理自身的首个读取与写入（主体同步在主体事务锁之后；角色同步在 ABSTRACT_ROLE 树写锁与主体事务锁之后，角色行的软删先于取锁）；取锁前的主体、角色读取与 UPSERT 写入都在入口已持的锁内完成，授权写入口不改主体行、角色行、绑定与同步元数据，晚取锁不会读到被授权写入口改写的事实；不删除的同步不取这把锁（T-ACCESS-171）。
 
 ### 字典父子生命周期
 

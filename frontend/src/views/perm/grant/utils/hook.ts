@@ -544,7 +544,7 @@ export function usePermissionGrant() {
       try {
         // review P1-2/P2-4：类型标记 + 主体基线**并行预取**（均无副作用）→ 全部成功
         // 后 commitSubject 原子提交；任一读失败时 context 未提交（杜绝部分提交）
-        const [markResp, baselineItems] = await Promise.all([
+        const [markResp, baseline] = await Promise.all([
           getRolePermissionList({
             domainCode: context.domainCode,
             roleTypeCode: context.roleTypeCode,
@@ -555,8 +555,8 @@ export function usePermissionGrant() {
         ]);
         // 代际校验：读请求期间新交互（cancelPending 使预取过期返回 null）→ 放弃
         if (gen !== matrixToken) return false;
-        if (baselineItems === null) return false;
-        if (!grantStore.commitSubject(context, baselineItems)) return false;
+        if (baseline === null) return false;
+        if (!grantStore.commitSubject(context, baseline)) return false;
         // 提交成功才写入"已有权限类型"标记
         const types = new Set<string>();
         for (const item of markResp.items ?? []) {
@@ -655,7 +655,7 @@ export function usePermissionGrant() {
         // prepareBaseline 无副作用预取主体权限记录），全部成功并校验代际后才 commitSubject
         // 原子提交（context+baseline，无网络）；任一读失败整体失败、context 不提交，
         // 杜绝"树/操作/标记失败但主体已切换"的部分提交
-        const [treeResp, opResp, markResp, baselineItems] = await Promise.all([
+        const [treeResp, opResp, markResp, baseline] = await Promise.all([
           getResourceTree({
             resourceTypeCode: opts.typeCode,
             enabledOnly: true
@@ -673,9 +673,8 @@ export function usePermissionGrant() {
         ]);
         // 序号守卫：读取期间新交互（cancelPending 使预取过期返回 null）→ 不提交
         if (token !== matrixToken) return false;
-        if (baselineItems === null) return false;
-        if (!grantStore.commitSubject(opts.subject, baselineItems))
-          return false;
+        if (baseline === null) return false;
+        if (!grantStore.commitSubject(opts.subject, baseline)) return false;
         resourceForest.value = (treeResp.items ?? [])
           .map(it => it.root)
           .filter(Boolean) as ResourceTreeNode[];

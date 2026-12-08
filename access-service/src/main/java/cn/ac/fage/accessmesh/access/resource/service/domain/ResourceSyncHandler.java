@@ -32,7 +32,8 @@ public interface ResourceSyncHandler {
      * <p>
      * 删除无关联映射的资源实体。
      * 根据活跃资源ID集合，删除不在集合中的资源（孤立资源）。
-     * 用于全量同步模式下清理废弃资源。
+     * 用于全量同步模式下清理废弃资源。删除经统一资源删除入口执行（T-ACCESS-171）：
+     * 指向被删资源的授权行、关系行、依赖收缩与 AUTO_DEP 重算随行生效。
      * </p>
      *
      * @param tenantId        租户ID
@@ -49,7 +50,8 @@ public interface ResourceSyncHandler {
      * T-PERM-027：软删 owner_service_code ∈ serviceCodes 且 maintainSource=SERVICE_SYNC
      * 的 API 资源中已无任何剩余有效映射的孤立资源（调用前已删除被删服务自身的全部映射，
      * 剩余映射只可能来自其他服务的跨服务手工映射——此类资源保留，避免悬挂他服务映射）。
-     * 与 {@link #cleanupOrphanedResources} 的 FULL diff 清理边界一致，仅作用范围为服务集合。
+     * 与 {@link #cleanupOrphanedResources} 的 FULL diff 清理边界一致，仅作用范围为服务集合；
+     * 删除同样经统一资源删除入口执行（授权行、关系行、依赖收缩与 AUTO_DEP 重算随行生效）。
      * </p>
      *
      * @param tenantId     租户ID

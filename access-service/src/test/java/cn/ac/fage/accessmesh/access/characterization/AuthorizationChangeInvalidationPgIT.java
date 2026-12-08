@@ -69,6 +69,12 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService grantVersionTypeResolution;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
+
     @Test
     @DisplayName("applyGrantPlan removes：事务提交后 afterCommit 失效缓存，重查回源拿到撤销后的新状态")
     void batchRevokeShouldInvalidateCachesAfterCommitAndReloadFromDb() {
@@ -102,7 +108,7 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
         AccessRequestContext.bind(RequestContext.user(TENANT, operatorSysUserId));
         try {
             permissionGrantAppService.applyGrantPlan(TENANT, new ApplyGrantPlanReq(
-                null, "BASIC_ROLE", "target-role-920201",
+                null, "BASIC_ROLE", "target-role-920201", grantVersion("BASIC_ROLE", "target-role-920201"),
                 new ApplyGrantPlanReq.GrantPlan(null, null, List.of(revokedPermId))));
         } finally {
             AccessRequestContext.clear();
@@ -168,7 +174,7 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
         AccessRequestContext.bind(RequestContext.user(TENANT, 920011L));
         try {
             permissionGrantAppService.applyGrantPlan(TENANT, new ApplyGrantPlanReq(
-                null, "BASIC_ROLE", "target-role-920211",
+                null, "BASIC_ROLE", "target-role-920211", grantVersion("BASIC_ROLE", "target-role-920211"),
                 new ApplyGrantPlanReq.GrantPlan(
                     List.of(new ApplyGrantPlanReq.CreateItem(
                         new ApplyGrantPlanReq.GrantRecordKey(
@@ -236,7 +242,7 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
             try {
                 Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(() ->
                     permissionGrantAppService.applyGrantPlan(TENANT, new ApplyGrantPlanReq(
-                        null, "BASIC_ROLE", "target-role-920221",
+                        null, "BASIC_ROLE", "target-role-920221", grantVersion("BASIC_ROLE", "target-role-920221"),
                         new ApplyGrantPlanReq.GrantPlan(List.of(
                             new ApplyGrantPlanReq.CreateItem(new ApplyGrantPlanReq.GrantRecordKey(
                             "ROLE", null, null, "MANAGE", ScopeMode.ALL, null, null, false), null, List.of()),
@@ -302,5 +308,11 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
                 + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
                 + "VALUES (?, ?, ?, ?, ?, ?, 'MANUAL') RETURNING id",
             Long.class, TENANT, roleId, resourceEntityId, grantedBits, resourceType, scopeAll);
+    }
+
+    /** 目标角色的当前授权版本：提交授权计划时作为期望版本携带（T-ACCESS-171）。 */
+    private long grantVersion(String roleTypeCode, String roleExternalId) {
+        return roleGrantVersionDomainService.currentVersion(TENANT,
+            grantVersionTypeResolution.resolveRoleId(TENANT, roleTypeCode, roleExternalId, null));
     }
 }

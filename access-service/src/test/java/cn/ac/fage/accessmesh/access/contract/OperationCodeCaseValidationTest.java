@@ -144,7 +144,7 @@ class OperationCodeCaseValidationTest {
             "data", "d:1", null, "VIEW", ScopeMode.INSTANCE, null, null, false)).isEmpty(),
             "小写资源类型码须拒绝");
         // 根对象级联：children 内小写键须随 @Valid 链拒绝（嵌套 List 级联先例 ApplyGrantPlanReq）
-        ApplyGrantPlanReq root = new ApplyGrantPlanReq(null, "BASIC_ROLE", "r1",
+        ApplyGrantPlanReq root = new ApplyGrantPlanReq(null, "BASIC_ROLE", "r1", 0L,
             new ApplyGrantPlanReq.GrantPlan(
                 List.of(new ApplyGrantPlanReq.CreateItem(validKey, null,
                     List.of(new ApplyGrantPlanReq.GrantRecordKey(
@@ -152,6 +152,17 @@ class OperationCodeCaseValidationTest {
                 null, null));
         assertFalse(validator().validate(root).isEmpty(),
             "children 嵌套小写键须随 @Valid 级联拒绝");
+    }
+
+    @Test
+    @DisplayName("apply-grant-plan：expectedGrantVersion 必填且非负（缺省与负值均在 DTO 边界拒绝）")
+    void applyGrantPlanRequiresNonNegativeExpectedGrantVersion() {
+        ApplyGrantPlanReq.GrantPlan empty = new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of());
+        assertTrue(validator().validate(new ApplyGrantPlanReq(null, "BASIC_ROLE", "r1", 0L, empty)).isEmpty());
+        assertFalse(validator().validate(new ApplyGrantPlanReq(null, "BASIC_ROLE", "r1", null, empty)).isEmpty(),
+            "缺省 expectedGrantVersion 须拒绝（旧实现无此字段时请求直接放行）");
+        assertFalse(validator().validate(new ApplyGrantPlanReq(null, "BASIC_ROLE", "r1", -1L, empty)).isEmpty(),
+            "负版本须拒绝");
     }
 
     @Test

@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
+last_reviewed: 2026-12-08（T-ACCESS-171：§5.2 失效触发面补外部主体与外部角色的同步删除通道）；此前 2026-12-07（T-ACCESS-171：预检管线拆分为类内步骤方法、墓碑孪生判定带操作维度；预检阶段顺序同步）；此前 2026-12-07（T-ACCESS-171：§4.1/§4.2 apply-grant-plan 接入授权版本乐观并发控制——接口表、入参/出参示意、执行链路与「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -667,11 +667,11 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 
 | 接口         | 路径                                                             | 说明                                             |
 | ------------ | ---------------------------------------------------------------- | ------------------------------------------------ |
-| 查询角色权限 | `POST /api/access/role-resource-permission/list`                   | 查询角色已有权限列表（含子权限展开）             |
-| 聚合授权提交 | `POST /api/access/role-resource-permission/apply-grant-plan`       | **授权页面唯一写入口**：记录级 `plan{creates/updates/removes}` + 单事务原子 + 受影响行数断言 |
+| 查询角色权限 | `POST /api/access/role-resource-permission/list`                   | 查询角色已有权限列表（含子权限展开）与授权版本 `grantVersion`（同一快照）             |
+| 聚合授权提交 | `POST /api/access/role-resource-permission/apply-grant-plan`       | **授权页面唯一写入口**：记录级 `plan{creates/updates/removes}` + 单事务原子 + 受影响行数断言 + 授权版本乐观并发控制（`expectedGrantVersion` 条件递增，20082） |
 | 子权限类型查询 | `POST /api/access/role-resource-permission/sub-perm-allowed-types` | **授权页只读契约（契约 §11.5）**：按父资源类型返回 SUB_PERM 允许策略（mode/reason/allowedChildResourceTypeCodes），AppService 直接映射 `resolveSubPermissionPolicy` 结果 |
 
-> wire 契约（请求/响应/错误码）以 `access-service-api-contract.md §11.2/§11.3/§11.4/§11.5` 为唯一权威；本文不重复完整字段定义。**砍**：expectedRevision CAS / grant_revision 列 / 幂等表 grant_plan_idempotency / clientRequestId / @Idempotent / 20037/20039 / `docs/contracts/perm-grant.schema.json`。
+> wire 契约（请求/响应/错误码）以 `access-service-api-contract.md §11.2/§11.3/§11.4/§11.5` 为唯一权威；本文不重复完整字段定义。**砍**：grant_revision 列 / 幂等表 grant_plan_idempotency / clientRequestId / @Idempotent / 20037/20039 / `docs/contracts/perm-grant.schema.json`；原砍掉的 expectedRevision CAS 已由独立版本表 `role_grant_version` + `expectedGrantVersion` 条件递增 + 20082 取代（T-ACCESS-171）。
 
 ### 4.2 聚合授权执行链路（apply-grant-plan）
 
@@ -683,6 +683,7 @@ public record ApplyGrantPlanReq(
     String domainCode,
     String roleTypeCode,
     String roleExternalId,
+    Long expectedGrantVersion,    // 必填非负：list 响应的 grantVersion，锁内条件递增的期望值（不一致 20082）
     GrantPlan plan                // creates/updates/removes 记录级变更
 ) {}
 
@@ -697,34 +698,39 @@ public record GrantPlan(
 #### 出参 DTO（结构示意）
 
 ```java
-public record ApplyGrantPlanResp(
-    List<RolePermissionItemResp> items   // 完整持久化结果（无 revision/currentRevision/replayed，砍）
+// list 与 apply-grant-plan 共用（perm-common 单源）：条目与版本取自同一快照
+public record RolePermissionItemsResp(
+    List<RolePermissionItemResp> items,  // 完整持久化结果（无 revision/currentRevision/replayed，砍）
+    long grantVersion                   // 保存后的授权版本；授权页下次提交作为 expectedGrantVersion 回传
 ) {}
 ```
 
 #### 执行链路
+
+列表入口 `PermissionGrantAppServiceImpl.listPermissions` 在只读 `REPEATABLE_READ` 事务内读取条目与当前授权版本：条目与版本须取自同一快照——默认隔离级别下两条语句各取各的快照，并发保存提交后会拼出「旧条目 + 新版本」的响应，授权页据此回传 `expectedGrantVersion` 即静默覆写他人刚保存的授权。角色解析失败或操作者无 `ROLE:VIEW` 时返回空条目与版本 0。
 
 保存入口 `PermissionGrantAppServiceImpl.applyGrantPlan`，单事务：
 
 1. 解析目标角色，解析不到返回 20001。
 2. 门禁：操作者对目标角色持有 `ROLE:MANAGE`，不满足抛 `SecurityException`。门禁读的不是自动授权的推导输入，放在取锁之前。
 3. 取 `RESOURCE_ENTITY` 树写锁，与 manifest 编译、资源、类型、操作、角色删除的写路径共用同一把锁；锁内读取角色有效性，角色不存在或已停用返回 20001、20003。
-4. 唯一预检 `prevalidate`：`prepare` 加内联条件物化。
-5. `apply`：软删 `removes` 并级联软删子权限，更新属性，插入 `creates` 及其子权限，回收引用归零的内联条件。受影响行数与计划不符返回 20036，唯一约束冲突返回 20033。
-6. 同事务重算该角色的 `AUTO_DEP`，与现有行做差异后落库。
-7. 登记缓存失效范围。
-8. 重新查询角色权限行并组装响应。事务提交后由 `@PermissionChange` 统一失效缓存并广播。
+4. 按 `expectedGrantVersion` 条件递增授权版本（`RoleGrantVersionDomainService.incrementIfCurrent`，只写独立表 `role_grant_version`、不读写 `abstract_role` 行）：与当前版本不一致返回 20082，整批回滚。先于预检，陈旧页面提交不触发任何校验副作用。
+5. 唯一预检 `prevalidate`：`prepare` 加内联条件物化。
+6. `apply`：软删 `removes` 并级联软删子权限，更新属性，插入 `creates` 及其子权限，回收引用归零的内联条件。受影响行数与计划不符返回 20036，唯一约束冲突返回 20033。
+7. 同事务重算该角色的 `AUTO_DEP`，与现有行做差异后落库；AUTO_DEP 行有真实增删时再递增一次该角色的授权版本。
+8. 登记缓存失效范围。
+9. 重新查询角色权限行并组装响应（条目 + 当前授权版本）。事务提交后由 `@PermissionChange` 统一失效缓存并广播。
 
-预览入口 `previewGrantPlan` 使用相同的门禁与角色有效性检查，在只读事务（`REPEATABLE_READ`）内调用 `AutoGrantInsightDomainService.previewGrantPlan`：`prepare` 加三次共享推导，不取写锁、不写数据（契约 §11.4.1）。
+预览入口 `previewGrantPlan` 使用相同的门禁与角色有效性检查（请求复用 `ApplyGrantPlanReq`，其中 `expectedGrantVersion` 随同构结构必填，预览只读、不校验版本），在只读事务（`REPEATABLE_READ`）内调用 `AutoGrantInsightDomainService.previewGrantPlan`：`prepare` 加三次共享推导，不取写锁、不写数据（契约 §11.4.1）。
 
 #### 预检阶段顺序
 
-`prepare` 由保存与预览共用。下表自上而下执行，任一阶段拒绝即返回该阶段的错误码，后续阶段不再执行；错误码与规则原文见契约 §11.4。
+`prepare` 由保存与预览共用。下表自上而下执行，任一阶段拒绝即返回该阶段的错误码，后续阶段不再执行；错误码与规则原文见契约 §11.4。授权版本条件递增（20082）不属于本表：由保存入口在调用 `prepare` 之前执行，预览不做版本校验。
 
 | 阶段 | 内容 | 主要错误码 |
 | --- | --- | --- |
 | 1 计划形状 | `creates` 的 API 类型拒绝；空计划；`updates`、`removes` 各自不得重复；同一 id 不得同时出现在 `updates` 与 `removes` | 20044、20002、20027 |
-| 2 既有行与引用 | 装载角色现有授权行；被触达的 API 类型行拒绝；被引用的权限 id 必须存在；墓碑孪生行、`AUTO_DEP`、授权根、平台种子行只读；子权限不可更新 | 20044、20009、20036、20075、20034、20061、20074、20043 |
+| 2 既有行与引用 | 装载角色现有授权行；被触达的 API 类型行拒绝；被引用的权限 id 必须存在；墓碑孪生行（操作位命中墓碑身份上被撤销操作位的非种子行）、`AUTO_DEP`、授权根、平台种子行只读；子权限不可更新 | 20044、20009、20036、20075、20034、20061、20074、20043 |
 | 3 新建项的键 | 挂父的子权限不得再带子权限；父权限必须是主权限且不在本次删除中；子权限不带条件与再授予；键的形状 | 20027、20009、20010、20043、20012、20006 |
 | 4 身份解析 | 资源类型值与资源实例的批量解析；按类型集合读取操作定义（新建项解析出的类型值加被更新行的类型）；条件码（引用轨只接受管理页条件）的存在性；新建项内联条件规则的校验；装载被更新行与被删除行的现绑定条件 | 20007、20006、20060、20031 |
 | 5 构建新建行 | 按 `creates` 顺序逐项判定，子权限在主权限之后：操作码适用性、资源实例存在性、属性不变量（条件不可转授、条件必须启用）；收集委托键与待物化的内联条件 | 20005、20004、20041、20042 |
@@ -736,7 +742,9 @@ public record ApplyGrantPlanResp(
 
 `creates` 的校验先于 `updates`，委托校验最后。`creates` 内部按请求顺序逐项判定，一项的操作码适用性、资源实例存在性与属性不变量全部通过后才判定下一项。契约只规定了 20041 → 20042 → 20033 的先后和子权限规则的优先，`creates` 与 `updates` 之间的先后由本表决定。
 
-行级属性不变量、直接授权唯一性与委托校验在 `PermissionGrantDomainService`，条件的读写、校验与回收在 `PermissionConditionDomainService`，子权限类型策略的唯一公开解析入口是 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy`。`prepare` 保持单方法（2026-11-26 用户确认，拆分评估见 [Q-065](../../pending-problems.md#q-065)）；需要拆分时按上表阶段拆为类内步骤方法，调用顺序即上表顺序。
+行级属性不变量、直接授权唯一性与委托校验在 `PermissionGrantDomainService`，条件的读写、校验与回收在 `PermissionConditionDomainService`，子权限类型策略的唯一公开解析入口是 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy`。`prepare` 是编排方法（T-ACCESS-171）：每个阶段一个类内步骤方法，调用顺序即上表顺序；步骤方法按四个内部组件分组——结构校验（只读请求本身：阶段 1）、解析装配（装载既有行、解析身份与定义、构建计划行：阶段 2 的装载与阶段 4、5、7、8、9）、规则守卫（对已装载事实的拒绝判定：阶段 2 的守卫与阶段 3、6）与委托校验（阶段 10）；阶段间的中间结果由单次计划内的 `PlanContext` 承载。拆分不改变阶段顺序与错误码优先级（原「保持单方法」的口径已随墓碑操作维度这次功能改动取代，拆分评估见 [Q-065](../../pending-problems.md#q-065)）。
+
+墓碑孪生判定带操作维度（T-ACCESS-171）：按身份归并软删种子行的操作位，触达的非种子行操作位与之有交集才判为孪生行——同一资源上其他操作的授权行不受单个操作墓碑牵连；操作位掩码去除后改以 `operation_permission_id` 表达（T-ACCESS-172）。启动检查仍按身份分组判定，放行与拒启结论不随操作维度变化。
 
 #### 操作定义读取
 
@@ -748,7 +756,7 @@ T-PERM-119 定向、2026-11-26 用户确认，[T-PERM-125](../../archive/2026-12
 - 角色权限列表与保存后的响应组装按权限行的类型值集合读取；来源解释只读取目标类型的操作定义，没有同码定义返回 20005。
 
 - **写入口三项清单（定案，写入口必须齐全）**：① `@Transactional(rollbackFor=Exception.class)` 单事务原子 ② `@PermissionChange` 缓存失效 AOP（afterCommit flush markRoles -> 广播 + evict）③ `PermissionChangeContext.markRoles` 登记影响范围。缺任一项会导致缓存失效遗漏（markRoles 未绑上下文时 no-op）。原「`@OperationLog` 入口级操作日志」与「`auditDomainService.recordChangeLog` 同事务聚合变更日志」两项已随 T-ACCESS-164 移除。
-- **无 CAS / 无幂等表 / 无 clientRequestId**（收窄）：前端 saving 期间按钮 disabled 防重复点击；超时提示刷新确认；后端靠单事务原子 + uk 约束 + 受影响行数断言保证不重复/不部分成功。
+- **无幂等表 / 无 clientRequestId**（收窄）：并发覆写防护由授权版本乐观并发控制承担（`expectedGrantVersion` 条件递增，不一致 20082，T-ACCESS-171）；前端 saving 期间按钮 disabled 防重复点击，版本冲突时自动重拉基线与版本并保留变更清单；超时提示刷新确认；后端靠授权版本条件递增 + 单事务原子 + uk 约束 + 受影响行数断言保证不重复/不部分成功。
 - **受影响行数断言（问题 5 修复）**：`updates`/`removes` 执行后核对实际影响行数，少于预期（并发删除/修改）-> 20036 整体回滚；plan 至少含一项变更，update 至少改 canGrant/conditionCode，拒绝重复 ID 与 update/remove 交叉 ID。
 - **hasPermissionByCode 显式判断**：`queryGate.hasPermissionByCode()` 返回 boolean 不自动抛异常（判定面纯查询），必须 `if(!...) throw SecurityException`，否则 ROLE:MANAGE 门禁失效。
 
@@ -800,7 +808,7 @@ API 资源删除 / 资源软删导致角色权限事实变化
   → 递归失效关联所有用户的角色缓存
   → 相关接口快照失效
 
-本地投影实体软删（USER/ORG/ROLE，T-ACCESS-170 ProjectionCleanupDomainService）
+本地投影实体软删（USER/ORG/ROLE，T-ACCESS-170 ProjectionCleanupDomainService；外部主体与外部角色的同步删除同经该服务，T-ACCESS-171）
   → 同事务回收被删角色持有授权与目标侧授权（含 depend_on 子权限、内联条件），软删 user_role 绑定与投影行
   → PermissionChangeContext.markRoles/markRoleSnapshots/markUsers/markServiceCodes
   → afterCommit 失效 ROLE_PERM_SNAPSHOT / EFFECTIVE_ROLES，并广播 serviceCodes 清 Gateway 本地快照

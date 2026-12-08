@@ -4,7 +4,7 @@ title: 权限依赖声明与自动授权（简化方案）
 status: adopted
 domain: access-service
 supersedes: docs/archive/2026-09-20/dependency-auto-grant-path-design.md
-last_reviewed: 2026-12-07（T-ACCESS-170：入口矩阵补用户删除两条路径的取锁；SYS_MENU 退出树锁全序）；此前 2026-12-06（§13 对账任务随任务设施移除）；此前 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
+last_reviewed: 2026-12-08（T-ACCESS-171：类型删除对全部类型键取 RESOURCE_ENTITY 锁）；此前 2026-12-07（T-ACCESS-170：入口矩阵补用户删除两条路径的取锁；SYS_MENU 退出树锁全序）；此前 2026-12-06（§13 对账任务随任务设施移除）；此前 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
 ---
 
 # 权限依赖声明与自动授权（简化方案）
@@ -269,7 +269,7 @@ MANUAL diff、编译影响、AUTO_DEP diff、INLINE 回收与变更标记在对�
 
 **M4 的必要反例**：授权读旧图 A→B，新种子未提交；编译删边时查不到该角色，不取其角色锁；授权随后提交旧图派生 B。只说“编译锁→已发现角色锁、授权仅角色锁”不能证明撤权一致性。
 
-TypeDefinitionAppServiceImpl.deleteTypesByIds 的混合 resource_type/role_type 批删已统一为 ABSTRACT_ROLE → RESOURCE_ENTITY，与组织/角色投影事务顺序一致；单测旧实现失败，MixedTypeDeletionLockPgIT 以真实事务/Redis 锁及取锁闸门验证这处顺序。该测试镜像组织投影的锁序，不代替完整组织 API 验收。071 其余编译入口已按矩阵逐调用点核对；072 级联扩展（六入口）已接线核对（apply-grant-plan 新增 RESOURCE_ENTITY 锁、角色删除补 ABSTRACT_ROLE→RESOURCE_ENTITY 全序）。
+TypeDefinitionAppServiceImpl.deleteTypesByIds 的混合 resource_type/role_type 批删已统一为 ABSTRACT_ROLE → RESOURCE_ENTITY，与组织/角色投影事务顺序一致；T-ACCESS-171 起 RESOURCE_ENTITY 锁对全部类型键持有（纯 user_type/role_type 删除的投影级联同样软删授权行并递增角色授权版本），`MixedTypeDeletionLockPgIT` 另以持锁事务与取锁闸门验证纯 user_type 删除与授权写入口互斥；单测旧实现失败，MixedTypeDeletionLockPgIT 以真实事务/Redis 锁及取锁闸门验证这处顺序。该测试镜像组织投影的锁序，不代替完整组织 API 验收。071 其余编译入口已按矩阵逐调用点核对；072 级联扩展（六入口）已接线核对（apply-grant-plan 新增 RESOURCE_ENTITY 锁、角色删除补 ABSTRACT_ROLE→RESOURCE_ENTITY 全序）。
 
 上述共同边界使授予事务与删边事务必有先后：授予先提交时编译侧能发现并重算该角色；删边先提交时授予侧只能读到新图。不能先读取种子或图、只在写入 AUTO_DEP 前取锁；不能只锁反查已发现的角色。沿现役树锁的 READ_COMMITTED、Redis 不可用拒写与 watchdog 已接受边界，不引入另一套锁设施。
 

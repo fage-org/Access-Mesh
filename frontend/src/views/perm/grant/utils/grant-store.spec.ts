@@ -2,13 +2,15 @@
  * 提交状态机测试（DoD-3，方案五第十四轮收窄四态）。
  * idle → dirty → saving → 成功 idle / 失败 saveFailed；
  * baseline 仅明确成功后迁移；失败全部条目保留可重试；超时 → unknownOutcome 提示刷新确认。
+ * 授权版本（T-ACCESS-171）：保存携带基线加载时的 grantVersion，冲突重载重定基后重试。
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { setActivePinia, createPinia } from "pinia";
 import { RequestError } from "@/api/_envelope";
 import type { RolePermissionItem } from "@/api/permission-grant";
 import type { GrantContext } from "./types";
-import { buildAddChange, buildSummary } from "./grant-plan";
+import { buildAddChange, buildSummary, buildUpdateChange } from "./grant-plan";
+import type { UpdateChange } from "./types";
 
 // mock @/utils/http（真实 API 函数 + 真实错误码映射参与测试；阻断 http → store/router 链）
 const { mockRequest } = vi.hoisted(() => ({ mockRequest: vi.fn() }));
@@ -160,6 +162,165 @@ describe("grant-store 四态状态机（DoD-3）", () => {
     expect(retry).toBe(true);
     expect(store.submit.kind).toBe("idle");
     expect(store.baseline).toHaveLength(2);
+  });
+
+  // ========== 授权版本乐观并发控制（T-ACCESS-171，契约 §11.2/§11.4） ==========
+
+  it("saveAll 携带基线加载时的授权版本；成功后采用响应版本供下次保存", async () => {
+    mockRequest
+      .mockResolvedValueOnce(
+        okEnvelope({ items: [makeRecord(1)], grantVersion: 4 })
+      )
+      .mockResolvedValueOnce(
+        okEnvelope({ items: [makeRecord(1), makeRecord(2)], grantVersion: 5 })
+      )
+      .mockResolvedValueOnce(
+        okEnvelope({
+          items: [makeRecord(1), makeRecord(2), makeRecord(3)],
+          grantVersion: 6
+        })
+      );
+    const store = useGrantStore();
+    await store.selectSubject(CTX, MATRIX_TYPE);
+    expect(store.grantVersion).toBe(4);
+
+    store.applyChanges([makeAddChange()]);
+    await store.saveAll();
+    expect(mockRequest.mock.calls[1][2].data.expectedGrantVersion).toBe(4);
+    expect(store.grantVersion).toBe(5);
+
+    // 第二次保存以成功响应里的新版本为准（旧实现无版本：字段缺失，服务端 400）
+    store.applyChanges([makeAddChange()]);
+    await store.saveAll();
+    expect(mockRequest.mock.calls[2][2].data.expectedGrantVersion).toBe(5);
+    expect(store.grantVersion).toBe(6);
+  });
+
+  it("授权版本冲突（20082）：重载基线与版本、变更清单保留并重定基，重试按新版本提交", async () => {
+    // 我方基于旧行（条件 cond-a）把条件改为 cond-b
+    const staleRow = { ...makeRecord(1), conditionCode: "cond-a" };
+    // 他人已把该行的条件改为 cond-c，并使版本前进到 4
+    const latestRow = { ...makeRecord(1), conditionCode: "cond-c" };
+    mockRequest
+      .mockResolvedValueOnce(okEnvelope({ items: [staleRow], grantVersion: 3 }))
+      .mockResolvedValueOnce({
+        code: 20082,
+        message: "角色授权已被他人修改，请刷新后重试",
+        data: null
+      })
+      .mockResolvedValueOnce(
+        okEnvelope({ items: [latestRow], grantVersion: 4 })
+      )
+      .mockResolvedValueOnce(
+        okEnvelope({ items: [latestRow], grantVersion: 5 })
+      );
+    const store = useGrantStore();
+    await store.selectSubject(CTX, MATRIX_TYPE);
+    const change = buildUpdateChange({
+      before: staleRow,
+      after: { canGrant: false, conditionCode: "cond-b" },
+      summary: buildSummary({
+        recordKey: {
+          resourceTypeCode: "DATA",
+          resourceCode: "data:r1",
+          codeType: "default",
+          operationCode: "VIEW",
+          scopeMode: "INSTANCE",
+          conditionCode: null
+        },
+        resourceLabel: "数据1"
+      })
+    });
+    store.applyChanges([change]);
+
+    const ok = await store.saveAll();
+
+    expect(ok).toBe(false);
+    // list（加载）→ apply（被拒）→ list（冲突重载）
+    expect(mockRequest).toHaveBeenCalledTimes(3);
+    expect(store.submit.kind).toBe("saveFailed");
+    if (store.submit.kind === "saveFailed") {
+      expect(store.submit.unknownOutcome).toBe(false);
+      expect(store.submit.message).toContain("已被他人修改");
+      expect(store.submit.message).toContain("已保留");
+    }
+    // 变更清单保留；基线与版本换成最新；update 的 before 对齐最新基线行、after 仍是用户意图
+    expect(store.changes).toHaveLength(1);
+    expect(store.baseline[0].conditionCode).toBe("cond-c");
+    expect(store.grantVersion).toBe(4);
+    const kept = store.changes[0] as UpdateChange;
+    expect(kept.before.conditionCode).toBe("cond-c");
+    expect(kept.after.conditionCode).toBe("cond-b");
+
+    // 重试：按重载后的版本提交，成功后采用响应版本
+    const retry = await store.saveAll();
+    expect(retry).toBe(true);
+    expect(mockRequest.mock.calls[3][2].data.expectedGrantVersion).toBe(4);
+    expect(store.submit.kind).toBe("idle");
+    expect(store.grantVersion).toBe(5);
+  });
+
+  it("授权版本冲突且重载失败：提示刷新，基线与版本保持不变", async () => {
+    mockRequest
+      .mockResolvedValueOnce(
+        okEnvelope({ items: [makeRecord(1)], grantVersion: 3 })
+      )
+      .mockResolvedValueOnce({
+        code: 20082,
+        message: "角色授权已被他人修改，请刷新后重试",
+        data: null
+      })
+      .mockRejectedValueOnce(new Error("网络错误"));
+    const store = useGrantStore();
+    await store.selectSubject(CTX, MATRIX_TYPE);
+    store.applyChanges([makeAddChange()]);
+
+    await store.saveAll();
+
+    expect(store.submit.kind).toBe("saveFailed");
+    if (store.submit.kind === "saveFailed") {
+      expect(store.submit.message).toBe(
+        "该角色的授权已被他人修改，请刷新后重新保存"
+      );
+      expect(store.submit.unknownOutcome).toBe(false);
+    }
+    expect(store.baseline.map(r => r.id)).toEqual([1]);
+    expect(store.grantVersion).toBe(3);
+    expect(store.changes).toHaveLength(1);
+  });
+
+  it("授权版本冲突重载期间 resetAll：迟到的重载响应不写状态", async () => {
+    let release!: (value: unknown) => void;
+    mockRequest
+      .mockResolvedValueOnce(
+        okEnvelope({ items: [makeRecord(1)], grantVersion: 3 })
+      )
+      .mockResolvedValueOnce({
+        code: 20082,
+        message: "角色授权已被他人修改，请刷新后重试",
+        data: null
+      })
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          release = resolve;
+        })
+      );
+    const store = useGrantStore();
+    await store.selectSubject(CTX, MATRIX_TYPE);
+    store.applyChanges([makeAddChange()]);
+    const pending = store.saveAll();
+    // 推进到冲突重载的 await（apply 已被拒、重载请求已发出）
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(mockRequest).toHaveBeenCalledTimes(3);
+
+    store.resetAll();
+    release(okEnvelope({ items: [makeRecord(9)], grantVersion: 9 }));
+
+    expect(await pending).toBe(false);
+    expect(store.context).toBeNull();
+    expect(store.baseline).toHaveLength(0);
+    expect(store.grantVersion).toBe(0);
+    expect(store.submit.kind).toBe("idle");
   });
 
   it("saveAll 超时/网络未知：saveFailed(unknownOutcome=true) 提示刷新确认，不做自动恢复", async () => {
@@ -641,22 +802,27 @@ describe("grant-store 四态状态机（DoD-3）", () => {
   });
 
   it("prepareBaseline + commitSubject：预取成功后原子提交 context/baseline/清空草稿（review P2-4）", async () => {
-    mockRequest.mockResolvedValueOnce(okEnvelope({ items: [makeRecord(1)] })); // prepareBaseline
+    mockRequest.mockResolvedValueOnce(
+      okEnvelope({ items: [makeRecord(1)], grantVersion: 2 })
+    ); // prepareBaseline
     const store = useGrantStore();
     store.applyChanges([makeAddChange()]);
-    const items = await store.prepareBaseline(
+    const baseline = await store.prepareBaseline(
       { ...CTX, roleExternalId: "B" },
       MATRIX_TYPE
     );
-    expect(items?.map(r => r.id)).toEqual([1]);
+    expect(baseline?.items.map(r => r.id)).toEqual([1]);
+    expect(baseline?.grantVersion).toBe(2);
     // 预取无副作用：context/baseline 未动
     expect(store.context).toBeNull();
     expect(store.changes).toHaveLength(1);
     expect(store.baselineLoading).toBe(false);
-    const ok = store.commitSubject({ ...CTX, roleExternalId: "B" }, items!);
+    const ok = store.commitSubject({ ...CTX, roleExternalId: "B" }, baseline!);
     expect(ok).toBe(true);
     expect(store.context?.roleExternalId).toBe("B");
     expect(store.baseline.map(r => r.id)).toEqual([1]);
+    // 条目与授权版本成对提交
+    expect(store.grantVersion).toBe(2);
     expect(store.changes).toHaveLength(0);
     expect(store.submit.kind).toBe("idle");
   });
@@ -684,7 +850,10 @@ describe("grant-store 四态状态机（DoD-3）", () => {
     store.applyChanges([makeAddChange()]);
     const saving = store.saveAll();
     expect(store.isSaving).toBe(true);
-    const ok = store.commitSubject({ ...CTX, roleExternalId: "B" }, []);
+    const ok = store.commitSubject(
+      { ...CTX, roleExternalId: "B" },
+      { items: [], grantVersion: 0 }
+    );
     expect(ok).toBe(false);
     expect(store.context?.roleExternalId).toBe(CTX.roleExternalId);
     await saving;

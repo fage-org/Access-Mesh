@@ -92,6 +92,12 @@
 
 - **PERSONAL 手工创建冻结（T-ACCESS-170，破坏性）**：`abstract-role/create` 的 `roleTypeCode=PERSONAL` 返回 `ROLE_TYPE_MISMATCH(20022)`（此前可创建）；更新、移动、删除与分配不变。
 
+- **授权提交按版本条件递增（T-ACCESS-171，破坏性）**：`POST /api/access/role-resource-permission/apply-grant-plan` 请求必填 `expectedGrantVersion`（非负整数，缺失或负值按参数校验拒绝 90001），取自 `role-resource-permission/list` 响应新增的 `grantVersion`——尚未发生过授权变更的角色传 0；服务端在锁内按该版本条件递增，版本不一致返回新错误码 **20082** `GRANT_VERSION_CONFLICT`（整批拒绝、计划一行不落）。此前两名管理员先后保存同一角色的授权时，后保存者会静默覆写先保存者的修改。list 与 apply-grant-plan 的响应改为 `{ items, grantVersion }`，条目与版本取自同一快照；直接调用这两个接口的集成方须先读 list 再提交。资源删除、类型删除、投影清理、关联关系变更、种子落库与自动授权重算引起的授权变化同样递增版本。管理台授权页遇到冲突自动加载最新授权并保留未保存变更，核对后重新保存。升级须按权威 DDL 重建数据库（新增 `role_grant_version` 表）。类型定义删除（含纯 user_type/role_type）与授权保存互斥，此前两路并发可能留下指向已删类型投影的悬挂授权。
+
+- **资源删除级联统一（T-ACCESS-171）**：`resource-entity/remove`、`resource-entity/sync` 的 `DELETE`、`resource-entity/full-sync` 的缺失差异校准、`service-config/sync-v2` 的孤立资源清理与 `service-config/remove` 的孤立 API 资源清理经同一入口执行。此前同步删除与接口同步清理只软删资源行，指向已删资源的授权行（含 `depend_on` 子权限）残留；现在同事务回收，并回收引用归零的内联条件。全量同步的缺失项按整个波及集删除（含子孙节点与 EXCLUSIVE 专属子资源），不再逐行软删。删除服务时同步清理该服务名下的依赖声明、编译图与 manifest 发布状态行并重算受影响角色的自动授权，此前这些行在服务删除后残留。指向被删资源的 API 映射行随行软删并递增所属服务的准入快照配置代次，此前映射行残留，被删资源的路由仍是注册状态。受影响角色的授权版本随之递增，授权页按旧版本提交会收到 20082。
+
+- **同步通道删除外部主体与外部角色接入统一清理（T-ACCESS-171，Q-095）**：`abstract-user/sync` 的 `DELETE` 与 `abstract-user/full-sync` 的缺失差异校准删除外部主体时，此前只软删 `abstract_user` 行，`user_role` 绑定、经管理入口建立的 USER 投影行与指向它的授权行残留；现在与经管理入口删除同一业务结果：绑定行软删，指向 USER 投影行的授权行（含 `depend_on` 子权限与内联条件）回收，USER 投影行软删，同一事务内完成。`abstract-role/sync` 的 `DELETE` 与 `abstract-role/full-sync` 的缺失差异校准删除外部角色时，此前只回收角色持有的授权行，`user_role` 绑定、经管理入口建立的 ROLE 投影行与指向它的授权行残留；现在同样同事务清理。删除时在主体事务锁之后取 `RESOURCE_ENTITY` 锁（角色同步另持 `ABSTRACT_ROLE` 树写锁），与授权写入口互斥；不删除的同步不与授权写入口互斥。角色同步的单条 `DELETE` 在目标角色仍有子角色时拒绝（`DEPENDENCY_MISSING`/`CHILDREN_EXIST`，先删子角色或先把子角色迁走，再按同一版本重发即自愈）——此前父角色被删而子角色留存，子角色在管理面再编辑会报 20046。
+
 ### Removed
 
 - **错误码 20008 退役，授权链操作定义按类型读取（T-PERM-125，破坏性）**：`role-resource-permission/apply-grant-plan` 的预检与保存后的响应组装、`role-resource-permission/list`、`resource-dependency/explain` 的目标解析只读取相关资源类型的操作定义，不再装载全租户操作定义。`operationCode` 在目标资源类型下没有同码定义时统一返回 `OPERATION_NOT_FOUND(20005)`，不再用 `RESOURCE_TYPE_OPERATION_MISMATCH(20008)` 区分「操作码存在于其他类型」；该错误码常量删除，码值不复用。按 20008 分支处理的调用方（脚本、集成方）须改按 20005 处理；管理台前端已同步删除该常量与提示。其余校验顺序与错误码不变。
@@ -113,6 +119,8 @@
 - **OAuth2 客户端管理权限起点补齐（全档，ADMIN_NOTICE 先例）**：固定图新增 oauth2/client 五路由行与 ADMIN_OAUTH2_CLIENT 四档类型级授权（VIEW/CREATE/UPDATE/DELETE）——原默认部署下 PUBLIC 客户端注册不可达（Gateway 未映射 403 + QueryGate 无授权起点恒拒），T-ACCESS-084 交付的公开客户端流程端到端打通；存量库重启 fail-fast 按既有口径备份重建。
 
 ### Fixed
+
+- **墓碑孪生行写守卫按操作维度判定（T-ACCESS-171）**：管理角色上，固定图种子被离线撤销后，同一资源上其他操作的手工授权行此前会被当成孪生行置为只读（撤/改/挂子权限返回 20075）；现在只有操作位命中墓碑被撤销操作位的行才只读。
 
 - **后台冻结字段分类**：已删除/停用的字段引用标记 FAILED，仍有效但授权撤回的引用标记 DENIED；在线未知与无权选择继续统一拒绝。
 

@@ -11,7 +11,6 @@ import cn.ac.fage.accessmesh.access.resource.entity.ServiceConfig;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceApiMappingMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
-import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
 import cn.ac.fage.accessmesh.access.resource.mapper.ServiceConfigMapper;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ServiceConfigDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.ResourceManageAppService;
@@ -200,7 +199,7 @@ class ServiceConfigCascadePgIT extends SharedPgItBase {
     @Autowired
     private DomainClassifyService domainClassifyService;
     @Autowired
-    private RoleResourcePermissionDomainService rolePermMapper;
+    private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletionDomainService;
     @Autowired
     private cn.ac.fage.accessmesh.access.type.mapper.TypeDefinitionMapper typeDefinitionMapper;
 
@@ -221,17 +220,18 @@ class ServiceConfigCascadePgIT extends SharedPgItBase {
     private ServiceConfigAppServiceImpl newServiceConfigAppService(QueryGate engine) {
         return new ServiceConfigAppServiceImpl(serviceConfigMapper, engine,
             resourceApiMappingMapper, syncTypeGuard, resourceSyncHandler,
-            typeResolutionService, mock(ResourceManageAppService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.class), credentials);
+            typeResolutionService, mock(ResourceManageAppService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.class), credentials,
+            resourceDeletionDomainService);
     }
 
     private ResourceManageAppService newResourceManageAppService(QueryGate engine) {
         return new ResourceManageAppServiceImpl(resourceEntityMapper, resourceApiMappingMapper,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.mapper.ServiceConfigMapper.class),
             resourceEntityDomainService, typeResolutionService, domainClassifyService,
-            engine, rolePermMapper, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.class), ownershipGuard(),
+            engine, ownershipGuard(),
             mock(TreeWriteLockSupport.class), admMappingWriter, admOperations,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class),
-            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService.class));
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService.class), resourceDeletionDomainService);
     }
 
     private final LocalDateTime now = LocalDateTime.now();
@@ -303,9 +303,14 @@ class ServiceConfigCascadePgIT extends SharedPgItBase {
         insertMapping(res2.getId(), "PGIT27SVC_B", "/pgit27/b/2");   // B 跨服务手工映射（引用 A 的同步资源）
         insertMapping(res3.getId(), "PGIT27SVC_B", "/pgit27/b/3");   // B 手工映射
 
+        // 被删孤立资源与保留资源上各挂一条 MANUAL 授权行：随资源删除级联回收，保留资源上的不受影响
+        long grantOnDeleted = insertGrant(res1.getId());
+        long grantOnKept = insertGrant(res2.getId());
+
         QueryGate engine = permitAllEngine();
         ServiceConfigAppServiceImpl service = newServiceConfigAppService(engine);
-        service.deleteServiceConfigsByIds(TENANT, List.of(svcA.getId()), 100L);
+        // 统一资源删除入口取真实树写锁，须在事务内执行（应用服务入口由 @Transactional 保证）
+        inTenantTransaction(() -> service.deleteServiceConfigsByIds(TENANT, List.of(svcA.getId()), 100L));
 
         // 服务行：A 软删、B 保留
         assertThat(serviceConfigMapper.selectByTenantAndServiceCode(TENANT, "PGIT27SVC_A")).isNull();
@@ -321,6 +326,29 @@ class ServiceConfigCascadePgIT extends SharedPgItBase {
         assertThat(resourceEntityMapper.selectValidById(TENANT, res1.getId())).isNull();
         assertThat(resourceEntityMapper.selectValidById(TENANT, res2.getId())).isNotNull();
         assertThat(resourceEntityMapper.selectValidById(TENANT, res3.getId())).isNotNull();
+
+        // 授权行随资源删除级联回收（T-ACCESS-171：此前孤立资源只软删资源行，授权行指向已删资源）
+        assertThat(grantAlive(grantOnDeleted)).isFalse();
+        assertThat(grantAlive(grantOnKept)).isTrue();
+    }
+
+    /** 按授权行的生产契约形状直插一条 MANUAL 实例授权（挂在新插的角色上，避免依赖共享库里残留的角色行）。 */
+    private long insertGrant(Long resourceId) {
+        long roleId = jdbc.queryForObject("""
+                INSERT INTO abstract_role(tenant_id,role_type,external_id,name)
+                VALUES(1,(SELECT type_value FROM type_definition WHERE tenant_id=1 AND type_key='role_type' AND type_code='BASIC_ROLE'),?,'pgit27 role')
+                RETURNING id
+                """, Long.class, "pgit27-" + java.util.UUID.randomUUID());
+        return jdbc.queryForObject("""
+                INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,granted_bits,
+                    scope_all,can_grant,grant_source)
+                VALUES(1,?,?,3,2,false,false,'MANUAL')
+                RETURNING id
+                """, Long.class, roleId, resourceId);
+    }
+
+    private boolean grantAlive(long grantId) {
+        return jdbc.queryForObject("SELECT delete_flag=0 FROM role_resource_permission WHERE id=?", Boolean.class, grantId);
     }
 
     @Test

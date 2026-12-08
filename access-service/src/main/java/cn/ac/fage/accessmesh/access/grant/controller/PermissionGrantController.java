@@ -7,7 +7,6 @@ import cn.ac.fage.accessmesh.access.grant.dto.req.PreviewGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.dto.req.RolePermissionListReq;
 import cn.ac.fage.accessmesh.access.grant.dto.req.SubPermAllowedTypesReq;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemsResp;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.SubPermAllowedTypesResp;
 import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
@@ -16,7 +15,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import java.util.List;
 
 /**
  * 角色资源权限管理控制器
@@ -46,13 +44,13 @@ public class PermissionGrantController {
 
     /**
      * 单事务应用授权计划。
+     * <p>请求携带授权页读取时的 {@code expectedGrantVersion}（T-ACCESS-171 乐观并发控制）：
+     * 与当前版本不一致时返回 GRANT_VERSION_CONFLICT，事务回滚。响应返回保存后的条目与新版本。</p>
      */
     @PostMapping("/apply-grant-plan")
     public R<RolePermissionItemsResp> applyGrantPlan(
             @Valid @RequestBody ApplyGrantPlanReq req) {
-        List<RolePermissionItemResp> items = permissionGrantService.applyGrantPlan(
-            TenantContextHolder.getTenantId(), req);
-        return R.ok(new RolePermissionItemsResp(items));
+        return R.ok(permissionGrantService.applyGrantPlan(TenantContextHolder.getTenantId(), req));
     }
 
     /**
@@ -69,16 +67,15 @@ public class PermissionGrantController {
     /**
      * 查询角色的权限列表
      * <p>
-     * 查询角色当前配置的所有权限条目。
+     * 查询角色当前配置的所有权限条目与当前授权版本（授权页提交时作为 expectedGrantVersion 回传）。
      * </p>
      *
      * @param req 权限列表查询请求，包含角色ID
-     * @return 角色权限条目列表
+     * @return 角色权限条目与授权版本
      */
     @PostMapping("/list")
     public R<RolePermissionItemsResp> list(@Valid @RequestBody RolePermissionListReq req) {
-        List<RolePermissionItemResp> items = permissionGrantService.listPermissions(TenantContextHolder.getTenantId(), req);
-        return R.ok(new RolePermissionItemsResp(items));
+        return R.ok(permissionGrantService.listPermissions(TenantContextHolder.getTenantId(), req));
     }
 
     /**

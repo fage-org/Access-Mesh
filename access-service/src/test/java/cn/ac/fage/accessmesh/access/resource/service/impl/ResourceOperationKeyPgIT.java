@@ -111,7 +111,9 @@ class ResourceOperationKeyPgIT {
     @Autowired
     private DomainClassifyService domainClassifyService;
     @Autowired
-    private RoleResourcePermissionDomainService rolePermMapper;
+    private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletionDomainService;
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired
     private OperationPermissionMapper operationPermissionMapper;
     @Autowired
@@ -160,10 +162,10 @@ class ResourceOperationKeyPgIT {
         return new ResourceManageAppServiceImpl(resourceEntityMapper, resourceApiMappingMapper,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.mapper.ServiceConfigMapper.class),
             resourceEntityDomainService, typeResolutionService, domainClassifyService,
-            engine, rolePermMapper, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.class), ownershipGuard(),
+            engine, ownershipGuard(),
             mock(TreeWriteLockSupport.class), admMappingWriter, admOperations,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class),
-            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService.class));
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService.class), resourceDeletionDomainService);
     }
 
     private OperationAppServiceImpl newOperationAppService(QueryGate engine) {
@@ -288,8 +290,10 @@ class ResourceOperationKeyPgIT {
                 .isEqualTo(parent.getId());
         }
 
-        // remove：按业务键删除 root，级联软删子孙（真实递归 CTE）
-        service.deleteResources(TENANT, List.of(new ResourceKeyReq("DATA", "PGIT28_ROOT", null)), 100L);
+        // remove：按业务键删除 root，级联软删子孙（真实递归 CTE）。统一资源删除入口取真实树写锁，
+        // 须在事务内执行（应用服务入口的 @Transactional 在此由事务模板等价提供）
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status ->
+            service.deleteResources(TENANT, List.of(new ResourceKeyReq("DATA", "PGIT28_ROOT", null)), 100L));
         assertThat(resourceEntityMapper.selectValidById(TENANT, parent.getId())).isNull();
         assertThat(resourceEntityMapper.selectValidById(TENANT, child.getId())).isNull();
         // 其他类型资源不受影响

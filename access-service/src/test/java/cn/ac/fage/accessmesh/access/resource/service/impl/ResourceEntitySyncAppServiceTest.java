@@ -67,6 +67,8 @@ class ResourceEntitySyncAppServiceTest {
     private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService resourceEntityDomainService;
     @Mock
     private cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport treeWriteLockSupport;
+    @Mock
+    private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletion;
     @org.junit.jupiter.api.AfterEach
     void tearDown() {
         AccessRequestContext.clear();
@@ -80,9 +82,8 @@ class ResourceEntitySyncAppServiceTest {
                 typeResolutionService, resourceEntityMapper, JsonMapper.builder().configureForJackson2().build(),
                 new cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionGuard(),
                 resourceTypeOwnershipGuard,
-                resourceEntityDomainService, treeWriteLockSupport, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.sync.metadata.ResourcePublicationDomainService.class), org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
-                org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
-            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
+                resourceEntityDomainService, treeWriteLockSupport, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.sync.metadata.ResourcePublicationDomainService.class),
+            resourceDeletion, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
         // 默认桩：类型门禁放行（SYNC+来源匹配+服务注册启用，T-PERM-052；评审 P1 后门禁含
         // service_config 状态校验）；拒绝态用例按需覆盖为 false
         lenient().when(resourceTypeOwnershipGuard.isSyncEntranceAllowed(anyLong(), anyString(), anyString()))
@@ -738,10 +739,19 @@ class ResourceEntitySyncAppServiceTest {
                 null, null, null, null, null, null, null,
                 SOURCE_SERVICE, "menu", "menu-1", new SyncVersionRef(OCCURRED_AT, 1L));
 
+        // 统一资源删除入口返回波及集（此处仅目标自身）；元数据目标失效覆盖该集合（T-ACCESS-171）
+        when(resourceDeletion.deleteResources(TENANT_ID, java.util.Set.of(5L), null))
+                .thenReturn(java.util.Set.of(5L));
+
         SyncResultResp resp = service.sync(TENANT_ID, req, httpRequest);
 
         assertThat(resp.applied()).isTrue();
-        verify(resourceEntityMapper).softDeleteBatch(eq(TENANT_ID), eq(java.util.List.of(5L)), any());
+        verify(resourceDeletion).deleteResources(TENANT_ID, java.util.Set.of(5L), null);
+        // 资源行软删只经统一入口：应用服务不再直写 mapper
+        verify(resourceEntityMapper, org.mockito.Mockito.never()).softDeleteBatch(anyLong(), any(), any());
+        verify(syncMetadataDomainService).invalidateResourceTargets(TENANT_ID, java.util.Set.of(5L));
+        verify(syncMetadataDomainService).markStatus(eq(TENANT_ID), eq("RESOURCE_ENTITY"), eq(SOURCE_SERVICE), anyString(),
+                anyString(), eq("DELETED"));
     }
 
     @Test

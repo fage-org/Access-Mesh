@@ -304,9 +304,7 @@ class BasicRoleGrantVerticalSliceE2EIT {
         req.put("roleExternalId", ROLE_EXTERNAL_ID);
         req.set("plan", plan);
 
-        JsonNode items = postForData(
-            gateway() + "/api/access/role-resource-permission/apply-grant-plan", adminToken, req)
-            .path("items");
+        JsonNode items = applyGrantPlan(req).path("items");
         // ⑥的 30 秒陈旧窗口自授权响应到达时刻起算（与⑧撤权同口径）
         grantResponseAtNanos = System.nanoTime();
         assertThat(items.isArray() && items.size() == 1)
@@ -418,7 +416,7 @@ class BasicRoleGrantVerticalSliceE2EIT {
             .put("roleTypeCode", ROLE_TYPE)
             .put("roleExternalId", ROLE_EXTERNAL_ID)
             .set("plan", plan);
-        postForData(gateway() + "/api/access/role-resource-permission/apply-grant-plan", adminToken, req);
+        applyGrantPlan(req);
 
         // 自撤权响应起单调计时
         long start = System.nanoTime();
@@ -718,6 +716,19 @@ class BasicRoleGrantVerticalSliceE2EIT {
             .as(scene + "必须返回目标用户自身数据，响应：" + r.rawBody()).isEqualTo(targetUserId);
         assertThat(data.path("roles").isArray() && data.path("roles").size() >= 1)
             .as(scene + "必须含已分配角色，响应：" + r.rawBody()).isTrue();
+    }
+
+    /** 授权计划提交：携带目标角色当前授权版本——与授权页「加载后提交」同一客户端行为（T-ACCESS-171）。 */
+    private static JsonNode applyGrantPlan(JsonNode requestBody) {
+        ((tools.jackson.databind.node.ObjectNode) requestBody).put("expectedGrantVersion", grantVersion());
+        return postForData(gateway() + "/api/access/role-resource-permission/apply-grant-plan", adminToken, requestBody);
+    }
+
+    /** 目标角色当前授权版本（role-resource-permission/list 响应的 grantVersion）。 */
+    private static long grantVersion() {
+        return postForData(gateway() + "/api/access/role-resource-permission/list", adminToken, JSON.createObjectNode()
+            .putNull("domainCode").put("roleTypeCode", ROLE_TYPE).put("roleExternalId", ROLE_EXTERNAL_ID).put("includeChildren", false))
+            .path("grantVersion").asLong();
     }
 
     /** POST + JSON Body；断言 HTTP 200 + 信封 code=200，返回 data 节点（失败信息含响应体） */

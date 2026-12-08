@@ -2,6 +2,7 @@ package cn.ac.fage.accessmesh.access.contract;
 
 import cn.ac.fage.accessmesh.access.grant.controller.PermissionGrantController;
 import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemsResp;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -70,12 +71,15 @@ class RetiredGrantApiContractTest {
     @DisplayName("存活端点委托：/apply-grant-plan 与 /list 走 AppService 唯一读写入口")
     void survivingEndpoints_delegateToAppService() throws Exception {
         // standalone 无过滤器绑定上下文，TenantContextHolder 空态返回 null
-        when(permissionGrantAppService.applyGrantPlan(isNull(), any())).thenReturn(List.of());
-        when(permissionGrantAppService.listPermissions(isNull(), any())).thenReturn(List.of());
+        when(permissionGrantAppService.applyGrantPlan(isNull(), any()))
+            .thenReturn(new RolePermissionItemsResp(List.of(), 0L));
+        when(permissionGrantAppService.listPermissions(isNull(), any()))
+            .thenReturn(new RolePermissionItemsResp(List.of(), 0L));
 
         mockMvc.perform(post("/api/access/role-resource-permission/apply-grant-plan")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"r-1\",\"plan\":{\"creates\":[],\"updates\":[],\"removes\":[]}}"))
+                .content("{\"roleTypeCode\":\"BASIC_ROLE\",\"roleExternalId\":\"r-1\",\"expectedGrantVersion\":0,"
+                + "\"plan\":{\"creates\":[],\"updates\":[],\"removes\":[]}}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.code").value(200));
         mockMvc.perform(post("/api/access/role-resource-permission/list")

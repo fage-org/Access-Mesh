@@ -45,19 +45,22 @@ public class GrantOriginDomainServiceImpl implements GrantOriginDomainService {
     private final OperationPermissionDomainService operationPermissionDomainService;
     private final PermissionGrantPlanDomainService permissionGrantPlanDomainService;
     private final TypeDefinitionDomainService typeDefinitionDomainService;
+    private final cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService roleResourcePermissionDomainService;
 
     public GrantOriginDomainServiceImpl(TypeResolutionService typeResolutionService,
                                         SubjectDomainService subjectDomainService,
                                         RoleResourcePermissionMapper roleResourcePermissionMapper,
                                         OperationPermissionDomainService operationPermissionDomainService,
                                         PermissionGrantPlanDomainService permissionGrantPlanDomainService,
-                                        TypeDefinitionDomainService typeDefinitionDomainService) {
+                                        TypeDefinitionDomainService typeDefinitionDomainService,
+                                        cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService roleResourcePermissionDomainService) {
         this.typeResolutionService = typeResolutionService;
         this.subjectDomainService = subjectDomainService;
         this.roleResourcePermissionMapper = roleResourcePermissionMapper;
         this.operationPermissionDomainService = operationPermissionDomainService;
         this.permissionGrantPlanDomainService = permissionGrantPlanDomainService;
         this.typeDefinitionDomainService = typeDefinitionDomainService;
+        this.roleResourcePermissionDomainService = roleResourcePermissionDomainService;
     }
 
     @Override
@@ -191,7 +194,8 @@ public class GrantOriginDomainServiceImpl implements GrantOriginDomainService {
             .map(RoleResourcePermission::getAbstractRoleId)
             .collect(Collectors.toCollection(LinkedHashSet::new));
         if (!existingRoots.isEmpty()) {
-            roleResourcePermissionMapper.softDeleteBatch(tenantId,
+            // 经授权事实门面软删：归属角色的授权版本随行回收同事务递增（T-ACCESS-171）
+            roleResourcePermissionDomainService.softDeleteBatch(tenantId,
                 existingRoots.stream().map(RoleResourcePermission::getId).toList(), LocalDateTime.now());
             log.info("owner migration: cleared {} AUTHORITY_ROOT row(s) of typeValue={} (affected roles: {})",
                 existingRoots.size(), typeValue, affectedRoleIds);
@@ -251,7 +255,7 @@ public class GrantOriginDomainServiceImpl implements GrantOriginDomainService {
         if (roots.isEmpty()) {
             return Set.of();
         }
-        roleResourcePermissionMapper.softDeleteBatch(tenantId,
+        roleResourcePermissionDomainService.softDeleteBatch(tenantId,
             roots.stream().map(RoleResourcePermission::getId).toList(), LocalDateTime.now());
         return roots.stream().map(RoleResourcePermission::getAbstractRoleId)
             .collect(Collectors.toCollection(LinkedHashSet::new));

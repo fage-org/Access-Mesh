@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.util.List;
@@ -16,11 +17,22 @@ import java.util.List;
  * <p>creates、updates、removes 在同一事务中原子执行。条件双轨制（T-PERM-048）：
  * 条件绑定形态二选一——{@code conditionCode}（引用管理页条件，值域=MANAGED）或
  * {@code inlineCondition}（内联定义，随计划同事务创建/回收），同记录同时出现拒绝。</p>
+ *
+ * <p>乐观并发控制（T-ACCESS-171）：请求携带授权页读取时的授权版本，服务端在 RESOURCE_ENTITY
+ * 锁内按 {@code WHERE grant_version = expectedGrantVersion} 条件递增，不匹配即并发冲突。</p>
+ *
+ * @param domainCode          可选；非空仅校验域存在性，不按域过滤
+ * @param roleTypeCode        目标角色的角色类型编码
+ * @param roleExternalId      目标角色的外部标识
+ * @param expectedGrantVersion 期望的授权版本：取自 role-resource-permission/list 响应的 grantVersion，
+ *                            尚未发生过授权变更的角色传 0
+ * @param plan                记录级授权计划
  */
 public record ApplyGrantPlanReq(
     String domainCode,
     @NotBlank String roleTypeCode,
     @NotBlank String roleExternalId,
+    @NotNull @PositiveOrZero Long expectedGrantVersion,
     @NotNull @Valid GrantPlan plan
 ) {
 

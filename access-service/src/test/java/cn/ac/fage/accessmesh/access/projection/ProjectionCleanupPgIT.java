@@ -11,14 +11,28 @@ import cn.ac.fage.accessmesh.access.org.dto.req.UserOrgAssignReq;
 import cn.ac.fage.accessmesh.access.org.service.OrgWriteAppService;
 import cn.ac.fage.accessmesh.access.org.service.UserOrgWriteAppService;
 import cn.ac.fage.accessmesh.access.role.dto.resp.RoleResp;
+import cn.ac.fage.accessmesh.access.role.service.AbstractRoleSyncAppService;
 import cn.ac.fage.accessmesh.access.role.service.RoleManageAppService;
+import cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleFullSyncReq;
+import cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncItem;
+import cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncReq;
+import cn.ac.fage.accessmesh.access.sync.dto.AbstractRoleSyncScope;
+import cn.ac.fage.accessmesh.access.sync.dto.AbstractUserFullSyncReq;
+import cn.ac.fage.accessmesh.access.sync.dto.AbstractUserSyncItem;
+import cn.ac.fage.accessmesh.access.sync.dto.AbstractUserSyncReq;
+import cn.ac.fage.accessmesh.access.sync.dto.AbstractUserSyncScope;
+import cn.ac.fage.accessmesh.access.sync.SyncResultBuilder;
+import cn.ac.fage.accessmesh.access.sync.guard.SyncTypeGuard;
 import cn.ac.fage.accessmesh.access.user.dto.req.AbstractUserCreateReq;
 import cn.ac.fage.accessmesh.access.user.dto.req.UserCreateReq;
 import cn.ac.fage.accessmesh.access.user.dto.resp.AbstractUserResp;
 import cn.ac.fage.accessmesh.access.user.dto.resp.UserCreateResp;
+import cn.ac.fage.accessmesh.access.user.service.AbstractUserSyncAppService;
 import cn.ac.fage.accessmesh.access.user.service.UserManageAppService;
 import cn.ac.fage.accessmesh.access.user.service.UserWriteAppService;
 import cn.ac.fage.accessmesh.perm.common.dto.req.RoleCreateReq;
+import cn.ac.fage.accessmesh.perm.common.dto.req.SyncVersionRef;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.SyncResultResp;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -36,6 +50,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 
@@ -58,9 +73,21 @@ import static org.mockito.Mockito.verify;
  * 提交后广播失效事件携带受影响角色与用户。旧实现（清理散落在各入口且不回收目标侧授权与
  * depend_on 子权限）下目标侧授权残留，本类必红。
  * </p>
+ * <p>
+ * 同步通道删除外部主体（单条同步 {@code DELETE} 与全量同步缺失差异校准，Q-095）经同一清理，
+ * 与经管理入口删除得到同一业务结果；只软删主体行的旧实现下 USER 投影行、目标侧授权与
+ * {@code user_role} 绑定行残留，同步通道用例必红。
+ * </p>
+ * <p>
+ * 同步通道删除外部角色（单条角色同步 {@code DELETE} 与全量角色同步缺失差异校准）同样经这一清理，
+ * 与经管理入口删除角色得到同一业务结果；只回收角色持有授权行的旧实现下 ROLE 投影行、目标侧授权与
+ * {@code user_role} 绑定行残留，角色同步通道用例必红。单条角色同步 {@code DELETE} 在目标角色仍有子角色时
+ * 拒绝（{@code CHILDREN_EXIST}），不留投影父链断裂的子角色。
+ * </p>
  * <p>装配策略：事实与授权经 jdbc 直插，先于相关主体首次引擎调用；用户/组织门禁经
  * {@code @MockitoBean AdminPermissionValidator} 放行（角色删除走真实引擎，操作者授予
- * {@code ROLE:MANAGE} 全量），失效广播以 mock 接管用于断言。</p>
+ * {@code ROLE:MANAGE} 全量），同步通道的服务-类型白名单以 mock 放行（语义见
+ * {@code SyncTypeGuardTest}），失效广播以 mock 接管用于断言。</p>
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest
@@ -95,6 +122,15 @@ class ProjectionCleanupPgIT {
     private static final long CREATE_BIT = 1L;
     private static final long DELETE_BIT = 8L;
     private static final long MANAGE_BIT = 16L;
+    /** 同步通道用例的服务来源（每个用例一个独立来源）与首个同步版本 */
+    private static final String SYNC_SOURCE_SINGLE = "t171-hr-sync-single";
+    private static final String SYNC_SOURCE_DRIFT = "t171-hr-sync-drift";
+    private static final String SYNC_SOURCE_ROLE_SINGLE = "t171-team-sync-single";
+    private static final String SYNC_SOURCE_ROLE_DRIFT = "t171-team-sync-drift";
+    private static final String SYNC_SOURCE_ROLE_CHILDREN = "t171-team-sync-children";
+    /** 角色同步的树根外部 ID（单条同步与全量同步共用同一 scope） */
+    private static final String ROLE_TREE_ROOT = "ROOT";
+    private static final LocalDateTime SYNCED_AT = LocalDateTime.of(2026, 12, 1, 0, 0);
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) {
@@ -105,6 +141,10 @@ class ProjectionCleanupPgIT {
     private UserWriteAppService userWriteAppService;
     @Autowired
     private UserManageAppService userManageAppService;
+    @Autowired
+    private AbstractUserSyncAppService abstractUserSyncAppService;
+    @Autowired
+    private AbstractRoleSyncAppService abstractRoleSyncAppService;
     @Autowired
     private UserOrgWriteAppService userOrgWriteAppService;
     @Autowired
@@ -123,6 +163,10 @@ class ProjectionCleanupPgIT {
     /** 失效广播 mock：断言提交后广播携带受影响角色/用户。 */
     @MockitoBean
     private PermInvalidationPublisher publisher;
+
+    /** 服务-类型白名单 mock：同步通道用例只关心级联清理的真实落库。 */
+    @MockitoBean
+    private SyncTypeGuard syncTypeGuard;
 
     @BeforeEach
     void setUp() {
@@ -221,6 +265,138 @@ class ProjectionCleanupPgIT {
         assertThat(jdbc.queryForObject(
             "SELECT COUNT(*) FROM user_role WHERE tenant_id = ? AND abstract_user_id = ? AND delete_flag = 0",
             Long.class, TENANT, target.id())).isZero();
+    }
+
+    // ---- 同步通道删除外部主体（Q-095，T-ACCESS-171）：与经管理入口删除同一业务结果 ----
+
+    @Test
+    @DisplayName("单条同步 DELETE：主体行、USER 投影行、目标侧授权（含 depend_on 子权限与内联条件）、user_role 绑定同事务清理")
+    void syncDeleteShouldCleanupSubjectProjectionLikeManagementDelete() {
+        Long operator = bindSubjectCreator("t171-sync-delete");
+        SubjectFootprint subject = syncSubjectWithFootprint("t171-sync-delete", operator, SYNC_SOURCE_SINGLE);
+
+        SyncResultResp resp = abstractUserSyncAppService.sync(TENANT, new AbstractUserSyncReq("DELETE", "USER",
+            subject.externalId(), null, null, null, SYNC_SOURCE_SINGLE, "user", subject.externalId(),
+            new SyncVersionRef(SYNCED_AT.plusDays(1), 2L)), null);
+
+        assertThat(resp.applied()).isTrue();
+        assertFootprintRecycled(subject);
+
+        // 同一 external_id 再次同步新建主体行（新 id）：已回收的授权不会回到新主体行上
+        assertThat(abstractUserSyncAppService.sync(TENANT, new AbstractUserSyncReq("UPSERT", "USER",
+            subject.externalId(), "re-synced", Boolean.TRUE, null, SYNC_SOURCE_SINGLE, "user", subject.externalId(),
+            new SyncVersionRef(SYNCED_AT.plusDays(2), 3L)), null).applied()).isTrue();
+        Long resynced = jdbc.queryForObject(
+            "SELECT id FROM abstract_user WHERE tenant_id = ? AND external_id = ? AND delete_flag = 0",
+            Long.class, TENANT, subject.externalId());
+        assertThat(resynced).isNotNull().isNotEqualTo(subject.subjectId());
+        assertThat(validGrantCount(subject.parentGrant(), subject.childGrant())).isZero();
+    }
+
+    @Test
+    @DisplayName("全量同步缺失差异校准：缺失主体经同一清理回收，本次在册主体的投影行、绑定与授权不受影响")
+    void fullSyncDriftDeletionShouldCleanupMissingSubjectOnly() {
+        Long operator = bindSubjectCreator("t171-sync-drift");
+        // 全量同步的缺失判定覆盖该服务的整个 scope：用例各用独立来源，同类其他用例的在册主体不介入
+        SubjectFootprint gone = syncSubjectWithFootprint("t171-sync-drift-gone", operator, SYNC_SOURCE_DRIFT);
+        SubjectFootprint kept = syncSubjectWithFootprint("t171-sync-drift-kept", operator, SYNC_SOURCE_DRIFT);
+
+        SyncResultResp resp = abstractUserSyncAppService.fullSync(TENANT, new AbstractUserFullSyncReq(
+            new AbstractUserSyncScope(SYNC_SOURCE_DRIFT, "USER"),
+            List.of(new AbstractUserSyncItem(kept.externalId(), kept.externalId(), Boolean.TRUE, null, null, null,
+                new SyncVersionRef(SYNCED_AT.plusDays(1), 2L)))), null);
+
+        assertThat(resp.detail().deactivatedCount()).isEqualTo(1);
+        assertFootprintRecycled(gone);
+        assertThat(deleteFlag("abstract_user", kept.subjectId())).isZero();
+        assertThat(deleteFlag("resource_entity", kept.userResourceId())).isZero();
+        assertThat(validGrantCount(kept.parentGrant(), kept.childGrant(), kept.bystanderGrant())).isEqualTo(3);
+        assertThat(validUserRoles(kept.subjectId())).isEqualTo(1);
+        assertThat(grantVersion(kept.holderRole())).isZero();
+    }
+
+    // ---- 同步通道删除外部角色（Q-095，T-ACCESS-171）：与经管理入口删除同一业务结果 ----
+
+    @Test
+    @DisplayName("单条角色同步 DELETE：角色行、ROLE 投影行、持有授权、目标侧授权（含 depend_on 子权限与内联条件）、user_role 绑定同事务清理")
+    void roleSyncDeleteShouldCleanupRoleProjectionLikeManagementDelete() {
+        Long operator = bindRoleEditor("t171-team-delete");
+        String roleTypeCode = insertCustomRoleType("T171_TEAM_SINGLE", 70001);
+        RoleFootprint gone = syncRoleWithFootprint("t171-team-delete", null, operator, SYNC_SOURCE_ROLE_SINGLE, roleTypeCode);
+
+        SyncResultResp resp = abstractRoleSyncAppService.sync(TENANT,
+            roleDeleteReq(roleTypeCode, gone.externalId(), SYNC_SOURCE_ROLE_SINGLE), null);
+
+        assertThat(resp.applied()).isTrue();
+        assertRoleFootprintRecycled(gone);
+
+        // 同一 external_id 再次同步新建角色行（新 id）：已回收的授权与绑定不会回到新角色行上
+        assertThat(abstractRoleSyncAppService.sync(TENANT, new AbstractRoleSyncReq("UPSERT", roleTypeCode,
+            gone.externalId(), "re-synced", null, null, ROLE_TREE_ROOT, 1, 0, null, SYNC_SOURCE_ROLE_SINGLE, "role",
+            gone.externalId(), new SyncVersionRef(SYNCED_AT.plusDays(2), 3L)), null).applied()).isTrue();
+        Long resynced = jdbc.queryForObject(
+            "SELECT id FROM abstract_role WHERE tenant_id = ? AND external_id = ? AND delete_flag = 0",
+            Long.class, TENANT, gone.externalId());
+        assertThat(resynced).isNotNull().isNotEqualTo(gone.roleId());
+        assertThat(deleteFlag("resource_entity", gone.roleResourceId())).isNotZero();
+        assertThat(validGrantCount(gone.heldGrant(), gone.parentGrant(), gone.childGrant())).isZero();
+    }
+
+    @Test
+    @DisplayName("全量角色同步缺失差异校准：缺失角色经同一清理回收，本次在册角色的投影行、绑定与授权不受影响")
+    void roleFullSyncDriftDeletionShouldCleanupMissingRoleOnly() {
+        Long operator = bindRoleEditor("t171-team-drift");
+        String roleTypeCode = insertCustomRoleType("T171_TEAM_DRIFT", 70002);
+        // 全量同步的缺失判定覆盖该服务该角色类型的整棵树：用例各用独立来源，同类其他用例的在册角色不介入
+        RoleFootprint gone = syncRoleWithFootprint("t171-team-drift-gone", null, operator, SYNC_SOURCE_ROLE_DRIFT, roleTypeCode);
+        RoleFootprint kept = syncRoleWithFootprint("t171-team-drift-kept", null, operator, SYNC_SOURCE_ROLE_DRIFT, roleTypeCode);
+
+        SyncResultResp resp = abstractRoleSyncAppService.fullSync(TENANT, new AbstractRoleFullSyncReq(
+            new AbstractRoleSyncScope(SYNC_SOURCE_ROLE_DRIFT, roleTypeCode, ROLE_TREE_ROOT),
+            List.of(new AbstractRoleSyncItem(kept.externalId(), kept.externalId(), null, null, 1, 0, null,
+                "role", kept.externalId(), new SyncVersionRef(SYNCED_AT.plusDays(1), 2L)))), null);
+
+        assertThat(resp.detail().deactivatedCount()).isEqualTo(1);
+        assertRoleFootprintRecycled(gone);
+        assertThat(deleteFlag("abstract_role", kept.roleId())).isZero();
+        assertThat(deleteFlag("resource_entity", kept.roleResourceId())).isZero();
+        assertThat(validGrantCount(kept.heldGrant(), kept.parentGrant(), kept.childGrant(), kept.bystanderGrant()))
+            .isEqualTo(4);
+        assertThat(validUserRoles(kept.member())).isEqualTo(1);
+        assertThat(grantVersion(kept.holderRole())).isZero();
+    }
+
+    @Test
+    @DisplayName("角色同步 DELETE 有子拒绝：目标角色仍有子角色时返回 CHILDREN_EXIST 且不消耗版本；先删子后同版本重发父即应用")
+    void roleSyncDeleteShouldBeRejectedWhileChildRolesRemain() {
+        Long operator = bindRoleEditor("t171-team-children");
+        String roleTypeCode = insertCustomRoleType("T171_TEAM_CHILDREN", 70003);
+        RoleFootprint parent = syncRoleWithFootprint("t171-team-children-parent", null, operator,
+            SYNC_SOURCE_ROLE_CHILDREN, roleTypeCode);
+        RoleFootprint child = syncRoleWithFootprint("t171-team-children-child", parent.externalId(), operator,
+            SYNC_SOURCE_ROLE_CHILDREN, roleTypeCode);
+
+        SyncResultResp resp = abstractRoleSyncAppService.sync(TENANT,
+            roleDeleteReq(roleTypeCode, parent.externalId(), SYNC_SOURCE_ROLE_CHILDREN), null);
+
+        assertThat(resp.applied()).isFalse();
+        assertThat(resp.retryClass()).isEqualTo(SyncResultBuilder.RETRY_DEPENDENCY_MISSING);
+        assertThat(resp.reason()).isEqualTo("CHILDREN_EXIST");
+        // 父角色连同子角色原样保留：父被删而子留存会让子角色的投影父链断裂。
+        // 旧实现（直接删除父角色）下父角色行已软删，以下断言必红
+        assertThat(deleteFlag("abstract_role", parent.roleId())).isZero();
+        assertThat(deleteFlag("resource_entity", parent.roleResourceId())).isZero();
+        assertThat(validGrantCount(parent.heldGrant(), parent.parentGrant(), parent.childGrant(), parent.bystanderGrant()))
+            .isEqualTo(4);
+        assertThat(validUserRoles(parent.member())).isEqualTo(1);
+        assertThat(deleteFlag("abstract_role", child.roleId())).isZero();
+
+        // 先删子，再按同一版本重发父：两次都应用——拒绝没有消耗同步版本
+        assertThat(abstractRoleSyncAppService.sync(TENANT,
+            roleDeleteReq(roleTypeCode, child.externalId(), SYNC_SOURCE_ROLE_CHILDREN), null).applied()).isTrue();
+        assertThat(abstractRoleSyncAppService.sync(TENANT,
+            roleDeleteReq(roleTypeCode, parent.externalId(), SYNC_SOURCE_ROLE_CHILDREN), null).applied()).isTrue();
+        assertRoleFootprintRecycled(parent);
     }
 
     // ==================== ORG ====================
@@ -393,6 +569,79 @@ class ProjectionCleanupPgIT {
             orgId, TENANT, parentId, code, code);
     }
 
+    /** 创建外部主体的操作者：USER 类型级 CREATE（scope-all）授权行，经真实引擎放行。 */
+    private Long bindSubjectCreator(String tag) {
+        Long operator = insertSubject(tag + "-operator");
+        Long operatorRole = insertBasicRole(tag + "-operator-role");
+        insertUserRole(operator, operatorRole);
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_USER, CREATE_BIT);
+        return operator;
+    }
+
+    /**
+     * 外部主体及其全部附着事实：经管理入口建立（USER 投影行随行创建）并绑定角色、挂上目标侧授权，
+     * 再由同步服务经真实同步入口把主体登记到该服务的 scope（单条 DELETE 与全量差异校准都按这份登记定位主体）。
+     */
+    private SubjectFootprint syncSubjectWithFootprint(String externalId, Long operator, String source) {
+        // 管理入口以操作者身份执行：前一个主体的同步登记已把上下文切到服务身份，这里切回操作者
+        bindOperator(operator);
+        AbstractUserResp target = userManageAppService.createUser(
+            TENANT, new AbstractUserCreateReq("USER", externalId, externalId, true, null));
+        Long userResourceId = resourceId("USER", String.valueOf(target.id()));
+        assertThat(userResourceId).isNotNull();
+        Long holderRole = insertBasicRole(externalId + "-holder");
+        Long memberRole = insertBasicRole(externalId + "-member");
+        insertUserRole(target.id(), memberRole);
+        Long apiResource = insertApiResource(externalId + "-child-api");
+        Long parentCondition = insertInlineCondition(externalId + "-cond-parent");
+        Long bystanderCondition = insertInlineCondition(externalId + "-cond-bystander");
+        Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, VIEW_BIT, null, parentCondition);
+        Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, VIEW_BIT, parentGrant, null);
+        Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, CREATE_BIT, null, bystanderCondition);
+
+        // 服务身份由凭证行派生，这里直接绑定服务上下文；白名单放行后走真实同步入口
+        org.mockito.Mockito.when(syncTypeGuard.validate(any(), any(), any())).thenReturn(true);
+        TenantContextHolder.setTenantId(TENANT);
+        AccessRequestContext.bind(RequestContext.service(TENANT, source));
+        assertThat(abstractUserSyncAppService.sync(TENANT, new AbstractUserSyncReq("UPSERT", "USER",
+            externalId, externalId, Boolean.TRUE, null, source, "user", externalId,
+            new SyncVersionRef(SYNCED_AT, 1L)), null).applied()).isTrue();
+        return new SubjectFootprint(target.id(), externalId, userResourceId, holderRole, parentGrant, childGrant,
+            bystanderGrant, parentCondition, bystanderCondition);
+    }
+
+    private void assertFootprintRecycled(SubjectFootprint subject) {
+        assertThat(deleteFlag("abstract_user", subject.subjectId())).isNotZero();
+        assertThat(deleteFlag("resource_entity", subject.userResourceId())).isNotZero();
+        assertThat(validGrantCount(subject.parentGrant(), subject.childGrant())).isZero();
+        assertThat(validGrantCount(subject.bystanderGrant())).isEqualTo(1);
+        assertThat(deleteFlag("permission_condition", subject.parentCondition())).isNotZero();
+        assertThat(deleteFlag("permission_condition", subject.bystanderCondition())).isZero();
+        assertThat(validUserRoles(subject.subjectId())).isZero();
+        // 目标侧授权行经授权事实门面软删：持有角色的授权版本随之递增
+        assertThat(grantVersion(subject.holderRole())).isPositive();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Set<Long>> roleIds = ArgumentCaptor.forClass(Set.class);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Set<Long>> userIds = ArgumentCaptor.forClass(Set.class);
+        verify(publisher, atLeastOnce()).publish(eq(TENANT), roleIds.capture(), userIds.capture(), anySet());
+        assertThat(userIds.getValue()).contains(subject.subjectId());
+        assertThat(roleIds.getValue()).contains(subject.holderRole());
+    }
+
+    private long validUserRoles(Long abstractUserId) {
+        return jdbc.queryForObject(
+            "SELECT COUNT(*) FROM user_role WHERE tenant_id = ? AND abstract_user_id = ? AND delete_flag = 0",
+            Long.class, TENANT, abstractUserId);
+    }
+
+    /** 角色授权版本（无版本行视为 0）。 */
+    private long grantVersion(Long roleId) {
+        return jdbc.queryForObject("SELECT coalesce((SELECT grant_version FROM role_grant_version "
+            + "WHERE tenant_id = ? AND abstract_role_id = ?), 0)", Long.class, TENANT, roleId);
+    }
+
     /** 本地投影资源行 id（code_type=default 的有效行）。 */
     private Long resourceId(String resourceTypeCode, String code) {
         return jdbc.queryForObject(
@@ -414,5 +663,103 @@ class ProjectionCleanupPgIT {
             "SELECT COUNT(*) FROM role_resource_permission WHERE tenant_id = ? AND delete_flag = 0 AND id IN ("
                 + String.join(",", java.util.Collections.nCopies(grantIds.length, "?")) + ")",
             Long.class, args.toArray());
+    }
+
+    /** 创建并编辑外部角色的操作者：ROLE 类型级 MANAGE（scope-all）授权行，经真实引擎放行管理入口的更新。 */
+    private Long bindRoleEditor(String tag) {
+        Long operator = insertSubject(tag + "-editor");
+        Long operatorRole = insertBasicRole(tag + "-editor-role");
+        insertUserRole(operator, operatorRole);
+        insertScopeAllGrant(operatorRole, RESOURCE_TYPE_ROLE, MANAGE_BIT);
+        return operator;
+    }
+
+    /** 测试内建的自定义角色类型（角色同步只接受自定义类型，T-PERM-124）；类型值取 70000 起的独立号段。 */
+    private String insertCustomRoleType(String typeCode, int typeValue) {
+        jdbc.update("INSERT INTO type_definition (tenant_id, type_key, type_code, type_value, name) "
+                + "VALUES (?, 'role_type', ?, ?, ?)", TENANT, typeCode, typeValue, typeCode);
+        return typeCode;
+    }
+
+    /**
+     * 外部角色及其全部附着事实：经真实同步入口建档（{@code parentExternalId} 非空时挂到该父角色下），再经管理入口
+     * 更新一次（ROLE 投影行随行创建，即外部角色被管理面编辑后的真实形态），绑定成员、挂上持有授权与目标侧授权。
+     * 单条 DELETE 与全量差异校准都按同步登记定位角色。
+     */
+    private RoleFootprint syncRoleWithFootprint(String externalId, String parentExternalId, Long operator,
+                                                String source, String roleTypeCode) {
+        // 服务身份由凭证行派生，这里直接绑定服务上下文；白名单放行后走真实同步入口
+        org.mockito.Mockito.when(syncTypeGuard.validate(any(), any(), any())).thenReturn(true);
+        TenantContextHolder.setTenantId(TENANT);
+        AccessRequestContext.bind(RequestContext.service(TENANT, source));
+        assertThat(abstractRoleSyncAppService.sync(TENANT, new AbstractRoleSyncReq("UPSERT", roleTypeCode, externalId,
+            externalId, parentExternalId == null ? null : roleTypeCode, parentExternalId, ROLE_TREE_ROOT, 1, 0, null,
+            source, "role", externalId, new SyncVersionRef(SYNCED_AT, 1L)), null).applied()).isTrue();
+        Long roleId = jdbc.queryForObject(
+            "SELECT id FROM abstract_role WHERE tenant_id = ? AND external_id = ? AND delete_flag = 0",
+            Long.class, TENANT, externalId);
+
+        // 管理入口以操作者身份执行：ROLE 投影行随行创建
+        bindOperator(operator);
+        roleManageAppService.updateRole(TENANT, roleId, externalId, null, null, null, null, operator);
+        Long roleResourceId = resourceId("ROLE", String.valueOf(roleId));
+        assertThat(roleResourceId).isNotNull();
+
+        Long member = insertSubject(externalId + "-member");
+        insertUserRole(member, roleId);
+        Long heldApiResource = insertApiResource(externalId + "-held-api");
+        Long heldGrant = insertGrant(roleId, heldApiResource, RESOURCE_TYPE_API, VIEW_BIT, null, null);
+        Long holderRole = insertBasicRole(externalId + "-holder");
+        Long childApiResource = insertApiResource(externalId + "-child-api");
+        Long parentCondition = insertInlineCondition(externalId + "-cond-parent");
+        Long bystanderCondition = insertInlineCondition(externalId + "-cond-bystander");
+        Long parentGrant = insertGrant(holderRole, roleResourceId, RESOURCE_TYPE_ROLE, MANAGE_BIT, null, parentCondition);
+        Long childGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, VIEW_BIT, parentGrant, null);
+        Long bystanderGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, CREATE_BIT, null, bystanderCondition);
+
+        // 回到服务身份：随后的同步 DELETE / 全量同步以该服务身份执行
+        TenantContextHolder.setTenantId(TENANT);
+        AccessRequestContext.bind(RequestContext.service(TENANT, source));
+        return new RoleFootprint(roleId, externalId, roleResourceId, heldGrant, holderRole, parentGrant, childGrant,
+            bystanderGrant, parentCondition, bystanderCondition, member);
+    }
+
+    /** 角色同步的单条 DELETE 请求：版本取建档版本（{@code SYNCED_AT}/1）之后的下一个版本。 */
+    private AbstractRoleSyncReq roleDeleteReq(String roleTypeCode, String externalId, String source) {
+        return new AbstractRoleSyncReq("DELETE", roleTypeCode, externalId, null, null, null, ROLE_TREE_ROOT,
+            null, null, null, source, "role", externalId, new SyncVersionRef(SYNCED_AT.plusDays(1), 2L));
+    }
+
+    private void assertRoleFootprintRecycled(RoleFootprint role) {
+        assertThat(deleteFlag("abstract_role", role.roleId())).isNotZero();
+        // 旧实现（只回收角色持有的授权行）下 ROLE 投影行、绑定行与目标侧授权残留，以下断言必红
+        assertThat(deleteFlag("resource_entity", role.roleResourceId())).isNotZero();
+        assertThat(validGrantCount(role.heldGrant(), role.parentGrant(), role.childGrant())).isZero();
+        assertThat(validGrantCount(role.bystanderGrant())).isEqualTo(1);
+        assertThat(deleteFlag("permission_condition", role.parentCondition())).isNotZero();
+        assertThat(deleteFlag("permission_condition", role.bystanderCondition())).isZero();
+        assertThat(validUserRoles(role.member())).isZero();
+        // 目标侧授权行经授权事实门面软删：持有角色的授权版本随之递增
+        assertThat(grantVersion(role.holderRole())).isPositive();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Set<Long>> roleIds = ArgumentCaptor.forClass(Set.class);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Set<Long>> userIds = ArgumentCaptor.forClass(Set.class);
+        verify(publisher, atLeastOnce()).publish(eq(TENANT), roleIds.capture(), userIds.capture(), anySet());
+        assertThat(roleIds.getValue()).contains(role.holderRole());
+        assertThat(userIds.getValue()).contains(role.member());
+    }
+
+    /** 外部主体及其附着事实（USER 投影行、目标侧授权），供同步删除前后比对。 */
+    private record SubjectFootprint(Long subjectId, String externalId, Long userResourceId, Long holderRole,
+                                    Long parentGrant, Long childGrant, Long bystanderGrant,
+                                    Long parentCondition, Long bystanderCondition) {
+    }
+
+    /** 外部角色及其附着事实（ROLE 投影行、成员绑定、持有授权与目标侧授权），供同步删除前后比对。 */
+    private record RoleFootprint(Long roleId, String externalId, Long roleResourceId, Long heldGrant,
+                                 Long holderRole, Long parentGrant, Long childGrant, Long bystanderGrant,
+                                 Long parentCondition, Long bystanderCondition, Long member) {
     }
 }

@@ -4,6 +4,7 @@ import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.dto.req.RolePermissionListReq;
 import cn.ac.fage.accessmesh.access.grant.dto.req.SubPermAllowedTypesReq;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemsResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.RolePermissionItemResp;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.SubPermAllowedTypesResp;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
@@ -70,6 +71,7 @@ class PermissionGrantAppServiceImplTest {
     @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
     @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantInsightDomainService autoGrantInsightDomainService;
     @Mock private cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService associations;
+    @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
 
     private PermissionGrantAppService service;
 
@@ -81,7 +83,7 @@ class PermissionGrantAppServiceImplTest {
             typeResolutionService, engine,
             subjectDomainService, resourceEntityDomainService,
             treeWriteLockSupport, autoGrantMaterializationDomainService, autoGrantInsightDomainService,
-            associations);
+            associations, roleGrantVersionDomainService);
     }
 
     private SubPermAllowedTypesReq subPermReq() {
@@ -170,7 +172,7 @@ class PermissionGrantAppServiceImplTest {
             .thenReturn(ROLE_ID);
         when(subjectDomainService.selectValidRoleById(TENANT, ROLE_ID)).thenReturn(null);
 
-        ApplyGrantPlanReq req = new ApplyGrantPlanReq("example", "BASIC_ROLE", "role_editor",
+        ApplyGrantPlanReq req = new ApplyGrantPlanReq("example", "BASIC_ROLE", "role_editor", 0L,
             new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(5L)));
 
         try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
@@ -191,6 +193,81 @@ class PermissionGrantAppServiceImplTest {
         order.verify(subjectDomainService).selectValidRoleById(TENANT, ROLE_ID);
         verify(permissionGrantPlanDomainService, never())
             .prevalidate(any(), any(), any(), any(), any());
+    }
+
+    // ========== 授权版本乐观并发控制（T-ACCESS-171，契约 §11.4） ==========
+
+    private static ApplyGrantPlanReq grantPlanReq(long expectedGrantVersion) {
+        return new ApplyGrantPlanReq(null, "BASIC_ROLE", "role_editor", expectedGrantVersion,
+            new ApplyGrantPlanReq.GrantPlan(List.of(), List.of(), List.of(5L)));
+    }
+
+    private static cn.ac.fage.accessmesh.access.role.entity.AbstractRole enabledRole() {
+        cn.ac.fage.accessmesh.access.role.entity.AbstractRole role = new cn.ac.fage.accessmesh.access.role.entity.AbstractRole();
+        role.setId(ROLE_ID);
+        role.setStatus(1);
+        return role;
+    }
+
+    @Test
+    void shouldRejectStaleGrantVersionBeforeTouchingAnyGrant() {
+        when(typeResolutionService.resolveRoleId(TENANT, "BASIC_ROLE", "role_editor", null)).thenReturn(ROLE_ID);
+        when(subjectDomainService.selectValidRoleById(TENANT, ROLE_ID)).thenReturn(enabledRole());
+        org.mockito.Mockito.doThrow(
+                new cn.ac.fage.accessmesh.common.exception.BizException(
+                    AccessErrorCode.GRANT_VERSION_CONFLICT.getCode(), "stale"))
+            .when(roleGrantVersionDomainService).incrementIfCurrent(TENANT, ROLE_ID, 4L);
+
+        try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
+            opCtx.when(OperatorContext::getOperatorId).thenReturn(OPERATOR);
+            when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
+                String.valueOf(ROLE_ID), OperationCode.MANAGE)).thenReturn(true);
+
+            cn.ac.fage.accessmesh.common.exception.BizException exception = assertThrows(
+                cn.ac.fage.accessmesh.common.exception.BizException.class,
+                () -> service.applyGrantPlan(TENANT, grantPlanReq(4L)));
+
+            assertEquals(AccessErrorCode.GRANT_VERSION_CONFLICT.getCode(), exception.getErrorCode());
+        }
+
+        // 版本冲突先于一切校验与写入：陈旧授权页不得落任何授权行，也不触发自动授权重算
+        verify(permissionGrantPlanDomainService, never()).prevalidate(any(), any(), any(), any(), any());
+        verify(permissionGrantPlanDomainService, never()).apply(any());
+        verifyNoInteractions(autoGrantMaterializationDomainService, rolePermMapper);
+    }
+
+    @Test
+    void shouldConditionallyIncrementVersionInsideLockAfterRoleRecheck() {
+        ApplyGrantPlanReq.GrantPlan plan = grantPlanReq(2L).plan();
+        when(typeResolutionService.resolveRoleId(TENANT, "BASIC_ROLE", "role_editor", null)).thenReturn(ROLE_ID);
+        when(subjectDomainService.selectValidRoleById(TENANT, ROLE_ID)).thenReturn(enabledRole());
+        when(permissionGrantPlanDomainService.prevalidate(TENANT, OPERATOR, ROLE_ID, null, plan))
+            .thenReturn(new PermissionGrantPlanDomainService.PreparedGrantPlan(
+                TENANT, ROLE_ID, List.of(), List.of(), List.of(), Set.of(), Set.of()));
+        when(roleGrantVersionDomainService.currentVersion(TENANT, ROLE_ID)).thenReturn(3L);
+
+        try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
+            opCtx.when(OperatorContext::getOperatorId).thenReturn(OPERATOR);
+            when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
+                String.valueOf(ROLE_ID), OperationCode.MANAGE)).thenReturn(true);
+
+            RolePermissionItemsResp resp = service.applyGrantPlan(TENANT, grantPlanReq(2L));
+
+            // 响应版本 = 写入后的当前版本，授权页以它作为下一次提交的期望版本
+            assertEquals(List.of(), resp.items());
+            assertEquals(3L, resp.grantVersion());
+        }
+
+        // 条件递增必须在 RESOURCE_ENTITY 锁内、角色有效性复核之后：锁外递增与并发保存交错时
+        // 两个请求可同时通过版本比对（旧实现无版本校验，并发提交静默覆写）
+        InOrder order = inOrder(treeWriteLockSupport, subjectDomainService, roleGrantVersionDomainService,
+            permissionGrantPlanDomainService);
+        order.verify(treeWriteLockSupport).lockTreeWrites(TENANT,
+            cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
+        order.verify(subjectDomainService).selectValidRoleById(TENANT, ROLE_ID);
+        order.verify(roleGrantVersionDomainService).incrementIfCurrent(TENANT, ROLE_ID, 2L);
+        order.verify(permissionGrantPlanDomainService).prevalidate(TENANT, OPERATOR, ROLE_ID, null, plan);
+        order.verify(roleGrantVersionDomainService).currentVersion(TENANT, ROLE_ID);
     }
 
     // ========== role-resource-permission/list 类型过滤（T-PERM-040，SQL 层下沉） ==========
@@ -246,8 +323,9 @@ class PermissionGrantAppServiceImplTest {
             when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
                 String.valueOf(ROLE_ID), OperationCode.VIEW)).thenReturn(true);
 
-            List<RolePermissionItemResp> items = service.listPermissions(TENANT,
+            RolePermissionItemsResp resp = service.listPermissions(TENANT,
                 new RolePermissionListReq(null, "BASIC_ROLE", "role_editor", "ORG", null));
+            List<RolePermissionItemResp> items = resp.items();
 
             assertEquals(2, items.size());
             assertEquals("ORG", items.get(0).resourceTypeCode());
@@ -272,8 +350,9 @@ class PermissionGrantAppServiceImplTest {
             when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
                 String.valueOf(ROLE_ID), OperationCode.VIEW)).thenReturn(true);
 
-            List<RolePermissionItemResp> items = service.listPermissions(TENANT,
+            RolePermissionItemsResp resp = service.listPermissions(TENANT,
                 new RolePermissionListReq(null, "BASIC_ROLE", "role_editor", "TYPO", null));
+            List<RolePermissionItemResp> items = resp.items();
 
             assertEquals(List.of(), items);
             verifyNoInteractions(rolePermMapper);
@@ -300,8 +379,9 @@ class PermissionGrantAppServiceImplTest {
             when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
                 String.valueOf(ROLE_ID), OperationCode.VIEW)).thenReturn(true);
 
-            List<RolePermissionItemResp> items = service.listPermissions(TENANT,
+            RolePermissionItemsResp resp = service.listPermissions(TENANT,
                 new RolePermissionListReq(null, "BASIC_ROLE", "role_editor", "ORG", false));
+            List<RolePermissionItemResp> items = resp.items();
 
             assertEquals(1, items.size());
             assertEquals(2L, items.get(0).childCount());
@@ -320,8 +400,9 @@ class PermissionGrantAppServiceImplTest {
             when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
                 String.valueOf(ROLE_ID), OperationCode.VIEW)).thenReturn(true);
 
-            List<RolePermissionItemResp> items = service.listPermissions(TENANT,
+            RolePermissionItemsResp resp = service.listPermissions(TENANT,
                 new RolePermissionListReq(null, "BASIC_ROLE", "role_editor", "ORG", null));
+            List<RolePermissionItemResp> items = resp.items();
 
             assertEquals(List.of(), items);
             verify(rolePermMapper, never()).selectValidByRoleIdAndDependIds(any(), any(), any());
@@ -346,11 +427,62 @@ class PermissionGrantAppServiceImplTest {
             when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
                 String.valueOf(ROLE_ID), OperationCode.VIEW)).thenReturn(true);
 
-            List<RolePermissionItemResp> items = service.listPermissions(TENANT,
+            RolePermissionItemsResp resp = service.listPermissions(TENANT,
                 new RolePermissionListReq(null, "BASIC_ROLE", "role_editor", null, null));
+            List<RolePermissionItemResp> items = resp.items();
 
             assertEquals(3, items.size());
             verify(rolePermMapper, never()).selectValidMainByRoleIdAndResourceType(any(), any(), any());
         }
+    }
+
+    @Test
+    void shouldReturnGrantVersionAlongsidePermissionItems() {
+        stubListViewGranted();
+        when(typeResolutionService.resolveTypeValue(TENANT, "resource_type", "TYPO")).thenReturn(null);
+        when(roleGrantVersionDomainService.currentVersion(TENANT, ROLE_ID)).thenReturn(7L);
+
+        try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
+            opCtx.when(OperatorContext::getOperatorId).thenReturn(OPERATOR);
+            when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
+                String.valueOf(ROLE_ID), OperationCode.VIEW)).thenReturn(true);
+
+            RolePermissionItemsResp resp = service.listPermissions(TENANT,
+                new RolePermissionListReq(null, "BASIC_ROLE", "role_editor", "TYPO", null));
+
+            assertEquals(List.of(), resp.items());
+            assertEquals(7L, resp.grantVersion());
+        }
+    }
+
+    @Test
+    void shouldNotExposeGrantVersionWithoutRoleView() {
+        // 版本与条目同受 ROLE:VIEW 门禁：无权限时不得回显角色授权的变更活动
+        stubListViewGranted();
+
+        try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {
+            opCtx.when(OperatorContext::getOperatorId).thenReturn(OPERATOR);
+            when(engine.hasPermissionByCode(TENANT, OPERATOR, ResourceTypeCode.ROLE,
+                String.valueOf(ROLE_ID), OperationCode.VIEW)).thenReturn(false);
+
+            RolePermissionItemsResp resp = service.listPermissions(TENANT,
+                new RolePermissionListReq(null, "BASIC_ROLE", "role_editor", "ORG", null));
+
+            assertEquals(List.of(), resp.items());
+            assertEquals(0L, resp.grantVersion());
+            verifyNoInteractions(roleGrantVersionDomainService);
+        }
+    }
+
+    @Test
+    void shouldNotReadGrantVersionWhenRoleUnresolved() {
+        when(typeResolutionService.resolveRoleId(TENANT, "BASIC_ROLE", "role_editor", null)).thenReturn(null);
+
+        RolePermissionItemsResp resp = service.listPermissions(TENANT,
+            new RolePermissionListReq(null, "BASIC_ROLE", "role_editor", "ORG", null));
+
+        assertEquals(List.of(), resp.items());
+        assertEquals(0L, resp.grantVersion());
+        verifyNoInteractions(roleGrantVersionDomainService);
     }
 }

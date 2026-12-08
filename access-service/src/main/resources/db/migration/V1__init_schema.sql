@@ -937,6 +937,24 @@ COMMENT ON COLUMN role_resource_permission.can_grant IS '是否可授权(该权�
 COMMENT ON COLUMN role_resource_permission.condition_id IS '生效条件ID（引用 permission_condition），NULL 表示始终生效';
 COMMENT ON COLUMN role_resource_permission.grant_source IS '授权来源：MANUAL=手动授权，BOOTSTRAP_SEED=平台初始化固定图（授权 API 只读 20074，旧库备份后重建），AUTO_DEP=resource_dependency 自动补全，AUTHORITY_ROOT=类型授权根种子（T-PERM-062：自定义 resource_type 的首授基座，类型创建/追加操作自动补种、所有者变更同事务迁移（先清后种）、类型删除级联清理（T-PERM-050）；apply-grant-plan 不可改删 20061，形状由 ck_role_resource_permission_authority_root 焊死）';
 
+-- -----------------------------------------------------------------------------
+-- role_grant_version - 角色授权版本表（T-ACCESS-171：apply-grant-plan 乐观并发控制）
+--      独立于 abstract_role 行：绝不在 RESOURCE_ENTITY 锁内更新 abstract_role；
+--      隶属 RESOURCE_ENTITY 锁域，全部改权入口同事务递增受影响角色的版本；无记录视为 0。
+-- -----------------------------------------------------------------------------
+CREATE TABLE role_grant_version (
+    tenant_id        BIGINT NOT NULL,
+    abstract_role_id BIGINT NOT NULL,
+    grant_version    BIGINT NOT NULL DEFAULT 0,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, abstract_role_id),
+    CONSTRAINT ck_role_grant_version_nonnegative CHECK (grant_version >= 0)
+);
+
+COMMENT ON TABLE role_grant_version IS '角色授权版本（apply-grant-plan 乐观并发控制，T-ACCESS-171）：无记录视为 0；授权保存按 expectedGrantVersion 条件递增，不匹配即并发冲突；资源删除级联、外部同步清理、AUTO_DEP 重算与类型/操作级联清理同事务递增；隶属 RESOURCE_ENTITY 锁域，无物理外键';
+COMMENT ON COLUMN role_grant_version.abstract_role_id IS '抽象角色ID（abstract_role.id，无物理外键）';
+COMMENT ON COLUMN role_grant_version.grant_version IS '授权版本：从 0 起，任一改权入口递增；负数由检查约束拒绝';
+
 -- 29. domain_config 已随 T-ACCESS-169 淘汰（CLASSIFY 迁至 biz_domain.classification_declared + biz_domain_resource_type，SUB_PERM 迁至 resource_type_relation）。
 
 -- -----------------------------------------------------------------------------

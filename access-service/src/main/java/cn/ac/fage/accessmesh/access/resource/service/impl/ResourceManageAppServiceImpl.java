@@ -56,7 +56,6 @@ import cn.ac.fage.accessmesh.access.resource.mapper.ResourceApiMappingMapper;
 
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 
-import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
 
 import cn.ac.fage.accessmesh.access.resource.service.ResourceManageAppService;
 
@@ -140,12 +139,11 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
 
     private final QueryGate queryGate;
 
-    private final RoleResourcePermissionDomainService roleResourcePermissionDomainService;
-    private final cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService conditionDomainService;
     private final ResourceTypeOwnershipGuard resourceTypeOwnershipGuard;
     private final TreeWriteLockSupport treeWriteLockSupport;
     private final ApiMappingWriteDomainService mappingWriter;
     private final OperationPermissionDomainService operations;
+    private final cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletionDomainService;
 
     /**
      * 构造函数注入依赖
@@ -156,8 +154,8 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
      * @param typeResolutionService       类型解析服务
      * @param domainClassifyService       域分类服务
      * @param engine                      权限查询引擎
-     * @param roleResourcePermissionDomainService 授权事实领域服务（Q-009 收敛注入）
      * @param resourceTypeOwnershipGuard  资源类型所有权守卫（SYNC 类型管理面只读，T-PERM-052）
+     * @param resourceDeletionDomainService 统一资源删除入口（T-ACCESS-171）
      */
     public ResourceManageAppServiceImpl(ResourceEntityMapper resourceEntityMapper,
                                      ResourceApiMappingMapper apiMappingMapper,
@@ -166,13 +164,12 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
                                      TypeResolutionService typeResolutionService,
                                      DomainClassifyService domainClassifyService,
                                      QueryGate queryGate,
-                                     RoleResourcePermissionDomainService roleResourcePermissionDomainService,
-                                     cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService conditionDomainService,
                                      ResourceTypeOwnershipGuard resourceTypeOwnershipGuard,
                                      TreeWriteLockSupport treeWriteLockSupport, ApiMappingWriteDomainService mappingWriter,
                                      OperationPermissionDomainService operations,
                                      cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService associations,
-                                     cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService grantPlans) {
+                                     cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService grantPlans,
+                                     cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService resourceDeletionDomainService) {
         this.associations = associations;
         this.grantPlans = grantPlans;
         this.resourceEntityMapper = resourceEntityMapper;
@@ -182,12 +179,11 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
         this.typeResolutionService = typeResolutionService;
         this.domainClassifyService = domainClassifyService;
         this.queryGate = queryGate;
-        this.roleResourcePermissionDomainService = roleResourcePermissionDomainService;
-        this.conditionDomainService = conditionDomainService;
         this.resourceTypeOwnershipGuard = resourceTypeOwnershipGuard;
         this.treeWriteLockSupport = treeWriteLockSupport;
         this.mappingWriter = mappingWriter;
         this.operations = operations;
+        this.resourceDeletionDomainService = resourceDeletionDomainService;
     }
 
     /**
@@ -700,13 +696,8 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
             throw new SecurityException("无权删除请求中的资源");
         }
 
-        Map<Long, List<Long>> descendantsMap = resourceEntityDomainService.batchGetDescendantIds(tenantId, permittedIds);
-
-        Set<Long> allIdsToDelete = new HashSet<>(permittedIds);
-        for (List<Long> descendants : descendantsMap.values()) {
-            allIdsToDelete.addAll(descendants);
-        }
-        allIdsToDelete.addAll(associations.expandResourceDeletion(tenantId, allIdsToDelete));
+        // 波及集（子孙 ∪ EXCLUSIVE 专属子资源）先展开：下方的 SYNC 类型守卫必须对删除全集判定
+        Set<Long> allIdsToDelete = resourceDeletionDomainService.expandDeletionScope(tenantId, permittedIds);
 
         // T-PERM-052：SYNC 类型级联守卫——对删除全集（含展开的后代，非仅请求根集合）判定：
         // 入口虽已收紧同类型父边（T-PERM-068），DB 直写脏数据仍可能构成 MANAGED 根子树含
@@ -717,42 +708,14 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
             .collect(Collectors.toSet());
         resourceTypeOwnershipGuard.rejectIfAnySyncManagedByValues(tenantId, allTypeValues);
 
-        // T-PERM-018 (C9)：软删 perm 前登记受影响范围。资源软删会级联软删 role_resource_permission，
-        // ROLE_PERM_SNAPSHOT 缓存含旧 perm → 软删前查受影响 roleIds + serviceCodes 双重登记，afterCommit AOP 失效与广播
-        List<Long> resourceIdsToDelete = new ArrayList<>(allIdsToDelete);
-        Set<Long> affectedRoleIds = roleResourcePermissionDomainService.selectRoleIdsByResourceIds(tenantId, resourceIdsToDelete);
-        if (!affectedRoleIds.isEmpty()) {
-            PermissionChangeContext.markRoles(tenantId, affectedRoleIds);
-        }
-        // 资源 → API mapping → serviceCode：删除资源影响 Gateway 本地快照构建，软删前查出并 markServiceCodes
-        Set<String> affectedServiceCodes = apiMappingMapper.selectByResourceEntityIds(tenantId, allIdsToDelete).stream()
-            .map(ResourceApiMapping::getServiceCode)
-            .filter(code -> code != null && !code.isBlank())
-            .collect(Collectors.toSet());
-        if (!affectedServiceCodes.isEmpty()) {
-            PermissionChangeContext.markServiceCodes(tenantId, affectedServiceCodes);
-        }
-
-        List<Long> permIds = roleResourcePermissionDomainService.selectValidPermIdsByResourceIds(tenantId, resourceIdsToDelete);
-        // T-PERM-048 claude 外评 P3-2：级联删授权行前收集行上内联条件候选，删后引用归零同事务回收
-        //（apply-grant-plan 之外的内联生命周期完整性——不留管理页不可见的孤儿 INLINE 行）
-        Set<Long> cascadeConditionIds = permIds.isEmpty() ? Set.of()
-            : roleResourcePermissionDomainService.selectConditionIdsByPermIds(tenantId, permIds);
-
-        LocalDateTime now = LocalDateTime.now();
-        resourceEntityDomainService.softDeleteBatch(tenantId, resourceIdsToDelete, now);
-        associations.removeResourceAssociations(tenantId, allIdsToDelete, operatorId);
-
-        if (!permIds.isEmpty()) {
-            roleResourcePermissionDomainService.softDeleteBatch(tenantId, permIds, now);
-        }
-        if (!cascadeConditionIds.isEmpty()) {
-            conditionDomainService.recycleOrphanInlineConditions(tenantId, cascadeConditionIds);
-        }
+        // 统一资源删除入口（T-ACCESS-171）：授权行/子权限/内联条件回收、关系行清理、依赖收缩与
+        // AUTO_DEP 重算、角色授权版本递增及失效登记全部在入口内完成，本层只做键解析、门禁与
+        // 路径专属守卫
+        Set<Long> deletedIds = resourceDeletionDomainService.deleteResources(tenantId, allIdsToDelete, operatorId);
 
         return new BatchDeleteResp<>(
-            requested.stream().filter(key -> resolved.containsKey(key) && allIdsToDelete.contains(resolved.get(key).getId())).toList(),
-            requested.stream().filter(key -> resolved.containsKey(key) && !allIdsToDelete.contains(resolved.get(key).getId())).toList(),
+            requested.stream().filter(key -> resolved.containsKey(key) && deletedIds.contains(resolved.get(key).getId())).toList(),
+            requested.stream().filter(key -> resolved.containsKey(key) && !deletedIds.contains(resolved.get(key).getId())).toList(),
             requested.stream().filter(key -> !resolved.containsKey(key)).toList());
     }
 

@@ -69,8 +69,15 @@ Post-Access '/api/access/service-config/apis' @{serviceCode='example-service'} $
 ```powershell
 Post-Access '/api/example/demo/hello' @{name='first-access'} $readerHeaders
 # 未授权：HTTP 403。授权写入必须使用管理员身份。
+# 每次提交授权计划前先读当前授权版本，并作为 expectedGrantVersion 原样回传：授权与撤销都会
+# 递增该版本，拿读到的旧版本再次提交会返回 20082 GRANT_VERSION_CONFLICT（整批不落）。
+$current = Post-Access '/api/access/role-resource-permission/list' @{
+  roleTypeCode='BASIC_ROLE'; roleExternalId='qa-file-reader'; resourceTypeCode='EXAMPLE'
+} $adminHeaders
+if ($current.code -ne 200) { throw '读取授权版本失败' }
 $grant = @{
   roleTypeCode='BASIC_ROLE'; roleExternalId='qa-file-reader'
+  expectedGrantVersion=$current.data.grantVersion
   plan=@{creates=@(@{key=@{
     resourceTypeCode='EXAMPLE'; resourceCode='report-1'; codeType='default'
     operationCode='VIEW'; scopeMode='INSTANCE'; canGrant=$false
@@ -84,7 +91,7 @@ Post-Access '/api/example/report/list' @{pageNum=1;pageSize=20} $readerHeaders
 
 期望：hello 与 report-1 允许；report-2 到达业务层后返回 HTTP 200/code=30004；列表只有 report-1。授权生效按 30 秒上界轮询具体结果，记录写入完成时间和首次符合预期的响应，不能固定等待后直接宣称通过。
 
-撤销前通过 `/api/access/role-resource-permission/list`（`roleTypeCode=BASIC_ROLE`、实际 `roleExternalId`、`resourceTypeCode=EXAMPLE`）取得该行 id；向同一 apply-grant-plan 提交 `creates=[]/updates=[]/removes=[该id]`。确认没有其他覆盖授权，30 秒内 hello 回到 HTTP 403。重交 `$grant` 后重新允许，报表 report-2 仍须拒绝。不要删除既有文件等其他类型授权。
+撤销前再次调用 `/api/access/role-resource-permission/list`（`roleTypeCode=BASIC_ROLE`、实际 `roleExternalId`、`resourceTypeCode=EXAMPLE`）取得该行 id 与当前 `grantVersion`；向 apply-grant-plan 提交 `expectedGrantVersion=<当前版本>` 与 `creates=[]/updates=[]/removes=[该id]`。确认没有其他覆盖授权，30 秒内 hello 回到 HTTP 403。重新读取版本并填回 `$grant.expectedGrantVersion` 后重交 `$grant`，重新允许，报表 report-2 仍须拒绝。不要删除既有文件等其他类型授权。
 
 ## 反例与结果解释
 
@@ -94,4 +101,4 @@ Post-Access '/api/example/report/list' @{pageNum=1;pageSize=20} $readerHeaders
 - Gateway 外部伪造 `X-User-Id/X-Tenant-Id/X-User-Signature/X-Signature-Timestamp` 不能覆盖用户会话。隔离网络内直连示例：hello 无身份头返回 200/30002；有身份但缺签名或错误签名返回 200/30003。错误签名探针应带当前秒级 `X-Signature-Timestamp`，避免把缺时间戳拒绝误当成签名比较证据。
 - 报表目标已授权但业务对象在当前租户不存在时返回 200/30001；这与 30004 权限拒绝不同。可在 A 创建一条内存报表，在两租户分别登记其同码权限资源：A 读取成功、B 仍不存在，验证业务数据按租户分区。
 
-以上步骤已由代理在固定候选隔离环境走查；不代表独立新人已完成接入。版本、原始响应、授权前提及实际边界见 [T-ACCESS-133 验收证据](../../docs/archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-133/verification.md)。
+以上步骤已由代理在固定候选隔离环境走查；不代表独立新人已完成接入。其中授权计划的版本读取步骤随 T-ACCESS-171 改写（请求新增必填 `expectedGrantVersion`），对应链路由 E2E `ExampleProtectedApiE2EIT` 覆盖，PowerShell 片段本身未重新走查。版本、原始响应、授权前提及实际边界见 [T-ACCESS-133 验收证据](../../docs/archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-133/verification.md)。

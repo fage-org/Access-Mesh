@@ -2,8 +2,11 @@ package cn.ac.fage.accessmesh.access.grant.service.domain.impl;
 
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 
+import cn.ac.fage.accessmesh.access.grant.mapper.RoleGrantVersionMapper;
+import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
+import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -31,9 +34,13 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
     }
 
     private final RoleResourcePermissionMapper roleResourcePermissionMapper;
+    /** 授权版本表访问：软删授权行后同事务递增归属角色的版本（T-ACCESS-171）。 */
+    private final RoleGrantVersionMapper roleGrantVersionMapper;
 
-    public RoleResourcePermissionDomainServiceImpl(RoleResourcePermissionMapper roleResourcePermissionMapper) {
+    public RoleResourcePermissionDomainServiceImpl(RoleResourcePermissionMapper roleResourcePermissionMapper,
+                                                   RoleGrantVersionMapper roleGrantVersionMapper) {
         this.roleResourcePermissionMapper = roleResourcePermissionMapper;
+        this.roleGrantVersionMapper = roleGrantVersionMapper;
     }
 
     @Override
@@ -121,6 +128,49 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
         if (ids == null || ids.isEmpty()) {
             return 0;
         }
-        return roleResourcePermissionMapper.softDeleteBatch(tenantId, ids, deletedAt);
+        // 归属角色必须在软删前盘点：行软删后 delete_flag != 0，事后盘点得到空集
+        Set<Long> roleIds = new java.util.TreeSet<>();
+        int[] affected = {0};
+        SqlBatches.forEach(ids, batch -> {
+            roleIds.addAll(roleResourcePermissionMapper.selectRoleIdsByPermIds(tenantId, batch));
+            affected[0] += roleResourcePermissionMapper.softDeleteBatch(tenantId, batch, deletedAt);
+        });
+        // 经本门面软删授权行的删除路径（资源删除、类型删除级联、投影清理、关联关系变更）
+        // 由这里统一递增归属角色的授权版本，调用方无需各自补递增；入参全是已软删行时盘点为空
+        List<Long> orderedRoleIds = new java.util.ArrayList<>(roleIds);
+        SqlBatches.forEach(orderedRoleIds,
+            batch -> roleGrantVersionMapper.incrementBatch(tenantId, batch, deletedAt));
+        return affected[0];
+    }
+
+    @Override
+    public GrantRecycleResult recycleGrantsOnResources(Long tenantId, List<Long> resourceIds) {
+        if (resourceIds == null || resourceIds.isEmpty()) {
+            return new GrantRecycleResult(Set.of(), Set.of());
+        }
+        // 盘点先于授权行软删：行软删后 delete_flag != 0，事后盘点得到空集
+        Set<Long> holderRoleIds = new java.util.TreeSet<>();
+        Set<Long> permIds = new java.util.LinkedHashSet<>();
+        SqlBatches.forEach(resourceIds, batch -> {
+            holderRoleIds.addAll(roleResourcePermissionMapper.selectRoleIdsByResourceIds(tenantId, batch));
+            permIds.addAll(roleResourcePermissionMapper.selectValidPermIdsByResourceIds(tenantId, batch));
+        });
+        // 子权限只能挂在顶层主权限下：按 depend_on 展开一层即完整；与主权限同资源的行经 Set 去重
+        List<Long> direct = new java.util.ArrayList<>(permIds);
+        SqlBatches.forEach(direct, batch ->
+            permIds.addAll(roleResourcePermissionMapper.selectValidChildPermIdsByDependOnIds(tenantId, batch)));
+        List<Long> all = new java.util.ArrayList<>(permIds);
+        Set<Long> conditionIds = new java.util.LinkedHashSet<>();
+        SqlBatches.forEach(all, batch ->
+            conditionIds.addAll(roleResourcePermissionMapper.selectConditionIdsByPermIds(tenantId, batch)));
+        if (!all.isEmpty()) {
+            int affected = softDeleteBatch(tenantId, all, LocalDateTime.now());
+            if (affected != all.size()) {
+                // 盘点与软删之间行被改动：并发冲突而非参数问题，整体回滚
+                throw new BizException(AccessErrorCode.PERMISSION_NOT_FOUND.getCode(),
+                    "授权行在回收期间被并发改动，请重试");
+            }
+        }
+        return new GrantRecycleResult(holderRoleIds, conditionIds);
     }
 }

@@ -2,7 +2,7 @@
 doc_type: problems
 title: 待解决问题清单
 counter: Q-096           # 已分配最大问题号；分配后冻结，不复用不重排
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 ---
 
 # 待解决问题清单（pending problems）
@@ -69,7 +69,7 @@ last_updated: 2026-12-07
 - **状态**：open
 - **登记**：2026-10-06
 - **来源**：[T-ACCESS-089](archive/2026-10-06/tasks/T-ACCESS-089.md) 已定范围：本次只评估，实际拆分进入路线图
-- **关联**：[工程基线](ops/engineering-baseline.md)；同类结论的任务：[T-PERM-119](archive/2026-12-04/tasks/T-PERM-119.md)（授权计划预检）、[T-PERM-120](archive/2026-12-04/tasks/T-PERM-120.md)（资源归属与引用的领域服务）
+- **关联**：[工程基线](ops/engineering-baseline.md)；同类结论的任务：[T-PERM-119](archive/2026-12-04/tasks/T-PERM-119.md)（授权计划预检）、[T-PERM-120](archive/2026-12-04/tasks/T-PERM-120.md)（资源归属与引用的领域服务）、[T-ACCESS-171](tasks/T-ACCESS-171.md)（授权计划 `prepare` 拆为编排方法）
 
 **现象与证据**：资源管理、授权计划、用户管理和 OAuth2 服务聚合多个相关入口和校验步骤，改动定位与测试准备成本较高。职责盘点见[工程基线](ops/engineering-baseline.md)，不以文件行数直接推导拆分必要性。资源归属与引用的领域服务、授权计划的预检方法按同一口径评估（T-PERM-119、T-PERM-120）。
 
@@ -126,25 +126,13 @@ last_updated: 2026-12-07
 
 **设想方向（未定案）**：在网关为会话存储不可用单独定义映射（503 加固定业务码），与门禁未就绪区分；或维持现状、只靠文档说明。是否统一须单独决策。
 
-<a id="q-095"></a>
-## Q-095 同步通道删除外部主体后，USER 投影行、角色绑定与目标侧授权行不随之清理
-
-- **状态**：converted（并入 [T-ACCESS-171](tasks/T-ACCESS-171.md)）
-- **登记**：2026-12-07
-- **来源**：[T-ACCESS-170](tasks/T-ACCESS-170.md) 遗留项（统一投影清理只接入管理入口）
-- **关联**：[T-ACCESS-170](tasks/T-ACCESS-170.md)；[T-ACCESS-171](tasks/T-ACCESS-171.md)
-
-**现象与证据**：外部主体经同步通道删除时只软删 `abstract_user` 行：单条同步 `abstract-user/sync` 的 `operation=DELETE`（`AbstractUserSyncAppServiceImpl.applyToTargetWithExisting`）与全量同步 `abstract-user/full-sync` 的缺失差异校准（同类的差异校准段，批量软删）。管理入口删除外部主体经 `ProjectionCleanupDomainService.cleanupSubjectUserProjections` 回收目标侧授权并软删 USER 投影行；该方法当前只有 `UserManageAppServiceImpl.deleteUsers` 一个调用方。[重构方案 §4.1](design/iam-architecture-refactoring-design.md#module-3-subject-org-role) 列出的统一清理调用方不含同步通道，实现与设计一致。
-
-**影响**：例：HR 系统同步员工 E001（`abstract_user.id=5100`），管理员在界面上给该主体建过 USER 投影行（`resource_entity`，code=`5100`），把某资源授权给它（目标侧授权行指向该投影行），并绑定过角色。HR 发 DELETE 后主体行软删，投影行、`user_role` 绑定与指向该投影行的授权行原样保留。同一 `external_id` 再次同步会新建主体行并拿到新 id（`AbstractUserMapper.selectByTypeAndExternalId` 只查未删除行），旧授权不转移到新主体行——这一条由 SQL 定义推出，未经容器用例验证。
-
-
 ## 已收敛（含合并索引；详情在关联问题/任务或历史来源）
 
 > closed（合并）只关闭旧登记编号，实际问题由关联 open 条目继续承载；修复、重复与合并分别注明，不回收编号。合并依据为 2026-09-30 本次“重复或类似问题精练合并”要求，原证据见 [合并前快照](archive/2026-09-30/pending-problems-before-consolidation.md)。
 
 | Q-ID | 标题 | 收敛形态 | 关联 | 收敛日期 |
 |---|---|---|---|---|
+| <a id="q-095"></a>Q-095 | 同步通道删除外部主体后，USER 投影行、角色绑定与目标侧授权行不随之清理（含外部角色同步同款缺口） | 已修复（2026-12-08 随 T-ACCESS-171 收敛）：外部主体与外部角色的单条 `DELETE` 与全量缺失差异校准经统一投影清理，与管理入口删除同一清理结果；只有真正删除时才取 RESOURCE_ENTITY 锁 | [T-ACCESS-171](tasks/T-ACCESS-171.md) | 2026-12-08 |
 | <a id="q-094"></a>Q-094 | 默认组织树多关联收窄改根后，被移出范围留有指向默认树的关系行 | 已修复（2026-12-07 随 T-ACCESS-170 实施，拒绝并返回 11019）：默认配置改根在归属损失判定之后同受成员归属快照守卫约束，被移出范围上存在任一成员关系则拒绝 | [T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |
 | <a id="q-093"></a>Q-093 | 非默认组织树改根后 sys_user_org.tree_config_id 快照失配 | 已修复（2026-12-07 随 T-ACCESS-170 实施，拒绝并返回 11019）：非默认树改根后被移出范围上存在成员关系则拒绝，同类的「删除树下有成员的非默认树配置」一并拦截；默认树的同类场景见 [Q-094](#q-094) | [T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |
 | <a id="q-083"></a>Q-083 | 旧实体回写覆盖凭据、状态及删除 | 已修复：行锁/主体事务锁与请求触达列更新 | [T-ACCESS-123](archive/2026-10-18/tasks/T-ACCESS-123.md) | 2026-10-18 |
