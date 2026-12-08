@@ -981,21 +981,20 @@ class TypeDefinitionAppServiceImplTest {
             .thenReturn(java.util.Set.of());
         when(localProjectionDomainService.findTypeDefinitionResourceIds(1L, java.util.Set.of("resource_type:HR_ORG")))
             .thenReturn(java.util.List.of(88L));
-        when(rolePermMapper.selectRoleIdsByResourceIds(1L, java.util.List.of(88L)))
-            .thenReturn(java.util.Set.of(5L));
-        when(rolePermMapper.selectValidPermIdsByResourceIds(1L, java.util.List.of(88L)))
-            .thenReturn(java.util.List.of(77L));
+        when(rolePermMapper.recycleGrantsOnResources(1L, java.util.List.of(88L)))
+            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.GrantRecycleResult(
+                java.util.Set.of(5L), java.util.Set.of()));
         when(apiMappingMapper.selectByResourceEntityIds(1L, java.util.Set.of(88L)))
             .thenReturn(java.util.List.of());
 
         service.deleteTypesByIds(1L, java.util.List.of(9L), 100L);
 
-        // 软删顺序对齐 deleteResources：类型行 → 投影行 → 授权行，同事务
+        // 软删顺序对齐 deleteResources：类型行 → 投影行 → 统一授权回收（含 depend_on 子权限与行数守卫），同事务
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(
             typeDefinitionMapper, resourceEntityDomainService, rolePermMapper);
         order.verify(typeDefinitionMapper).softDeleteBatch(eq(1L), any(), any());
         order.verify(resourceEntityDomainService).softDeleteBatch(eq(1L), eq(java.util.List.of(88L)), any());
-        order.verify(rolePermMapper).softDeleteBatch(eq(1L), eq(java.util.List.of(77L)), any());
+        order.verify(rolePermMapper).recycleGrantsOnResources(1L, java.util.List.of(88L));
     }
 
     @Test
@@ -1043,18 +1042,21 @@ class TypeDefinitionAppServiceImplTest {
             .thenReturn(java.util.Set.of(7L));
         when(rolePermMapper.selectValidPermIdsByResourceTypes(1L, java.util.Set.of(5)))
             .thenReturn(java.util.List.of(77L));
+        when(rolePermMapper.selectValidChildPermIdsByDependOnIds(1L, java.util.List.of(77L)))
+            .thenReturn(java.util.List.of(78L));
 
         service.deleteTypesByIds(1L, java.util.List.of(9L), 100L);
 
-        // 同事务软删顺序：类型行 → 操作行 → 类型级授权行
+        // 同事务软删顺序：类型行 → 操作行 → 类型级授权行（含跨类型 depend_on 子权限）
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(
             typeDefinitionMapper, operationPermissionMapper, rolePermMapper);
         order.verify(typeDefinitionMapper).softDeleteBatch(eq(1L), any(), any());
         order.verify(operationPermissionMapper).softDeleteBatch(eq(1L), eq(java.util.List.of(31L)), any());
-        order.verify(rolePermMapper).softDeleteBatch(eq(1L), eq(java.util.List.of(77L)), any());
+        order.verify(rolePermMapper).softDeleteBatch(eq(1L), eq(java.util.List.of(77L, 78L)), any());
         // 受影响角色与授权行均按被删类型值批量定位（循环单查违反 §8.4.8）
         verify(rolePermMapper).selectRoleIdsByResourceTypes(1L, java.util.Set.of(5));
         verify(rolePermMapper).selectValidPermIdsByResourceTypes(1L, java.util.Set.of(5));
+        verify(rolePermMapper).selectValidChildPermIdsByDependOnIds(1L, java.util.List.of(77L));
     }
 
     @Test
@@ -1104,24 +1106,22 @@ class TypeDefinitionAppServiceImplTest {
             .thenReturn(java.util.Set.of());
         when(localProjectionDomainService.findTypeDefinitionResourceIds(1L, java.util.Set.of("user_type:CONTRACTOR")))
             .thenReturn(java.util.List.of(88L));
-        when(rolePermMapper.selectRoleIdsByResourceIds(1L, java.util.List.of(88L)))
-            .thenReturn(java.util.Set.of(5L));
         when(apiMappingMapper.selectByResourceEntityIds(1L, java.util.Set.of(88L)))
             .thenReturn(java.util.List.of());
-        when(rolePermMapper.selectValidPermIdsByResourceIds(1L, java.util.List.of(88L)))
-            .thenReturn(java.util.List.of(77L));
+        when(rolePermMapper.recycleGrantsOnResources(1L, java.util.List.of(88L)))
+            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.GrantRecycleResult(
+                java.util.Set.of(5L), java.util.Set.of()));
 
         service.deleteTypesByIds(1L, java.util.List.of(9L), 100L);
 
-        // 取锁 → 授权引用读取 → 类型行 → 投影行 → 授权行
+        // 取锁 → 类型行 → 投影行 → 统一授权回收
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(
             treeWriteLockSupport, rolePermMapper, resourceEntityDomainService, typeDefinitionMapper);
         order.verify(treeWriteLockSupport).lockTreeWrites(1L,
             cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
-        order.verify(rolePermMapper).selectRoleIdsByResourceIds(1L, java.util.List.of(88L));
         order.verify(typeDefinitionMapper).softDeleteBatch(eq(1L), any(), any());
         order.verify(resourceEntityDomainService).softDeleteBatch(eq(1L), eq(java.util.List.of(88L)), any());
-        order.verify(rolePermMapper).softDeleteBatch(eq(1L), eq(java.util.List.of(77L)), any());
+        order.verify(rolePermMapper).recycleGrantsOnResources(1L, java.util.List.of(88L));
     }
 
     // ========== T-PERM-056：user_type/role_type 删除引用面行数守卫（2026-09-09 用户定案删除保护） ==========

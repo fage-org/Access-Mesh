@@ -399,6 +399,37 @@ class ProjectionCleanupPgIT {
         assertRoleFootprintRecycled(parent);
     }
 
+    @Test
+    @DisplayName("角色全量同步缺失校准有子拒绝：漏父保子时返回 CHILDREN_EXIST 零删；父子同缺失时一并删除回收")
+    void roleFullSyncDriftDeletionShouldRejectSurvivingChildAndAllowDeletingParentWithChild() {
+        Long operator = bindRoleEditor("t171-team-full-children");
+        String roleTypeCode = insertCustomRoleType("T171_TEAM_FULL_CH", 70004);
+        String source = "t171-team-sync-full-children";
+        RoleFootprint parent = syncRoleWithFootprint("t171-full-ch-parent", null, operator, source, roleTypeCode);
+        RoleFootprint child = syncRoleWithFootprint("t171-full-ch-child", parent.externalId(), operator, source, roleTypeCode);
+
+        // 清单漏了父角色但保留子角色 → 缺失集 {parent} 存在留在集外的子角色 child → 拒绝 CHILDREN_EXIST
+        SyncResultResp rejected = abstractRoleSyncAppService.fullSync(TENANT, new AbstractRoleFullSyncReq(
+            new AbstractRoleSyncScope(source, roleTypeCode, ROLE_TREE_ROOT),
+            List.of(new AbstractRoleSyncItem(child.externalId(), child.externalId(), roleTypeCode, parent.externalId(),
+                1, 0, null, "role", child.externalId(), new SyncVersionRef(SYNCED_AT.plusDays(1), 2L)))), null);
+
+        assertThat(rejected.accepted()).isFalse();
+        assertThat(rejected.retryClass()).isEqualTo(SyncResultBuilder.RETRY_DEPENDENCY_MISSING);
+        assertThat(rejected.reason()).isEqualTo("CHILDREN_EXIST");
+        assertThat(deleteFlag("abstract_role", parent.roleId())).isZero();
+        assertThat(deleteFlag("resource_entity", parent.roleResourceId())).isZero();
+        assertThat(deleteFlag("abstract_role", child.roleId())).isZero();
+
+        // 空清单：父与子同在缺失集 {parent, child} 中 → 放行并全部软删清理
+        SyncResultResp allowed = abstractRoleSyncAppService.fullSync(TENANT, new AbstractRoleFullSyncReq(
+            new AbstractRoleSyncScope(source, roleTypeCode, ROLE_TREE_ROOT), List.of()), null);
+
+        assertThat(allowed.detail().deactivatedCount()).isEqualTo(2);
+        assertRoleFootprintRecycled(parent);
+        assertRoleFootprintRecycled(child);
+    }
+
     // ==================== ORG ====================
 
     @Test

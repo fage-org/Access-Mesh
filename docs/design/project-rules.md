@@ -969,7 +969,7 @@ public UserDetailResp getUserDetail(Long userId) { ... }
 | 字段名       | 小写 + 下划线                 | `created_at`、`delete_flag`   |
 | 索引名       | `idx_{table}_{col1}_{col2}`   | `idx_user_tenant_id`          |
 | 唯一索引     | `uniq_{table}_{col1}_{col2}`  | `uniq_user_name_tenant`       |
-| 外键（逻辑） | 使用 `_id` 后缀，默认不建物理外键（唯一例外见 §13.3） | `role_id`、`tenant_id`        |
+| 外键（逻辑） | 使用 `_id` 后缀，不建物理外键（见 §13.3） | `role_id`、`tenant_id`        |
 
 ### 13.2 必须字段
 
@@ -994,7 +994,7 @@ deleted_at  TIMESTAMPTZ
 ### 13.3 设计原则
 
 - **DDL 唯一编辑源（Flyway）**：access-service 表结构只修改 Flyway 迁移脚本 `access-service/src/main/resources/db/migration/`，应用启动自动迁移并校验 checksum；禁止在文档或别处维护第二份 DDL（`docs/design/schema/access-service.sql` 仅为索引）。首个正式版本发布前允许重写 `V1__init_schema.sql`，发布后严禁修改已发布迁移文件、改为新增 `V<n>` 脚本。重写 V1 或切换前的旧库（有表、无 `flyway_schema_history`）启动 fail-fast，按[重建手册](access-service-rebuild-runbook.md)清库重建，不开启 `baseline-on-migrate` 自动收编。example 演示库 DDL 不在此约束内。
-- **无物理外键**：所有表关联默认为逻辑 ID，由应用层保证数据一致性。唯一例外：`resource_association` 按[资源关系设计](resource-association.md)使用 `(tenant_id, id)` 复合外键校验归属/引用目标的同租户身份（DDL 见 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)）；除此之外新增表不得引入物理外键。
+- **无物理外键**：全库所有表关联一律为逻辑 ID，不建物理外键（原 `resource_association` 的物理外键例外已随 T-ACCESS-169 移除，跨表引用与同租户身份一致性由应用层写前校验及唯一索引保证；DDL 见 [V1__init_schema.sql](../../access-service/src/main/resources/db/migration/V1__init_schema.sql)）。
 - **软删除**：统一使用 `delete_flag`（删除时设为本行 id 值），可变业务表的唯一约束必须附加 `WHERE delete_flag = 0`；四类日志表与纯关联状态表例外见 §13.2。
 - **无 ENUM 类型**：枚举值使用 `INT` 或 `VARCHAR`，枚举含义在代码枚举类中维护。
 - **租户隔离（生成 SQL 与显式 SQL 并存）**：

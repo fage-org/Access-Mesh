@@ -13,6 +13,8 @@ import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
 import cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
+import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
+import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
 import cn.ac.fage.accessmesh.access.role.service.AbstractRoleSyncAppService;
 import cn.ac.fage.accessmesh.access.projection.ProjectionCleanupDomainService;
@@ -39,6 +41,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -55,8 +58,9 @@ import java.util.Set;
  * {@code user_role} 绑定、授权行与 ROLE 投影行并登记失效；失效广播由入口的 {@code @PermissionChange} 处理。
  * </p>
  * <p>
- * 单条 {@code DELETE} 有子拒绝：目标角色仍有有效子角色时按 {@code CHILDREN_EXIST}（{@code DEPENDENCY_MISSING}）
- * 返回且不推进版本——父角色被删而子角色留存会让子角色的投影父链断裂（对齐资源同步先例）。
+ * 删除有子拒绝（单条 {@code DELETE} 与全量缺失差异校准同口径）：目标角色仍有不在本次删除集内的有效
+ * 子角色时按 {@code CHILDREN_EXIST}（{@code DEPENDENCY_MISSING}）拒绝——父角色被删而子角色留存会让
+ * 子角色的投影父链断裂（对齐资源同步先例）；父与子同在全量缺失集中一起删除时放行。
  * </p>
  */
 @Service
@@ -215,7 +219,7 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         // DELETE 有子拒绝（对齐资源同步的 CHILDREN_EXIST 先例，T-ACCESS-171）：目标角色仍有有效子角色时按
         // DEPENDENCY_MISSING 可重试——父角色被删而子角色留存，子角色的投影父链随之断裂（管理面编辑报
         // 父投影缺失）。拒绝先于 applyVersion 不推进版本：上游先删子或先把子迁走，再按同版本重发即自愈；
-        // full-sync 的缺失校准按整个缺失集删除，不经本判定
+        // full-sync 的缺失校准同样执行补集判定（descendants(softDeleteIds) - softDeleteIds 非空即拒绝）
         if (OP_DELETE.equals(op) && selfExisting != null
                 && !subjectDomainService.resolveDescendantRoleIdsBatch(tenantId, Set.of(selfExisting.getId())).isEmpty()) {
             return SyncResultBuilder.dependencyMissing("CHILDREN_EXIST");
@@ -504,6 +508,29 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
                         "ROLE_GRANT_ORIGIN_CONFLICT: " + grantOriginDetail,
                         req.items().size(), List.of());
             }
+            // 有子拒绝（与单条 DELETE 同口径）：缺失集中某个父角色被删、但其仍有有效子角色留在本次删除集
+            // 之外（例如清单自相矛盾漏了父角色，或跨 scope 子角色仍存活）时，整单按 DEPENDENCY_MISSING
+            // 拒绝，避免子角色的 ROLE 投影父链断裂；父与子同在缺失集中一起删除时放行
+            if (!deactivateTargetIds.isEmpty()) {
+                Set<Long> deleteIdSet = new HashSet<>(deactivateTargetIds);
+                boolean[] hasSurvivingChild = {false};
+                SqlBatches.forEach(deactivateTargetIds, batch -> {
+                    if (hasSurvivingChild[0]) {
+                        return;
+                    }
+                    List<Long> descendants = subjectDomainService
+                            .resolveDescendantRoleIdsBatch(tenantId, new HashSet<>(batch));
+                    if (descendants.stream().anyMatch(id -> !deleteIdSet.contains(id))) {
+                        hasSurvivingChild[0] = true;
+                    }
+                });
+                if (hasSurvivingChild[0]) {
+                    return SyncResultBuilder.fullSyncRejected(
+                            SyncResultBuilder.RETRY_DEPENDENCY_MISSING,
+                            "CHILDREN_EXIST",
+                            req.items().size(), List.of());
+                }
+            }
             List<Long> softDeleteIds = new ArrayList<>();
             for (SyncMetadata md : toDeactivate) {
                 syncMetadataDomainService.markStatus(tenantId, ENTITY_KIND, req.scope().sourceService(),
@@ -514,7 +541,8 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
                 }
             }
             if (!softDeleteIds.isEmpty()) {
-                abstractRoleMapper.softDeleteBatch(tenantId, softDeleteIds, LocalDateTime.now());
+                LocalDateTime deleteNow = LocalDateTime.now();
+                SqlBatches.forEach(softDeleteIds, batch -> abstractRoleMapper.softDeleteBatch(tenantId, batch, deleteNow));
                 // T-ACCESS-171：与单条 DELETE 同款——RESOURCE_ENTITY 锁内经统一投影清理回收绑定、
                 // 授权与投影行（§7 触发面 T-PERM-072 外评 P2 的授权级联回收仍在清理内）
                 treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
@@ -652,6 +680,8 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         }
 
         // UPDATE
+        Integer oldStatus = existing.getStatus();
+        Long oldParentId = existing.getParentId();
         if (name != null) {
             existing.setName(name);
         }
@@ -671,6 +701,9 @@ public class AbstractRoleSyncAppServiceImpl implements AbstractRoleSyncAppServic
         }
         existing.setUpdatedAt(now);
         abstractRoleMapper.update(existing);
+        if (!Objects.equals(oldStatus, existing.getStatus()) || !Objects.equals(oldParentId, existing.getParentId())) {
+            PermissionChangeContext.markRoles(tenantId, Set.of(existing.getId()));
+        }
         return existing.getId();
     }
 

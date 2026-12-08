@@ -1028,6 +1028,10 @@ export function usePermissionGrant() {
       await refreshConditions();
       message("保存成功", { type: "success" });
     } else if (grantStore.submit.kind === "saveFailed") {
+      if (grantStore.submit.reloadedBaseline) {
+        // 20082 版本冲突重定基后同步刷新条件列表，避免他人新增的内联条件仅以原始编码回显
+        await refreshConditions();
+      }
       // 失败条目保留标红、整体重试；文案经错误码映射（DoD-1）
       message(grantStore.submit.message, { type: "error" });
     }

@@ -175,6 +175,14 @@ public class OrgTreeConfigDomainServiceImpl implements OrgTreeConfigDomainServic
     }
 
     @Override
+    public Set<Long> findUsersViolatingSingleAssoc(Long tenantId, Long treeConfigId) {
+        if (tenantId == null || treeConfigId == null) {
+            return Set.of();
+        }
+        return userOrgDomainService.findUsersWithMultipleNonPositionOrgsInTree(tenantId, treeConfigId);
+    }
+
+    @Override
     public String resolveTreeRootExternalId(Long tenantId, Long orgId) {
         if (tenantId == null || orgId == null) {
             throw new BizException(AccessErrorCode.ADMIN_INVALID_PARAM.getCode(),

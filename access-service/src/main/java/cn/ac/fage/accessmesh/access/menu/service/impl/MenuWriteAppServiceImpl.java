@@ -13,7 +13,6 @@ import cn.ac.fage.accessmesh.access.menu.service.domain.MenuDomainService;
 import cn.ac.fage.accessmesh.access.menu.service.MenuWriteAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport;
-import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionOwner;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.dao.DuplicateKeyException;
@@ -56,7 +55,6 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @PermissionChange
     public Long createMenu(MenuCreateReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 树写锁先于门禁与首次树读取（T-ADMIN-031 补，对齐 updateMenu 与 §17.1 锁序约束）：
@@ -104,7 +102,6 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @PermissionChange
     public void updateMenu(MenuUpdateReq req) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 树写锁先于首次实体读取并无条件持有（对齐 updateRole/updateResource 位置）：不带
@@ -201,7 +198,6 @@ public class MenuWriteAppServiceImpl implements MenuWriteAppService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @PermissionChange
     public void deleteMenu(Long id) {
         Long tenantId = TenantContextHolder.getTenantId();
         // 树写锁先于门禁与首次实体读取（T-ADMIN-031 补，对齐 updateMenu 与 §17.1 锁序约束）：

@@ -10,7 +10,7 @@
 
 | 领域 | 前缀 | 下一编号 |
 |---|---|---|
-| access-service 归并（跨服务） | `T-ACCESS` | 178 |
+| access-service 归并（跨服务） | `T-ACCESS` | 179 |
 | permission-center | `T-PERM` | 129 |
 | admin-service | `T-ADMIN` | 039 |
 | gateway | `T-GW` | 015 |
@@ -57,7 +57,8 @@
 | [T-ACCESS-174](T-ACCESS-174.md) | preview-grant-plan 有效操作/来源链后端增强与前端操作 ID 端到端切透（2B-3，含 2B 端到端回归） | ⚙️ | T-ACCESS-173 |
 | [T-ACCESS-175](T-ACCESS-175.md) | Google CEL 共享运行时、授权行内联条件与互斥规则即时失效（2C-1） | ⚙️ | T-ACCESS-174 |
 | [T-ACCESS-176](T-ACCESS-176.md) | Gateway CEL 求值与快照显式条件身份协议及前端 CEL 编辑器（2C-2，含 2C 端到端回归） | ⚙️ | T-ACCESS-175 |
-| [T-ACCESS-177](T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ⚙️ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176 |
+| [T-ACCESS-177](T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ⚙️ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176、T-ACCESS-178 |
+| [T-ACCESS-178](T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ⚙️ | T-ACCESS-171 |
 
 ### 架构边界修复与维护复杂度收敛（已归档）
 

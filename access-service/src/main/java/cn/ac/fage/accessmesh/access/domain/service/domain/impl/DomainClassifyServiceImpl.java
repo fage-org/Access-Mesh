@@ -101,6 +101,10 @@ public class DomainClassifyServiceImpl implements DomainClassifyService {
             .toList();
         Map<Long, Set<String>> codesByDomainId = loadMappedTypeCodesByDomain(tenantId, validCodeByTypeId);
         BizDomain globalDomain = bizDomainMapper.selectGlobalByTenant(tenantId);
+        boolean globalDeclared = globalDomain != null && Boolean.TRUE.equals(globalDomain.getClassificationDeclared());
+        Set<String> globalDeclaredCodes = globalDeclared
+            ? codesByDomainId.getOrDefault(globalDomain.getId(), Set.of())
+            : Set.of();
 
         Map<String, Long> result = new LinkedHashMap<>();
         for (String typeCode : resourceTypeCodes) {
@@ -112,7 +116,16 @@ public class DomainClassifyServiceImpl implements DomainClassifyService {
                 .filter(domain -> codesByDomainId.getOrDefault(domain.getId(), Set.of()).contains(normalized))
                 .map(BizDomain::getId)
                 .findFirst()
-                .orElse(globalDomain == null ? null : globalDomain.getId());
+                .orElseGet(() -> {
+                    if (globalDomain == null) {
+                        return null;
+                    }
+                    // 对齐 preloadCoveredTypeCodes：全局域显式声明分类范围后，仅认其声明清单内的类型，不再无条件兜底
+                    if (!globalDeclared || globalDeclaredCodes.contains(normalized)) {
+                        return globalDomain.getId();
+                    }
+                    return null;
+                });
             if (domainId != null) {
                 result.put(typeCode, domainId);
             }

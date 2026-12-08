@@ -7,6 +7,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.PermInvalidationPublisher;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
+import cn.ac.fage.accessmesh.access.org.dto.req.OrgTreeConfigUpdateReq;
 import cn.ac.fage.accessmesh.access.org.dto.req.UserOrgAssignReq;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.access.user.dto.req.UserCreateReq;
@@ -96,6 +97,8 @@ class UserOrgTreeDimensionPgIT {
     private UserOrgWriteAppService userOrgWriteAppService;
     @Autowired
     private UserOrgAppService userOrgAppService;
+    @Autowired
+    private OrgTreeConfigAppService orgTreeConfigAppService;
     @Autowired
     private UserWriteAppService userWriteAppService;
     @Autowired
@@ -271,6 +274,36 @@ class UserOrgTreeDimensionPgIT {
             jdbc.update("INSERT INTO sys_user_org (tenant_id, user_id, org_id, tree_config_id, is_primary) "
                 + "VALUES (?, ?, ?, ?, true)", TENANT, userId, DEFAULT_LEAF_B, DEFAULT_TREE_CONFIG);
         }).isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    @DisplayName("single_assoc 由 false 收紧为 true：存在多非岗位组织归属用户拒绝 10106；移除多余归属（仅留 1 组织 + 岗位）后放行")
+    void updateOrgTreeConfigShouldGuardSingleAssocTighteningOnRealPostgres() {
+        long userId = createUserWithoutOrg("t170-tighten");
+        // 默认树初始 single_assoc=false，给用户分配两个非岗位组织
+        userOrgWriteAppService.assignUserToOrgs(
+            new UserOrgAssignReq(userId, List.of(DEFAULT_LEAF_A, DEFAULT_LEAF_B), DEFAULT_LEAF_A));
+
+        assertBizError(() -> orgTreeConfigAppService.updateOrgTreeConfig(
+            new OrgTreeConfigUpdateReq(DEFAULT_TREE_CONFIG, null, null, null, true)),
+            AccessErrorCode.ORG_SINGLE_ASSOC_VIOLATION);
+        assertThat(jdbc.queryForObject(
+            "SELECT single_assoc FROM sys_org_tree_config WHERE tenant_id = ? AND id = ?",
+            Boolean.class, TENANT, DEFAULT_TREE_CONFIG)).isFalse();
+
+        // 移除其中一个非岗位组织，并在默认树下增加一个岗位归属：岗位不计入单关联上限，应允许收紧为 true
+        userOrgWriteAppService.removeUserFromOrg(userId, DEFAULT_LEAF_B);
+        long defaultPosition = 918004L;
+        insertOrg(defaultPosition, DEFAULT_ROOT, POSITION, "t170-default-position");
+        localProjectionDomainService.upsertAdminOrg(TENANT, defaultPosition, POSITION, "默认岗位", DEFAULT_ROOT, ORG, 1);
+        userOrgWriteAppService.assignUserToOrgs(
+            new UserOrgAssignReq(userId, List.of(defaultPosition), null));
+
+        orgTreeConfigAppService.updateOrgTreeConfig(
+            new OrgTreeConfigUpdateReq(DEFAULT_TREE_CONFIG, null, null, null, true));
+        assertThat(jdbc.queryForObject(
+            "SELECT single_assoc FROM sys_org_tree_config WHERE tenant_id = ? AND id = ?",
+            Boolean.class, TENANT, DEFAULT_TREE_CONFIG)).isTrue();
     }
 
     // ==================== 数据装配与断言辅助 ====================

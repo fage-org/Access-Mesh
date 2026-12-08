@@ -151,6 +151,7 @@ class ProjectionCleanupDomainServiceImplTest {
         service.cleanupOrgProjection(1L, 9L, 1);
 
         assertThat(PermissionChangeContext.snapshot().serviceCodes()).containsExactly("access-service");
+        verify(apiMappingDomainService).softDeleteWithResources(eq(1L), eq(List.of(mapping)), any(LocalDateTime.class));
     }
 
     @Test

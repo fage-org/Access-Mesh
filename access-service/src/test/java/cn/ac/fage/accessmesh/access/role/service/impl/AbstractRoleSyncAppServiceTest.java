@@ -964,4 +964,93 @@ class AbstractRoleSyncAppServiceTest {
                 .softDeleteBatch(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.any());
     }
+
+    /** full-sync 缺失差异校准有子拒绝：缺失父角色仍有不在缺失集内的子角色 → 整单 DEPENDENCY_MISSING/CHILDREN_EXIST。 */
+    @Test
+    void shouldRejectFullSyncCalibrationWhenMissingParentHasSurvivingChild() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata parentMd =
+                new cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata();
+        parentMd.setBusinessKeyHash(cn.ac.fage.accessmesh.access.sync.SyncKeyCodecUtil.sha256Hex(businessKey("parent")));
+        parentMd.setTargetId(123L);
+        parentMd.setTargetStatus("ACTIVE");
+        when(syncMetadataDomainService.listScopeForFullSync(eq(TENANT_ID), eq("ABSTRACT_ROLE"),
+                eq(SOURCE_SERVICE), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(java.util.List.of(parentMd));
+        // 子角色 124 不在缺失删除集 {123} 内
+        when(subjectDomainService.resolveDescendantRoleIdsBatch(TENANT_ID, java.util.Set.of(123L)))
+                .thenReturn(java.util.List.of(124L));
+
+        SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of()), httpRequest);
+
+        assertThat(resp.accepted()).isFalse();
+        assertThat(resp.retryClass()).isEqualTo(SyncResultBuilder.RETRY_DEPENDENCY_MISSING);
+        assertThat(resp.reason()).isEqualTo("CHILDREN_EXIST");
+        org.mockito.Mockito.verify(syncMetadataDomainService, org.mockito.Mockito.never()).markStatus(
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("DELETED"));
+        org.mockito.Mockito.verify(abstractRoleMapper, org.mockito.Mockito.never())
+                .softDeleteBatch(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verifyNoInteractions(projectionCleanup);
+    }
+
+    /** full-sync 缺失差异校准：父与子同在缺失集中一起删除时放行。 */
+    @Test
+    void shouldAllowFullSyncCalibrationWhenParentAndChildBothMissing() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata parentMd =
+                new cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata();
+        parentMd.setBusinessKeyHash(cn.ac.fage.accessmesh.access.sync.SyncKeyCodecUtil.sha256Hex(businessKey("parent")));
+        parentMd.setTargetId(123L);
+        parentMd.setTargetStatus("ACTIVE");
+        cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata childMd =
+                new cn.ac.fage.accessmesh.access.sync.metadata.SyncMetadata();
+        childMd.setBusinessKeyHash(cn.ac.fage.accessmesh.access.sync.SyncKeyCodecUtil.sha256Hex(businessKey("child")));
+        childMd.setTargetId(124L);
+        childMd.setTargetStatus("ACTIVE");
+        when(syncMetadataDomainService.listScopeForFullSync(eq(TENANT_ID), eq("ABSTRACT_ROLE"),
+                eq(SOURCE_SERVICE), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(java.util.List.of(parentMd, childMd));
+        // 后代 124 同样在本次缺失删除集 {123, 124} 内 → 放行
+        when(subjectDomainService.resolveDescendantRoleIdsBatch(TENANT_ID, java.util.Set.of(123L, 124L)))
+                .thenReturn(java.util.List.of(124L));
+
+        SyncResultResp resp = service.fullSync(TENANT_ID, fullSyncReq(java.util.List.of()), httpRequest);
+
+        assertThat(resp.detail().deactivatedCount()).isEqualTo(2);
+        verify(abstractRoleMapper).softDeleteBatch(eq(TENANT_ID), eq(java.util.List.of(123L, 124L)), any());
+        verify(projectionCleanup).cleanupRoleProjections(TENANT_ID, java.util.Set.of(123L, 124L));
+    }
+
+    /** 角色同步 DISABLE 变更状态时登记角色失效，防止角色缓存残留。 */
+    @Test
+    void shouldMarkRoleInvalidationOnSyncDisable() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "role_type", "TEAM_ROLE")).thenReturn(21);
+        AbstractRole existing = role(123L, null);
+        existing.setExternalId("pm-admin");
+        existing.setStatus(1);
+        when(abstractRoleMapper.selectByTypeAndExternalId(TENANT_ID, 21, "pm-admin")).thenReturn(existing);
+        when(syncMetadataDomainService.applyVersion(eq(TENANT_ID), eq("ABSTRACT_ROLE"),
+                eq(SOURCE_SERVICE), anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyString(), eq(OCCURRED_AT), eq(1L)))
+                .thenReturn(SyncMetadataDomainService.ApplyVersionResult.APPLIED);
+        AbstractRoleSyncReq disableReq = new AbstractRoleSyncReq("DISABLE", "TEAM_ROLE", "pm-admin",
+                null, null, null, "ROOT", null, null, null,
+                SOURCE_SERVICE, "x", "1", new SyncVersionRef(OCCURRED_AT, 1L));
+
+        cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.bindIfAbsent();
+        try {
+            SyncResultResp resp = service.sync(TENANT_ID, disableReq, httpRequest);
+            assertThat(resp.applied()).isTrue();
+            assertThat(cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.snapshot().roleIds())
+                    .containsExactly(123L);
+        } finally {
+            cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.clear();
+        }
+    }
 }

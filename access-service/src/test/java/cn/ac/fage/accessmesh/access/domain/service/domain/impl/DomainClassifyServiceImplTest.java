@@ -73,6 +73,28 @@ class DomainClassifyServiceImplTest {
     }
 
     @Test
+    void shouldNotFallbackToGlobalDomainWhenGlobalClassificationDeclaredAndTypeUnclaimed() {
+        BizDomain opsDomain = domain(10L, 1L, false, "OPS", true);
+        BizDomain globalDomain = domain(99L, 1L, true, "GLOBAL", true);
+
+        when(typeDefinitionDomainService.selectByTenantAndTypeKey(1L, "resource_type")).thenReturn(List.of(
+            typeDefinition(101L, "MENU"),
+            typeDefinition(102L, "API"),
+            typeDefinition(103L, "CONDITION")
+        ));
+        when(bizDomainMapper.selectNonGlobalByTenant(1L)).thenReturn(List.of(opsDomain));
+        when(bizDomainResourceTypeMapper.selectByTenantId(1L)).thenReturn(List.of(
+            mapping(10L, 101L),
+            mapping(99L, 102L)
+        ));
+        when(bizDomainMapper.selectGlobalByTenant(1L)).thenReturn(globalDomain);
+
+        Map<String, Long> resolved = service.findDomainIdsByTypeCodes(1L, Set.of("MENU", "API", "CONDITION"));
+        assertEquals(Map.of("MENU", 10L, "API", 99L), resolved);
+        assertFalse(resolved.containsKey("CONDITION"));
+    }
+
+    @Test
     void shouldPreloadCoveredTypeCodesWhenGlobalDomainDeclaredWithSubset() {
         BizDomain opsDomain = domain(10L, 1L, false, "OPS", true);
         BizDomain globalDomain = domain(99L, 1L, true, "GLOBAL", true);

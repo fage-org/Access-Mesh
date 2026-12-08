@@ -241,6 +241,7 @@ describe("grant-store 四态状态机（DoD-3）", () => {
     expect(store.submit.kind).toBe("saveFailed");
     if (store.submit.kind === "saveFailed") {
       expect(store.submit.unknownOutcome).toBe(false);
+      expect(store.submit.reloadedBaseline).toBe(true);
       expect(store.submit.message).toContain("已被他人修改");
       expect(store.submit.message).toContain("已保留");
     }
@@ -283,6 +284,7 @@ describe("grant-store 四态状态机（DoD-3）", () => {
         "该角色的授权已被他人修改，请刷新后重新保存"
       );
       expect(store.submit.unknownOutcome).toBe(false);
+      expect(store.submit.reloadedBaseline).toBe(false);
     }
     expect(store.baseline.map(r => r.id)).toEqual([1]);
     expect(store.grantVersion).toBe(3);

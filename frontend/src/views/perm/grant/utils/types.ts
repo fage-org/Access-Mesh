@@ -160,7 +160,13 @@ export type SubmitState =
   | { kind: "idle" }
   | { kind: "dirty" }
   | { kind: "saving" }
-  | { kind: "saveFailed"; message: string; unknownOutcome: boolean };
+  | {
+      kind: "saveFailed";
+      message: string;
+      unknownOutcome: boolean;
+      /** 20082 授权版本冲突后是否已成功重定基重载基线（用于通知页面层同步刷新条件列表） */
+      reloadedBaseline?: boolean;
+    };
 
 /** 页面能力（与状态正交，§6.5 第十一轮 P2-7）：仅由门禁派生（ROLE:VIEW→view / ROLE:MANAGE→edit） */
 export type PageCapability = "edit" | "view";

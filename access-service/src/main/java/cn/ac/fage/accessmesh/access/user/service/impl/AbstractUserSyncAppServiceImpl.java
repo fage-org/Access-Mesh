@@ -40,6 +40,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -366,6 +367,7 @@ public class AbstractUserSyncAppServiceImpl implements AbstractUserSyncAppServic
         }
 
         // UPDATE
+        Boolean oldEnabled = existing.getEnabled();
         if (name != null) {
             existing.setName(name);
         }
@@ -385,6 +387,9 @@ public class AbstractUserSyncAppServiceImpl implements AbstractUserSyncAppServic
         if (extra != null) patch.setExtra(existing.getExtra());
         patch.setUpdatedAt(existing.getUpdatedAt());
         abstractUserMapper.update(patch);
+        if (!Objects.equals(oldEnabled, existing.getEnabled())) {
+            PermissionChangeContext.markUsers(tenantId, Set.of(existing.getId()));
+        }
         return existing.getId();
     }
 

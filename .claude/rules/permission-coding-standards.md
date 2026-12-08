@@ -250,6 +250,7 @@ public RolePermissionItemsResp applyGrantPlan(Long tenantId, ApplyGrantPlanReq r
 //   markRoleSnapshots(tenantId, roleIds)         // 角色删除 → 直清 ROLE_PERM_SNAPSHOT
 //   markServiceCodes(tenantId, serviceCodes|serviceCode) // API mapping/资源/sync 变更 → 广播（Gateway 清本地快照）
 //   markVisibility(tenantId)                    // 可见范围配置变更 → 触发 flush（ORG_VISIBILITY 租户级清除由 flush 无条件执行）
+//   markLogoutUsers(tenantId, userIds)          // 停用/删除租户用户 → 事务提交后逐个 StpUtil.logout(userId) 吊销原生会话（单条失败只告警，不阻断其余登出与缓存失效；T-ACCESS-170）
 
 // ❌ 禁止 — 业务侧手写同步（违反 P1-B，已由 @PermissionChange AOP 取代）
 if (TransactionSynchronizationManager.isSynchronizationActive()) {

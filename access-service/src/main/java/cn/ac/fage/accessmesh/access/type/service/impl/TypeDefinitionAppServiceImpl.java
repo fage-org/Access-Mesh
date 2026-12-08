@@ -16,6 +16,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.JsonValidationUtils;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorUtil;
+import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.infrastructure.util.StringUtils;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceApiMapping;
@@ -619,32 +620,20 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             .collect(Collectors.toCollection(LinkedHashSet::new));
         List<Long> projectionIds = localProjectionDomainService.findTypeDefinitionResourceIds(tenantId, deletableKeys);
 
-        List<Long> permIds = List.of();
+        List<ResourceApiMapping> deadProjectionMappings = List.of();
         if (!projectionIds.isEmpty()) {
-            Set<Long> affectedRoleIds = roleResourcePermissionDomainService.selectRoleIdsByResourceIds(tenantId, projectionIds);
-            if (!affectedRoleIds.isEmpty()) {
-                PermissionChangeContext.markRoles(tenantId, affectedRoleIds);
-            }
-            Set<String> affectedServiceCodes = apiMappingDomainService.selectByResourceEntityIds(
-                    tenantId, new HashSet<>(projectionIds)).stream()
+            deadProjectionMappings = apiMappingDomainService.selectByResourceEntityIds(
+                tenantId, new HashSet<>(projectionIds));
+            Set<String> affectedServiceCodes = deadProjectionMappings.stream()
                 .map(ResourceApiMapping::getServiceCode)
                 .filter(code -> code != null && !code.isBlank())
                 .collect(Collectors.toSet());
             if (!affectedServiceCodes.isEmpty()) {
                 PermissionChangeContext.markServiceCodes(tenantId, affectedServiceCodes);
             }
-            permIds = roleResourcePermissionDomainService.selectValidPermIdsByResourceIds(tenantId, projectionIds);
         }
 
-        List<Long> cascadePermIds = new ArrayList<>(permIds);
-        List<Long> typeGrantPermIds = List.of();
-        if (!deletableResourceTypes.isEmpty()) {
-            typeGrantPermIds = roleResourcePermissionDomainService.selectValidPermIdsByResourceTypes(tenantId, deletableTypeValues);
-            cascadePermIds.addAll(typeGrantPermIds);
-        }
-        Set<Long> cascadeConditionIds = cascadePermIds.isEmpty() ? Set.of()
-            : roleResourcePermissionDomainService.selectConditionIdsByPermIds(tenantId, cascadePermIds);
-
+        Set<Long> cascadeConditionIds = new LinkedHashSet<>();
         LocalDateTime now = LocalDateTime.now();
         typeDefinitionMapper.softDeleteBatch(tenantId, new ArrayList<>(validIds), now);
         if (!deletableResourceTypeIds.isEmpty()) {
@@ -652,10 +641,19 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             bizDomainResourceTypeDomainService.deleteByResourceTypeIds(tenantId, deletableResourceTypeIds);
         }
         if (!projectionIds.isEmpty()) {
+            if (!deadProjectionMappings.isEmpty()) {
+                apiMappingDomainService.softDeleteWithResources(tenantId, deadProjectionMappings, now);
+            }
             resourceEntityDomainService.softDeleteBatch(tenantId, projectionIds, now);
-        }
-        if (!permIds.isEmpty()) {
-            roleResourcePermissionDomainService.softDeleteBatch(tenantId, permIds, now);
+            // 复用授权事实门面统一回收投影行授权：含 depend_on 子权限展开、受影响角色、内联条件与行数守卫
+            RoleResourcePermissionDomainService.GrantRecycleResult recycled =
+                roleResourcePermissionDomainService.recycleGrantsOnResources(tenantId, projectionIds);
+            if (recycled != null) {
+                if (!recycled.holderRoleIds().isEmpty()) {
+                    PermissionChangeContext.markRoles(tenantId, recycled.holderRoleIds());
+                }
+                cascadeConditionIds.addAll(recycled.conditionIds());
+            }
         }
         if (!deletableResourceTypes.isEmpty()) {
             List<Long> operationIds = operationPermissionMapper
@@ -670,7 +668,16 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             if (!typeGrantRoleIds.isEmpty()) {
                 PermissionChangeContext.markRoles(tenantId, typeGrantRoleIds);
             }
-            if (!typeGrantPermIds.isEmpty()) {
+            List<Long> directTypeGrantPermIds = roleResourcePermissionDomainService
+                .selectValidPermIdsByResourceTypes(tenantId, deletableTypeValues);
+            if (!directTypeGrantPermIds.isEmpty()) {
+                // 展开跨类型 depend_on 子权限一并软删，防父授权删后留下孤儿自动子授权
+                Set<Long> expandedPermIds = new LinkedHashSet<>(directTypeGrantPermIds);
+                expandedPermIds.addAll(roleResourcePermissionDomainService
+                    .selectValidChildPermIdsByDependOnIds(tenantId, directTypeGrantPermIds));
+                List<Long> typeGrantPermIds = new ArrayList<>(expandedPermIds);
+                SqlBatches.forEach(typeGrantPermIds, batch ->
+                    cascadeConditionIds.addAll(roleResourcePermissionDomainService.selectConditionIdsByPermIds(tenantId, batch)));
                 roleResourcePermissionDomainService.softDeleteBatch(tenantId, typeGrantPermIds, now);
             }
         }

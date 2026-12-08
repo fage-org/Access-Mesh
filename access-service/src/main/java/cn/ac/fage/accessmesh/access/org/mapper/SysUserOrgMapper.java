@@ -115,4 +115,17 @@ public interface SysUserOrgMapper extends BaseMapper<SysUserOrg> {
      */
     List<SysUserOrg> selectByOrgIdsAndTenant(@Param("tenantId") Long tenantId,
                                               @Param("orgIds") List<Long> orgIds);
+
+    /**
+     * 查询指定组织树下持有超过 1 条非岗位组织归属的用户 ID（租户隔离 + 未删除；排除 org_type = 2 岗位）。
+     * <p>
+     * 用于组织树配置 {@code single_assoc} 从 {@code false} 收紧为 {@code true} 时的存量守卫。
+     * </p>
+     *
+     * @param tenantId     租户ID
+     * @param treeConfigId 组织树配置ID（{@code sys_user_org.tree_config_id}）
+     * @return 在该树下持有多条非岗位组织归属的用户 ID 列表
+     */
+    List<Long> selectUsersWithMultipleNonPositionOrgsInTree(@Param("tenantId") Long tenantId,
+                                                            @Param("treeConfigId") Long treeConfigId);
 }

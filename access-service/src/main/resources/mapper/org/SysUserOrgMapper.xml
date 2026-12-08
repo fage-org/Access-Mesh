@@ -75,4 +75,18 @@
         </foreach>
     </select>
 
+    <!-- 单关联收紧守卫（T-ACCESS-170 评审补充）：查询该树下持有超过 1 条非岗位组织归属的用户 ID；
+         org_type = 2 为岗位（POSITION），岗位关系不计入单关联上限（与 UserOrgWriteAppServiceImpl.guardSingleAssoc 同口径） -->
+    <select id="selectUsersWithMultipleNonPositionOrgsInTree" resultType="java.lang.Long">
+        SELECT uo.user_id
+        FROM sys_user_org uo
+        JOIN sys_org o ON o.id = uo.org_id AND o.tenant_id = uo.tenant_id AND o.delete_flag = 0
+        WHERE uo.tenant_id = #{tenantId}
+          AND uo.tree_config_id = #{treeConfigId}
+          AND uo.delete_flag = 0
+          AND o.org_type &lt;&gt; 2
+        GROUP BY uo.user_id
+        HAVING COUNT(*) &gt; 1
+    </select>
+
 </mapper>

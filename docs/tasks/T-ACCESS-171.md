@@ -54,7 +54,7 @@ last_updated: 2026-12-08
 - **乐观锁冲突语义**：无记录视为 `grant_version = 0`；条件递增受影响行数为 0 时抛专用业务异常并回滚事务，禁止静默覆盖他人已提交的授权变更。
 - **全改权入口覆盖**：除 `apply-grant-plan` 外，资源删除、投影清理、外部同步清理、依赖重编译触发的 `AUTO_DEP` 重算、类型/操作级联清理均须在同事务内递增受影响角色的 `role_grant_version`。
 - **同步删除外部主体与外部角色**：同步通道删除外部主体与经管理入口删除同一业务结果——主体行与 `user_role` 绑定行软删、目标侧授权回收、USER 投影行软删在同一事务内完成；同步通道删除外部角色的清理内容与经管理入口删除角色一致——角色行软删后，指向它的 `user_role` 绑定行、角色持有的授权与目标侧授权回收、ROLE 投影行软删在同一事务内完成（此前只回收角色持有的授权行）。主体同步入口沿用主体事务锁，角色同步入口沿用 `ABSTRACT_ROLE` 树写锁与主体事务锁；只有真正删除时（单条 `DELETE`、全量缺失差异校准的待删集非空）才取 `RESOURCE_ENTITY` 锁（在上述锁之后、清理自身的首个读取与写入之前），不删除的同步不与授权写入口互斥；失效登记经入口的 `@PermissionChange` 在提交后执行。
-- **删除的三项边界口径**：资源删除的波及集取全部树后代（不按类型过滤），SYNC 类型级联守卫只在管理面 `remove` 上判定，同步通道不做；角色同步单条 `DELETE` 有子拒绝，全量缺失差异校准不做该判定；类型定义删除对全部类型键持 `RESOURCE_ENTITY` 锁，含 role_type 时按 `ABSTRACT_ROLE` → `RESOURCE_ENTITY` 取锁。
+- **删除的三项边界口径**：资源删除的波及集取全部树后代（不按类型过滤），SYNC 类型级联守卫只在管理面 `remove` 上判定，同步通道不做；角色同步单条 `DELETE` 与全量缺失差异校准均执行有子拒绝（全量按 `descendants(softDeleteIds) − softDeleteIds` 补集判定，父与子同在缺失集一起删除时放行，2026-12-08 评审补齐）；类型定义删除对全部类型键持 `RESOURCE_ENTITY` 锁，含 role_type 时按 `ABSTRACT_ROLE` → `RESOURCE_ENTITY` 取锁。
 - **里程碑 2A 准出门禁**：本卡完成即标志里程碑 2A 达成端到端可独立构建并回归状态，解锁里程碑 2B（[T-ACCESS-172](T-ACCESS-172.md)）。
 
 ## 验收对照
@@ -74,9 +74,9 @@ last_updated: 2026-12-08
 
 - **统一资源删除**：`ResourceDeletionDomainService` 是唯一的资源删除入口，管理面删除、单条同步 `DELETE`、全量同步缺失差异校准、接口同步的孤立资源清理与服务删除的孤立 API 资源清理都经它执行；指向被删资源的 API 映射行随行软删（所属服务的准入快照配置代次同事务递增）；服务删除同时清理依赖发布足迹，不清理其 `sync_metadata`（全量同步的所有权登记与版本屏障）。资源删除与投影清理的目标侧授权回收共用授权事实门面的 `recycleGrantsOnResources`。落地口径见重构方案 §5.1，契约见契约总册 §12.1/§12.2/§19.1/§19.8。
 - **授权版本乐观并发控制**：独立表 `role_grant_version`；授权读取返回 `grantVersion`，`apply-grant-plan` 必填 `expectedGrantVersion`，冲突返回 20082；授权行写入限定在与版本联动的三类内（`GrantRowWriteBoundaryTest` 双向锁定）。落地口径见重构方案 §6.1，契约见 §11.2/§11.4，前端见授权页设计 §6.4。
-- **授权管线拆解与墓碑精度**：`prepare` 是编排方法，步骤按结构校验、解析装配、规则守卫、委托校验分组，阶段顺序与错误码优先级不变（引擎实现「预检阶段顺序」）；墓碑孪生判定带操作维度（重构方案 §6.2，契约 20075）。
+- **授权管线拆解与墓碑精度**：本卡先在类内完成 `prepare` 步骤分组（按结构校验、解析装配、规则守卫、委托校验四组编排，阶段顺序与错误码优先级不变，见引擎实现「预检阶段顺序」）；真正的四组件独立类抽离延至 [T-ACCESS-175](T-ACCESS-175.md)（待 T-ACCESS-172 去位掩码与 T-ACCESS-175 去内联假模板行后再一次抽离，避免两轮大改双倍返工，2026-12-08 拍板）。墓碑孪生判定带操作维度（重构方案 §6.2，契约 20075）。
 - **同步通道删除外部主体与外部角色**（[Q-095](../pending-problems.md#q-095) 及其角色版）：主体的单条同步 `DELETE` 与全量同步缺失差异校准经 `ProjectionCleanupDomainService.cleanupSubjectUserProjections`，与经管理入口删除同一业务结果；角色的单条同步 `DELETE` 与全量同步缺失差异校准经 `ProjectionCleanupDomainService.cleanupRoleProjections`，清理内容与经管理入口删除角色一致（此前只回收角色持有的授权行，绑定行与投影行残留）。落地口径见重构方案 §4.1 与 §4.3，契约见 §19 导言与 §19.4，删除后校准的运维口径见全量同步运维手册 §1.2。
-- **删除边界补齐**：角色同步单条 `DELETE` 有子拒绝——父角色被删而子角色留存会让子角色的 ROLE 投影父链断裂，管理面再编辑该子角色报 20046；类型定义删除对全部类型键取 `RESOURCE_ENTITY` 锁——纯 user_type/role_type 删除的投影级联此前与授权写入口不互斥；资源删除波及集口径统一为全部树后代，契约写明同步通道不做 SYNC 类型守卫。接入示例 `example-service/examples/first-access.md` 的授权计划请求补上必填的 `expectedGrantVersion`。
+- **删除边界补齐**：角色同步单条 `DELETE` 与全量缺失差异校准均执行有子拒绝（单条拒绝 `CHILDREN_EXIST`，全量按 `descendants(softDeleteIds) − softDeleteIds` 补集判定，父与子同在缺失集一起删除时放行，2026-12-08 评审补齐）——父角色被删而子角色留存会让子角色的 ROLE 投影父链断裂，管理面再编辑该子角色报 20046；类型定义删除对全部类型键取 `RESOURCE_ENTITY` 锁（投影授权回收复用 `recycleGrantsOnResources`，类型级授权删除同步展开 `depend_on` 子权限，2026-12-08 评审补齐）——纯 user_type/role_type 删除的投影级联此前与授权写入口不互斥；资源删除波及集口径统一为全部树后代，契约写明同步通道不做 SYNC 类型守卫。接入示例 `example-service/examples/first-access.md` 的授权计划请求补上必填的 `expectedGrantVersion`。
 
 回归证据（2026-12-08）：
 

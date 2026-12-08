@@ -124,6 +124,19 @@ public interface OrgTreeConfigDomainService {
     Set<Long> findUsersInRemovedRange(Long tenantId, Collection<Long> rootOrgIds, Set<Long> retainedOrgIds);
 
     /**
+     * 单关联收紧守卫：查询指定组织树配置下已持有超过 1 条非岗位组织归属的用户集合（岗位关系不计入）。
+     * <p>
+     * 用于 {@code org-tree-config/update} 将 {@code single_assoc} 从 {@code false} 收紧为 {@code true} 时，
+     * 防止在库中留下违反单关联不变式的存量用户。
+     * </p>
+     *
+     * @param tenantId     租户ID
+     * @param treeConfigId 组织树配置ID
+     * @return 在该树下持有多条非岗位组织归属的用户 ID 集合；无违例时为空集
+     */
+    Set<Long> findUsersViolatingSingleAssoc(Long tenantId, Long treeConfigId);
+
+    /**
      * 解析 orgId 所属的组织树根的 externalId（= rootOrgId 的字符串形式）。
      * <p>
      * 通过 orgId 自身或其祖先链与该租户全部 SysOrgTreeConfig.rootOrgId 集合做交集，

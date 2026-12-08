@@ -447,7 +447,8 @@ export const useGrantStore = defineStore("perm-grant", {
             message: reloaded
               ? `该角色的授权已被他人修改，已加载最新授权；你的 ${this.changes.length} 条变更已保留，请核对后重新保存`
               : GRANT_ERROR_MESSAGES[GRANT_ERROR_CODE.GRANT_VERSION_CONFLICT],
-            unknownOutcome: false
+            unknownOutcome: false,
+            reloadedBaseline: reloaded
           };
           return false;
         }

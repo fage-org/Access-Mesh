@@ -125,13 +125,21 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
         if (resourceIds.isEmpty()) {
             return;
         }
-        // 失效广播范围：投影行 → API 映射的服务编码
+        // 失效广播范围：投影行 → API 映射的服务编码，并随投影资源行一并软删映射行（与资源删除入口同口径）
+        List<ResourceApiMapping> deadMappings = new ArrayList<>();
         Set<String> affectedServiceCodes = new LinkedHashSet<>();
-        SqlBatches.forEach(resourceIds, batch ->
-            apiMappingDomainService.selectByResourceEntityIds(tenantId, new LinkedHashSet<>(batch)).stream()
+        SqlBatches.forEach(resourceIds, batch -> {
+            List<ResourceApiMapping> batchMappings =
+                apiMappingDomainService.selectByResourceEntityIds(tenantId, new LinkedHashSet<>(batch));
+            deadMappings.addAll(batchMappings);
+            batchMappings.stream()
                 .map(ResourceApiMapping::getServiceCode)
                 .filter(code -> code != null && !code.isBlank())
-                .forEach(affectedServiceCodes::add));
+                .forEach(affectedServiceCodes::add);
+        });
+        if (!deadMappings.isEmpty()) {
+            apiMappingDomainService.softDeleteWithResources(tenantId, deadMappings, LocalDateTime.now());
+        }
         // 授权行的盘点、回收、版本递增与行数守卫由授权事实门面一次完成——与资源删除入口同一实现
         RoleResourcePermissionDomainService.GrantRecycleResult recycled =
             roleResourcePermissionDomainService.recycleGrantsOnResources(tenantId, resourceIds);

@@ -214,6 +214,45 @@ class BizDomainClassificationPgIT {
     }
 
     @Test
+    @DisplayName("全局域显式声明分类范围时，findDomainIdsByTypeCodes 不再对未声明类型兜底归到全局域")
+    void shouldExcludeUnclaimedTypesWhenGlobalDomainClassificationDeclared() {
+        BizDomain existingGlobal = bizDomainMapper.selectGlobalByTenant(TENANT);
+        boolean createdGlobal = existingGlobal == null;
+        Boolean prevDeclared = existingGlobal == null ? null : existingGlobal.getClassificationDeclared();
+        BizDomain globalDomain = createdGlobal ? insertDomain("PGIT_GLB_DECL", true, true) : existingGlobal;
+        if (!createdGlobal) {
+            globalDomain.setClassificationDeclared(true);
+            globalDomain.setUpdatedAt(LocalDateTime.now());
+            bizDomainMapper.update(globalDomain);
+        }
+        BizDomain bizDomain = insertDomain("PGIT_BIZ_DECL", false, true);
+        try {
+            TypeDefinition menuType = typeDefinitionDomainService.selectResourceTypesByCodes(TENANT, Set.of("MENU")).get(0);
+            TypeDefinition orgType = typeDefinitionDomainService.selectResourceTypesByCodes(TENANT, Set.of("ORG")).get(0);
+            insertMapping(globalDomain.getId(), menuType.getId());
+            insertMapping(bizDomain.getId(), orgType.getId());
+
+            Map<String, Long> domainIds = domainClassifyService.findDomainIdsByTypeCodes(
+                TENANT, Set.of("MENU", "ORG", "API"));
+            assertThat(domainIds)
+                .containsEntry("MENU", globalDomain.getId())
+                .containsEntry("ORG", bizDomain.getId())
+                .doesNotContainKey("API");
+        } finally {
+            bizDomainResourceTypeMapper.deleteByDomainId(TENANT, globalDomain.getId());
+            bizDomainResourceTypeMapper.deleteByDomainId(TENANT, bizDomain.getId());
+            if (createdGlobal) {
+                bizDomainMapper.softDeleteBatch(TENANT, List.of(globalDomain.getId()), LocalDateTime.now());
+            } else {
+                globalDomain.setClassificationDeclared(prevDeclared);
+                globalDomain.setUpdatedAt(LocalDateTime.now());
+                bizDomainMapper.update(globalDomain);
+            }
+            bizDomainMapper.softDeleteBatch(TENANT, List.of(bizDomain.getId()), LocalDateTime.now());
+        }
+    }
+
+    @Test
     @DisplayName("uk_biz_domain_resource_type：同租户+域+类型双插被拒")
     void shouldRejectDuplicateDomainResourceTypeByUniqueIndex() {
         BizDomain domain = insertDomain("PGITUKMAP", false, true);

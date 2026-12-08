@@ -354,6 +354,55 @@ class TypeDefinitionProjectionPgIT {
     }
 
     @Test
+    @DisplayName("类型删除级联授权同步回收跨类型 depend_on 子权限（TYPE_DEFINITION 投影授权与类型级授权均不留孤儿）")
+    void deleteShouldCascadeDependOnChildGrantsForProjectionAndResourceType() {
+        Long creator = insertSubject("t171-dep-create", "依赖子授权创建者");
+        Long creatorRole = insertBasicRole("t171-dep-role-create", "依赖子授权创建角色");
+        insertUserRole(creator, creatorRole);
+        insertScopeAllRolePerm(creatorRole, RESOURCE_TYPE_TYPE_DEFINITION, CREATE_BIT);
+        bindOperator(creator);
+        TypeDefinitionResp doomed = typeDefinitionAppService.createType(TENANT,
+            new TypeCreateReq("resource_type", "PGIT171_DEP_RT", "待删含子授权类型", null, null, null, null, null), creator);
+        long doomedProjectionId = projectionId("resource_type:PGIT171_DEP_RT");
+
+        Long holderRole = insertBasicRole("t171-dep-holder", "持权角色");
+        // 1) 挂在 TYPE_DEFINITION 投影行上的主授权 + 跨类型 depend_on 子权限（落在 API 类型上）
+        Long projParentGrantId = jdbc.queryForObject(
+            "INSERT INTO role_resource_permission "
+                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "VALUES (?, ?, ?, ?, ?, false, 'MANUAL') RETURNING id",
+            Long.class, TENANT, holderRole, doomedProjectionId, VIEW_BIT, RESOURCE_TYPE_TYPE_DEFINITION);
+        Long projChildGrantId = jdbc.queryForObject(
+            "INSERT INTO role_resource_permission "
+                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, depend_on, grant_source) "
+                + "VALUES (?, ?, NULL, ?, 2, true, ?, 'MANUAL') RETURNING id",
+            Long.class, TENANT, holderRole, VIEW_BIT, projParentGrantId);
+        // 2) 挂在被删 resource_type 上的类型级主授权 + 跨类型 depend_on 子权限（落在 API 类型上）
+        Long typeParentGrantId = jdbc.queryForObject(
+            "INSERT INTO role_resource_permission "
+                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, grant_source) "
+                + "VALUES (?, ?, NULL, ?, ?, true, 'MANUAL') RETURNING id",
+            Long.class, TENANT, holderRole, VIEW_BIT, doomed.typeValue());
+        Long typeChildGrantId = jdbc.queryForObject(
+            "INSERT INTO role_resource_permission "
+                + "(tenant_id, abstract_role_id, resource_entity_id, granted_bits, resource_type, scope_all, depend_on, grant_source) "
+                + "VALUES (?, ?, NULL, ?, 2, true, ?, 'MANUAL') RETURNING id",
+            Long.class, TENANT, holderRole, VIEW_BIT, typeParentGrantId);
+
+        Long deleter = insertSubject("t171-dep-deleter", "删除者");
+        Long deleterRole = insertBasicRole("t171-dep-role-deleter", "删除角色");
+        insertUserRole(deleter, deleterRole);
+        insertScopeAllRolePerm(deleterRole, RESOURCE_TYPE_TYPE_DEFINITION, MANAGE_BIT);
+        bindOperator(deleter);
+        typeDefinitionAppService.deleteTypesByIds(TENANT, List.of(doomed.id()), deleter);
+
+        assertThat(countValidRows("role_resource_permission",
+            "id IN (" + projParentGrantId + ", " + projChildGrantId + ", " + typeParentGrantId + ", " + typeChildGrantId + ")"))
+            .as("投影主授权、类型级主授权及二者的跨类型 depend_on 子权限均须同事务软删")
+            .isZero();
+    }
+
+    @Test
     @DisplayName("T-PERM-056 删除保护：user_type/role_type 下存在有效用户/角色行时拒删（20056），清走引用后放行")
     void deleteShouldRejectWhenSubjectTypeReferencedByValidRows() {
         // 创建者：类型级 CREATE（user_type/role_type 类型行走类型定义页创建，extra 空=无所有权声明）

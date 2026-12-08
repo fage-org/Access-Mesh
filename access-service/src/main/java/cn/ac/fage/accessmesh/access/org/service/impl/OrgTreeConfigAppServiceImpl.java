@@ -168,13 +168,26 @@ public class OrgTreeConfigAppServiceImpl implements OrgTreeConfigAppService {
         }
 
         String treeType = req.treeType() != null ? req.treeType() : existing.getTreeType();
+        Boolean resolvedSingleAssoc = null;
+        if (req.singleAssoc() != null || req.treeType() != null) {
+            boolean defaultSingleAssoc = existing.getSingleAssoc() == null ? true : existing.getSingleAssoc();
+            resolvedSingleAssoc = resolveSingleAssoc(treeType, req.singleAssoc(), defaultSingleAssoc);
+        }
+        // 单关联收紧守卫（与 assign 的 guardSingleAssoc 同持 SYS_ORG 锁、同口径排除岗位）：
+        // single_assoc 由 false 收紧为 true 时，若该树已有用户归属多个非岗位组织则拒绝，防落成存量违例
+        if (Boolean.TRUE.equals(resolvedSingleAssoc) && !Boolean.TRUE.equals(existing.getSingleAssoc())) {
+            Set<Long> violatingUserIds = orgTreeConfigDomainService.findUsersViolatingSingleAssoc(
+                tenantId, existing.getId());
+            if (!violatingUserIds.isEmpty()) {
+                throw new BizException(AccessErrorCode.ORG_SINGLE_ASSOC_VIOLATION.getCode(),
+                    "启用单关联失败：当前组织树下存在 " + violatingUserIds.size()
+                        + " 名用户已归属多个组织，请先调整成员归属后再启用单关联");
+            }
+        }
         if (req.orgId() != null) existing.setRootOrgId(req.orgId());
         if (req.treeName() != null) existing.setTreeName(req.treeName());
         if (req.treeType() != null) existing.setTreeType(req.treeType());
-        if (req.singleAssoc() != null || req.treeType() != null) {
-            boolean defaultSingleAssoc = existing.getSingleAssoc() == null ? true : existing.getSingleAssoc();
-            existing.setSingleAssoc(resolveSingleAssoc(treeType, req.singleAssoc(), defaultSingleAssoc));
-        }
+        if (resolvedSingleAssoc != null) existing.setSingleAssoc(resolvedSingleAssoc);
         existing.setUpdatedAt(LocalDateTime.now());
         orgTreeConfigMapper.update(existing);
     }

@@ -30,6 +30,7 @@ depends_on:
   - T-ACCESS-174
   - T-ACCESS-175
   - T-ACCESS-176
+  - T-ACCESS-178
 acceptance:
   - "全仓零残留扫描通过：全库零物理外键；源码、配置、DDL、前端与测试中无 `domain_config`、`sys_org.path`、`GROUP_ROLE`、菜单 `resource_entity` 投影、`binaryBit`/`grantedBits`/`inheritMask`、旧 `QueryExecutionEngine` 混批壳、旧 JSON 条件解释器与 `permission_condition.source`/孤儿回收的活引用。"
   - "阶段二关键准出行为联检均有实跑通过证据：结构化类型与 `resource_type_relation`/`biz_domain_resource_type`、`ProjectionCleanupDomainService`/`ResourceDeletionDomainService`、`role_grant_version` 乐观锁与全改权递增、操作 DAG 传递覆盖与三执行器引擎、`preview-grant-plan` 有效操作/来源链、Google CEL 公共与内联条件及 Gateway 显式 `conditionKind` 协议。"
@@ -38,7 +39,7 @@ acceptance:
 design_writeback:
   required: true
   status: pending
-last_updated: 2026-12-06
+last_updated: 2026-12-08
 ---
 
 ## 背景

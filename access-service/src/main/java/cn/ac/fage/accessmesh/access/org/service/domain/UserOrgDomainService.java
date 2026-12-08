@@ -40,6 +40,12 @@ public interface UserOrgDomainService {
     List<SysUserOrg> findByOrgIds(Long tenantId, List<Long> orgIds);
 
     /**
+     * 查询指定组织树下持有超过 1 条非岗位组织归属的用户 ID 集合（排除岗位 org_type = 2）。
+     * 用于组织树配置 {@code single_assoc: false -> true} 收紧时的存量守卫。
+     */
+    java.util.Set<Long> findUsersWithMultipleNonPositionOrgsInTree(Long tenantId, Long treeConfigId);
+
+    /**
      * 删除用户的指定组织关联
      * <p>
      * 删除用户与特定组织的关联记录。

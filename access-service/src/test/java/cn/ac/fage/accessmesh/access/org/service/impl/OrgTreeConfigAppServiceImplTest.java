@@ -555,4 +555,65 @@ class OrgTreeConfigAppServiceImplTest {
             verify(treeWriteLockSupport).lockTreeWrites(TENANT_ID, TreeWriteLockSupport.TreeLockTarget.SYS_ORG);
         }
     }
+
+    @Nested
+    @DisplayName("单关联收紧守卫（single_assoc: false -> true）")
+    class SingleAssocTighteningGuard {
+
+        private SysOrgTreeConfig config(Long id, boolean singleAssoc) {
+            SysOrgTreeConfig config = new SysOrgTreeConfig();
+            config.setId(id);
+            config.setTenantId(TENANT_ID);
+            config.setRootOrgId(10L);
+            config.setTreeName("组织树");
+            config.setTreeType("CUSTOM");
+            config.setIsDefault(false);
+            config.setSingleAssoc(singleAssoc);
+            return config;
+        }
+
+        @Test
+        @DisplayName("single_assoc 由 false 改为 true 且存在多归属用户 → 拒绝 10106 并提示人数，零更新")
+        void rejectTighteningWhenUsersHaveMultipleNonPositionOrgs() {
+            SysOrgTreeConfig existing = config(7L, false);
+            when(orgTreeConfigMapper.selectByIdSafe(TENANT_ID, 7L)).thenReturn(existing);
+            when(orgTreeConfigDomainService.findUsersViolatingSingleAssoc(TENANT_ID, 7L))
+                .thenReturn(Set.of(101L, 102L));
+
+            BizException error = catchThrowableOfType(
+                () -> service.updateOrgTreeConfig(new OrgTreeConfigUpdateReq(7L, null, null, null, true)),
+                BizException.class);
+
+            assertThat(error).isNotNull();
+            assertThat(error).extracting("errorCode").isEqualTo(10106);
+            assertThat(error.getMessage()).contains("2 名用户已归属多个组织");
+            verify(orgTreeConfigMapper, never()).update(any(SysOrgTreeConfig.class));
+        }
+
+        @Test
+        @DisplayName("single_assoc 由 false 改为 true 且无违例用户 → 放行更新")
+        void allowTighteningWhenNoViolatingUsers() {
+            SysOrgTreeConfig existing = config(7L, false);
+            when(orgTreeConfigMapper.selectByIdSafe(TENANT_ID, 7L)).thenReturn(existing);
+            when(orgTreeConfigDomainService.findUsersViolatingSingleAssoc(TENANT_ID, 7L))
+                .thenReturn(Set.of());
+
+            service.updateOrgTreeConfig(new OrgTreeConfigUpdateReq(7L, null, null, null, true));
+
+            assertThat(existing.getSingleAssoc()).isTrue();
+            verify(orgTreeConfigMapper).update(existing);
+        }
+
+        @Test
+        @DisplayName("single_assoc 原本已为 true 或维持 false → 不触发存量违例检查")
+        void skipGuardWhenNotTighteningFromFalseToTrue() {
+            SysOrgTreeConfig alreadySingle = config(8L, true);
+            when(orgTreeConfigMapper.selectByIdSafe(TENANT_ID, 8L)).thenReturn(alreadySingle);
+
+            service.updateOrgTreeConfig(new OrgTreeConfigUpdateReq(8L, null, "改名", null, true));
+
+            verify(orgTreeConfigDomainService, never()).findUsersViolatingSingleAssoc(anyLong(), anyLong());
+            verify(orgTreeConfigMapper).update(alreadySingle);
+        }
+    }
 }

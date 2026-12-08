@@ -93,8 +93,6 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 - 按类型筛选：组织树与分页按整数精确匹配。
 - 死列 `sys_org.path` 与索引 `idx_org_path` 已删除。
 
-当前实现的列存储类型仍为 `VARCHAR(32)`；原仅订正注释的 [T-PERM-128](../archive/2026-12-04/tasks/T-PERM-128.md) 已取消归档，按已采纳的[重构方案 §4.2](iam-architecture-refactoring-design.md#module-3-subject-org-role)将于阶段二里程碑 2A 收紧为 `SMALLINT NOT NULL CHECK (org_type IN (1, 2))`。
-
 ### 4.2 permission-center
 
 同一个 admin 侧对象可能在 permission-center 中落成不同类型的事实：
@@ -256,7 +254,8 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 | `org-tree-config/update`（默认配置改 rootOrgId） | 成员归属快照守卫：归属损失判定通过后，被移出默认树的组织范围（旧根子树 − 新根子树）上存在任一成员关系则同样拒绝，message 含受影响人数；安全扩围放行 | 11019 `ORG_TREE_MEMBERS_EXIST` |
 | `org-tree-config/delete` | 默认配置行无条件拒绝（身份目录结构性存在；无默认配置的租户放行） | 11018 `ORG_TREE_CONFIG_DEFAULT_PROTECTED` |
 | `org-tree-config/update`（非默认配置改 rootOrgId） | 成员归属快照守卫：被移出树的组织范围（旧根子树 − 新根子树）上存在任一成员关系则拒绝，message 含受影响人数；成员全部留在保留范围与安全扩围放行 | 11019 `ORG_TREE_MEMBERS_EXIST` |
-| `org-tree-config/delete`（非默认配置） | 成员归属快照守卫：树范围（根 + 全部后代）上存在任一成员关系则拒绝，提示先移除成员关系 | 11019 `ORG_TREE_MEMBERS_EXIST` |
+| `org-tree-config/update`（`single_assoc: false -> true`） | 单关联收紧守卫：在既有 SYS_ORG 锁内检查该树配置下是否存在持有超过 1 条非岗位（`org_type <> 2`）组织归属的用户，存在则拒绝，message 含受影响人数 | 10106 `ORG_SINGLE_ASSOC_VIOLATION` |
+| `org-tree-config/delete`（非默认配置） | 成员归属快照守卫：树范围（根 + 全部后代）上存在任一成员关系则拒绝，提示先移除成员关系（未来若需支持非默认树一键解散，可提供显式「清理成员后删除树配置」的单独运维入口，不放宽默认删除拒绝） | 11019 `ORG_TREE_MEMBERS_EXIST` |
 
 共享判定收敛于 `OrgTreeConfigDomainService.findUsersLosingDefaultHome(old, new)`（批量两查、无逐用户 SQL）；锁覆盖=守卫族全部参与方：`org/delete` 守卫在三树锁内、树配置三守卫入口挂 SYS_ORG 树锁（锁内重读配置，防并发写窗口快照过期）、成员关系两写入口（`user-org/assign`/`remove`）在门禁后挂 SYS_ORG 树锁（成员写不持锁时，并发 deleteOrg/setDefault 的守卫读与成员写交错可双放行致归属归 0——同锁串行后窗口闭合）。tenant 1 固定图根业务键漂移由 bootstrap 重启检测兜底（与菜单根 code 漂移同口径），写入口不重复拦截。树根重叠由 §7.1 的创建/改根共享守卫独立检查（T-ORG-004）；创建配置同样持 SYS_ORG 锁，默认身份目录守卫保持原范围。事故态（守卫上线前的存量/直改库）诊断与定点恢复见 [runbook-default-tree-recovery](../ops/runbook-default-tree-recovery.md)。
 

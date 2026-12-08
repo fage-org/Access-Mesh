@@ -336,4 +336,32 @@ class AbstractUserSyncAppServiceTest {
         assertThat(resp.detail().deactivatedCount()).isZero();
         org.mockito.Mockito.verifyNoInteractions(locks, projectionCleanup);
     }
+
+    @Test
+    void shouldMarkUserInvalidationOnSyncDisable() {
+        mockHeaderMatch();
+        when(typeResolutionService.resolveTypeValueFromDatabase(TENANT_ID, "user_type", "USER")).thenReturn(0);
+        AbstractUser existing = new AbstractUser();
+        existing.setId(5100L);
+        existing.setEnabled(Boolean.TRUE);
+        when(abstractUserMapper.selectByTypeAndExternalId(TENANT_ID, 0, "u1")).thenReturn(existing);
+        when(syncMetadataDomainService.applyVersion(eq(TENANT_ID), eq("ABSTRACT_USER"),
+                eq(SOURCE_SERVICE), anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyString(), any(), anyLong()))
+                .thenReturn(SyncMetadataDomainService.ApplyVersionResult.APPLIED);
+        AbstractUserSyncReq disableReq = new AbstractUserSyncReq("DISABLE", "USER", "u1",
+                null, null, null,
+                SOURCE_SERVICE, "user", "u1",
+                new SyncVersionRef(OCCURRED_AT, 1L));
+
+        cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.bindIfAbsent();
+        try {
+            SyncResultResp resp = service.sync(TENANT_ID, disableReq, httpRequest);
+            assertThat(resp.applied()).isTrue();
+            assertThat(cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.snapshot().userIds())
+                    .containsExactly(5100L);
+        } finally {
+            cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext.clear();
+        }
+    }
 }

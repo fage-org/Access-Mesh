@@ -75,7 +75,10 @@ vi.mock("@/api/resource-operation", () => ({
 vi.mock("@/api/permission-condition", () => ({
   getConditionList: (...args: unknown[]) => getConditionList(...args)
 }));
-vi.mock("@/api/permission-grant", () => ({
+vi.mock("@/api/permission-grant", async () => ({
+  ...(await vi.importActual<typeof import("@/api/permission-grant")>(
+    "@/api/permission-grant"
+  )),
   getRolePermissionList: vi.fn(),
   applyGrantPlan: (...args: unknown[]) => applyGrantPlanMock(...args)
 }));
@@ -659,4 +662,63 @@ describe("授权草稿会话恢复", () => {
       unmountCallbacks.at(-1)!();
     }
   );
+
+  it("20082 授权版本冲突重定基后同步刷新条件列表（使他人新增的内联条件名称可正确回显）", async () => {
+    const api = await import("@/api/permission-grant");
+    const { RequestError } = await import("@/api/_envelope");
+    vi.mocked(api.getRolePermissionList)
+      .mockResolvedValueOnce({ items: [], grantVersion: 1 })
+      .mockResolvedValueOnce({ items: [], grantVersion: 2 });
+    applyGrantPlanMock.mockRejectedValueOnce(
+      new RequestError("角色授权已被他人修改，请刷新后重试", {
+        kind: "business",
+        appCode: 20082
+      })
+    );
+    const context = {
+      domainCode: null,
+      roleTypeCode: "BASIC_ROLE",
+      roleExternalId: "role-20082",
+      displayName: "角色 20082"
+    };
+    const hook = usePermissionGrant();
+    hook.typeCandidates.value = [{ typeCode: "DATA", sortOrder: 0 } as any];
+    await hook.handleSelectSubject(context);
+    const recordKey = {
+      resourceTypeCode: "DATA",
+      resourceCode: "one",
+      codeType: "default",
+      operationCode: "VIEW",
+      scopeMode: "INSTANCE" as const,
+      conditionCode: null,
+      canGrant: false
+    };
+    hook.grantStore.applyChanges([
+      buildAddChange({
+        recordKey,
+        summary: buildSummary({ recordKey, resourceLabel: "数据" })
+      })
+    ]);
+    getConditionList.mockClear();
+    getConditionList.mockResolvedValueOnce({
+      items: [
+        {
+          id: 88,
+          code: "inline-peer-new",
+          name: "他人新增内联",
+          source: "INLINE"
+        }
+      ]
+    });
+
+    await hook.handleSaveAll();
+
+    expect(getConditionList).toHaveBeenCalledTimes(1);
+    expect(hook.conditions.value.map(c => c.code)).toEqual(["inline-peer-new"]);
+    expect(messageMock).toHaveBeenCalledWith(
+      expect.stringContaining("已加载最新授权"),
+      { type: "error" }
+    );
+    unmountCallbacks.at(-1)!();
+  });
 });

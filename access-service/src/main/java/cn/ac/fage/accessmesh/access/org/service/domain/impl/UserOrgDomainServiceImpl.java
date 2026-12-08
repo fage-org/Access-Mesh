@@ -78,6 +78,15 @@ public class UserOrgDomainServiceImpl implements UserOrgDomainService {
         return userOrgMapper.selectByOrgIdsAndTenant(tenantId, orgIds);
     }
 
+    @Override
+    public Set<Long> findUsersWithMultipleNonPositionOrgsInTree(Long tenantId, Long treeConfigId) {
+        if (tenantId == null || treeConfigId == null) {
+            return Set.of();
+        }
+        List<Long> userIds = userOrgMapper.selectUsersWithMultipleNonPositionOrgsInTree(tenantId, treeConfigId);
+        return userIds == null || userIds.isEmpty() ? Set.of() : Set.copyOf(userIds);
+    }
+
     /**
      * 删除用户与指定组织的关联
      * <p>
