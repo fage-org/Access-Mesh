@@ -6,6 +6,8 @@
 
 ### Added
 
+- **操作覆盖关系配置界面（T-ACCESS-174）**：管理台资源与操作定义页新增「操作覆盖关系」面板，按资源类型查看、新增与移除操作覆盖边，调用 T-ACCESS-172 的 `operation-permission/implication/{list,add,remove}`（成环 20083、重复边 20084 给出专用提示）；操作表新增「覆盖」列展示该操作的直接覆盖关系。
+
 - **操作蕴含边接口（T-ACCESS-172）**：新增 `POST /api/access/operation-permission/implication/{list,add,remove}`——操作覆盖关系改由同类型 `operation_implication` 有向无环图表达（写时禁环：成环/自环/互相覆盖 20083、重复边 20084）；资源类型创建时随 CRUD 预置 `UPDATE/DELETE → VIEW` 蕴含边，自定义操作默认无出边、由管理员显式配置。
 
 - **example 有界快照与本人定时任务（T-ACCESS-141/143/142）**：UTC 分钟 cron、手动键重放、执行时行列权限重查、稳定字段引用、三次有界技术重试、attempt 防旧结果覆盖和重启恢复。CSV 结果最多 1,000 行/1 MiB，保存 7 天，按本人归属领取；后台不携带用户 IP。提供完整联合 API 场景、导出脚本及可执行 JAR 验收。
@@ -35,7 +37,11 @@
 
 ### Changed
 
-- **操作模型去位掩码（T-ACCESS-172）**：`operation_permission` 移除 `binary_bit`/`inherit_mask`，操作以 ID 为身份，覆盖沿蕴含边传递；`role_resource_permission` 以 `operation_permission_id` 取代 `granted_bits`（一行一个操作）；`OperationPermissionResp` 以 `impliedOperationIds` 取代两个位字段，`RolePermissionItemResp` 以 `operationPermissionId` 取代 `grantedBits`，携带旧字段的请求按未知字段拒绝。操作删除的引用守卫扩到授权行、接口映射、蕴含边、互斥规则与依赖声明/编译图（20069），系统类型与自定义类型同口径；错误码 20069 更名为 `OPERATION_REFERENCED`，原「操作位与继承掩码变更」重算触发面由蕴含边增删取代（移除不存在的边不触发重算与失效）。依赖声明与编译图改以操作 ID 表达（每个目标操作一条边），判环改迭代式增量拓扑序；资源停用暂停其作为自动授权传播节点，经同步通道（DISABLE / UPSERT / FULL）启停时同事务重算受影响角色；管理面 `resource-entity/update` 的启停不触发（管理面资源不在依赖图内）。T-PERM-077「操作创建掩码缺省归一」与 T-PERM-098「操作独占位写入约束与自动填写」随位掩码模型退役。前端来源链与操作覆盖页的切换随 T-ACCESS-174 交付，在此之前前端 DTO 字段对账（`contracts:check`）对上述两个 DTO 报不一致。
+- **授权预览请求解耦与生效集合后端化（T-ACCESS-174，破坏性）**：`POST /api/access/role-resource-permission/preview-grant-plan` 的内层 `request` 由保存请求形态改为预览专用的 `GrantPlanPreviewRequest`（`domainCode`、`roleTypeCode`、`roleExternalId`、`plan`），不再包含 `expectedGrantVersion`，预览不返回版本漂移提示；直接调用该接口的集成方须去掉内层的 `expectedGrantVersion`，保存接口 `apply-grant-plan` 的请求不变。响应新增生效集合段 `effective`、`effectiveTotal`、`effectiveTruncated`：按服务端最新事实计算草稿应用后角色的最终有效操作（操作覆盖闭包、资源树继承与自动授权推导），每个单元格带结构化来源（资源继承段 `inheritedFrom`、操作覆盖段 `viaOperationCode`、条件身份与来源行引用），同受 `maxItems` 展示预算截断。外层请求新增可选的 `effectiveResourceTypeCode`、`includeImpact`、`includeEffective`（单类型过滤与分段开关，缺省时计算全部内容）。`plan` 的创建、更新、删除列表全空时为纯读形态。管理台授权页的生效视图与来源链改为消费该段，前端不再自行推导操作覆盖与资源继承。
+
+- **授权页读端点的网关准入改为 `ROLE:VIEW`（T-ACCESS-174）**：`role-resource-permission/list`、`role-resource-permission/sub-perm-allowed-types` 与 `role-resource-permission/preview-grant-plan` 经 Gateway 的准入要求由 `ROLE:MANAGE` 改为 `ROLE:VIEW`，与服务层门禁一致；此前仅持 `ROLE:VIEW` 的用户被网关挡在这些读请求之外。非空草稿的预览仍在服务层要求 `ROLE:MANAGE`，写入口 `apply-grant-plan` 的网关映射不变。启动引导只补缺失的映射行、不改已有行：在此之前初始化的库须按重建手册重建或手工更新这些映射，否则仍按 `ROLE:MANAGE` 生效且不报错。
+
+- **操作模型去位掩码（T-ACCESS-172）**：`operation_permission` 移除 `binary_bit`/`inherit_mask`，操作以 ID 为身份，覆盖沿蕴含边传递；`role_resource_permission` 以 `operation_permission_id` 取代 `granted_bits`（一行一个操作）；`OperationPermissionResp` 以 `impliedOperationIds` 取代两个位字段，`RolePermissionItemResp` 以 `operationPermissionId` 取代 `grantedBits`，携带旧字段的请求按未知字段拒绝。操作删除的引用守卫扩到授权行、接口映射、蕴含边、互斥规则与依赖声明/编译图（20069），系统类型与自定义类型同口径；错误码 20069 更名为 `OPERATION_REFERENCED`，原「操作位与继承掩码变更」重算触发面由蕴含边增删取代（移除不存在的边不触发重算与失效）。依赖声明与编译图改以操作 ID 表达（每个目标操作一条边），判环改迭代式增量拓扑序；资源停用暂停其作为自动授权传播节点，经同步通道（DISABLE / UPSERT / FULL）启停时同事务重算受影响角色；管理面 `resource-entity/update` 的启停不触发（管理面资源不在依赖图内）。T-PERM-077「操作创建掩码缺省归一」与 T-PERM-098「操作独占位写入约束与自动填写」随位掩码模型退役。前端来源链与操作覆盖页已随 T-ACCESS-174 切换（见上方条目）。
 
 - **example-service 业务库前置**：服务接入独立 PostgreSQL 业务库，启动需配置 `EXAMPLE_DB_*` 并先完成空库初始化；新增 `tools/init-example-db.ps1`，不自动清库或迁移旧表。既有 hello/report 路由仍为内存探针，新动态行列权限 API 按演示计划继续交付。
 
