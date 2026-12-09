@@ -1,16 +1,13 @@
 package cn.ac.fage.accessmesh.access.engine.service.impl;
 
-import cn.ac.fage.accessmesh.access.engine.query.AdmissionResult;
-import cn.ac.fage.accessmesh.access.engine.query.CallerContext;
-import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
-import cn.ac.fage.accessmesh.access.engine.query.OutputSpec;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionEngine;
-import cn.ac.fage.accessmesh.access.engine.query.QueryItem;
-import cn.ac.fage.accessmesh.access.engine.query.QueryRequest;
-import cn.ac.fage.accessmesh.access.engine.query.QueryResult;
-import cn.ac.fage.accessmesh.access.engine.query.ReadOptions;
-import cn.ac.fage.accessmesh.access.engine.query.TypeOperation;
-import cn.ac.fage.accessmesh.access.engine.query.User;
+import cn.ac.fage.accessmesh.access.engine.executor.AdmissionCandidatesRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.AdmissionCandidatesResult;
+import cn.ac.fage.accessmesh.access.engine.executor.AdmissionCheckRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.AdmissionCheckResult;
+import cn.ac.fage.accessmesh.access.engine.executor.AdmissionExecutor;
+import cn.ac.fage.accessmesh.access.engine.kernel.CallerContext;
+import cn.ac.fage.accessmesh.access.engine.kernel.TypeOperation;
+import cn.ac.fage.accessmesh.access.engine.kernel.User;
 import cn.ac.fage.accessmesh.access.engine.util.InterfaceAdmissionSnapshotAssembler;
 import cn.ac.fage.accessmesh.access.engine.util.InterfaceAdmissionSnapshotAssembler.RouteRequirement;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionAdmissionAppService;
@@ -24,9 +21,10 @@ import cn.ac.fage.accessmesh.access.resource.mapper.ServiceConfigMapper;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.AdmissionRequirement;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.AdmissionRequirement;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.OperationCandidateEntry;
 import cn.ac.fage.accessmesh.common.enums.GlobalErrorCode;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.common.exception.SystemException;
@@ -38,7 +36,6 @@ import org.springframework.util.AntPathMatcher;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -75,18 +72,18 @@ public class PermissionAdmissionAppServiceImpl implements PermissionAdmissionApp
      */
     private static final Duration SNAPSHOT_TTL = PermissionAdmissionAppService.SNAPSHOT_TTL;
 
-    private final QueryExecutionEngine queryEngine;
+    private final AdmissionExecutor admissions;
     private final TypeResolutionService typeResolutionService;
     private final ResourceApiMappingMapper apiMappingMapper;
     private final ServiceConfigMapper serviceConfigMapper;
     private final InterfaceAdmissionSnapshotAssembler snapshotAssembler;
 
-    public PermissionAdmissionAppServiceImpl(QueryExecutionEngine queryEngine,
+    public PermissionAdmissionAppServiceImpl(AdmissionExecutor admissions,
                                              TypeResolutionService typeResolutionService,
                                              ResourceApiMappingMapper apiMappingMapper,
                                              ServiceConfigMapper serviceConfigMapper,
                                              InterfaceAdmissionSnapshotAssembler snapshotAssembler) {
-        this.queryEngine = queryEngine;
+        this.admissions = admissions;
         this.typeResolutionService = typeResolutionService;
         this.apiMappingMapper = apiMappingMapper;
         this.serviceConfigMapper = serviceConfigMapper;
@@ -122,12 +119,10 @@ public class PermissionAdmissionAppServiceImpl implements PermissionAdmissionApp
         }
         AdmissionRequirement requirement = requirements.iterator().next();
 
-        QueryItem item = QueryItem.admission("interface-admission",
-            new TypeOperation(requirement.resourceTypeCode(), requirement.operationCode()), OutputSpec.kept());
-        QueryResult result = queryEngine.execute(new QueryRequest(tenantId, new User(userId),
-            CallerContext.fromCallerMap(req.context()), ReadOptions.defaults(), List.of(item)));
-        AdmissionResult admission = (AdmissionResult) result.orderedResults().getFirst();
-        return admission.outcome() == AdmissionResult.Admission.MAY_ENTER
+        AdmissionCheckResult admission = admissions.checkAdmission(new AdmissionCheckRequest(tenantId, new User(userId),
+            CallerContext.fromCallerMap(req.context()),
+            new TypeOperation(requirement.resourceTypeCode(), requirement.operationCode())));
+        return admission.mayEnter()
             ? InterfaceAdmissionResp.mayEnter(requirement)
             : InterfaceAdmissionResp.deny(admission.reason().name(), requirement);
     }
@@ -179,29 +174,16 @@ public class PermissionAdmissionAppServiceImpl implements PermissionAdmissionApp
             "准入快照构建期间配置持续变更（重试 " + MAX_BUILD_ATTEMPTS + " 次后代次仍不稳定）: " + req.serviceCode());
     }
 
-    /** 候选构建：全部去重要求一次 execute 多 admissionFacts item（N13 同批要求共享读算）。 */
-    private List<InterfaceAdmissionSnapshotResp.OperationCandidateEntry> buildCandidates(
-            Long tenantId, Long userId, List<RouteRequirement> routes) {
-        Map<String, AdmissionRequirement> requirements = new LinkedHashMap<>();
+    /** 候选构建：全部去重要求一次候选收集（同批要求共享读算，保持路由出现顺序）。 */
+    private List<OperationCandidateEntry> buildCandidates(Long tenantId, Long userId, List<RouteRequirement> routes) {
+        Set<TypeOperation> requirements = new LinkedHashSet<>();
         for (RouteRequirement route : routes) {
-            requirements.putIfAbsent(requirementKey(route.requirement()), route.requirement());
+            requirements.add(new TypeOperation(route.requirement().resourceTypeCode(),
+                route.requirement().operationCode()));
         }
-        List<QueryItem> items = new ArrayList<>(requirements.size());
-        for (AdmissionRequirement requirement : requirements.values()) {
-            items.add(QueryItem.admissionFacts("requirement-" + requirementKey(requirement),
-                new TypeOperation(requirement.resourceTypeCode(), requirement.operationCode()),
-                OutputSpec.kept()));
-        }
-        QueryResult result = queryEngine.execute(new QueryRequest(tenantId, new User(userId),
-            CallerContext.of(null), ReadOptions.defaults(), items));
-        Map<String, GrantSetResult> factsByRequirement = new LinkedHashMap<>();
-        List<AdmissionRequirement> ordered = List.copyOf(requirements.values());
-        for (int i = 0; i < ordered.size(); i++) {
-            GrantSetResult grantSet = (GrantSetResult) result.orderedResults().get(i);
-            // 键=要求键（装配器按 requirementKey 查找），item key 仅保输入关联
-            factsByRequirement.put(requirementKey(ordered.get(i)), grantSet);
-        }
-        return snapshotAssembler.projectCandidates(tenantId, requirements.values(), factsByRequirement);
+        AdmissionCandidatesResult result = admissions.collectCandidates(
+            new AdmissionCandidatesRequest(tenantId, new User(userId), requirements));
+        return snapshotAssembler.projectCandidates(tenantId, result.candidates());
     }
 
     /** 空路由快照（未登记/停用服务）：无参与授权的路由，网关本地恒无命中→DENY。 */
@@ -216,10 +198,6 @@ public class PermissionAdmissionAppServiceImpl implements PermissionAdmissionApp
     private boolean pathMatches(String pattern, String path) {
         if (pattern.equals(path)) return true;
         return PATH_MATCHER.match(pattern, path);
-    }
-
-    private static String requirementKey(AdmissionRequirement requirement) {
-        return requirement.resourceTypeCode() + ":" + requirement.operationCode();
     }
 
     /**

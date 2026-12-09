@@ -576,20 +576,11 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
 
     @Override
     public Map<Long, Set<Long>> relatedAncestorClosures(Long tenantId, ResourceAssociationRuntime.Context context, Set<Long> ids) {
-        return relatedClosures(tenantId, context, ids, false);
-    }
-
-    @Override
-    public Map<Long, Set<Long>> relatedDescendantClosures(Long tenantId, ResourceAssociationRuntime.Context context, Set<Long> ids) {
-        return relatedClosures(tenantId, context, ids, true);
-    }
-
-    private Map<Long, Set<Long>> relatedClosures(Long tenantId, ResourceAssociationRuntime.Context context, Set<Long> ids, boolean descendants) {
         Set<Integer> exclusive = context.types().values().stream().filter(type -> type.mode() == Mode.EXCLUSIVE)
             .map(ResourceAssociationRuntime.TypeRule::value).collect(Collectors.toSet());
         Map<Long, Set<Long>> result = new HashMap<>();
         SqlBatches.forEach(new ArrayList<>(ids), batch -> {
-            for (var row : resources.selectRelatedAncestorClosures(tenantId, context.primaryId(), Set.copyOf(batch), exclusive, descendants)) {
+            for (var row : resources.selectRelatedAncestorClosures(tenantId, context.primaryId(), Set.copyOf(batch), exclusive)) {
                 result.computeIfAbsent(row.getTargetId(), ignored -> new HashSet<>()).add(row.getClosureId());
             }
         });

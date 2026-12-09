@@ -15,13 +15,10 @@ import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -38,10 +35,9 @@ import java.util.stream.Collectors;
  *   空规则短路零装载，T-PERM-083/095；单条通知支线 filterPermMutex/computePermMutex
  *   已随 T-PERM-092 裁剪删除）。
  * 角色面纯计算（{@link #computeRoleMutex}）与通知解耦：
- * 判定入口包装叠加去重通知，新核心消费纯计算自管通知（设计 §5.1/§6.1）。
+ * 共享内核主体解析消费纯计算，命中证据由引擎在执行结束时统一输出（T-ACCESS-173，
+ * 原带通知包装 {@code filterRoleMutex}/{@code resolveJudgementRoleIds} 已清理）。
  * 角色互斥规则通过统一 CacheService 缓存提高查询性能。
- * 判定入口检测到角色互斥双删时输出一条去重的 WARN 日志（可按 CONFLICT_DETECTED 检索；
- * 租户侧操作日志已随 T-ACCESS-164 移除，不落库）。
  * </p>
  */
 @Service
@@ -53,16 +49,6 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
     private final CacheService cacheService;
     private final ObjectMapper objectMapper;
     private final SubjectDomainService subjectDomainService;
-
-    /**
-     * 双删日志去重表（T-PERM-063）：每「租户×用户×角色对」每 JVM 1 小时至多一条
-     * CONFLICT_DETECTED。快照链路是高频读路径，无去重会随 TTL 过期反复刷屏；
-     * 有界（10000 条）+ expireAfterWrite 自淘汰，多实例各自独立记账。
-     */
-    private final Cache<String, Boolean> mutexDropNotified = Caffeine.newBuilder()
-        .maximumSize(10_000)
-        .expireAfterWrite(Duration.ofHours(1))
-        .build();
 
     /**
      * 构造函数注入依赖
@@ -80,28 +66,6 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
         this.cacheService = cacheService;
         this.objectMapper = objectMapper;
         this.subjectDomainService = subjectDomainService;
-    }
-
-    /**
-     * 过滤角色互斥冲突（S/H-D 全命中确定化，T-PERM-083）
-     * <p>
-     * 内部复用 {@link #computeRoleMutex} 纯计算，叠加双删通知（每命中对一条，
-     * 去重限流见 {@link #mutexDropNotified}）——此前双删静默无痕，用户权限消失无任何可查记录。
-     * </p>
-     *
-     * @param tenantId        租户ID
-     * @param userId          用户ID（快照构建方已知，日志归因用）
-     * @param effectiveRoleIds 有效角色ID集合
-     * @return 过滤后的有效角色ID集合（移除互斥角色）
-     */
-    @Override
-    public Set<Long> filterRoleMutex(Long tenantId, Long userId, Set<Long> effectiveRoleIds) {
-        RoleMutexComputation computation = computeRoleMutex(tenantId, effectiveRoleIds);
-        // S/H-D 对原始集算全部命中对：链式双持各对都通知（旧顺序遍历第二对不再两端在场漏报的形态终结）
-        for (RolePairRef hit : computation.hits()) {
-            notifyRoleMutexDrop(tenantId, userId, hit);
-        }
-        return computation.keptRoleIds();
     }
 
     /**
@@ -127,7 +91,7 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
             }
         }
         // LinkedHashSet 而非 Set.copyOf：SetN 的迭代起点按 JVM 级随机盐旋转（跨重启顺序漂移），
-        // 下游 allEntries 按角色迭代序拼接进响应数组与分页切片——保持跨运行确定序（claude 外评 P3-1）
+        // 内核按角色迭代序拼接主体的授权清单与描述——保持跨运行确定序（claude 外评 P3-1）
         Set<Long> kept = new LinkedHashSet<>(effectiveRoleIds);
         kept.removeAll(dropped);
         return new RoleMutexComputation(Collections.unmodifiableSet(kept), hits);
@@ -151,46 +115,6 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
             }
         }
         return loadMutexRulesFromDb(tenantId);
-    }
-
-    /**
-     * 共同判定语义入口（T-PERM-075）：有效角色解析 + 互斥双删一次完成。
-     * <p>
-     * check / batch-check / validate / scope / 快照 / 菜单视图的统一消费点；
-     * 双删日志语义沿 {@link #filterRoleMutex}（去重限流）。
-     * </p>
-     */
-    @Override
-    public Set<Long> resolveJudgementRoleIds(Long tenantId, Long userId) {
-        Set<Long> effectiveRoleIds = subjectDomainService.resolveEffectiveRoles(tenantId, userId);
-        if (effectiveRoleIds.isEmpty()) {
-            return Set.of();
-        }
-        return filterRoleMutex(tenantId, userId, effectiveRoleIds);
-    }
-
-    /**
-     * 双删日志（T-PERM-063）：输出一条以 CONFLICT_DETECTED 开头的 WARN 日志，去重限流。
-     * <p>
-     * 租户侧操作日志已随 T-ACCESS-164 移除，不落库。
-     * 证据=角色对（{@link RolePairRef}，缓存仅存角色对不虚构 ruleId，T-PERM-083）。
-     * 输出失败回滚去重标记（窗口内允许重试），异常不外抛，不改变判定结果。
-     * </p>
-     */
-    private void notifyRoleMutexDrop(Long tenantId, Long userId, RolePairRef pair) {
-        String dedupKey = tenantId + ":" + userId + ":" + pair.firstRoleId() + ":" + pair.secondRoleId();
-        if (mutexDropNotified.getIfPresent(dedupKey) != null) {
-            return;
-        }
-        mutexDropNotified.put(dedupKey, Boolean.TRUE);
-        try {
-            log.warn("CONFLICT_DETECTED Role mutex dropped: tenantId={}, userId={}, roles={} vs {} "
-                    + "(both roles removed from effective set at judgement, T-PERM-075 unified entries)",
-                tenantId, userId, pair.firstRoleId(), pair.secondRoleId());
-        } catch (RuntimeException outputError) {
-            // 日志后端故障不得打断判定；去重标记随输出失败回滚（契约 §16.2）
-            mutexDropNotified.invalidate(dedupKey);
-        }
     }
 
     /**

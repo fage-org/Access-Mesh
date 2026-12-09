@@ -3,13 +3,13 @@ package cn.ac.fage.accessmesh.access.engine.util;
 import cn.ac.fage.accessmesh.access.engine.dto.PermViewFilter;
 import cn.ac.fage.accessmesh.access.engine.dto.PermViewResult;
 import cn.ac.fage.accessmesh.access.engine.dto.PermViewResult.RoleInfo;
-import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
-import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
-import cn.ac.fage.accessmesh.access.engine.query.OperationDefinition;
-import cn.ac.fage.accessmesh.access.engine.query.ResultDetails;
-import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.EffectiveOperationEntry;
-import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.ResourceDescription;
-import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.RoleDescription;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.executor.ResourceListResult;
+import cn.ac.fage.accessmesh.access.engine.kernel.EffectiveOperationEntry;
+import cn.ac.fage.accessmesh.access.engine.kernel.ResourceDescription;
+import cn.ac.fage.accessmesh.access.engine.kernel.RoleDescription;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationDefinition;
+import cn.ac.fage.accessmesh.access.engine.kernel.PresentationEntry;
 import cn.ac.fage.accessmesh.access.domain.entity.BizDomain;
 import cn.ac.fage.accessmesh.access.domain.enums.DomainQueryMode;
 import cn.ac.fage.accessmesh.access.domain.mapper.BizDomainMapper;
@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
 /**
  * 权限视图装配器
  * <p>
- * 接收新引擎 {@link GrantSetResult}（T-PERM-091 迁新 execute：保留事实＋有效操作投影＋描述块）
+ * 接收引擎的可访问资源清单结果（保留事实＋有效操作投影＋展示投影＋描述块）
  * ＋ {@link PermViewFilter}，应用过滤和分页逻辑，返回 {@link PermViewResult}。
  * 作为 Spring Bean 注入所需服务依赖。
  * </p>
@@ -53,30 +53,23 @@ public class PermViewAssembler {
      * 应用指定的过滤条件和分页参数。
      *
      * @param tenantId 租户ID
-     * @param result   授权事实集合结果（来自新引擎 execute）
+     * @param result   可访问资源清单结果（来自范围与资源执行器）
      * @param filter   视图过滤条件（可为 null，使用默认值）
      * @return 权限视图结果
      */
-    public PermViewResult assemble(Long tenantId, GrantSetResult result, PermViewFilter filter) {
-        ResultDetails details = result.details();
-        List<GrantFact> entries = details.stageFacts().stream()
-            .flatMap(stage -> stage.retainedAfterEvaluation().stream()).toList();
-        List<EffectiveOperationEntry> effectiveOperationEntries = details.effectiveOperations();
-        Map<Long, ResourceDescription> resourceMap = details.descriptions().resources();
-        Map<Long, OperationDefinition> operationMap = details.descriptions().operations();
-        Map<Long, RoleDescription> roleMap = details.descriptions().roles();
+    public PermViewResult assemble(Long tenantId, ResourceListResult result, PermViewFilter filter) {
+        List<GrantFact> entries = result.retained();
+        List<EffectiveOperationEntry> effectiveOperationEntries = result.effectiveOperations();
+        Map<Long, ResourceDescription> resourceMap = result.descriptions().resources();
+        Map<Long, OperationDefinition> operationMap = result.descriptions().operations();
+        Map<Long, RoleDescription> roleMap = result.descriptions().roles();
 
         if (filter == null) {
             filter = new PermViewFilter();
         }
 
-        // Resolve type codes needed for filtering
-        Set<Integer> allResourceTypes = entries.stream()
-            .map(GrantFact::resourceType)
-            .filter(Objects::nonNull)
-            .collect(Collectors.toSet());
-        Map<Integer, String> resourceTypeCodeMap = typeResolutionService.batchResolveTypeCodes(
-            tenantId, "resource_type", allResourceTypes);
+        // 类型码取引擎本次执行已解析的映射（查询侧走 TYPE_CODE 缓存的批量解析，覆盖全部条目的类型）
+        Map<Integer, String> resourceTypeCodeMap = result.resourceTypeCodes();
 
         // Filtering pipeline
         entries = filterByScopePermissions(entries, filter);
@@ -86,6 +79,7 @@ public class PermViewAssembler {
         entries = filterExcludeApiResources(entries, filter, resourceMap, resourceTypeCodeMap);
         entries = filterByDomainCode(entries, filter, resourceMap, resourceTypeCodeMap, tenantId);
         effectiveOperationEntries = filterEffectiveOperationEntries(effectiveOperationEntries, entries, filter);
+        List<PresentationEntry> presentation = filterPresentation(result.presentation(), entries);
 
         // Build resource type code map (resourceId -> resourceTypeCode)
         Map<Long, String> resTypeCodeMap = new LinkedHashMap<>();
@@ -104,7 +98,7 @@ public class PermViewAssembler {
 
         // Paginate
         return paginate(entries, effectiveOperationEntries, filter, resourceMap, operationMap, roleMap,
-            sourceRoleMap, resTypeCodeMap, domainCodeMap);
+            sourceRoleMap, resTypeCodeMap, domainCodeMap, presentation, result.resourceTypeCodes());
     }
 
     // ===== 过滤方法 =====
@@ -160,6 +154,23 @@ public class PermViewAssembler {
             .filter(e -> operationCodes == null || operationCodes.isEmpty()
                 || (e.operationCode() != null && operationCodes.contains(e.operationCode())))
             .collect(Collectors.toList());
+    }
+
+    /**
+     * 展示投影与过滤后条目同源收敛：只保留源授权行仍在 {@code entries} 内的展示行，
+     * 避免白名单外类型或被过滤条目（如 API 资源）的 CHILD 展开行泄漏到菜单派生等下游消费面。
+     */
+    private List<PresentationEntry> filterPresentation(List<PresentationEntry> presentation,
+                                                       List<GrantFact> entries) {
+        if (presentation == null || presentation.isEmpty() || entries.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> allowedSourcePermissionIds = entries.stream()
+            .map(GrantFact::permissionId)
+            .collect(Collectors.toSet());
+        return presentation.stream()
+            .filter(entry -> allowedSourcePermissionIds.contains(entry.sourcePermissionId()))
+            .toList();
     }
 
     /**
@@ -369,7 +380,8 @@ public class PermViewAssembler {
         List<GrantFact> entries, List<EffectiveOperationEntry> effectiveOperationEntries, PermViewFilter filter,
         Map<Long, ResourceDescription> resourceMap, Map<Long, OperationDefinition> operationMap,
         Map<Long, RoleDescription> roleMap, Map<Long, RoleInfo> sourceRoleMap,
-        Map<Long, String> resourceTypeCodeMap, Map<Long, String> domainCodeMap) {
+        Map<Long, String> resourceTypeCodeMap, Map<Long, String> domainCodeMap,
+        List<PresentationEntry> presentation, Map<Integer, String> resourceTypeCodes) {
         long totalCount = entries.size();
         int pageNum = filter.getPageNum() > 0 ? filter.getPageNum() : 1;
         int pageSize = filter.getPageSize() > 0 ? filter.getPageSize() : 20;
@@ -378,6 +390,8 @@ public class PermViewAssembler {
         return PermViewResult.builder()
             .entries(entries)
             .effectiveOperationEntries(effectiveOperationEntries)
+            .presentation(presentation)
+            .resourceTypeCodes(resourceTypeCodes)
             .resourceMap(resourceMap)
             .operationMap(operationMap)
             .roleMap(roleMap)

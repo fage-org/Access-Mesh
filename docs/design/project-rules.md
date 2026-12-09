@@ -3,7 +3,7 @@ doc_type: design
 title: 项目开发规范（PROJECT RULES）
 status: adopted
 domain: common
-last_reviewed: 2026-12-08（T-ACCESS-172：§7.4 bigint 十进制字符串策略去掉位值首例、§8.4.5/§8.4.6 重复判定示例换离位运算用例、文档治理去计数化保留项去掉「63 位掩码」）；此前 2026-12-06
+last_reviewed: 2026-12-09（T-ACCESS-173：§1 响应信封与引擎结果类型的举例改执行器结果模型）；此前 2026-12-08（T-ACCESS-172：§7.4 bigint 十进制字符串策略去掉位值首例、§8.4.5/§8.4.6 重复判定示例换离位运算用例、文档治理去计数化保留项去掉「63 位掩码」）；此前 2026-12-06
 ---
 
 # 项目开发规范（PROJECT RULES）
@@ -65,7 +65,7 @@ example 快照 CSV 成功响应直接返回文件字节，失败仍沿用错误�
 
 > **禁止**直接将 `data` 设计为 `List`，必须包装为对象（如分页结构），保留扩展空间。
 
-响应信封 `R<T>` 与引擎内部查询结果（`DecisionResult`/`GrantSetResult`）职责不同，不合并类型；前者负责统一 HTTP 响应，后者承载鉴权结果。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 46 行）。
+响应信封 `R<T>` 与引擎内部查询结果（`DecisionOutcome`/`ResourceListResult` 等执行器结果）职责不同，不合并类型；前者负责统一 HTTP 响应，后者承载鉴权结果。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 46 行）。
 
 ### 1.2 业务错误码规范
 

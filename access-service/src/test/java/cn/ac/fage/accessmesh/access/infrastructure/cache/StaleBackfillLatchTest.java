@@ -236,30 +236,36 @@ class StaleBackfillLatchTest {
     }
 
     /**
-     * 场景：批量回填多个用户共享同一读取起点，全部条目只写剩余 TTL。
+     * 场景：批量回填多个条目共享同一读取起点，全部条目只写剩余 TTL（经 TypeResolutionServiceImpl.batchResolveTypeValuesCached）。
      */
     @Test
     void batchBackfill_shouldShareSingleReadStart() throws Exception {
+        var typeDefinitionMapper = mock(cn.ac.fage.accessmesh.access.type.mapper.TypeDefinitionMapper.class);
+        var typeResolutionService = new cn.ac.fage.accessmesh.access.engine.core.TypeResolutionServiceImpl(
+            typeDefinitionMapper, mock(AbstractUserMapper.class),
+            mock(cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper.class),
+            mock(cn.ac.fage.accessmesh.access.domain.mapper.BizDomainMapper.class),
+            abstractRoleMapper, mock(cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper.class),
+            cacheService);
         CountDownLatch dbReadStarted = new CountDownLatch(1);
         CountDownLatch invalidationDone = new CountDownLatch(1);
 
-        when(userRoleMapper.selectValidByUserIdsWithValidity(eq(TENANT_ID), org.mockito.ArgumentMatchers.<Long>anySet(), any(LocalDateTime.class)))
+        when(typeDefinitionMapper.selectByTypeKeyAndCodes(eq(TENANT_ID), eq("resource_type"), org.mockito.ArgumentMatchers.<String>anySet()))
             .thenAnswer(inv -> {
                 dbReadStarted.countDown();
                 invalidationDone.await(5, TimeUnit.SECONDS);
-                return List.of(role(10L, 20L), role(11L, 21L), role(12L, 22L));
+                return List.of(typeDef("T1", 1), typeDef("T2", 2), typeDef("T3", 3));
             });
-        when(abstractRoleMapper.selectEnabledIdsByIds(eq(TENANT_ID), org.mockito.ArgumentMatchers.<Long>anySet()))
-            .thenAnswer(inv -> new java.util.ArrayList<>((Set<Long>) inv.getArgument(1)));
 
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
             Future<?> read = executor.submit(() ->
-                subjectDomainService.batchResolveEffectiveRoles(TENANT_ID, Set.of(10L, 11L, 12L)));
+                typeResolutionService.batchResolveTypeValuesCached(TENANT_ID, "resource_type", Set.of("T1", "T2", "T3")));
 
             assertThat(dbReadStarted.await(5, TimeUnit.SECONDS)).isTrue();
             advanceMs(1_000);
-            cacheService.evictBatch(AccessCacheCatalog.EFFECTIVE_ROLES, TENANT_ID, Set.of(10L, 11L, 12L));
+            cacheService.evictBatch(AccessCacheCatalog.TYPE_VALUE, TENANT_ID,
+                Set.of("resource_type:T1", "resource_type:T2", "resource_type:T3"));
             advanceMs(2_000);
             invalidationDone.countDown();
             read.get(5, TimeUnit.SECONDS);
@@ -268,8 +274,18 @@ class StaleBackfillLatchTest {
         }
 
         // 批量全部条目共享读取起点（剩余 7s），任何条目都不得重新获得完整 10s
-        assertThat(l2Store.ttls.get(fullKey(10L))).isEqualTo(Duration.ofSeconds(7));
-        assertThat(l2Store.ttls.get(fullKey(11L))).isEqualTo(Duration.ofSeconds(7));
-        assertThat(l2Store.ttls.get(fullKey(12L))).isEqualTo(Duration.ofSeconds(7));
+        for (String code : List.of("T1", "T2", "T3")) {
+            String key = cn.ac.fage.accessmesh.common.cache.CacheKeyUtil.build(
+                TENANT_ID, AccessCacheCatalog.TYPE_VALUE.getCode(), "resource_type:" + code);
+            assertThat(l2Store.ttls.get(key)).isEqualTo(Duration.ofSeconds(7));
+        }
+    }
+
+    private static cn.ac.fage.accessmesh.access.type.entity.TypeDefinition typeDef(String code, int value) {
+        var td = new cn.ac.fage.accessmesh.access.type.entity.TypeDefinition();
+        td.setTypeKey("resource_type");
+        td.setTypeCode(code);
+        td.setTypeValue(value);
+        return td;
     }
 }

@@ -11,7 +11,7 @@ import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializatio
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
-import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompiler;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;

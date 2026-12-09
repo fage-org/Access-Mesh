@@ -4,19 +4,13 @@ import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.perm.common.util.BusinessKeyUtil;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveKey;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveRequest;
-import cn.ac.fage.accessmesh.access.engine.query.CallerContext;
-import cn.ac.fage.accessmesh.access.engine.query.Evaluation;
-import cn.ac.fage.accessmesh.access.engine.query.FactDetail;
-import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
-import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
-import cn.ac.fage.accessmesh.access.engine.query.ListGrantRead;
-import cn.ac.fage.accessmesh.access.engine.query.OutputSpec;
-import cn.ac.fage.accessmesh.access.engine.query.PresentationExpansion;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionEngine;
-import cn.ac.fage.accessmesh.access.engine.query.QueryItem;
-import cn.ac.fage.accessmesh.access.engine.query.QueryRequest;
-import cn.ac.fage.accessmesh.access.engine.query.ReadOptions;
-import cn.ac.fage.accessmesh.access.engine.query.User;
+import cn.ac.fage.accessmesh.access.engine.executor.RawFactsRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.RawFactsResult;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeAndResourceExecutor;
+import cn.ac.fage.accessmesh.access.engine.kernel.CollectionStatus;
+import cn.ac.fage.accessmesh.access.engine.kernel.ReadMode;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.User;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
 import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
@@ -27,7 +21,7 @@ import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
-import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -50,9 +44,9 @@ import java.util.stream.Collectors;
  * <p>
  * 实现权限授予相关的核心领域逻辑：
  * - 授权传递检查（canGrant验证）：操作者必须拥有该权限且canGrant=true才能授权给他人
- *   （T-PERM-057 第五套形态收编：授权事实经统一引擎 LIST 管线获取，不再直查
- *   role_resource_permission；T-PERM-091 起切新 execute：GRANT_LIST＋PRESERVE+SKIP＋FACTS、
- *   读来源 DATABASE（bypassPermSnapshot 直查不回填语义保持）；本服务只保留 canGrant
+ *   （T-PERM-057 第五套形态收编：授权事实经统一引擎获取，不再直查
+ *   role_resource_permission；T-ACCESS-173 起为 listRawFacts：只读取不评估、读来源固定
+ *   FRESH_DB（直查不回填语义保持）；本服务只保留 canGrant
  *   转授资格的领域判定——canGrant=true 且无条件挂载（20041 条件权限不可转授同源））
  * - 权限撤销：批量软删除权限并级联删除子权限
  * 自动授权由 AutoGrantMaterializationDomainService 在写入口同事务重算；本服务不承担依赖物化。
@@ -65,7 +59,7 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
     private static final Logger log = LoggerFactory.getLogger(PermissionGrantDomainServiceImpl.class);
 
     private final TypeResolutionService typeResolutionService;
-    private final QueryExecutionEngine queryEngine;
+    private final ScopeAndResourceExecutor scopes;
     private final OperationPermissionDomainService operationPermissionDomainService;
     private final RoleResourcePermissionMapper roleResourcePermissionMapper;
     private final TypeDefinitionDomainService typeDefinitionDomainService;
@@ -74,19 +68,19 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
      * 构造函数注入依赖服务
      *
      * @param typeResolutionService     类型解析服务
-     * @param queryEngine               统一查询执行器（授权事实唯一来源，T-PERM-091 起走新 execute）
+     * @param scopes                   范围与资源执行器（授权事实唯一来源）
      * @param operationPermissionDomainService 操作定义事实领域服务（目标操作与授予目录装载，非权限判定；Q-009 收敛注入）
      * @param roleResourcePermissionMapper 授权数据访问层（20040 reason 细分的租户级可转授行
      *                                     存在性查询，T-PERM-062；失败路径专用，不参与委托判定本身）
      * @param typeDefinitionDomainService 类型定义事实领域服务（reason 细分的自定义类型过滤，T-PERM-062；Q-009 收敛注入）
      */
     public PermissionGrantDomainServiceImpl(TypeResolutionService typeResolutionService,
-                                            QueryExecutionEngine queryEngine,
+                                            ScopeAndResourceExecutor scopes,
                                             OperationPermissionDomainService operationPermissionDomainService,
                                             RoleResourcePermissionMapper roleResourcePermissionMapper,
                                             TypeDefinitionDomainService typeDefinitionDomainService) {
         this.typeResolutionService = typeResolutionService;
-        this.queryEngine = queryEngine;
+        this.scopes = scopes;
         this.operationPermissionDomainService = operationPermissionDomainService;
         this.roleResourcePermissionMapper = roleResourcePermissionMapper;
         this.typeDefinitionDomainService = typeDefinitionDomainService;
@@ -124,8 +118,8 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
     /**
      * 批量检查授权权限（canGrant验证）
      * <p>
-     * 授权事实一次经新引擎 GRANT_LIST 管线拉取（T-PERM-091 迁新 execute；配置面口径
-     * PRESERVE+SKIP：不评估条件与条目互斥——转授资格看原始授权行），本方法内存完成
+     * 授权事实一次经范围与资源执行器按原始行读取（配置面口径：不评估条件与条目互斥——
+     * 转授资格看原始授权行；读取来源固定直查数据库），本方法内存完成
      * canGrant 领域判定：批量解析资源实体ID → 逐键匹配授权条目（位覆盖 covers）→
      * canGrant=true 且 conditionId=null（20041 同源：条件权限不可转授）。
      * 主体必须是权限域投影主体（{@code abstract_user.id}），禁止直接传 admin 域
@@ -161,23 +155,15 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
             return results;
         }
 
-        // 1. 授权事实：新引擎 GRANT_LIST 全量（T-PERM-091 迁新 execute；配置面口径=PRESERVE+SKIP
-        //    ——不评估条件/互斥，评估与否不影响 canGrant 判定：转授资格只认 canGrant=true 且
-        //    无条件挂载的原始行）。读来源 DATABASE：写校验面绕过 ROLE_PERM_SNAPSHOT（codex 四轮
-        //    P1）——直查恢复收编前新鲜度，撤权后 TTL 陈旧/旧读回填竞态可放行已撤销的转授资格（权限提升）
-        QueryItem grantItem = QueryItem.grantListFacts("canGrant", null, Evaluation.preserveSkip(),
-            new OutputSpec(FactDetail.KEPT, false, false, false, PresentationExpansion.NONE, Set.of(), false));
-        GrantSetResult permResult = (GrantSetResult) queryEngine.execute(new QueryRequest(tenantId,
-            new User(subjectId), CallerContext.of(null), new ReadOptions(ListGrantRead.DATABASE),
-            List.of(grantItem))).orderedResults().get(0);
-        List<GrantFact> operatorEntries = permResult.collectionStatus() == GrantSetResult.CollectionStatus.PRESENT
-            ? permResult.details().stageFacts().stream()
-                .flatMap(stage -> stage.retainedAfterEvaluation().stream()).toList()
-            : List.of();
+        // 1. 授权事实：按原始行读取，不评估条件/互斥（评估与否不影响 canGrant 判定：转授资格只认
+        //    canGrant=true 且无条件挂载的原始行）。读来源固定 FRESH_DB：写校验面绕过 ROLE_PERM_SNAPSHOT
+        //    （codex 四轮 P1）——直查保证新鲜度，撤权后 TTL 陈旧/旧读回填竞态可放行已撤销的转授资格（权限提升）
+        RawFactsResult rawFacts = scopes.listRawFacts(new RawFactsRequest(tenantId,
+            new User(subjectId), ReadMode.FRESH_DB));
+        List<GrantFact> operatorEntries = rawFacts.facts();
         if (operatorEntries.isEmpty()) {
             // reason 区分（异常消息运维归因通道）：无角色=NO_ROLE、有角色零授权行=NO_PERMISSION
-            String noEntryReason = permResult.collectionStatus() == GrantSetResult.CollectionStatus.NO_ROLE
-                ? "NO_ROLE" : "NO_PERMISSION";
+            String noEntryReason = rawFacts.status() == CollectionStatus.NO_ROLE ? "NO_ROLE" : "NO_PERMISSION";
             for (GrantCheckKey key : validPermissions) {
                 results.put(key, new GrantCheckResult(false, noEntryReason));
             }
@@ -336,7 +322,7 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
     // ===== 私有辅助方法 =====
 
     /**
-     * 评估单个权限的授权资格（T-PERM-057 收编后基于引擎 GrantFact 事实；T-PERM-091 迁新 execute）
+     * 评估单个权限的授权资格（T-PERM-057 收编后基于引擎 GrantFact 事实）
      * <p>
      * 根据预加载的数据评估操作者是否有canGrant权限。
      * 检查步骤：

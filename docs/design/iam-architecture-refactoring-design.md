@@ -3,7 +3,7 @@ doc_type: design
 title: AccessMesh 通用 IAM 架构重构方案
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-08（§6.1 预览请求口径订正：写明外层信封与内层请求的现状，T-ACCESS-174 改内层为预览专用请求记录且不返回 versionStale；同日 §4.1 角色全量缺失校准补集判定与 §4.2 single_assoc 收紧守卫，T-ACCESS-171、T-ACCESS-170；§6.2 预检管线分阶段抽离，T-ACCESS-175）；此前 2026-12-08（§4.1 落地口径：角色同步删除接入统一投影清理与取锁位置、单条 DELETE 有子拒绝，Q-095 角色版；§5.1 波及集取全部树后代与同步通道守卫边界写明，T-ACCESS-171）；此前 2026-12-07（§4.1/§5.1 落地口径：同步删除的取锁位置、授权回收共用授权事实门面方法、被删资源的 API 映射行随行软删、服务删除不清理 sync_metadata，T-ACCESS-171）；此前 2026-12-07（§6.2 落地口径回写：授权计划预检管线拆分与墓碑身份操作维度，T-ACCESS-171）；此前 2026-12-07（§4.1 落地口径回写：同步通道删除外部主体接入统一投影清理，Q-095，T-ACCESS-171）；此前 2026-12-07（§5.1 落地口径回写：统一资源删除入口与调用方、写入顺序、服务删除的依赖足迹清理，T-ACCESS-171）；此前 2026-12-07（§6.1 落地口径回写：授权版本表、list 同快照读取、条件递增先于预校验与全改权入口递增点；§4.1 目标侧授权的版本递增随授权事实门面同事务完成，T-ACCESS-171）；此前 2026-12-07（§4.1 补外部主体删除入口与调用方取锁要求，§4.3 澄清持 RESOURCE_ENTITY 锁后写低序表的前提；§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
+last_reviewed: 2026-12-09（§3 落地口径回写：共享内核＋三执行器取代单入口混批执行器、读取来源与评估口径按入口固定、query-scopes 两步同读快照，T-ACCESS-173）；此前 2026-12-08（§6.1 预览请求口径订正：写明外层信封与内层请求的现状，T-ACCESS-174 改内层为预览专用请求记录且不返回 versionStale；同日 §4.1 角色全量缺失校准补集判定与 §4.2 single_assoc 收紧守卫，T-ACCESS-171、T-ACCESS-170；§6.2 预检管线分阶段抽离，T-ACCESS-175）；此前 2026-12-08（§4.1 落地口径：角色同步删除接入统一投影清理与取锁位置、单条 DELETE 有子拒绝，Q-095 角色版；§5.1 波及集取全部树后代与同步通道守卫边界写明，T-ACCESS-171）；此前 2026-12-07（§4.1/§5.1 落地口径：同步删除的取锁位置、授权回收共用授权事实门面方法、被删资源的 API 映射行随行软删、服务删除不清理 sync_metadata，T-ACCESS-171）；此前 2026-12-07（§6.2 落地口径回写：授权计划预检管线拆分与墓碑身份操作维度，T-ACCESS-171）；此前 2026-12-07（§4.1 落地口径回写：同步通道删除外部主体接入统一投影清理，Q-095，T-ACCESS-171）；此前 2026-12-07（§5.1 落地口径回写：统一资源删除入口与调用方、写入顺序、服务删除的依赖足迹清理，T-ACCESS-171）；此前 2026-12-07（§6.1 落地口径回写：授权版本表、list 同快照读取、条件递增先于预校验与全改权入口递增点；§4.1 目标侧授权的版本递增随授权事实门面同事务完成，T-ACCESS-171）；此前 2026-12-07（§4.1 补外部主体删除入口与调用方取锁要求，§4.3 澄清持 RESOURCE_ENTITY 锁后写低序表的前提；§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
 ---
 
 # AccessMesh 通用 IAM 架构重构方案
@@ -26,7 +26,7 @@ last_reviewed: 2026-12-08（§6.1 预览请求口径订正：写明外层信封�
 
 - **DDL 唯一编辑源与测试基建**：`access-service/src/main/resources/db/migration/V1__init_schema.sql` 成为唯一权威 DDL 编辑源；原 [schema/access-service.sql](schema/access-service.sql) 在切换完成后改为指向 Flyway 迁移目录的索引说明（禁止双源手工维护）；同步切换 `ItInfra`、`AccessServiceSchemaPostgresTest`、`docs/ops/*`、`tools/*`、`e2e/*`、`docker-compose.yml`、`.github/workflows/ci.yml`。
 - **架构与工程规范**：[project-rules.md](project-rules.md)（§7.4 63 位大数字符串策略调整、§9.4 锁超时异常、§13.3 恢复零物理外键、RFC 6749 非 POST/JSON 协议例外登记）、[access-service-architecture.md](access-service-architecture.md)、[access-service-capability-structure.md](access-service-capability-structure.md)、[permission-center-v3.5-design.md](permission-center-v3.5-design.md)、[decision-registry.md](decision-registry.md)、[AGENTS.md](../../AGENTS.md)、[dto-field-coverage.md](dto-field-coverage.md)。
-- **契约与引擎**：[access-service-api-contract.md](access-service-api-contract.md)、[example-service-api-contract.md](example-service-api-contract.md)；[engine/implementation.md](engine/implementation.md) 中单入口查询执行器章节由 [§3](#module-2-engine) 显式取代，[engine/overview.md](engine/overview.md) 与 [engine/core-flows.md](engine/core-flows.md) 同步回写三执行器概念与调用链路。
+- **契约与引擎**：[access-service-api-contract.md](access-service-api-contract.md)、[example-service-api-contract.md](example-service-api-contract.md)；[engine/implementation.md](engine/implementation.md) 中单入口查询执行器章节已由 [§3](#module-2-engine) 取代（T-ACCESS-173 落地，该章已按共享内核＋三执行器重写），[engine/overview.md](engine/overview.md) 与 [engine/core-flows.md](engine/core-flows.md) 同步回写三执行器概念与调用链路。
 - **专题与前端设计**：[resource-association.md](resource-association.md)、[dependency-auto-grant.md](dependency-auto-grant.md)（非传递/互覆盖条款由 [§2.1](#s2-1-no-bitmask) 取代）、[default-org-tree-user-lifecycle.md](default-org-tree-user-lifecycle.md)、[tenant-lifecycle.md](tenant-lifecycle.md)（`Redis 即时门禁` 一节的单主 `run_id` 门禁由 [§8.4](#s8-4-tenant-gate) 取代）、[service-authentication.md](service-authentication.md)、[redis-transaction-locks.md](redis-transaction-locks.md)、[services/gateway.md](services/gateway.md)、[frontend/README.md](frontend/README.md)、[frontend/permission-grant.md](frontend/permission-grant.md)。
 - **公共代码、规则与技能**：`BusinessKeyUtil`（操作位键迁移）、架构测试（`QueryBoundaryArchitectureTest`、`AppServiceOperationLogCoverageTest` 等）、`.claude/rules/permission-coding-standards.md`、`.agents/skills/` 与 `.claude/skills/` 中的 `dual-layer-cache-framework` / `permission-query-pipeline`。
 
@@ -47,7 +47,7 @@ last_reviewed: 2026-12-08（§6.1 预览请求口径订正：写明外层信封�
      - 写入口（增/删操作蕴含边 API 与操作管理 UI）持 `RESOURCE_ENTITY` 锁串行执行：校验 `parent_op_id` 与 `implied_op_id` 属于同租户、同 `resource_type` 且均有效，并加载该类型全部边做迭代式判环，**禁止有向环（含双向互相覆盖）**。
   3. **种子映射口径**：现有预置操作种子按 `(binary_bit, inherit_mask)` 确定性展开为初始 `operation_implication` 边——所有原 `inherit_mask = 2`（指向 `VIEW`）的写操作（`UPDATE`、`DELETE`、`MANAGE`、`ENABLE`、`RESET_PASSWORD`、`ASSIGN`、`REVOKE`、岗位写操作等）均生成 `(op -> VIEW)` 边；原 `inherit_mask = 0` 的操作（`CREATE`、`VIEW`、`VIEW_POSITION`、`ACCESS`）无初始出边；租户新建自定义操作默认无出边，由管理员在操作管理页显式配置覆盖关系。
 - **传递闭包计算与取代声明**：
-  - 引擎 `OperationCatalog` 按资源类型加载操作定义与 `operation_implication` 边，在内存中一次性计算传递闭包，提供正向覆盖 `covers(opId) -> Set<Long>` 与反向命中 `coveredBy(targetOpId) -> Set<Long>`。
+  - 引擎 `OperationCatalog` 按资源类型加载操作定义与 `operation_implication` 边，在内存中一次性计算传递闭包，提供正向覆盖 `covers(opId) -> Set<Long>` 与反向命中 `covering(targetOpId) -> Set<Long>`（目录内部以 `coveredBy` 记录组件保存该反向映射）。
   - **显式取代声明**：操作覆盖语义调整为「**DAG 传递覆盖、写时禁环**」（如 `MANAGE → UPDATE → VIEW` 时持有 `MANAGE` 自动覆盖 `VIEW`），显式取代 [dependency-auto-grant.md](dependency-auto-grant.md#63-精确去重与互斥) 中非传递与相互覆盖约定，同步更新 `AutoGrantEngineContractPgIT` 对应断言。
 - **授权表与删除守卫**：
   - `role_resource_permission` 将 `granted_bits` 替换为 `operation_permission_id BIGINT NOT NULL`；查询 SQL 从 `(granted_bits & mask) != 0` 改为 `operation_permission_id IN (...)`（或 `= ANY(...)`），配联合索引恢复操作维度索引下推；同步迁移 `BusinessKeyUtil`、`OperationPermissionResp`、`RolePermissionItemResp` 等公开 DTO。
@@ -85,7 +85,7 @@ last_reviewed: 2026-12-08（§6.1 预览请求口径订正：写明外层信封�
 
 ### 3.1 共享内核 + 三执行器拆分
 
-参照 Google Zanzibar 与 AWS Verified Permissions（Cedar）的职责划分，**显式取代** [engine/implementation.md](engine/implementation.md) 中将点查、全量清单与网关准入合装于 `QueryExecutionEngine.execute(QueryRequest)` 的协议壳与混批校验矩阵，重组为「共享内核 + 三个语义专用执行器」：
+参照 Google Zanzibar 与 AWS Verified Permissions（Cedar）的职责划分，**显式取代** [engine/implementation.md](engine/implementation.md) 中将点查、全量清单与网关准入合装于 `QueryExecutionEngine.execute(QueryRequest)` 的协议壳与混批校验矩阵，重组为「共享内核 + 三个语义专用执行器」（已落地，T-ACCESS-173；落地口径见 [§3.4](#s3-4-engine-landing)）：
 
 ```text
                ┌──────────────────────────────────────────────┐
@@ -119,7 +119,7 @@ last_reviewed: 2026-12-08（§6.1 预览请求口径订正：写明外层信封�
    - 按语义拆分三个方法：
      - `listAccessibleResources(ResourceListRequest)`：返回经 `OperationCatalog` 传递闭包展开的有效操作集合、资源标识、`scopeAll`、`canGrant` 与可选树展开结果；
      - `queryScopes(ScopeRequest)`：返回父资源判定状态（空角色明确返回 `NO_PERMISSION`）与按范围类型分组的 `ScopeGroup`；**父权限校验与范围授权在同一次请求内强制同源读取**（同走 `ROLE_PERM_SNAPSHOT` 或同走 `FRESH_DB`），消除读源分裂；
-     - `listRawFacts(RawFactsRequest)`（内部用）：显式声明 `ReadMode`（如 `checkCanGrant` 强制 `FRESH_DB`）与是否评条件/互斥。
+     - `listRawFacts(RawFactsRequest)`（内部用）：只读取、不评估——`ReadMode` 必须显式声明（如 `checkCanGrant` 强制 `FRESH_DB`）；不提供「是否评条件/互斥」开关（原稿的该开关未落地，见 [§3.4](#s3-4-engine-landing)）。
 3. **`AdmissionExecutor`**（服务在线 `interfaceAdmission` 与网关快照构建）
    - 入口：`checkAdmission(AdmissionCheckRequest)` 与 `collectCandidates(AdmissionCandidatesRequest)`（按去重 `Set<TypeOperation>` 批量收集候选分支）。
    - 语义：配置完整性校验（20071）优先于 `NO_ROLE`；核验父子结构合法性；仅评估或保留可下推 CEL 条件（显式区分无条件、公共条件与内联条件，见 [§7.2](#s7-2-inline-condition)），跳过互斥与资源树闭包。
@@ -128,10 +128,20 @@ last_reviewed: 2026-12-08（§6.1 预览请求口径订正：写明外层信封�
 
 - 所有查询侧缓存统一收口在共享内核，写路径继续经 `@PermissionChange` 按目录失效：
   - `EFFECTIVE_ROLES`、`ROLE_MUTEX_RULE` → `SubjectResolver`
-  - `TYPE_VALUE`、`TYPE_CODE` → `TypeResolutionService`（单查与批量解析统一走缓存）
+  - `TYPE_VALUE`、`TYPE_CODE` → `TypeResolutionService`（单点查询与引擎查询路径批量解析 `batchResolveTypeValuesCached`/`batchResolveTypeCodesCached` 走缓存；普通 `batchResolveTypeValues`/`batchResolveTypeCodes` 维持 DB 新鲜读以保写锁新鲜度，见 Q-084 与 [§3.4](#s3-4-engine-landing)）
   - `CONDITION_RULES` → `PolicyEvaluator`
   - `ROLE_PERM_SNAPSHOT` → `FactStore`（仅 `ScopeAndResourceExecutor` 按 `ReadMode.CACHED_SNAPSHOT` 消费）
 - `DecisionExecutor` 与 `AdmissionExecutor` 授权行直接按 `(roleIds, operationPermissionIds, [resourceIds])` 精确查库；`AssociationFilter` 收口资源关系过滤逻辑。
+<a id="s3-4-engine-landing"></a>
+
+### 3.4 落地口径（T-ACCESS-173）
+
+- **包结构**：`engine.kernel` 承载共享内核（`EngineKernel` / `RunContext` 与六个组件）和各执行器共用的词汇类型；`engine.executor` 承载三个执行器及各自的强类型请求/结果；`engine.query` 只保留判定面薄门面 `QueryGate`。装配集中在 `EngineConfiguration`（内核一个 Bean，三个执行器各一个 Bean）。单入口混批执行器及其协议类型、混批校验矩阵整删，退役锁在 `QueryBoundaryArchitectureTest`。
+- **读取来源与评估口径在入口上固定**：`DecisionExecutor.check` 的授权行按「角色 × 操作 ID × 资源实体」分类型级与实例两个阶段精确查库（类型级阶段保留即短路，不执行实例阶段），主资源上下文的父权限判定同样取自该次请求的精确查库；`listAccessibleResources` 固定读 `ROLE_PERM_SNAPSHOT` 并完整评估（先条件、后权限互斥）；`listRawFacts` 只读取不评估，`ReadMode` 必须显式给出（唯一调用方 `checkCanGrant` 固定 `FRESH_DB`；本节原稿的「是否评条件/互斥」开关未落地——该调用方要的就是存储形态的原始行，保留开关只会把混批壳的可组合维度带回来）；`queryScopes` 的父权限判定与范围授权读取同一份授权清单，来源由请求的 `ReadMode` 指定。请求里没有可组合的「读哪里、评不评」开关。
+- **query-scopes 读取来源（2026-12-09 拍板）**：端点固定传 `ReadMode.CACHED_SNAPSHOT`，父权限判定与范围授权两步读同一份快照。撤权经事务提交后的缓存失效生效；广播丢失时存在最长一个快照 TTL（10s）的窗口，期间 `query-scopes` 仍返回范围而 `auth/check` 已返回拒绝。无角色与主资源权限判定未通过在执行器结果里分为 `NO_ROLE` / `NO_PERMISSION`，线格式上同为整体 `NO_PERMISSION` 加全 `DENIED` 分组；主体有角色但没有任何授权行时按主资源权限判定未通过处理。
+- **准入**：操作定义缺失的配置完整性校验（20071）先于 `NO_ROLE`；在线判定 `checkAdmission` 按当前环境评估本行条件，候选收集 `collectCandidates` 只核授权结构与条件规则可用性、完整保留条件身份；两者都不执行权限互斥与资源树闭包。条件求值经内核的 `ConditionEvaluator` 端口（现行实现为领域条件评估器），[§7.2](#s7-2-inline-condition) 的 CEL 可下推条件随 T-ACCESS-175 / T-ACCESS-176 落地，届时只替换该端口的实现 Bean。
+- **缓存收口**：`EFFECTIVE_ROLES` / `ROLE_MUTEX_RULE` 由 `SubjectResolver` 消费，`CONDITION_RULES` 由 `PolicyEvaluator` 消费，`ROLE_PERM_SNAPSHOT` 由 `FactStore` 消费；引擎查询路径上的类型码批量解析经 `FactStore` 调用缓存批量入口，能力包内的单点类型解析仍由 `TypeResolutionService` 读写 `TYPE_VALUE` / `TYPE_CODE`。查询侧缓存读取入口（含 `ROLE_PERM_SNAPSHOT`）只允许 `engine.kernel` 调用（架构测试缓存入口锁），查询缓存与请求内去重不再散落在执行器之外。
+- **执行框架**：每次调用经 `EngineKernel.execute` 打开一个运行态——结构校验零权限 I/O、固定评估时刻、调用方上下文边界先于任何权限读取、单次预算与观测线——结束时无论成败都输出冲突证据、执行摘要日志与终态指标后释放；运行中的技术故障包装为 `QueryExecutionException`，不伪装成拒绝或半批结果。
 
 ---
 

@@ -175,7 +175,7 @@ class RoleManageAppServiceTest {
     private AbstractRoleMapper abstractRoleMapper;
 
     @Mock
-    private QueryGate queryGate;  // 判定面门面（T-PERM-089 起唯一入口，内部走新 execute）
+    private QueryGate queryGate;  // 判定面门面（T-PERM-089 起唯一入口，内部经判定执行器 `DecisionExecutor`）
 
     @InjectMocks
     private RoleManageAppServiceImpl roleManageAppService;  // 被测单元（不 Mock）

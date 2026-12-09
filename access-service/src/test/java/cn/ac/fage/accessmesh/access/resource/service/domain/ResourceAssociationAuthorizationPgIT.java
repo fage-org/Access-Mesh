@@ -1,6 +1,26 @@
 package cn.ac.fage.accessmesh.access.resource.service.domain;
 
-import cn.ac.fage.accessmesh.access.engine.query.*;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionExecutor;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionTarget;
+import cn.ac.fage.accessmesh.access.engine.executor.ResourceListRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeAndResourceExecutor;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeResult.ScopeStatus;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeGroup;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeRequest;
+import cn.ac.fage.accessmesh.access.engine.kernel.ByCode;
+import cn.ac.fage.accessmesh.access.engine.kernel.ByEntityId;
+import cn.ac.fage.accessmesh.access.engine.kernel.CallerContext;
+import cn.ac.fage.accessmesh.access.engine.kernel.CollectionStatus;
+import cn.ac.fage.accessmesh.access.engine.kernel.DenyReason;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.ParentRequirement;
+import cn.ac.fage.accessmesh.access.engine.kernel.PresentationExpansion;
+import cn.ac.fage.accessmesh.access.engine.kernel.ReadMode;
+import cn.ac.fage.accessmesh.access.engine.kernel.ResourceRef;
+import cn.ac.fage.accessmesh.access.engine.kernel.TargetClause;
+import cn.ac.fage.accessmesh.access.engine.kernel.TypeOperation;
+import cn.ac.fage.accessmesh.access.engine.kernel.User;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
@@ -13,7 +33,6 @@ import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.perm.common.dto.req.ResourceEntitySyncReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.SyncVersionRef;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryScopesResp;
 import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,7 +69,8 @@ class ResourceAssociationAuthorizationPgIT {
         ItInfra.register(registry, ResourceAssociationAuthorizationPgIT.class);
     }
     @Autowired JdbcTemplate jdbc;
-    @Autowired QueryExecutionEngine engine;
+    @Autowired ScopeAndResourceExecutor scopes;
+    @Autowired DecisionExecutor decisions;
     @Autowired PermissionGrantAppService grants;
     @Autowired ResourceEntitySyncAppService sync;
     @Autowired CacheService cache;
@@ -123,43 +143,43 @@ class ResourceAssociationAuthorizationPgIT {
         permission(READER_ROLE, 9102, FA, "VIEW", pa, false);
         permission(READER_ROLE, 9102, FB, "VIEW", null, false);
         permission(READER_ROLE, 9103, X, "VIEW", null, false);
-        assertThat(scope(A, FIELD).items()).extracting(QueryScopesResp.ScopeItem::resourceCode).containsExactly("field-a");
-        assertThat(scope(B, FIELD).items()).extracting(QueryScopesResp.ScopeItem::resourceCode).containsExactly("field-b");
-        assertThat(scope(A, SCOPE).items()).extracting(QueryScopesResp.ScopeItem::resourceCode).containsExactly("region-x");
-        assertThat(scope(B, SCOPE).scopeMode()).isEqualTo(ScopeMode.DENIED);
+        assertThat(scope(A, FIELD).items()).extracting(ScopeGroup.ScopeItem::code).containsExactly("field-a");
+        assertThat(scope(B, FIELD).items()).extracting(ScopeGroup.ScopeItem::code).containsExactly("field-b");
+        assertThat(scope(A, SCOPE).items()).extracting(ScopeGroup.ScopeItem::code).containsExactly("region-x");
+        assertThat(scope(B, SCOPE).mode()).isEqualTo(ScopeMode.DENIED);
     }
 
     @Test void shouldProjectExclusiveAllAsCurrentOwnerInstancesAndKeepSharedAllMeaning() {
         permission(READER_ROLE, 9101, A, "VIEW", null, false);
         permission(READER_ROLE, 9102, null, "VIEW", null, false);
         permission(READER_ROLE, 9103, null, "VIEW", null, false);
-        assertThat(scope(A, FIELD).scopeMode()).isEqualTo(ScopeMode.INSTANCE);
-        assertThat(scope(A, FIELD).items()).extracting(QueryScopesResp.ScopeItem::resourceCode).containsExactly("field-a");
-        assertThat(scope(A, SCOPE).scopeMode()).isEqualTo(ScopeMode.ALL);
+        assertThat(scope(A, FIELD).mode()).isEqualTo(ScopeMode.INSTANCE);
+        assertThat(scope(A, FIELD).items()).extracting(ScopeGroup.ScopeItem::code).containsExactly("field-a");
+        assertThat(scope(A, SCOPE).mode()).isEqualTo(ScopeMode.ALL);
         jdbc.update("UPDATE resource_entity SET status=0 WHERE id=?", FA);
-        assertThat(scope(A, FIELD).scopeMode()).isEqualTo(ScopeMode.EMPTY);
+        assertThat(scope(A, FIELD).mode()).isEqualTo(ScopeMode.EMPTY);
         jdbc.update("UPDATE resource_entity SET status=0 WHERE id=?", A);
-        assertThat(scope(A, SCOPE).scopeMode()).isEqualTo(ScopeMode.DENIED);
+        assertThat(scope(A, SCOPE).mode()).isEqualTo(ScopeMode.DENIED);
     }
 
     @Test void shouldCheckAssociationsBeforeBroadGrantShortCircuitAndKeepClausePairing() {
         permission(READER_ROLE, 9102, null, "VIEW", null, false);
         var parent = parent(A);
-        var results = engine.execute(new QueryRequest(1L, new User(READER), CallerContext.of("127.0.0.1"), ReadOptions.defaults(), List.of(
+        var results = decisions.check(new DecisionRequest(1L, new User(READER), CallerContext.of("127.0.0.1"), List.of(
             decision("a", FIELD, "VIEW", new ByEntityId(FA), parent),
             decision("b", FIELD, "VIEW", new ByEntityId(FB), parent),
             decision("ghost", FIELD, "VIEW", new ByCode("ghost", "default", null), parent))));
-        assertThat(((DecisionResult) results.orderedResults().get(0)).outcome()).isEqualTo(DecisionResult.Decision.ALLOW);
-        assertThat(((DecisionResult) results.orderedResults().get(1)).outcome()).isEqualTo(DecisionResult.Decision.DENY);
-        assertThat(((DecisionResult) results.orderedResults().get(1)).reason()).isEqualTo(DecisionResult.Reason.RESOURCE_NOT_IN_PARENT_CONTEXT);
-        assertThat(((DecisionResult) results.orderedResults().get(2)).outcome()).isEqualTo(DecisionResult.Decision.DENY);
+        assertThat(results.outcome("a").allowed()).isTrue();
+        assertThat(results.outcome("b").allowed()).isFalse();
+        assertThat(results.outcome("b").reason()).isEqualTo(DenyReason.RESOURCE_NOT_IN_PARENT_CONTEXT);
+        assertThat(results.outcome("ghost").allowed()).isFalse();
         jdbc.update("DELETE FROM role_resource_permission WHERE abstract_role_id=? AND resource_type=9102", READER_ROLE);
         permission(READER_ROLE, 9102, null, "UPDATE", null, false);
-        var mixed = QueryItem.decision("mixed", new TargetSet(List.of(
+        var mixed = new DecisionTarget("mixed", List.of(
             new TargetClause(new TypeOperation(FIELD,"VIEW"), new ByEntityId(FA)),
-            new TargetClause(new TypeOperation(FIELD,"UPDATE"), new ByEntityId(FB))), Inheritance.SELF, TypeFallback.ALLOW, parent), OutputSpec.minimal());
-        assertThat(((DecisionResult) engine.execute(new QueryRequest(1L, new User(READER), CallerContext.of("127.0.0.1"), ReadOptions.defaults(), List.of(mixed)))
-            .orderedResults().getFirst()).outcome()).isEqualTo(DecisionResult.Decision.DENY);
+            new TargetClause(new TypeOperation(FIELD,"UPDATE"), new ByEntityId(FB))), false, parent, false);
+        assertThat(decisions.check(new DecisionRequest(1L, new User(READER), CallerContext.of("127.0.0.1"), List.of(mixed)))
+            .outcome("mixed").allowed()).isFalse();
     }
 
     @Test void shouldRejectWrongOwnerAndUnreferencedChildrenWithAtomicGrantPlan() {
@@ -185,7 +205,7 @@ class ResourceAssociationAuthorizationPgIT {
         long direct = permission(READER_ROLE,9103,X,"VIEW",null,false);
         long broad = permission(READER_ROLE,9103,null,"VIEW",null,false);
         long field = permission(READER_ROLE,9102,FA,"VIEW",pa,false);
-        assertThat(scope(A,SCOPE,ListGrantRead.ROLE_SNAPSHOT).scopeMode()).isEqualTo(ScopeMode.ALL);
+        assertThat(scope(A,SCOPE,ReadMode.CACHED_SNAPSHOT).mode()).isEqualTo(ScopeMode.ALL);
         new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
             publishReferences(List.of(),1);
             status.setRollbackOnly();
@@ -194,45 +214,41 @@ class ResourceAssociationAuthorizationPgIT {
         publishReferences(List.of(),1);
         assertThat(active(scoped)).isFalse(); assertThat(active(scopedAll)).isFalse();
         assertThat(List.of(other,sharedParent,direct,broad,field)).allSatisfy(id -> assertThat(active(id)).isTrue());
-        assertThat(scope(A,SCOPE).scopeMode()).isEqualTo(ScopeMode.DENIED);
+        assertThat(scope(A,SCOPE).mode()).isEqualTo(ScopeMode.DENIED);
         publishReferences(List.of(SCOPE),2);
         assertThat(active(scoped)).isFalse(); assertThat(active(scopedAll)).isFalse();
-        assertThat(scope(A,SCOPE).scopeMode()).isEqualTo(ScopeMode.ALL);
+        assertThat(scope(A,SCOPE).mode()).isEqualTo(ScopeMode.ALL);
     }
 
-    @Test void shouldKeepNoParentItemsIndependentInMixedRequests() {
-        permission(READER_ROLE,9102,null,"VIEW",null,false);
-        var output = new OutputSpec(FactDetail.RAW_AND_KEPT,true,true,false,PresentationExpansion.NONE,Set.of(),false);
-        var scoped = QueryItem.facts("scoped",new TargetSet(List.of(new TargetClause(new TypeOperation(FIELD,"VIEW"),new ByEntityId(FA))),
-            Inheritance.SELF,TypeFallback.ALLOW,parent(A)),Evaluation.full(),output);
-        var ordinary = QueryItem.facts("ordinary",new TargetSet(List.of(new TargetClause(new TypeOperation(FIELD,"VIEW"),new ByEntityId(FB))),
-            Inheritance.SELF,TypeFallback.ALLOW,null),Evaluation.full(),output);
-        var result = engine.execute(new QueryRequest(1L,new User(READER),CallerContext.of(null),ReadOptions.defaults(),List.of(scoped,ordinary)));
-        assertThat(((GrantSetResult)result.orderedResults().get(0)).details().descriptions().exclusiveScopes()).containsKey(9102);
-        var plain = (GrantSetResult)result.orderedResults().get(1);
-        assertThat(plain.collectionStatus()).isEqualTo(GrantSetResult.CollectionStatus.PRESENT);
-        assertThat(plain.details().descriptions().exclusiveScopes()).isEmpty();
+    /** 请求已按读取类型分开（T-ACCESS-173）：专属范围只在带主资源上下文的范围查询里准备，无主上下文的清单读取不携带。 */
+    @Test void shouldKeepParentlessListIndependentOfExclusiveScopePreparation() {
+        permission(READER_ROLE, 9101, A, "VIEW", null, false);
+        permission(READER_ROLE, 9102, null, "VIEW", null, false);
+        var plain = scopes.listAccessibleResources(new ResourceListRequest(1L,new User(READER),CallerContext.of(null),PresentationExpansion.NONE));
+        assertThat(plain.status()).isEqualTo(CollectionStatus.PRESENT);
+        assertThat(plain.descriptions().exclusiveScopes()).isEmpty();
+        var scoped = scopes.queryScopes(new ScopeRequest(1L,new User(READER),CallerContext.of(null),parent(A),
+            List.of(new TypeOperation(FIELD,"VIEW")),ReadMode.FRESH_DB));
+        assertThat(scoped.status()).isEqualTo(ScopeStatus.GRANTED);
+        assertThat(scoped.descriptions().exclusiveScopes()).containsKey(9102);
     }
 
-    @Test void shouldStopInheritedChecksAndPresentationAtForeignOrDisabledNodes() {
+    /** 判定面继承的祖先闭包在停用节点停止（带主上下文的清单展示面已随混合批事实项退役，T-ACCESS-173 只锁判定面）。 */
+    @Test void shouldStopInheritedChecksAtDisabledNodes() {
         permission(READER_ROLE,9101,A,"VIEW",null,false);
         permission(READER_ROLE,9102,FA,"VIEW",null,false);
         jdbc.update("UPDATE resource_entity SET parent_id=? WHERE id=?",FA,FB);
         jdbc.update("INSERT INTO resource_entity(id,tenant_id,resource_type,code,name,source_entity_id,parent_id) VALUES(63103,1,9102,'field-child','child','fc-id',?)",FB);
         jdbc.update("INSERT INTO resource_association(tenant_id,primary_resource_id,exclusive_resource_id) VALUES(1,?,63103)",A);
-        var inherited = QueryItem.decision("inherit",new TargetSet(List.of(new TargetClause(new TypeOperation(FIELD,"VIEW"),
-            new ByEntityId(63103L))),Inheritance.SELF_AND_ANCESTORS,TypeFallback.DISALLOW,parent(A)),OutputSpec.minimal());
-        assertThat(((DecisionResult) engine.execute(new QueryRequest(1L,new User(READER),CallerContext.of(null),ReadOptions.defaults(),
-            List.of(inherited))).orderedResults().getFirst()).outcome()).isEqualTo(DecisionResult.Decision.DENY);
-        var output = new OutputSpec(FactDetail.RAW_AND_KEPT,true,true,true,PresentationExpansion.BOTH,Set.of(),false);
-        var list = QueryItem.grantListFacts("tree",parent(A),Evaluation.full(),output);
-        var result = engine.execute(new QueryRequest(1L,new User(READER),CallerContext.of(null),new ReadOptions(ListGrantRead.DATABASE),List.of(list)));
-        assertThat(((GrantSetResult)result.orderedResults().getFirst()).details().presentation()).extracting(PresentationEntry::displayedEntityId)
-            .doesNotContain(FB,63103L);
+        var inherited = new DecisionTarget("inherit", List.of(new TargetClause(new TypeOperation(FIELD,"VIEW"),
+            new ByEntityId(63103L))), true, parent(A), false);
+        var request = new DecisionRequest(1L,new User(READER),CallerContext.of(null),List.of(inherited));
+        // 63103 与 FA 同为 FB 的子节点：FA 不是 63103 的祖先，FA 上的授权取不到
+        assertThat(decisions.check(request).outcome("inherit").allowed()).isFalse();
+        // FB 改挂到 FA 下并停用、归属改到 A：FA 已是 63103 的祖先，但祖先链在停用的 FB 停止
         jdbc.update("UPDATE resource_entity SET parent_id=?,status=0 WHERE id=?",FA,FB);
         jdbc.update("UPDATE resource_association SET primary_resource_id=? WHERE exclusive_resource_id=?",A,FB);
-        assertThat(((DecisionResult) engine.execute(new QueryRequest(1L,new User(READER),CallerContext.of(null),ReadOptions.defaults(),
-            List.of(inherited))).orderedResults().getFirst()).outcome()).isEqualTo(DecisionResult.Decision.DENY);
+        assertThat(decisions.check(request).outcome("inherit").allowed()).isFalse();
     }
 
     @Test void shouldFilterCachedInstanceFactsOnDisableAndDeleteOwnedGrantsOnPrimaryDeletion() {
@@ -240,9 +256,9 @@ class ResourceAssociationAuthorizationPgIT {
         long field = permission(READER_ROLE,9102,FA,"VIEW",pa,false);
         long region = permission(READER_ROLE,9103,X,"VIEW",pa,false);
         long shared = permission(READER_ROLE,9103,X,"VIEW",null,false);
-        assertThat(scope(A,FIELD,ListGrantRead.ROLE_SNAPSHOT).scopeMode()).isEqualTo(ScopeMode.INSTANCE);
+        assertThat(scope(A,FIELD,ReadMode.CACHED_SNAPSHOT).mode()).isEqualTo(ScopeMode.INSTANCE);
         jdbc.update("UPDATE resource_entity SET status=0 WHERE id=?",FA);
-        assertThat(scope(A,FIELD,ListGrantRead.ROLE_SNAPSHOT).scopeMode()).isEqualTo(ScopeMode.DENIED);
+        assertThat(scope(A,FIELD,ReadMode.CACHED_SNAPSHOT).mode()).isEqualTo(ScopeMode.DENIED);
         AccessRequestContext.bind(RequestContext.service(1L,SOURCE));
         var delete = new ResourceEntitySyncReq("DELETE",REPORT,"report-a","default",null,null,null,null,null,null,null,SOURCE,
             "report","a-id",new SyncVersionRef(LocalDateTime.of(2026,10,22,0,0),1L),null,null,null);
@@ -251,7 +267,7 @@ class ResourceAssociationAuthorizationPgIT {
         assertThat(active(shared)).isTrue();
         assertThat(jdbc.queryForObject("SELECT delete_flag=0 FROM resource_entity WHERE id=?",Boolean.class,FB)).isTrue();
         assertThat(jdbc.queryForObject("SELECT delete_flag=0 FROM resource_entity WHERE id=?",Boolean.class,FA)).isFalse();
-        assertThat(scope(A,FIELD,ListGrantRead.ROLE_SNAPSHOT).scopeMode()).isEqualTo(ScopeMode.DENIED);
+        assertThat(scope(A,FIELD,ReadMode.CACHED_SNAPSHOT).mode()).isEqualTo(ScopeMode.DENIED);
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -309,19 +325,17 @@ class ResourceAssociationAuthorizationPgIT {
     }
     private boolean active(long id) { return jdbc.queryForObject("SELECT delete_flag=0 FROM role_resource_permission WHERE id=?",Boolean.class,id); }
     private ParentRequirement parent(long id) { return new ParentRequirement(REPORT,new ByEntityId(id),Set.of("VIEW")); }
-    private QueryScopesResp.ScopeGroup scope(long parentId,String type) {
-        return scope(parentId,type,ListGrantRead.DATABASE);
+    /** 缺省直查数据库断言当前事实（快照陈旧窗口由 ExecutorPgIT 单独锁）；显式给来源的调用才读快照。 */
+    private ScopeGroup scope(long parentId,String type) {
+        return scope(parentId,type,ReadMode.FRESH_DB);
     }
-    private QueryScopesResp.ScopeGroup scope(long parentId,String type,ListGrantRead source) {
+    private ScopeGroup scope(long parentId,String type,ReadMode source) {
         TypeOperation requirement = new TypeOperation(type,"VIEW");
-        OutputSpec output = new OutputSpec(FactDetail.RAW_AND_KEPT,true,true,false,PresentationExpansion.NONE,Set.of(requirement),false);
-        var request = new QueryRequest(1L,new User(READER),CallerContext.of("127.0.0.1"),new ReadOptions(source),
-            List.of(QueryItem.grantListFacts("scope",parent(parentId),Evaluation.full(),output)));
-        return ScopeCoverageProjector.project((GrantSetResult) engine.execute(request).orderedResults().getFirst(),List.of(requirement)).getFirst();
+        return scopes.queryScopes(new ScopeRequest(1L,new User(READER),CallerContext.of("127.0.0.1"),parent(parentId),
+            List.of(requirement),source)).groups().getFirst();
     }
-    private QueryItem decision(String key,String type,String operation,ResourceRef resource,ParentRequirement parent) {
-        return QueryItem.decision(key,new TargetSet(List.of(new TargetClause(new TypeOperation(type,operation),resource)),
-            Inheritance.SELF,TypeFallback.ALLOW,parent),OutputSpec.minimal());
+    private DecisionTarget decision(String key,String type,String operation,ResourceRef resource,ParentRequirement parent) {
+        return new DecisionTarget(key, List.of(new TargetClause(new TypeOperation(type,operation),resource)), false, parent, false);
     }
     private ApplyGrantPlanReq.GrantRecordKey key(String type,String code) {
         return new ApplyGrantPlanReq.GrantRecordKey(type,code,"default","VIEW",ScopeMode.INSTANCE,null,null,false);

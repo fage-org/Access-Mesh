@@ -1,19 +1,15 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
-import cn.ac.fage.accessmesh.access.engine.query.ByCode;
-import cn.ac.fage.accessmesh.access.engine.query.CallerContext;
-import cn.ac.fage.accessmesh.access.engine.query.DecisionResult;
-import cn.ac.fage.accessmesh.access.engine.query.Inheritance;
-import cn.ac.fage.accessmesh.access.engine.query.OutputSpec;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionEngine;
-import cn.ac.fage.accessmesh.access.engine.query.QueryItem;
-import cn.ac.fage.accessmesh.access.engine.query.QueryRequest;
-import cn.ac.fage.accessmesh.access.engine.query.ReadOptions;
-import cn.ac.fage.accessmesh.access.engine.query.TargetClause;
-import cn.ac.fage.accessmesh.access.engine.query.TargetSet;
-import cn.ac.fage.accessmesh.access.engine.query.TypeFallback;
-import cn.ac.fage.accessmesh.access.engine.query.TypeOperation;
-import cn.ac.fage.accessmesh.access.engine.query.User;
+import cn.ac.fage.accessmesh.access.engine.kernel.ByCode;
+import cn.ac.fage.accessmesh.access.engine.kernel.CallerContext;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionExecutor;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionOutcome;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionTarget;
+import cn.ac.fage.accessmesh.access.engine.kernel.DenyReason;
+import cn.ac.fage.accessmesh.access.engine.kernel.TargetClause;
+import cn.ac.fage.accessmesh.access.engine.kernel.TypeOperation;
+import cn.ac.fage.accessmesh.access.engine.kernel.User;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionCheckAppService;
 import cn.ac.fage.accessmesh.access.engine.dto.BatchAuthCheckResp;
 import cn.ac.fage.accessmesh.perm.common.dto.req.AuthCheckReq;
@@ -22,10 +18,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
-import cn.ac.fage.accessmesh.access.engine.query.QueryEvidenceCapture;
+import cn.ac.fage.accessmesh.access.engine.executor.RawFactsRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeAndResourceExecutor;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.QueryEvidenceCapture;
+import cn.ac.fage.accessmesh.access.engine.kernel.ReadMode;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,12 +40,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>
  * PQ-01／PQ-06 反例复现与留证（设计 §1.2、§10.2 D01~D03／R01~R02；断言口径=锁当前行为，
  * 2026-09-25 拍板——缺陷断言今天绿，修复任务落地当天变红强制翻转）。
- * T-PERM-089 门面链改写：getDenied*／hasPermission* 断言改经 QueryGate（新 execute，
+ * T-PERM-089 门面链改写：getDenied*／hasPermission* 断言改经 QueryGate（判定面门面，
  * 断言与事实集保留）；批量对照极经 batchCheck 服务面（生产消费者）；
- * D02 共同集合锚直构 TargetSet 多 clause 单 item（check 族多编码目标的
+ * D02 共同集合锚直构多子句单目标（DecisionTarget——check 族多编码目标的
  * 共同集合形态——checkInterface 共同集合语义〔T-PERM-090〕的引擎契约先锚）；
  * ⑧ 互斥证据日志锁按新引擎 ConflictEvidence 形态改写（按 execution＋item＋stage＋ruleRef 聚合，
  * 独立目标分别计影响——不再合并为旧 (组,ruleId) 单行）。
+ * T-ACCESS-173：判定经判定执行器表达；R01/R02 的存活集观测点从旧判定角色解析入口
+ * （{@code resolveJudgementRoleIds}，已不在判定链路上）迁到范围与资源执行器的原始行读取——
+ * 主体解析（有效角色＋ROLE_MUTEX 双删）是三个执行器共用的内核组件，任一入口观测等价。
  * </p>
  * <ul>
  *   <li><b>PQ-01</b>（getDenied* 跨 item 判定）：
@@ -72,15 +74,20 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
     private static final int TYPE_D02 = 952;
     private static final int TYPE_D03 = 953;
     private static final int TYPE_D04 = 954;
+    /** R01/R02 存活集观测类型段（955/956）：各角色各持一条整类授权，授权行的角色集合即存活集 */
+    private static final int TYPE_R01 = 955;
+    private static final int TYPE_R02 = 956;
+    private static final String CODE_R01 = "R2BMX5";
+    private static final String CODE_R02 = "R2BMX6";
     private static final String CODE_D01 = "R2BMX1";
     private static final String CODE_D02 = "R2BMX2";
     private static final String CODE_D03 = "R2BMX3";
     private static final String CODE_D04 = "R2BMX4";
 
     @Autowired private QueryGate queryGate;
-    @Autowired private QueryExecutionEngine queryEngine;
+    @Autowired private DecisionExecutor decisions;
+    @Autowired private ScopeAndResourceExecutor scopes;
     @Autowired private PermissionCheckAppService checkAppService;
-    @Autowired private PermissionConflictDomainService conflictDomainService;
     @Autowired private JdbcTemplate jdbc;
     /** 执行一段判定并返回其输出的 CONFLICT_DETECTED 证据行（证据不落库，T-ACCESS-164）。 */
     private static List<String> evidenceOf(Runnable judgement) {
@@ -158,25 +165,22 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
         fx.insertPermRow(roleX, TYPE_D02, entityX, viewOp, false, null);
         fx.insertPermRow(roleY, TYPE_D02, entityY, updateOp, false, null);
 
-        // 新核心形态：单 item 的 TARGET_SET 多 clause＝一个共同候选集合（设计 §2.4——
-        // check 族多编码目标的共同集合语义；checkInterface〔T-PERM-090〕
-        // 的共同集合语义在引擎契约层先行锚定）。判定面继承关（check 族缺省）。
+        // 核心形态：单目标的多个子句＝一个共同候选集合（设计 §2.4——check 族多编码目标的
+        // 共同集合语义；checkInterface〔T-PERM-090〕的共同集合语义在执行器契约层先行锚定）。
+        // 判定面继承关（check 族缺省）。
         TypeOperation view = new TypeOperation(CODE_D02, "VIEW");
-        QueryItem item = QueryItem.decision("d02", new TargetSet(List.of(
-            new TargetClause(view, new ByCode("r2b-mx-x", null, null)),
-            new TargetClause(view, new ByCode("r2b-mx-y", null, null))),
-            Inheritance.SELF, TypeFallback.ALLOW, null), OutputSpec.minimal());
-        DecisionResult result = (DecisionResult) queryEngine.execute(new QueryRequest(
-            R2BaselineFixture.TENANT, new User(user), CallerContext.of(null),
-            ReadOptions.defaults(), List.of(item))).orderedResults().get(0);
+        DecisionOutcome outcome = decisions.check(new DecisionRequest(R2BaselineFixture.TENANT, new User(user),
+            CallerContext.of(null), List.of(new DecisionTarget("d02", List.of(
+                new TargetClause(view, new ByCode("r2b-mx-x", null, null)),
+                new TargetClause(view, new ByCode("r2b-mx-y", null, null))), false, null, false))))
+            .outcome("d02");
 
-        assertThat(result.outcome())
+        assertThat(outcome.allowed())
             .as("D02 正确语义锚：目标集合项内两端同场 → 共同集合拒绝（T-PERM-095 修复后仍须拒绝）")
-            .isEqualTo(DecisionResult.Decision.DENY);
-        assertThat(result.reason()).isEqualTo(DecisionResult.Reason.PERMISSION_CONFLICT);
+            .isFalse();
+        assertThat(outcome.reason()).isEqualTo(DenyReason.PERMISSION_CONFLICT);
     }
 
-    // ===== D03：同目标挂互斥两端 → 必须拒绝（正确语义锚，修复前后不变） =====
 
     @Test
     @DisplayName("D03 语义锚：同一实体挂 VIEW 行 + UPDATE 行（覆盖 VIEW）+ 互斥规则 → 单点/批量/getDenied 全拒")
@@ -276,6 +280,10 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
             "A", "B", "C", "D");
         Map<String, Long> graphB = seedChainedMutexRoles(fx, R2BaselineFixture.TENANT_R1B, "r01b",
             "B", "C", "D", "A");
+        fx.newType(TYPE_R01, CODE_R01);
+        long r01View = fx.insertOperation(TYPE_R01, "VIEW");
+        graphA.values().forEach(role -> grantObservationRow(R2BaselineFixture.TENANT_R1A, role, TYPE_R01, r01View));
+        graphB.values().forEach(role -> grantObservationRow(R2BaselineFixture.TENANT_R1B, role, TYPE_R01, r01View));
         fx.insertRoleMutexRule(R2BaselineFixture.TENANT_R1A, graphA.get("A"), graphA.get("B"));
         fx.insertRoleMutexRule(R2BaselineFixture.TENANT_R1A, graphA.get("B"), graphA.get("C"));
         fx.insertRoleMutexRule(R2BaselineFixture.TENANT_R1B, graphB.get("B"), graphB.get("C"));
@@ -289,10 +297,8 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
         long holderB = fx.insertUserWithRoles(R2BaselineFixture.TENANT_R1B, "r01b-holder",
             graphB.get("A"), graphB.get("B"), graphB.get("C"), graphB.get("D"));
 
-        Set<String> survivalA = labelsOf(conflictDomainService.resolveJudgementRoleIds(
-            R2BaselineFixture.TENANT_R1A, holderA), graphA);
-        Set<String> survivalB = labelsOf(conflictDomainService.resolveJudgementRoleIds(
-            R2BaselineFixture.TENANT_R1B, holderB), graphB);
+        Set<String> survivalA = labelsOf(judgementRoleIdsOf(R2BaselineFixture.TENANT_R1A, holderA), graphA);
+        Set<String> survivalB = labelsOf(judgementRoleIdsOf(R2BaselineFixture.TENANT_R1B, holderB), graphB);
 
         // S/H-D 终态锚（T-PERM-083，2026-09-26 翻转）：对原始集 {A,B,C,D} 一次算全部命中对
         // H={(A,B),(B,C)}、端点并集 D={A,B,C} 一次删净 → 两租户存活集均为「仅 D」。
@@ -319,13 +325,15 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
         R2BaselineFixture fx = fixture();
         Map<String, Long> graph = seedChainedMutexRoles(fx, R2BaselineFixture.TENANT_R2, "r02",
             "A", "B", "C", "D");
+        fx.newType(TYPE_R02, CODE_R02);
+        long r02View = fx.insertOperation(TYPE_R02, "VIEW");
+        graph.values().forEach(role -> grantObservationRow(R2BaselineFixture.TENANT_R2, role, TYPE_R02, r02View));
         long partialUser = fx.insertUserWithRoles(R2BaselineFixture.TENANT_R2, "r02-partial",
             graph.get("A"), graph.get("C"), graph.get("D"));   // 不持 B：各规则最多单端在场
         fx.insertRoleMutexRule(R2BaselineFixture.TENANT_R2, graph.get("A"), graph.get("B"));
         fx.insertRoleMutexRule(R2BaselineFixture.TENANT_R2, graph.get("B"), graph.get("C"));
 
-        Set<String> survival = labelsOf(conflictDomainService.resolveJudgementRoleIds(
-            R2BaselineFixture.TENANT_R2, partialUser), graph);
+        Set<String> survival = labelsOf(judgementRoleIdsOf(R2BaselineFixture.TENANT_R2, partialUser), graph);
 
         assertThat(survival)
             .as("R02 正确语义锚：两端不同场不触发、无传递冲突（T-PERM-083 修复后不变）")
@@ -342,6 +350,22 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
             roles.put(label, fx.insertRoleRow(tenantId, tag + "-" + label.toLowerCase()));
         }
         return roles;
+    }
+
+    /**
+     * 判定视角的存活角色：经范围与资源执行器读原始授权行（主体解析＝有效角色＋ROLE_MUTEX 双删），
+     * 授权行的角色集合即存活集（每个角色在观测类型上各持一条整类授权）。直查数据库，不受快照陈旧影响。
+     */
+    private Set<Long> judgementRoleIdsOf(long tenantId, long userId) {
+        return scopes.listRawFacts(new RawFactsRequest(tenantId, new User(userId),
+            ReadMode.FRESH_DB)).facts().stream().map(GrantFact::roleId).collect(Collectors.toSet());
+    }
+
+    /** 观测用整类授权行（租户随互斥图——夹具的授权行构造器固定租户 1，这里直插）。 */
+    private void grantObservationRow(long tenantId, long roleId, int typeValue, long operationId) {
+        jdbc.update("INSERT INTO role_resource_permission "
+            + "(tenant_id, abstract_role_id, resource_type, operation_permission_id, scope_all, grant_source) "
+            + "VALUES (?, ?, ?, ?, true, 'MANUAL')", tenantId, roleId, typeValue, operationId);
     }
 
     private static Set<String> labelsOf(Set<Long> roleIds, Map<String, Long> rolesByLabel) {

@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 本地权限门禁：经 QueryGate（新 execute）校验，不再 Feign 自调用。
+ * 本地权限门禁：经 QueryGate（判定面门面）校验，不再 Feign 自调用。
  * 门面接口形状保留（设计 §9.4），实现内部随 T-PERM-089 换新执行器；
  * 当前操作者解析与 SecurityException（安全拒绝）/技术错误（SystemException）分界保留。
  */
@@ -128,7 +128,7 @@ public class AdminPermissionValidatorImpl implements AdminPermissionValidator {
             throw new SecurityException("权限校验失败: 操作者主体不存在");
         }
         // T-PERM-042 评审 P2：单点门禁终态收敛到 hasPermissionByCode（forValidate 语义）；
-        // T-PERM-089：判定面换 QueryGate（新 execute），口径不变
+        // T-PERM-089：判定面换 QueryGate（判定面门面），口径不变
         if (!queryGate.hasPermissionByCode(tenantId, userId, resourceTypeCode, resourceCode, operationCode)) {
             log.warn("Permission denied: operatorId={}, resourceType={}, resourceCode={}, operation={}",
                 operatorId, resourceTypeCode, resourceCode, operationCode);

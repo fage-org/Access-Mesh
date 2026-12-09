@@ -6,7 +6,7 @@ domain: cross-service
 supersedes:
   - docs/design/permission-center/api-contract.md
   - docs/design/services/admin-service-api-contract.md
-last_reviewed: 2026-12-08（T-ACCESS-172：操作模型去位掩码——§11 授权条目以 operationPermissionId 取代 grantedBits，§12.1 操作定义模型/蕴含边增删查接口/操作删除全引用守卫/传递覆盖语义，§12.3 编译边与依赖响应改操作 ID，§19.10 声明落库形态，§25.4 准入目录核查收窄，§20.3 索引 20069 更名 OPERATION_REFERENCED 并新增 20083/20084）；此前 2026-12-08（T-ACCESS-171：外部角色同步删除接入统一投影清理与 DELETE 有子拒绝、类型删除共持 RESOURCE_ENTITY 锁、资源删除波及集与同步通道守卫边界；§12.1/§13/§19 导言/§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口软删被删资源的 API 映射行并递增准入快照配置代次、`service-config/remove` 不清理 `sync_metadata`；§12.1/§25.2 同步）；此前 2026-12-07（T-ACCESS-171：20075 墓碑孪生判定带操作维度）；此前 2026-12-07（T-ACCESS-171：外部主体同步删除接入统一投影清理；§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口——各通道删除同一资源得到同一业务结果、服务删除清理依赖发布足迹；§12.1/§12.2/§19.1/§19.8 同步）；此前 2026-12-07（T-ACCESS-171：授权版本乐观并发控制——list 与 apply-grant-plan 响应携带 grantVersion、请求必填 expectedGrantVersion、新增 20082 GRANT_VERSION_CONFLICT；§11.1/§11.2/§11.4/§11.4.1/§22.1 同步）；此前 2026-12-07（T-ACCESS-170：abstract-user/remove 同事务回收目标侧授权；菜单去投影与写接口门禁改类型级、成员关系 tree_config_id/single_assoc/主组织口径、GROUP_ROLE 退役与 PERSONAL 创建冻结、用户停用删除吊销会话）；此前 2026-12-07（T-ACCESS-169：类型强约束列、resource_type_relation、biz_domain_resource_type 与去物理外键，含停用来源非所有权更新放行、biz-domain update 成对校验与 type extraClear 允许清空定案）；此前 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
+last_reviewed: 2026-12-09（T-ACCESS-173：§15 运行时共同判定语义的消费点、§16.2 冲突证据输出点、§25.2 响应来源与 §25.3/§25.4 准入候选及读取来源表述改共享内核与执行器口径）；此前 2026-12-08（T-ACCESS-172：操作模型去位掩码——§11 授权条目以 operationPermissionId 取代 grantedBits，§12.1 操作定义模型/蕴含边增删查接口/操作删除全引用守卫/传递覆盖语义，§12.3 编译边与依赖响应改操作 ID，§19.10 声明落库形态，§25.4 准入目录核查收窄，§20.3 索引 20069 更名 OPERATION_REFERENCED 并新增 20083/20084）；此前 2026-12-08（T-ACCESS-171：外部角色同步删除接入统一投影清理与 DELETE 有子拒绝、类型删除共持 RESOURCE_ENTITY 锁、资源删除波及集与同步通道守卫边界；§12.1/§13/§19 导言/§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口软删被删资源的 API 映射行并递增准入快照配置代次、`service-config/remove` 不清理 `sync_metadata`；§12.1/§25.2 同步）；此前 2026-12-07（T-ACCESS-171：20075 墓碑孪生判定带操作维度）；此前 2026-12-07（T-ACCESS-171：外部主体同步删除接入统一投影清理；§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口——各通道删除同一资源得到同一业务结果、服务删除清理依赖发布足迹；§12.1/§12.2/§19.1/§19.8 同步）；此前 2026-12-07（T-ACCESS-171：授权版本乐观并发控制——list 与 apply-grant-plan 响应携带 grantVersion、请求必填 expectedGrantVersion、新增 20082 GRANT_VERSION_CONFLICT；§11.1/§11.2/§11.4/§11.4.1/§22.1 同步）；此前 2026-12-07（T-ACCESS-170：abstract-user/remove 同事务回收目标侧授权；菜单去投影与写接口门禁改类型级、成员关系 tree_config_id/single_assoc/主组织口径、GROUP_ROLE 退役与 PERSONAL 创建冻结、用户停用删除吊销会话）；此前 2026-12-07（T-ACCESS-169：类型强约束列、resource_type_relation、biz_domain_resource_type 与去物理外键，含停用来源非所有权更新放行、biz-domain update 成对校验与 type extraClear 允许清空定案）；此前 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
 ---
 
 # access-service API 契约总册
@@ -2103,7 +2103,7 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 - **门禁四档类型级**（2026-08-30 口径，经决策）：读 list/detail/detect = CONFLICT_RULE:VIEW、写 create/update/remove = CONFLICT_RULE:CREATE/UPDATE/DELETE，全部类型级（scope_all）——CONFLICT_RULE 无 resource_entity 实例投影，实例级授权无从配置，原「编码轨传内部 id」的实例级声称系 ID 空间错位已废弃（原与 CONDITION 同口径收窄；CONDITION 已随 T-PERM-048 落地实例投影与实例级写门禁，CONFLICT_RULE 维持类型级——投影如需另立任务）。remove 类型级全有或全无，幽灵 id 静默跳过（幂等，对齐 resource-entity/condition remove）。
 - **update 全量覆盖语义**（PUT）：`conflictType` 必填，按类型字段集全量覆盖、对侧字段强制 null（UpdateEntity 显式写列）；PERM_MUTEX 下 `resourceTypeValue` 显式传（null=清空"全部"）；对象对写库前规范化 first&lt;second（对齐 uk_conflict_rule_perm/role 唯一索引）；审计 updatedBy/updatedAt 随写。等价规则（同类型+同对象对双向+同 rtv）拒绝 **20032** `CONFLICT_RULE_DUPLICATE`（业务层预查 + DB 唯一约束兜底，NULLS NOT DISTINCT 覆盖 NULL 全局规则）。
 - **detect**（T-PERM-063 扩展双形态二选一）：**操作权限对**（`firstOperationPermissionId` + `secondOperationPermissionId`，PERM_MUTEX 场景——双向匹配（规则 (A,B) 对请求 (A,B)/(B,A) 均命中）；`resourceTypeValue` 可空过滤，`resource_type_value IS NULL` 的全局规则始终参与（schema「NULL=所有」语义，SQL 层保证））；**角色对**（`firstAbstractRoleId` + `secondAbstractRoleId`，ROLE_MUTEX 场景——立规前预检：回传持有窗口重叠（未过期原始持有候选，含禁用/未来持有）的用户清单，两端相同拒绝 VALIDATION_FAILED）。形态完整性 fail-closed：任一对字段出现即要求配对字段同现（半传拒绝），且两对恰现其一——违反拒绝 VALIDATION_FAILED。响应 `{conflictDetected, matchedRules[], conflictedUserIds[]}`——角色对形态 `conflictDetected` 以 `conflictedUserIds` 非空判定（非空 = create/update 该规则将被 20063 存量守卫拒绝），操作权限对形态 `conflictedUserIds` 恒空列表、`conflictDetected` 以 matchedRules 非空判定；纯查询无副作用。
-- **角色互斥三面守卫（T-PERM-063 落地，2026-09-12 三项用户拍板见 [历史定案原文](../archive/2026-09-26/decision-registry-before.md) 同日行）**：①**授予守卫**——`user-role/assign`、`batch-assign` 事务内校验「未过期原始持有候选」（T-PERM-075 U002 两项拍板 2026-09-22：未过期原始行 ∪ 本批未过期新增含禁用目标，闭区间口径 null=无限期、未来 valid_from 窗口同入、已过期不计；写守卫看原始候选不经运行时过滤），命中互斥对整批原子拒绝 **20062** `ROLE_MUTEX_ASSIGN_CONFLICT`；规则 DB 直查（不经 ROLE_MUTEX_RULE 缓存），新建规则即刻生效；并发双开两笔授予与「禁用角色绑定 vs 启用」竞态窗口接受（运行时双删兜底 fail-closed；角色启用动作不查存量互斥——启用保持全局性）。①′**sync 通道面守卫（T-PERM-064 补全）**——`user-role/sync`、`full-sync` 的 BIND 分支同款校验，冲突 item 按通道语义返回 `NON_RETRYABLE` + `reason=ROLE_MUTEX_CONFLICT`（见 §19.4）；规则面并拒绝 ORG/POSITION 角色对（VALIDATION_FAILED——结构角色由本地投影通道维护，规则面拒绝后投影通道结构性造不出违规；角色行缺失维持惰性规则语义）。②**存量守卫**——create/update 的 ROLE_MUTEX 分支写入前检查存量双持（T-PERM-075 口径扩展：收敛到未过期原始持有候选——禁用/未来持有同计，消除「绑定时拒、立规时放」双通道不一致；候选经 `findUserIdsByEffectiveRoles` 按直接绑定反查），非空拒绝 **20063** `ROLE_MUTEX_EXISTING_HOLDERS`（message 含用户 id 清单截断上限 20；同对重写幂等——系统干净时自然放行）；PERM_MUTEX 分支与 remove 不适用。③**运行时共同判定语义（T-PERM-075，2026-09-22）**——check/batch-check/validate/scope/getDenied*/菜单权限串/接口快照全部经 `resolveJudgementRoleIds` 消费互斥过滤后角色集（双删=两端同场同时失效，取代「快照专有过滤」形态）；双删命中输出 `CONFLICT_DETECTED` WARN 日志（T-ACCESS-164 起不再落库，格式与去重口径见 [§16.2](#contract-section-16-2)；对齐 PERM_MUTEX 先例；每「租户×用户×规则对」每 JVM 1 小时至多一条，Caffeine 有界去重，多实例独立记账；仅输出期异常回滚去重标记，判定线程同步输出、不占数据库连接）；规则变更沿 ROLE_MUTEX_RULE 10s TTL 收敛（空规则集也缓存防穿透），EFFECTIVE_ROLES 缓存维持过滤前语义。
+- **角色互斥三面守卫（T-PERM-063 落地，2026-09-12 三项用户拍板见 [历史定案原文](../archive/2026-09-26/decision-registry-before.md) 同日行）**：①**授予守卫**——`user-role/assign`、`batch-assign` 事务内校验「未过期原始持有候选」（T-PERM-075 U002 两项拍板 2026-09-22：未过期原始行 ∪ 本批未过期新增含禁用目标，闭区间口径 null=无限期、未来 valid_from 窗口同入、已过期不计；写守卫看原始候选不经运行时过滤），命中互斥对整批原子拒绝 **20062** `ROLE_MUTEX_ASSIGN_CONFLICT`；规则 DB 直查（不经 ROLE_MUTEX_RULE 缓存），新建规则即刻生效；并发双开两笔授予与「禁用角色绑定 vs 启用」竞态窗口接受（运行时双删兜底 fail-closed；角色启用动作不查存量互斥——启用保持全局性）。①′**sync 通道面守卫（T-PERM-064 补全）**——`user-role/sync`、`full-sync` 的 BIND 分支同款校验，冲突 item 按通道语义返回 `NON_RETRYABLE` + `reason=ROLE_MUTEX_CONFLICT`（见 §19.4）；规则面并拒绝 ORG/POSITION 角色对（VALIDATION_FAILED——结构角色由本地投影通道维护，规则面拒绝后投影通道结构性造不出违规；角色行缺失维持惰性规则语义）。②**存量守卫**——create/update 的 ROLE_MUTEX 分支写入前检查存量双持（T-PERM-075 口径扩展：收敛到未过期原始持有候选——禁用/未来持有同计，消除「绑定时拒、立规时放」双通道不一致；候选经 `findUserIdsByEffectiveRoles` 按直接绑定反查），非空拒绝 **20063** `ROLE_MUTEX_EXISTING_HOLDERS`（message 含用户 id 清单截断上限 20；同对重写幂等——系统干净时自然放行）；PERM_MUTEX 分支与 remove 不适用。③**运行时共同判定语义（T-PERM-075，2026-09-22；T-ACCESS-173 起由共享内核承载）**——check/batch-check/validate/scope/getDenied*/菜单权限串/接口快照全部消费共享内核主体解析给出的互斥过滤后角色集（`User` 主体＝有效角色解析＋角色互斥纯计算，三个执行器同源；双删=两端同场同时失效，取代「快照专有过滤」形态）；双删命中输出 `CONFLICT_DETECTED` WARN 日志（T-ACCESS-164 起不再落库，格式与去重口径见 [§16.2](#contract-section-16-2)；对齐 PERM_MUTEX 先例；每「租户×用户×规则对」每 JVM 1 小时至多一条，Caffeine 有界去重，多实例独立记账；仅输出期异常回滚去重标记，判定线程同步输出、不占数据库连接）；规则变更沿 ROLE_MUTEX_RULE 10s TTL 收敛（空规则集也缓存防穿透），EFFECTIVE_ROLES 缓存维持过滤前语义。
 - **ConflictRuleResp**：`{id, tenantId, conflictType, firstOperationPermissionId, secondOperationPermissionId, resourceTypeValue, firstAbstractRoleId, secondAbstractRoleId, description, createdAt, updatedAt}`——`updatedAt` 为本次补齐（entity 列本就存在）；description ≤512 列宽校验（create/update）。
 - **bootstrap 固定图**：CONFLICT_RULE:VIEW/CREATE/UPDATE/DELETE 四条类型级不可转授随本批补入（空库无授予起点死锁防护，同 DOMAIN/SERVICE 先例）；顺带补 CONDITION:CREATE/UPDATE/DELETE 三条（T-PERM-029 遗漏的同款缺口，读取无门禁故无 VIEW 条目）。
 
@@ -2122,13 +2122,13 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 <a id="contract-section-16-2"></a>
 ### 16.2 失败尝试与冲突证据的本地 WARN 日志
 
-原落租户审计表的失败尝试改为服务本地结构化 WARN 日志。它们是排障线索而非审计记录：不提供查询或导出接口，不承诺留存期限（由部署方的日志采集与轮转策略决定）。日志按尽力而为输出：`CONFLICT_DETECTED` 的两个输出点（引擎证据收集器、角色互斥双删日志）隔离日志后端异常；`LOGIN_FAILED`、`OAUTH2_FAILED`、`GATEWAY_DENY` 的输出调用，以及平台审计切面在审计写入失败后的告警，不做异常隔离，依赖日志框架默认吞掉 appender 自身的异常（三个服务的 `log4j2-spring.xml` 均为未设置 `ignoreExceptions` 的 Console appender）。把 appender 配置为抛异常时，这几处的日志故障会随当次业务请求返回。
+原落租户审计表的失败尝试改为服务本地结构化 WARN 日志。它们是排障线索而非审计记录：不提供查询或导出接口，不承诺留存期限（由部署方的日志采集与轮转策略决定）。日志按尽力而为输出：`CONFLICT_DETECTED` 的输出点（引擎证据收集器——T-ACCESS-173 起判定链路上的角色互斥命中也经它输出，与 PERM 规则冲突同一证据行格式）隔离日志后端异常；`LOGIN_FAILED`、`OAUTH2_FAILED`、`GATEWAY_DENY` 的输出调用，以及平台审计切面在审计写入失败后的告警，不做异常隔离，依赖日志框架默认吞掉 appender 自身的异常（三个服务的 `log4j2-spring.xml` 均为未设置 `ignoreExceptions` 的 Console appender）。把 appender 配置为抛异常时，这几处的日志故障会随当次业务请求返回。
 
 | 标记 | 输出位置 | 触发 | 字段 |
 |---|---|---|---|
 | `LOGIN_FAILED` | access-service | 租户密码登录被拒：验证码错误、用户不存在或密码错误、租户不可用或状态已变化、用户已停用、账号临时锁定；登录事务未正常完成时原因记 `登录事务未正常完成(<异常简单类名>)` | `tenantId, clientId, username, reason, clientIp, userAgent`；提交阶段的失败发生在登录事务入口之外，以 `tenantCode` 替代 `tenantId` |
 | `OAUTH2_FAILED` | access-service | OAuth2 令牌兑换/刷新被拒：client 未知或停用、secret 不匹配、授权码或刷新令牌无效/不匹配、redirect 或 PKCE 校验失败、凭据一次性消费后的租户门禁拒绝（原因记 `tenant gate rejected (<异常类名>)`：租户停用、会话代次失效或门禁不可用）等 | `tenantId, clientId, reason, clientIp, userAgent` |
-| `CONFLICT_DETECTED` | access-service | 查询引擎运行时互斥命中（PERM 规则冲突证据、角色互斥双删） | 证据行：`tenantId`、判定阶段、判定主体（`subjectUserId=<id>` 或 `subject=ROLES`）、规则对与受影响项摘要；角色互斥丢弃行：`tenantId, userId, roles` |
+| `CONFLICT_DETECTED` | access-service | 查询引擎运行时互斥命中（PERM 规则冲突证据、角色互斥双删） | 证据行：`tenantId`、判定阶段、判定主体（`subjectUserId=<id>` 或 `subject=ROLES`）、规则对与受影响项摘要（角色互斥与 PERM 规则冲突同一证据行格式） |
 | `GATEWAY_DENY` | gateway | 准入拒绝返回 403 | `requestId, tenantId, userId, serviceCode, method, path, reason, clientIp` |
 
 口径：
@@ -2398,6 +2398,7 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 - 主体/主资源未解析时 `reason` 填 `USER_NOT_FOUND` / `OBJECT_KEY_NOT_FOUND`，`scopeGroups` 为空。
 - `DIRECT` 范围权限来自当前主体有效角色下 `depend_on IS NULL` 的范围资源授权。
 - `DEPENDENT` 范围权限来自依赖已通过主权限的子权限授权（服务端内部按 `depend_on ∈ 已通过主权限行集合` 过滤），只在当前主资源上下文内生效；该集合不进线格式（T-API-002 裁剪，见下）。
+- **读取来源与一致性窗口（T-ACCESS-173，2026-12-09 拍板）**：主权限判定与范围授权两步在同一次请求内强制读取同一份 `ROLE_PERM_SNAPSHOT` 缓存快照（消除读源分裂）。撤权经 `@PermissionChange` 事务提交后失效广播生效；广播丢失时存在最长一个快照 TTL（10s）的陈旧窗口——期间 `query-scopes` 仍可能返回范围，而详情/写操作的 `auth/check`（精确查库）已返回拒绝。
 - 有效范围权限计算公式为 `effectiveScopes = DIRECT ∪ DEPENDENT`。
 - **分类键为 `(resourceTypeCode, operationCode)`**：每个请求的 `scopeResourceTypeCodes × scopeOperationCodes` 笛卡尔积对应一个 `scopeGroup`，各格独立判定 `scopeMode`。
 - 单格判定优先级：无覆盖该操作的权限 → `DENIED`；有权限但条件/互斥过滤后为空 → `EMPTY`；过滤后含全量范围条目 → `ALL`（`items` 为空，ALL 优先于 INSTANCE）；仅具体实例 → `INSTANCE`（`items` 去重列出有效实例）。
@@ -3433,7 +3434,7 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 }
 ```
 
-**响应**（AdmissionResult 对外投影，`finalCheckRequired` 恒 `true`——准入永不表示最终许可）：
+**响应**（准入执行器结果 `AdmissionCheckResult` 对外投影，`finalCheckRequired` 恒 `true`——准入永不表示最终许可）：
 
 ```json
 {
@@ -3505,14 +3506,14 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 - `depend_on` 只核结构：批量确认父行同租户、同角色、存在、未按现有规则失效、为合法主行且无嵌套非法结构。**只证明结构，不评父条件、不猜父操作、不伪造父 matchedPermissionIds**。候选标 `CONTEXT_DEFERRED`，业务必须传真实父上下文。
 - 来源语义：MANUAL／AUTO_DEP／AUTHORITY_ROOT 等来源按真实覆盖参与，无来源特权；不同条件／角色／来源的授权保持独立，存在一条无条件来源不能被另一条失败条件覆盖（OR 分支独立保留）。
 - 条件类型（日期、时间、IP 白／黑名单）在线评估；`gatewayEvaluable=false` 表示需要远端评估，不表示通过；条件缺失／停用／非法是不可用分支，不能变成无条件。
-- 准入 FACTS 批量核条件状态，已知坏条件行从保留事实排除并记录诊断；有效规则只保留身份，不按当前 IP／时间筛除。普通 GRANT_LIST 的 PRESERVE 不变（T-ACCESS-057，2026-09-27 确认）。
+- 准入候选收集（`AdmissionExecutor.collectCandidates`，网关快照构建）批量核条件规则的可用状态，已知坏条件行从候选中排除并记录诊断；有效规则只保留条件身份，不按当前 IP／时间筛除。不评估的原始行读取（`listRawFacts`）保持既有口径（T-ACCESS-057，2026-09-27 确认）。
 - 准入的冲突证据日志沿现有冲突事件范围，仅给实际产生的证据标注 `OPERATION_ADMISSION`（`CONFLICT_DETECTED` 日志的 `authorizationStage` 字段），不新增逐次成功／拒绝日志；结果/TRACE 不将未执行的 PERM_MUTEX 记为通过（T-ACCESS-057，2026-09-27 确认）。
 - 在相同事实版本、操作定义、时刻和可信环境下，最终同操作的合法访问不会仅因「没有类型级授权、不同实例冲突、网关没有父运行时上下文」被准入提前拒绝（时间边界和并发授撤另测，非跨进程一致性承诺）。
 
 <a id="contract-section-25-4"></a>
 ### 25.4 读取来源与新快照安全边界
 
-新 OPERATION_ADMISSION 的操作要求与覆盖定义**固定用新鲜数据库类型目录**（在线判定与快照构建同一算法、同一来源）：解析 required operation 及其覆盖操作（按蕴含边闭包，§12.1 操作覆盖语义）不从旧 GRANT_LIST 评估结果或旧网关快照推导（定案时的对照目录——L1 60 分钟／L2 120 分钟操作目录缓存——已随 T-PERM-113 退役，普通判定自此同口径新鲜库读）。事实中的授权／角色／条件仍按各自既有来源与失效边界（设计 §5.2 读取矩阵）。
+新 OPERATION_ADMISSION 的操作要求与覆盖定义**固定用新鲜数据库类型目录**（在线判定与快照构建同一算法、同一来源）：解析 required operation 及其覆盖操作（按蕴含边闭包，§12.1 操作覆盖语义）不从清单评估结果或旧网关快照推导（定案时的对照目录——L1 60 分钟／L2 120 分钟操作目录缓存——已随 T-PERM-113 退役，普通判定自此同口径新鲜库读）。事实中的授权／角色／条件仍按各自既有来源与失效边界（读取来源按执行器入口固定，见[引擎实现 §3](engine/implementation.md#permission-query)）。
 
 准入配置错误优先于 NO_ROLE：空角色集仍核查要求及新鲜操作目录，要求有效才返回 NO_ROLE。目录检查限于当前要求：启用映射缺操作引用、引用的操作不存在或编码为空、所属类型不可解析、引用为 API 类型操作时报 20071；与当前要求无关的操作缺失（绕过写入口守卫的存量脏数据）不牵连该要求（T-ACCESS-172 起操作以 ID 引用，不再有位值/掩码形状可损坏）。普通鉴权保持既有主体短路（T-ACCESS-057，2026-09-27 确认）。
 

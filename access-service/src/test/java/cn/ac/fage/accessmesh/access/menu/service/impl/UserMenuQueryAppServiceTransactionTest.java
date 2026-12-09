@@ -2,12 +2,12 @@ package cn.ac.fage.accessmesh.access.menu.service.impl;
 
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
-import cn.ac.fage.accessmesh.access.engine.query.EvaluationCoverage;
-import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionEngine;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionException;
+import cn.ac.fage.accessmesh.access.engine.executor.ResourceListResult;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeAndResourceExecutor;
+import cn.ac.fage.accessmesh.access.engine.kernel.CollectionStatus;
+import cn.ac.fage.accessmesh.access.engine.kernel.Descriptions;
+import cn.ac.fage.accessmesh.access.engine.kernel.QueryExecutionException;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
-import cn.ac.fage.accessmesh.access.engine.query.QueryResult;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionViewAppService;
 import cn.ac.fage.accessmesh.access.engine.service.impl.PermissionViewAppServiceImpl;
 import cn.ac.fage.accessmesh.access.engine.util.PermViewAssembler;
@@ -16,7 +16,6 @@ import cn.ac.fage.accessmesh.access.menu.dto.projection.MenuProjection;
 import cn.ac.fage.accessmesh.access.menu.dto.resp.UserMenuResp;
 import cn.ac.fage.accessmesh.access.menu.mapper.UserMenuQueryMapper;
 import cn.ac.fage.accessmesh.access.menu.service.UserMenuQueryAppService;
-import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionOwner;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterAll;
@@ -35,6 +34,7 @@ import javax.sql.DataSource;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -65,7 +65,7 @@ class UserMenuQueryAppServiceTransactionTest {
     private static UserMenuQueryMapper userMenuQueryMapper;
     private static SubjectDomainService subjectDomainService;
     private static TypeResolutionService typeResolutionService;
-    private static QueryExecutionEngine queryEngine;
+    private static ScopeAndResourceExecutor scopes;
 
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
@@ -99,13 +99,8 @@ class UserMenuQueryAppServiceTransactionTest {
         }
 
         @Bean
-        ResourceEntityMapper resourceEntityMapper() {
-            return mock(ResourceEntityMapper.class);
-        }
-
-        @Bean
-        QueryExecutionEngine queryEngine() {
-            return mock(QueryExecutionEngine.class);
+        ScopeAndResourceExecutor scopes() {
+            return mock(ScopeAndResourceExecutor.class);
         }
 
         @Bean
@@ -119,13 +114,11 @@ class UserMenuQueryAppServiceTransactionTest {
         }
 
         @Bean
-        PermissionViewAppService permissionViewAppService(ResourceEntityMapper resourceEntityMapper,
-                                                         TypeResolutionService typeResolutionService,
-                                                         QueryExecutionEngine queryEngine,
+        PermissionViewAppService permissionViewAppService(TypeResolutionService typeResolutionService,
+                                                         ScopeAndResourceExecutor scopes,
                                                          QueryGate queryGate,
                                                          PermViewAssembler permViewAssembler) {
-            return new PermissionViewAppServiceImpl(resourceEntityMapper, typeResolutionService,
-                queryEngine, queryGate, permViewAssembler);
+            return new PermissionViewAppServiceImpl(typeResolutionService, scopes, queryGate, permViewAssembler);
         }
 
         @Bean
@@ -145,7 +138,7 @@ class UserMenuQueryAppServiceTransactionTest {
         userMenuQueryMapper = context.getBean(UserMenuQueryMapper.class);
         subjectDomainService = context.getBean(SubjectDomainService.class);
         typeResolutionService = context.getBean(TypeResolutionService.class);
-        queryEngine = context.getBean(QueryExecutionEngine.class);
+        scopes = context.getBean(ScopeAndResourceExecutor.class);
     }
 
     @AfterAll
@@ -155,7 +148,7 @@ class UserMenuQueryAppServiceTransactionTest {
 
     @BeforeEach
     void resetCollaborators() {
-        reset(userMenuQueryMapper, subjectDomainService, typeResolutionService, queryEngine);
+        reset(userMenuQueryMapper, subjectDomainService, typeResolutionService, scopes);
         TenantContextHolder.setTenantId(TENANT);
         when(userMenuQueryMapper.selectMenus(TENANT)).thenReturn(List.of(
             new MenuProjection(1L, null, "MENU", "首页", "/welcome", "ep/home-filled", 0, 1, null, null),
@@ -172,7 +165,7 @@ class UserMenuQueryAppServiceTransactionTest {
     void shouldPropagateOriginalFailure_whenPermissionCodesReadFails() {
         QueryExecutionException failure = stubProjectedUser();
 
-        when(queryEngine.execute(any())).thenThrow(failure);
+        when(scopes.listAccessibleResources(any())).thenThrow(failure);
 
         assertThatThrownBy(() -> userMenuQueryService.buildUserMenuTree(USER)).isSameAs(failure);
     }
@@ -182,7 +175,7 @@ class UserMenuQueryAppServiceTransactionTest {
     void shouldPropagateOriginalFailure_whenResourceAccessReadFailsAfterPermissionCodesSucceed() {
         QueryExecutionException failure = stubProjectedUser();
 
-        when(queryEngine.execute(any()))
+        when(scopes.listAccessibleResources(any()))
             .thenAnswer(ignored -> noRoleResult())
             .thenThrow(failure);
 
@@ -194,7 +187,7 @@ class UserMenuQueryAppServiceTransactionTest {
     void shouldPropagateOriginalFailure_whenPermissionCodesReadFailsOnRolesAndPermissionsEntry() {
         QueryExecutionException failure = stubProjectedUser();
 
-        when(queryEngine.execute(any())).thenThrow(failure);
+        when(scopes.listAccessibleResources(any())).thenThrow(failure);
 
         assertThatThrownBy(() -> userMenuQueryService.loadUserRolesAndPermissions(USER)).isSameAs(failure);
     }
@@ -203,7 +196,7 @@ class UserMenuQueryAppServiceTransactionTest {
     @DisplayName("读取全部成功的路径经事务代理正常返回：无有效角色时只保留纯展示菜单")
     void shouldReturnPlainMenus_whenSubjectHasNoEffectiveRole() {
         stubProjectedUser();
-        when(queryEngine.execute(any())).thenAnswer(ignored -> noRoleResult());
+        when(scopes.listAccessibleResources(any())).thenAnswer(ignored -> noRoleResult());
 
         UserMenuResp result = userMenuQueryService.buildUserMenuTree(USER);
 
@@ -212,7 +205,7 @@ class UserMenuQueryAppServiceTransactionTest {
         assertThat(result.permissions()).isEmpty();
     }
 
-    /** 已投影主体：组织关系为空、角色投影为空，权限视图读取会进入引擎。 */
+    /** 已投影主体：组织关系为空、角色投影为空，权限视图读取会进入范围与资源执行器。 */
     private QueryExecutionException stubProjectedUser() {
         when(userMenuQueryMapper.selectUserOrgsByUserIds(TENANT, List.of(USER))).thenReturn(List.of());
         when(typeResolutionService.resolveUserId(TENANT, SUBJECT, "100")).thenReturn(ABSTRACT_USER);
@@ -221,11 +214,10 @@ class UserMenuQueryAppServiceTransactionTest {
         return new QueryExecutionException("权限查询执行技术故障: test", null);
     }
 
-    /** 引擎的「无有效角色」结果：权限视图返回空集合，不进入装配器。 */
-    private static QueryResult noRoleResult() {
-        GrantSetResult grantSet = new GrantSetResult("view", GrantSetResult.CollectionStatus.NO_ROLE,
-            mock(EvaluationCoverage.class), null);
-        return new QueryResult("exec-1", LocalDateTime.now(), List.of(grantSet));
+    /** 执行器的「无有效角色」结果：权限视图返回空集合，不进入装配器。 */
+    private static ResourceListResult noRoleResult() {
+        return new ResourceListResult("exec-1", LocalDateTime.now(), CollectionStatus.NO_ROLE, List.of(),
+            List.of(), List.of(), Descriptions.empty(), Map.of());
     }
 
     private static List<String> leafPaths(List<UserMenuResp.MenuRouteItem> items) {

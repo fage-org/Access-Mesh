@@ -233,6 +233,86 @@ class TypeResolutionServiceImplTest {
         assertEquals(100L, service.resolveResourceId(1L, "MANAGED", "sys:user", " BIZ ", null));
     }
 
+    @Test
+    @DisplayName("batchResolveTypeValuesCached：缓存全命中时零 DB 查询、零回填、不取读取令牌")
+    void batchResolveTypeValuesCachedShouldSkipDbWhenAllCached() {
+        when(cacheService.getBatch(
+            cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.TYPE_VALUE,
+            1L, Set.of("resource_type:REPORT", "resource_type:USER")))
+            .thenReturn(Map.of(
+                "resource_type:REPORT", Map.of("REPORT", 1),
+                "resource_type:USER", Map.of("USER", 2)));
+
+        Map<String, Integer> result = service.batchResolveTypeValuesCached(1L, "resource_type", Set.of("REPORT", "USER"));
+
+        assertEquals(Map.of("REPORT", 1, "USER", 2), result);
+        verify(typeDefinitionMapper, never()).selectByTypeKeyAndCodes(anyLong(), any(), any());
+        verify(cacheService, never()).beginRead(any());
+        verify(cacheService, never()).putBatch(any(cn.ac.fage.accessmesh.common.cache.CacheReadToken.class), anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("batchResolveTypeValuesCached：部分 miss 仅回源缺失码，按读取令牌回填且不缓存未知码")
+    void batchResolveTypeValuesCachedShouldBackfillOnlyMissingFoundCodesWithReadToken() {
+        when(cacheService.getBatch(
+            cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.TYPE_VALUE,
+            1L, Set.of("resource_type:REPORT", "resource_type:USER", "resource_type:GHOST")))
+            .thenReturn(Map.of("resource_type:REPORT", Map.of("REPORT", 1)));
+        TypeDefinition userDef = new TypeDefinition();
+        userDef.setTypeKey("resource_type");
+        userDef.setTypeCode("USER");
+        userDef.setTypeValue(2);
+        when(typeDefinitionMapper.selectByTypeKeyAndCodes(1L, "resource_type", Set.of("USER", "GHOST")))
+            .thenReturn(List.of(userDef));
+
+        Map<String, Integer> result = service.batchResolveTypeValuesCached(
+            1L, "resource_type", Set.of("REPORT", "USER", "GHOST"));
+
+        assertEquals(Map.of("REPORT", 1, "USER", 2), result);
+        var tokenCaptor = org.mockito.ArgumentCaptor.forClass(
+            cn.ac.fage.accessmesh.common.cache.CacheReadToken.class);
+        verify(cacheService).putBatch(tokenCaptor.capture(), eq(1L),
+            eq(Map.of("resource_type:USER", Map.of("USER", 2))));
+        assertEquals(cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.TYPE_VALUE,
+            tokenCaptor.getValue().catalog());
+    }
+
+    @Test
+    @DisplayName("batchResolveTypeCodesCached：部分 miss 仅回源缺失值，按读取令牌回填且不缓存未知值")
+    void batchResolveTypeCodesCachedShouldBackfillOnlyMissingFoundValuesWithReadToken() {
+        when(cacheService.getBatch(
+            cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.TYPE_CODE,
+            1L, Set.of("resource_type:1", "resource_type:2", "resource_type:99")))
+            .thenReturn(Map.of("resource_type:1", "REPORT"));
+        TypeDefinition userDef = new TypeDefinition();
+        userDef.setTypeKey("resource_type");
+        userDef.setTypeCode("USER");
+        userDef.setTypeValue(2);
+        when(typeDefinitionMapper.selectByTypeKeyAndValues(1L, "resource_type", Set.of(2, 99)))
+            .thenReturn(List.of(userDef));
+
+        Map<Integer, String> result = service.batchResolveTypeCodesCached(1L, "resource_type", Set.of(1, 2, 99));
+
+        assertEquals(Map.of(1, "REPORT", 2, "USER"), result);
+        var tokenCaptor = org.mockito.ArgumentCaptor.forClass(
+            cn.ac.fage.accessmesh.common.cache.CacheReadToken.class);
+        verify(cacheService).putBatch(tokenCaptor.capture(), eq(1L), eq(Map.of("resource_type:2", "USER")));
+        assertEquals(cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog.TYPE_CODE,
+            tokenCaptor.getValue().catalog());
+    }
+
+    @Test
+    @DisplayName("batchResolveTypeValuesCached / batchResolveTypeCodesCached：空集零缓存零 DB")
+    void batchResolveCachedShouldReturnEmptyOnNullOrEmptyInput() {
+        assertEquals(Map.of(), service.batchResolveTypeValuesCached(1L, "resource_type", null));
+        assertEquals(Map.of(), service.batchResolveTypeValuesCached(1L, "resource_type", Set.of()));
+        assertEquals(Map.of(), service.batchResolveTypeCodesCached(1L, "resource_type", null));
+        assertEquals(Map.of(), service.batchResolveTypeCodesCached(1L, "resource_type", Set.of()));
+        verify(cacheService, never()).getBatch(any(), anyLong(), any());
+        verify(typeDefinitionMapper, never()).selectByTypeKeyAndCodes(anyLong(), any(), any());
+        verify(typeDefinitionMapper, never()).selectByTypeKeyAndValues(anyLong(), any(), any());
+    }
+
     private ResourceEntity resourceRow(Long id, String code, String codeType) {
         ResourceEntity entity = new ResourceEntity();
         entity.setId(id);

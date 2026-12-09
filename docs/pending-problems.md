@@ -1,8 +1,8 @@
 ---
 doc_type: problems
 title: 待解决问题清单
-counter: Q-098           # 已分配最大问题号；分配后冻结，不复用不重排
-last_updated: 2026-12-08
+counter: Q-099           # 已分配最大问题号；分配后冻结，不复用不重排
+last_updated: 2026-12-09
 ---
 
 # 待解决问题清单（pending problems）
@@ -150,9 +150,9 @@ last_updated: 2026-12-08
 
 **现象与证据**：`PermissionQueryAppServiceImpl.queryResources` 先按覆盖关系匹配授权行（`opMatch`：授权操作覆盖请求操作即命中），再组装条目的 `operations`——只取授权行直接授予的操作码（`grantedOperationCode`，注释写明不展开覆盖），并再按请求操作码过滤一遍；过滤后为空且请求带了操作码时整条丢弃。推导示例（按代码推导，未做运行时复现）：主体在资源 R 上只有 `UPDATE` 授权，类型上有 `UPDATE → VIEW` 蕴含边。`auth/check`（R，VIEW）为允许；`auth/query-resources`（`operationCodes=[VIEW]`）的结果里没有 R；不传 `operationCodes` 时 R 出现且 `operations=["UPDATE"]`。
 
-**影响与边界**：清单面与判定面口径不一致——调用方按被覆盖的操作查「能访问哪些资源」会漏掉靠覆盖关系取得该操作的条目。管理面典型用法是按 `MANAGE` 查询且授权行直接授予的就是 `MANAGE`，所以现有调用不暴露。契约总册 §18.5 没有定义 `operationCodes` 过滤与 `operations` 输出对覆盖关系的口径。`auth/query-resources` 的执行器接管归 T-ACCESS-173（范围是引擎拆解，不含本语义）。
+**影响与边界**：清单面与判定面口径不一致——调用方按被覆盖的操作查「能访问哪些资源」会漏掉靠覆盖关系取得该操作的条目。管理面典型用法是按 `MANAGE` 查询且授权行直接授予的就是 `MANAGE`，所以现有调用不暴露。契约总册 §18.5 没有定义 `operationCodes` 过滤与 `operations` 输出对覆盖关系的口径。`auth/query-resources` 的路径已由 T-ACCESS-173 交范围与资源执行器接管（行为原样保留；该卡范围是引擎拆解，不含本语义）。
 
-**设想方向（未定案）**：`operations` 改为输出「请求操作码中被该授权覆盖的那些」，与匹配口径对齐；或维持只列直接操作码、把匹配改成精确相等。两种都不改线格式，差别只在条目是否出现。可在 T-ACCESS-173 接管该路径时一并定。
+**设想方向（未定案）**：`operations` 改为输出「请求操作码中被该授权覆盖的那些」，与匹配口径对齐；或维持只列直接操作码、把匹配改成精确相等。两种都不改线格式，差别只在条目是否出现。T-ACCESS-173 接管该路径时未定，仍待单独决策。
 
 ## 已收敛（含合并索引；详情在关联问题/任务或历史来源）
 
@@ -160,6 +160,7 @@ last_updated: 2026-12-08
 
 | Q-ID | 标题 | 收敛形态 | 关联 | 收敛日期 |
 |---|---|---|---|---|
+| <a id="q-099"></a>Q-099 | 引擎重写后遗留的零调用领域方法（判定角色集入口、批量有效角色、关联后代闭包） | 已清理（2026-12-09 随 T-ACCESS-173 收敛）：删除 `PermissionConflictDomainService.resolveJudgementRoleIds`/`filterRoleMutex`（含去重日志包装）、`SubjectDomainService.batchResolveEffectiveRoles` 与 `ResourceAssociationDomainService.relatedDescendantClosures`（含 `ResourceEntityMapper.selectRelatedAncestorClosures` 的 `descendants` 分支），锚定用例迁移到 `computeRoleMutex` / `resolveEffectiveRoles` / `batchResolveTypeValuesCached` | [T-ACCESS-173](tasks/T-ACCESS-173.md) | 2026-12-09 |
 | <a id="q-095"></a>Q-095 | 同步通道删除外部主体后，USER 投影行、角色绑定与目标侧授权行不随之清理（含外部角色同步同款缺口） | 已修复（2026-12-08 随 T-ACCESS-171 收敛）：外部主体与外部角色的单条 `DELETE` 与全量缺失差异校准经统一投影清理，与管理入口删除同一清理结果；只有真正删除时才取 RESOURCE_ENTITY 锁 | [T-ACCESS-171](tasks/T-ACCESS-171.md) | 2026-12-08 |
 | <a id="q-094"></a>Q-094 | 默认组织树多关联收窄改根后，被移出范围留有指向默认树的关系行 | 已修复（2026-12-07 随 T-ACCESS-170 实施，拒绝并返回 11019）：默认配置改根在归属损失判定之后同受成员归属快照守卫约束，被移出范围上存在任一成员关系则拒绝 | [T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |
 | <a id="q-093"></a>Q-093 | 非默认组织树改根后 sys_user_org.tree_config_id 快照失配 | 已修复（2026-12-07 随 T-ACCESS-170 实施，拒绝并返回 11019）：非默认树改根后被移出范围上存在成员关系则拒绝，同类的「删除树下有成员的非默认树配置」一并拦截；默认树的同类场景见 [Q-094](#q-094) | [T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |

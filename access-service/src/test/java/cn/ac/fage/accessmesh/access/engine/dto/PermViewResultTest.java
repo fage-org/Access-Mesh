@@ -1,7 +1,7 @@
 package cn.ac.fage.accessmesh.access.engine.dto;
 
-import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
-import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.ResourceDescription;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.ResourceDescription;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

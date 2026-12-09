@@ -41,7 +41,6 @@ public interface ResourceAssociationDomainService {
     Map<Long, ResourceEntity> runtimeResources(Long tenantId, ResourceAssociationRuntime.Context context, Set<Long> ids);
     List<ResourceEntity> exclusiveScope(Long tenantId, ResourceAssociationRuntime.Context context, Set<Integer> values);
     Map<Long, Set<Long>> relatedAncestorClosures(Long tenantId, ResourceAssociationRuntime.Context context, Set<Long> ids);
-    Map<Long, Set<Long>> relatedDescendantClosures(Long tenantId, ResourceAssociationRuntime.Context context, Set<Long> ids);
     record GrantBinding(Integer parentType, Long parentId, Integer childType, Long childId) {}
     void validateGrantBindings(Long tenantId, List<GrantBinding> bindings);
 }

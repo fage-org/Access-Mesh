@@ -6,15 +6,13 @@ import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.infrastructure.cache.AccessCacheCatalog;
-import cn.ac.fage.accessmesh.access.engine.query.CallerContext;
-import cn.ac.fage.accessmesh.access.engine.query.Evaluation;
-import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
-import cn.ac.fage.accessmesh.access.engine.query.OutputSpec;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionEngine;
-import cn.ac.fage.accessmesh.access.engine.query.QueryItem;
-import cn.ac.fage.accessmesh.access.engine.query.QueryRequest;
-import cn.ac.fage.accessmesh.access.engine.query.ReadOptions;
-import cn.ac.fage.accessmesh.access.engine.query.User;
+import cn.ac.fage.accessmesh.access.engine.kernel.CallerContext;
+import cn.ac.fage.accessmesh.access.engine.executor.ResourceListRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.ResourceListResult;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeAndResourceExecutor;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.PresentationExpansion;
+import cn.ac.fage.accessmesh.access.engine.kernel.User;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
@@ -65,7 +63,7 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
     @Autowired
     private SubjectDomainService subjectDomainService;
     @Autowired
-    private QueryExecutionEngine queryEngine;
+    private ScopeAndResourceExecutor scopes;
     @Autowired
     private CacheService cacheService;
     @Autowired
@@ -136,13 +134,12 @@ class AuthorizationChangeInvalidationPgIT extends SharedPgItBase {
         assertThat(cacheService.getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, TENANT, Set.of(affectedUser)))
             .containsKey(affectedUser);
 
-        // 引擎视角＝GRANT_LIST＋EVALUATE/ENFORCE＋保留事实（视图面口径，T-PERM-091；
-        // T-PERM-092 起旧 forUserView 退役，直构 execute 重查回源后的新状态）
-        GrantSetResult afterRevoke = (GrantSetResult) queryEngine.execute(new QueryRequest(
-            TENANT, new User(affectedUser), CallerContext.of(null), ReadOptions.defaults(),
-            List.of(QueryItem.grantListFacts("view", null, Evaluation.full(), OutputSpec.kept()))))
-            .orderedResults().get(0);
-        assertThat(afterRevoke.details().matchedPermissionIds())
+        // 执行器视角＝评估后的可访问资源清单（视图面口径）：快照已被 afterCommit 失效，
+        // 重查回源拿到撤销后的新状态（无 P、有 P2）
+        ResourceListResult afterRevoke = scopes.listAccessibleResources(new ResourceListRequest(
+            TENANT, new User(affectedUser), CallerContext.of(null), PresentationExpansion.NONE));
+        assertThat(afterRevoke.retained())
+            .extracting(GrantFact::permissionId)
             .containsExactlyInAnyOrder(keptPermId)
             .doesNotContain(revokedPermId);
     }

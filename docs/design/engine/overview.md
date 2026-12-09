@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 概念模型
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-08   # 2026-12-08 T-ACCESS-172：Grant 存储行按操作 ID 表达；资源依赖节 source_operation_id/required_operation_ids 口径；此前 2026-12-07   # 2026-12-07 T-ACCESS-170：GROUP_ROLE 类型整体退役、PERSONAL 手工创建冻结；此前 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更日志节同步；此前 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
+last_reviewed: 2026-12-09   # 2026-12-09 T-ACCESS-173：鉴权与查询入口、分层架构、角色模型与缓存节改共享内核＋三执行器口径；此前 2026-12-08   # 2026-12-08 T-ACCESS-172：Grant 存储行按操作 ID 表达；资源依赖节 source_operation_id/required_operation_ids 口径；此前 2026-12-07   # 2026-12-07 T-ACCESS-170：GROUP_ROLE 类型整体退役、PERSONAL 手工创建冻结；此前 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更日志节同步；此前 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
 ---
 
 # Permission Center 概念模型
@@ -39,13 +39,13 @@ last_reviewed: 2026-12-08   # 2026-12-08 T-ACCESS-172：Grant 存储行按操作
 
 ```
 Controller ──► AppService（调度层） ──► DomainService（领域层） ──► Mapper（数据访问）
-                                         ├── QueryGate / QueryExecutionEngine（判定面门面＋统一执行引擎）
+                                         ├── QueryGate（判定面门面）+ 三执行器 + 共享内核（统一鉴权引擎）
                                          └── AOP（@OperationLog：平台写入口失败/PENDING 审计切面，不属于引擎）
 ```
 
 - **Controller**：接收请求、解析 Header 中的 tenant/operator、将业务键（code）转换为内部 ID。
 - **AppService**（实现类，个数不在此维护）：调度/编排层，组合多个 DomainService 完成业务流程。每个 Service 按单一职责拆分（如 PermissionCheck/PermissionGrant 等）。
-- **DomainService**（领域服务接口，个数不在此维护）：领域逻辑层，封装可复用的业务规则（角色解析、条件评估、冲突过滤、类型解析、域分类、同步元数据、授权传递等）。统一权限查询引擎（`engine.query` 包，`QueryGate` 判定面门面 + `QueryExecutionEngine` 执行主体）是权限判定的唯一入口。
+- **DomainService**（领域服务接口，个数不在此维护）：领域逻辑层，封装可复用的业务规则（角色解析、条件评估、冲突过滤、类型解析、域分类、同步元数据、授权传递等）。统一权限查询引擎（`engine.kernel` 共享内核 + `engine.executor` 三个执行器 + `engine.query.QueryGate` 判定面门面，T-ACCESS-173）是权限判定的唯一入口。
 - **Mapper**（MyBatis-Flex 数据访问，个数不在此维护）：使用普通导入的 `*TableDef` 类名引用（禁止静态导入 APT 生成的 `*TableDef` 类；聚合 `Tables` 类本仓未生成，勿引用）。`RolePermEntryMapper` 是工具类（位于 `util` 包），负责 `RoleResourcePermission→RolePermEntry` 的转换。
 - **AOP**：`@OperationLog` 注解 + `OperationLogAspect` 切面只服务平台审计（T-ACCESS-164）：拦截三个平台写入口，在主事务结束后补记失败/PENDING 尝试；租户侧入口级操作日志已移除，引擎写入口不再标注。
 
@@ -61,7 +61,7 @@ Controller ──► AppService（调度层） ──► DomainService（领域�
 
 默认组织树是管理面的用户目录/身份池。权限面不判断某个组织树是否是默认树，也不直接管理用户生命周期；它只保存能力写编排层（原 access.application）在管理事实写入同一事务内维护的本地投影主体、资源、角色和授权事实（不再有跨服务同步链路；外部业务服务经 `/api/access/**/sync` 写入自有类型事实）。权限面的所有接口接受业务键（subjectTypeCode + subjectExternalId / resourceTypeCode + resourceCode / roleTypeCode + roleExternalId），内部通过 TypeResolutionService 解析为内部 ID。外部调用方不应存储或使用权限面的内部主键。
 
-用户有效角色由 `SubjectDomainService.resolveEffectiveRoles()` 统一解析（`EFFECTIVE_ROLES` 目录，L2_ONLY——Redis 10s → DB，无 L1 本地层），禁止在 Service 中直接查询 `user_role` 表或自己写角色解析逻辑。角色层级用于管理和分组，不默认表示权限继承。
+用户有效角色由 `SubjectDomainService.resolveEffectiveRoles()` 统一解析（`EFFECTIVE_ROLES` 目录，L2_ONLY——Redis 10s → DB，无 L1 本地层），禁止在 Service 中直接查询 `user_role` 表或自己写角色解析逻辑。权限查询侧经共享内核 `SubjectResolver` 消费（叠加角色互斥过滤），该读取入口只允许 `engine.kernel` 调用（T-ACCESS-173）。角色层级用于管理和分组，不默认表示权限继承。
 
 ## 资源与操作
 
@@ -114,7 +114,7 @@ effectiveScopes = DIRECT 直接范围权限 ∪ DEPENDENT 子权限范围权限
 
 ## 鉴权与查询入口
 
-所有权限查询统一经 `QueryExecutionEngine.execute(QueryRequest)` 执行（R2 终态，T-PERM-082~092；旧 `PermQueryEngine`/四旧 DTO 已删除 T-PERM-092）。引擎提供两层入口：
+所有权限查询统一经「共享内核 + 三个语义专用执行器」执行（T-ACCESS-173，[重构方案 §3](../iam-architecture-refactoring-design.md#module-2-engine)；旧 `PermQueryEngine`/四旧 DTO 已删除 T-PERM-092，单入口混批执行器已删除 T-ACCESS-173）。读取来源与是否评估在入口上焊死，请求里没有可组合的开关。引擎对业务代码暴露两层：
 
 **判定面门面 `QueryGate`（T-PERM-089 起业务层唯一入口，单目标/批量校验）：**
 
@@ -136,17 +136,17 @@ Set<Long> deniedEntityIds = queryGate.getDeniedEntityIds(tenantId, subjectId,
     ResourceTypeCode.RESOURCE, resourceEntityIds, OperationCode.DELETE);
 ```
 
-**复杂查询面（各 AppService/DomainService 适配层直构 `QueryRequest` 经 `execute`；目标选择封闭变体——TypeLevel 只消费 scopeAll / TargetSet 目标下推+判定面继承 / GRANT_LIST 按角色全量）：**
+**执行器（引擎 AppService/DomainService 适配层按用途调用，`engine.executor` 包）：**
 
-| 消费面 | 目标选择 | 说明                                            |
-| ----------------------------- | ---------- | ----------------------------------------------- |
-| check/batchCheck（T-PERM-089） | 无编码目标 TypeLevel / 有编码单 clause TargetSet | 运行时鉴权；判定面继承关 + `inheritMode("PARENT"/"BOTH")` 显式开（适配层 `inheritClosureOf` 解析） |
-| 操作准入 interfaceAdmission/快照（T-ACCESS-057~059，OPERATION_ADMISSION 选择） | OPERATION_ADMISSION | 网关路由准入候选（MAY_ENTER＋业务最终检查）；旧 checkInterface（TargetSet 共同集合）已随 T-ACCESS-062 退役 |
-| QueryGate 判定面（T-PERM-089） | TypeLevel / TargetSet | 管理面写门禁：条件评估拉平（自动装配 clientIp）+ 条目互斥 + 判定面继承开 |
-| queryScopes（T-PERM-090） | GRANT_LIST | 数据范围查询：`ParentRequirement` 主资源上下文经引擎执行 depend_on 过滤，条件/互斥评估在引擎；四态组装=ScopeCoverageProjector |
-| queryResources/快照/视图/转授（T-PERM-090/091） | GRANT_LIST | 用户视图/清单面：全量角色权限事实 + effectiveOperations 操作投影；树扩展经展示面展开 |
+| 执行器入口 | 消费面 | 读取与评估口径 |
+| --- | --- | --- |
+| `DecisionExecutor.check(DecisionRequest)` | check/batchCheck（T-PERM-089）与判定面门面：运行时鉴权 | 授权行精确查库；实例目标先判类型级授权、再判实例授权＋判定面继承；条件与互斥都评估；判定面继承默认关，check 族 `inheritMode` 显式开 |
+| `ScopeAndResourceExecutor.listAccessibleResources` | queryResources/权限码/菜单派生（T-PERM-090/091） | 读角色权限快照并完整评估；展示展开（`includeChildren`/`includeInherited`）只影响展示面 |
+| `ScopeAndResourceExecutor.queryScopes` | queryScopes（T-PERM-090） | 父权限判定与范围授权读同一份数据（端点固定读快照）；`ParentRequirement` 主资源上下文的 depend_on 过滤、条件/互斥评估与四态分组都在执行器 |
+| `ScopeAndResourceExecutor.listRawFacts` | 转授校验 checkCanGrant | 原始授权行、不评估；读取来源必须显式给出（转授校验直查数据库） |
+| `AdmissionExecutor.checkAdmission` / `collectCandidates` | 操作准入 interfaceAdmission/快照（T-ACCESS-057~059） | 网关路由准入候选（MAY_ENTER＋业务最终检查），配置故障校验优先于无角色；旧 checkInterface 已随 T-ACCESS-062 退役 |
 
-**两语义拆分（T-PERM-057）**：判定面继承（目标∪同类型祖先链入查询，改变 allowed/denied，管理面写门禁/读过滤面默认开）与展示面展开（查询后条目克隆 `grantSource=INHERITED`，不改变判定，清单面 `includeChildren`/`includeInherited` 归口）互不混用；条目互斥（PERM_MUTEX）引擎入参开关、角色互斥（ROLE_MUTEX）经 resolveJudgementRoleIds 在角色解析阶段统一过滤（T-PERM-075，2026-09-22——取代「不归引擎」旧定案；授权时校验沿 T-PERM-063）。
+**两语义拆分（T-PERM-057）**：判定面继承（目标∪同类型祖先链入查询，改变 allowed/denied，管理面写门禁/读过滤面默认开）与展示面展开（查询后为保留事实派生展示行，对外 `grantSource=INHERITED`，不改变判定，清单面 `includeChildren`/`includeInherited` 归口）互不混用；条目互斥（PERM_MUTEX）在判定、清单、范围三条路径上都评估；角色互斥（ROLE_MUTEX）在共享内核的主体解析阶段统一过滤（T-PERM-075，2026-09-22——取代「不归引擎」旧定案；授权时校验沿 T-PERM-063）。
 
 **对外接口：**
 
@@ -166,7 +166,7 @@ Set<Long> deniedEntityIds = queryGate.getDeniedEntityIds(tenantId, subjectId,
 
 ## 缓存与一致性
 
-- 权限运行时计算应复用统一引擎的角色解析、条件评估、冲突处理、租户过滤和缓存逻辑（`QueryGate`/`QueryExecutionEngine`）。
+- 权限运行时计算应复用统一引擎的角色解析、条件评估、冲突处理、租户过滤和缓存逻辑（`QueryGate` 与三个执行器；查询侧缓存读取全部经共享内核，T-ACCESS-173）。
 - **缓存失效采用 Redis pub/sub 主动广播 + TTL 兜底**（2026-06-27 T-PERM-007 核对）：写操作通过 `@PermissionChange` 绑定 `PermissionChangeContext`，业务侧只调用 `markRoles/markUsers/markConditions/markRoleSnapshots/markServiceCodes` 登记影响范围；事务提交后由 `PermissionChangeAspect` 统一 evict `EFFECTIVE_ROLES` / `ROLE_PERM_SNAPSHOT` / `CONDITION_RULES` 并通过 `StringRedisTemplate.convertAndSend("perm:invalidate", PermInvalidateEvent JSON)` 广播。Gateway 订阅后 evict 本地接口快照；广播丢失由快照自身 TTL（≤15s，串行授权安全总预算 30s）兜底。**已删除 `permission_version` 机制**（原“递增 version 驱动失效”的设计已废弃，Gateway 不读 version）。
 - Gateway 本地 L1 缓存（Caffeine，TTL ≤15s，catalog `gw:interface-admission-snapshot`（T-ACCESS-059 操作准入快照）；30 秒是串行授权安全总预算 = 授权 L2 ≤10s + 回源全链路截止 ≤5s + 快照 L1 ≤15s，见 access-service-architecture §7.2），L2 缓存由权限中心内部维护（Redis，通过 `CacheService` + `AccessCacheCatalog` 统一管理）。权限中心侧不再缓存 `INTERFACE_SNAPSHOT(L2)`，接口快照每次实时调 engine 构建，依赖 `ROLE_PERM_SNAPSHOT` 兜住角色权限记录读路径。
 - 缓存失效在事务提交后由 `PermissionChangeAspect.afterCommit` 执行；业务侧（AppService / DomainService 方法体）禁止手写 `TransactionSynchronizationManager`。

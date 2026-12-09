@@ -128,8 +128,8 @@ public class OperationLogAspect {
         if (failure instanceof TenantGateUnavailableException) return 11113;
         if (failure instanceof TenantAccessDeniedException e) return e.code();
         if (failure instanceof SecurityException) return 403;
-        if (failure instanceof cn.ac.fage.accessmesh.access.engine.query.QueryValidationException) return 90001;
-        if (failure instanceof cn.ac.fage.accessmesh.access.engine.query.AdmissionConfigurationException) return 20071;
+        if (failure instanceof cn.ac.fage.accessmesh.access.engine.kernel.QueryValidationException) return 90001;
+        if (failure instanceof cn.ac.fage.accessmesh.access.engine.kernel.AdmissionConfigurationException) return 20071;
         if (failure instanceof IllegalArgumentException) return 400;
         if (failure != null) return 99999;
         return result instanceof cn.ac.fage.accessmesh.common.model.R<?> response ? response.getCode() : 200;

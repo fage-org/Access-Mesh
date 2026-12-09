@@ -3,7 +3,7 @@ package cn.ac.fage.accessmesh.perm.common.dto.resp;
 /**
  * 操作准入在线判定响应体（T-ACCESS-059，契约总册 §25.2）。
  * <p>
- * AdmissionResult 对外投影。{@code finalCheckRequired} 恒 true——准入永不表示最终许可，
+ * 准入在线判定结果的对外投影。{@code finalCheckRequired} 恒 true——准入永不表示最终许可，
  * 业务服务必须以实际目标做完整实例鉴权（方案 A 两层判定）。MAY_ENTER 不携带拒绝原因。
  * 路由级结果：无注册匹配 DENY（API_NOT_REGISTERED）；多匹配异要求为配置故障
  * 20070（经统一错误信封返回，不进本 DTO）；要求解析失败 20071 同理。

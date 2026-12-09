@@ -26,8 +26,7 @@
                         AND a.primary_resource_id=#{primaryId} AND a.exclusive_resource_id=r.id AND a.delete_flag=0)))
             </if>
             UNION
-            SELECT r.id,r.parent_id,r.resource_type,c.target_id FROM resource_entity r JOIN closure c ON
-            <choose><when test="descendants">r.parent_id=c.id</when><otherwise>r.id=c.parent_id</otherwise></choose>
+            SELECT r.id,r.parent_id,r.resource_type,c.target_id FROM resource_entity r JOIN closure c ON r.id=c.parent_id
             WHERE r.tenant_id=#{tenantId} AND r.delete_flag=0 AND r.status=1 AND r.resource_type=c.resource_type
             <if test="exclusiveTypes != null and !exclusiveTypes.isEmpty()">
                 AND (r.resource_type NOT IN <foreach collection="exclusiveTypes" item="type" open="(" separator="," close=")">#{type}</foreach>
@@ -35,7 +34,6 @@
                         AND a.primary_resource_id=#{primaryId} AND a.exclusive_resource_id=r.id AND a.delete_flag=0)))
             </if>
         ) SELECT target_id AS targetId,id AS closureId FROM closure
-        <if test="descendants">WHERE id != target_id</if>
     </select>
     <sql id="associationCandidateFilter">
         e.tenant_id=#{tenantId} AND e.resource_type=#{resourceType} AND e.delete_flag=0 AND e.status=1

@@ -26,8 +26,11 @@ import java.util.Collections;
 import java.util.HashMap;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -167,6 +170,81 @@ public class TypeResolutionServiceImpl implements TypeResolutionService {
                 TypeDefinition::getTypeCode,
                 (a, b) -> a
             ));
+    }
+
+    /**
+     * 批量解析type_codes到type_values，读写 TYPE_VALUE 缓存（查询侧口径）
+     * <p>
+     * 先批量读缓存；未命中的编码回源数据库，并按读取起点的剩余 TTL 回填（T-ACCESS-008）。
+     * 未找到的编码不缓存。
+     * </p>
+     */
+    @Override
+    public Map<String, Integer> batchResolveTypeValuesCached(Long tenantId, String typeKey, Set<String> codes) {
+        if (codes == null || codes.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> cacheKeys = new LinkedHashMap<>();
+        codes.stream().filter(Objects::nonNull).forEach(code ->
+            cacheKeys.put(code, BusinessKeyUtil.typeValueCacheKey(typeKey, code)));
+        Map<String, Integer> result = new HashMap<>();
+        Set<String> missing = new LinkedHashSet<>();
+        Map<String, Map<String, Integer>> cached = cacheService.getBatch(
+            AccessCacheCatalog.TYPE_VALUE, tenantId, new LinkedHashSet<>(cacheKeys.values()));
+        cacheKeys.forEach((code, cacheKey) -> {
+            Map<String, Integer> entry = cached.get(cacheKey);
+            if (entry != null && entry.containsKey(code)) {
+                result.put(code, entry.get(code));
+            } else {
+                missing.add(code);
+            }
+        });
+        if (missing.isEmpty()) {
+            return result;
+        }
+        // miss 后查数据库（T-ACCESS-008：SQL 前记录读取起点，回填只写剩余 TTL）
+        CacheReadToken<Map<String, Integer>> readToken = cacheService.beginRead(AccessCacheCatalog.TYPE_VALUE);
+        Map<String, Integer> loaded = batchResolveTypeValues(tenantId, typeKey, missing);
+        Map<String, Map<String, Integer>> refill = new LinkedHashMap<>();
+        loaded.forEach((code, value) -> refill.put(cacheKeys.get(code), Map.of(code, value)));
+        cacheService.putBatch(readToken, tenantId, refill);
+        result.putAll(loaded);
+        return result;
+    }
+
+    /**
+     * 批量解析type_values回type_codes，读写 TYPE_CODE 缓存（查询侧口径）
+     */
+    @Override
+    public Map<Integer, String> batchResolveTypeCodesCached(Long tenantId, String typeKey, Set<Integer> values) {
+        if (values == null || values.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Integer, String> cacheKeys = new LinkedHashMap<>();
+        values.stream().filter(Objects::nonNull).forEach(value ->
+            cacheKeys.put(value, BusinessKeyUtil.typeCodeCacheKey(typeKey, value)));
+        Map<Integer, String> result = new HashMap<>();
+        Set<Integer> missing = new LinkedHashSet<>();
+        Map<String, String> cached = cacheService.getBatch(
+            AccessCacheCatalog.TYPE_CODE, tenantId, new LinkedHashSet<>(cacheKeys.values()));
+        cacheKeys.forEach((value, cacheKey) -> {
+            String entry = cached.get(cacheKey);
+            if (entry != null) {
+                result.put(value, entry);
+            } else {
+                missing.add(value);
+            }
+        });
+        if (missing.isEmpty()) {
+            return result;
+        }
+        CacheReadToken<String> readToken = cacheService.beginRead(AccessCacheCatalog.TYPE_CODE);
+        Map<Integer, String> loaded = batchResolveTypeCodes(tenantId, typeKey, missing);
+        Map<String, String> refill = new LinkedHashMap<>();
+        loaded.forEach((value, code) -> refill.put(cacheKeys.get(value), code));
+        cacheService.putBatch(readToken, tenantId, refill);
+        result.putAll(loaded);
+        return result;
     }
 
     /**

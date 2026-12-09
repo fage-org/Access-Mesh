@@ -11,10 +11,10 @@ import java.time.Duration;
  * 操作准入应用服务（T-ACCESS-059，契约总册 §25.2 / 设计 §8.4）。
  * <p>
  * interface-admission 族两个 M2M 端点的服务面：在线判定（网关回源／灰度强制在线）与
- * 准入快照构建（网关本地判定）。候选一律经唯一 execute 的 ADMISSION_CANDIDATES 阶段
- * （在线=QueryItem.admission；快照=QueryItem.admissionFacts，PRESERVE+SKIP 完整保留
- * 条件分支与候选类别），操作定义固定新鲜数据库目录（§25.4；T-PERM-113 起普通判定
- * 同口径），绝不从旧 GRANT_LIST 评估结果推导（原对照的长 TTL 掩码缓存已随 T-PERM-113 退役）。
+ * 准入快照构建（网关本地判定）。候选一律经准入执行器的候选阶段（T-ACCESS-173）：
+ * 在线=checkAdmission 按当前环境评估本行条件；快照=collectCandidates 不按当前环境评估、
+ * 完整保留条件分支与候选类别。操作定义固定新鲜数据库目录（§25.4；T-PERM-113 起普通判定
+ * 同口径），绝不从清单评估结果推导（原对照的长 TTL 掩码缓存已随 T-PERM-113 退役）。
  * </p>
  */
 public interface PermissionAdmissionAppService {

@@ -9,7 +9,7 @@ import cn.ac.fage.accessmesh.access.engine.dto.BatchAuthCheckResp;
  * 权限检查应用服务接口
  * <p>
  * 提供纯校验功能：单次校验、批量校验。
- * 从 PermissionServiceImpl 提取；T-PERM-089/090 起入口全部经 QueryExecutionEngine.execute。
+ * 从 PermissionServiceImpl 提取；T-PERM-089/090 起入口全部经统一权限查询引擎（判定执行器）。
  * </p>
  */
 public interface PermissionCheckAppService {

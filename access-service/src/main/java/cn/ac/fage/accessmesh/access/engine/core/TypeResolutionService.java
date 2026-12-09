@@ -47,6 +47,20 @@ public interface TypeResolutionService {
     Map<String, Integer> batchResolveTypeValues(Long tenantId, String typeKey, Set<String> codes);
 
     /**
+     * 批量解析type_codes到type_values，读写 {@code TYPE_VALUE} 缓存
+     * <p>
+     * 查询侧（权限引擎内核）专用：先批量读缓存，未命中的编码回源数据库并按读取起点的剩余 TTL 回填
+     * （未找到的编码不缓存）。写路径与需要新鲜类型身份的入口继续使用 {@link #batchResolveTypeValues}。
+     * </p>
+     *
+     * @param tenantId 租户ID
+     * @param typeKey  类型键，如"resource_type"
+     * @param codes    待解析的类型编码集合
+     * @return typeCode到typeValue的映射，codes为空时返回空Map
+     */
+    Map<String, Integer> batchResolveTypeValuesCached(Long tenantId, String typeKey, Set<String> codes);
+
+    /**
      * 解析内部type_value回稳定的type_code
      *
      * @param tenantId  租户ID
@@ -65,6 +79,19 @@ public interface TypeResolutionService {
      * @return typeValue到typeCode的映射，values为空时返回空Map
      */
     Map<Integer, String> batchResolveTypeCodes(Long tenantId, String typeKey, Set<Integer> values);
+
+    /**
+     * 批量解析type_values回type_codes，读写 {@code TYPE_CODE} 缓存
+     * <p>
+     * 查询侧（权限引擎内核）专用，口径同 {@link #batchResolveTypeValuesCached}。
+     * </p>
+     *
+     * @param tenantId 租户ID
+     * @param typeKey  类型键，如"resource_type"
+     * @param values   待解析的类型值集合
+     * @return typeValue到typeCode的映射，values为空时返回空Map
+     */
+    Map<Integer, String> batchResolveTypeCodesCached(Long tenantId, String typeKey, Set<Integer> values);
 
     /**
      * 解析subjectTypeCode + subjectExternalId -> abstract_user.id

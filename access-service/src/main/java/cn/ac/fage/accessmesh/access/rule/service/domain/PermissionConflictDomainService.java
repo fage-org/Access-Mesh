@@ -21,30 +21,15 @@ import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 public interface PermissionConflictDomainService {
 
     /**
-     * 过滤角色互斥冲突（S/H-D 全命中确定化，T-PERM-083）
-     * <p>
-     * 对原始有效角色集 S 一次算全部命中对 H（规则两端都在 S），端点并集 D 一次删净——
-     * 结果与规则顺序无关、不做图连通传递删除（2026-09-25 拍板定案算法；链式双持
-     * 删多为预期收紧，灰度差异按设计 §10.5 预期修复登记）。
-     * 内部复用 {@link #computeRoleMutex} 纯计算（不保留第二种冲突算法），叠加双删通知：
-     * 每「租户×用户×命中对」每 JVM 1 小时至多一条 CONFLICT_DETECTED（T-PERM-063 去重限流）。
-     * </p>
-     *
-     * @param tenantId        租户ID
-     * @param userId          用户ID（快照构建方已知，日志归因用）
-     * @param effectiveRoleIds 有效角色ID集合
-     * @return 过滤后的有效角色ID集合（移除互斥角色；不可变集合）
-     */
-    Set<Long> filterRoleMutex(Long tenantId, Long userId, Set<Long> effectiveRoleIds);
-
-    /**
      * S/H-D 纯角色互斥计算（T-PERM-083，不通知）
      * <p>
-     * 引擎/新核心消费的「不立即通知的角色判定能力」（设计 §5.1）：纯计算只返回保留集与
-     * 全部命中对，通知责任归调用方受控输出（设计 §6.1 根执行统一输出冲突证据日志），避免判定入口
-     * 先通知、根执行再发一遍。仍在迁移的旧入口（{@link #filterRoleMutex}）内部复用
-     * 本计算。命中对证据用 {@link RolePairRef}——角色规则缓存仅存角色对、不虚构 ruleId
+     * 共享内核 {@code SubjectResolver} 消费的「不立即通知的角色判定能力」（设计 §5.1）：
+     * 对原始有效角色集 S 一次算全部命中对 H（规则两端都在 S），端点并集 D 一次删净——
+     * 结果与规则顺序无关、不做图连通传递删除（2026-09-25 拍板定案算法）。纯计算只返回保留集与
+     * 全部命中对，通知责任归引擎在执行结束时统一输出冲突证据日志（{@code QueryAuditCollector}）。
+     * 命中对证据用 {@link RolePairRef}——角色规则缓存仅存角色对、不虚构 ruleId
      * （uk_conflict_rule_role 唯一约束下角色对↔规则一一对应，配对证据无损）。
+     * 写守卫不得使用本方法（写时必须看原始持有候选，见 {@code SubjectDomainService.batchResolveRawHoldings}）。
      * </p>
      *
      * @param tenantId        租户ID
@@ -52,25 +37,6 @@ public interface PermissionConflictDomainService {
      * @return 保留角色集（不可变）+ 全部命中对（顺序无关）
      */
     RoleMutexComputation computeRoleMutex(Long tenantId, Set<Long> effectiveRoleIds);
-
-    /**
-     * 解析参与运行时判定的有效角色集（T-PERM-075 共同判定语义唯一入口）。
-     * <p>
-     * = {@code SubjectDomainService.resolveEffectiveRoles}（有效期窗口 + 启用态）
-     * 叠加 {@link #filterRoleMutex} 互斥双删。check / batch-check / 管理门禁 validate / scope /
-     * 接口快照 / 菜单与权限串视图全部经本方法消费——同一主体/时刻的互斥语义跨入口一致。
-     * </p>
-     * <p>
-     * EFFECTIVE_ROLES 缓存语义维持「过滤前集合」：互斥过滤在判定时叠加（规则经
-     * ROLE_MUTEX_RULE 缓存读取），规则变更沿既有 10s TTL 收敛；写守卫不得使用本方法
-     * （写时必须看原始持有候选，见 {@code SubjectDomainService.batchResolveRawHoldings}）。
-     * </p>
-     *
-     * @param tenantId 租户ID
-     * @param userId   用户ID
-     * @return 互斥过滤后的有效角色ID集合（双删命中时输出 CONFLICT_DETECTED WARN 日志）
-     */
-    Set<Long> resolveJudgementRoleIds(Long tenantId, Long userId);
 
     /**
      * 授予前互斥冲突检测（T-PERM-063 写路径校验；T-PERM-075 窗口语义重定义）

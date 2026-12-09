@@ -11,7 +11,7 @@ description: >-
 origin: project
 metadata:
   project: AccessMesh
-  version: "3.3.0"
+  version: "3.4.0"
 ---
 
 # 统一缓存框架规范
@@ -88,6 +88,8 @@ if (roles == null) {
 }
 return roles;
 ```
+
+> 上面第一段只说明框架调用形态。查询侧目录（`EFFECTIVE_ROLES` 等快照链路条目）的读写入口在领域服务，业务代码不直接读写；其中查询侧读取入口自 T-ACCESS-173 起只允许权限引擎共享内核 `engine.kernel` 调用（架构测试 `QueryBoundaryArchitectureTest` 缓存入口锁），见[查询技能](../permission-query-pipeline/SKILL.md)。
 
 写路径统一在事务提交后失效：
 

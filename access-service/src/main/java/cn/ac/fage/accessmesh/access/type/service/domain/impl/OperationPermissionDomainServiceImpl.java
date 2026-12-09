@@ -1,7 +1,7 @@
 package cn.ac.fage.accessmesh.access.type.service.domain.impl;
 
-import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
-import cn.ac.fage.accessmesh.access.engine.query.OperationDefinition;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationDefinition;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationImplicationMapper;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;

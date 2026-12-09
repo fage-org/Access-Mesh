@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 核心流程链路
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-08（T-ACCESS-172：场景四授权项一行一个操作；§7 共享装载改操作目录闭包、候选查询按覆盖操作 ID 集批量读取）；此前 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
+last_reviewed: 2026-12-09（T-ACCESS-173：§7 权限查询引擎改共享内核＋三执行器口径，§13.1 证据输出时机与 §16 一致性要求同步）；此前 2026-12-08（T-ACCESS-172：场景四授权项一行一个操作；§7 共享装载改操作目录闭包、候选查询按覆盖操作 ID 集批量读取）；此前 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
 ---
 
 # Permission Center 核心流程链路
@@ -128,45 +128,42 @@ flowchart LR
 - 授权项用 `domainCode + resourceTypeCode + resourceCode + codeType + operationCode + scopeMode` 定位资源和操作；`operationCode` 必填并按类型专属定义校验适用性（全局操作已退役；操作定义只读取计划涉及的资源类型），该类型下没有同码定义 -> **20005**（不区分操作码是否存在于其他类型，T-PERM-125）；MANUAL 新授权一行只写一个操作。同一角色 + 资源/范围 + 操作 + 父权限最多一条 MANUAL 直接授权，`conditionCode/canGrant` 作为该记录的可变属性直接更新，重复 create -> **20033**（conditionCode/canGrant 不参与身份）。**属性不变量按主/子记录分类**：**主权限**条件不可转授（`conditionCode != null` -> `canGrant=false`，creates 主权限 + updates 结果态，违反 -> **20041**）且条件启用状态合规（**20042**，仅新写入/变更时校验——update 同 id 重写=存量保留豁免，见总册 §11.4）；**子权限**不承载条件/再授予（create 的 `conditionCode` 必须 null、`canGrant` 必须 false，违反 -> **20043**；update 目标为子权限一律 **20043**）。条件可选，create 填写 `conditionCode` 时必须存在且启用，update 变更到的新条件必须启用（同 id 重写豁免）。
 - 写入后通过 Redis pub/sub 广播 `PermInvalidateEvent` 失效相关缓存（afterCommit）。（**已删除 `permission_version` 递增**，2026-06-20 审计 S-001/S-018；收窄：apply-grant-plan 单事务原子 + 受影响行数断言，无幂等表）。T-ACCESS-171 的 `role_grant_version` 是授权页乐观并发控制用的版本（只做相等比较），不参与缓存失效——递增不广播，缓存失效只经本事件
 
-## 7. 权限查询引擎（QueryExecutionEngine）
+## 7. 权限查询引擎（共享内核与三执行器）
 
-所有权限查询和校验统一通过 `QueryExecutionEngine.execute(QueryRequest)` 执行（R2 终态，T-PERM-082~092；判定面薄门面 `QueryGate` 承接业务层单点/批量入口，T-PERM-089）。引擎按**分阶段**评估（TYPE_GRANT 只消费 scopeAll 零实例查询 / INSTANCE 目标下推+判定面继承 / GRANT_LIST 按角色全量）：
+所有权限查询和校验统一经「共享内核 + 三个语义专用执行器」执行（T-ACCESS-173，[重构方案 §3](../iam-architecture-refactoring-design.md#module-2-engine)；判定面薄门面 `QueryGate` 承接业务层单点/批量入口，T-PERM-089）。读取来源与是否评估在入口上焊死，请求里没有可组合的「读哪里、评不评」开关：
+
+| 入口 | 回答的问题 | 调用方 |
+| --- | --- | --- |
+| `DecisionExecutor.check` | 主体能否对目标做操作 | `QueryGate`、`auth/check`、`auth/batch-check` |
+| `ScopeAndResourceExecutor.listAccessibleResources` | 主体持有哪些授权（读快照、完整评估、展示展开） | `auth/query-resources`、`effective-permission-codes`、菜单派生 |
+| `ScopeAndResourceExecutor.queryScopes` | 在主资源上下文下能操作到什么范围 | `auth/query-scopes` |
+| `ScopeAndResourceExecutor.listRawFacts` | 主体的原始授权行（不评估；读取来源必须显式给出） | 转授校验 `checkCanGrant`（`FRESH_DB`） |
+| `AdmissionExecutor.checkAdmission` / `collectCandidates` | 主体能否进入某个操作 / 各准入要求的候选分支 | `auth/interface-admission`、网关快照构建 |
 
 ```
-QueryExecutionEngine.execute(QueryRequest)
+EngineKernel.execute（每次调用一个运行态）
     │
-    ├─ 规范化与校验 ──► RunState 单时钟（请求级单一评估时刻；输入防御性复制）
-    ├─ 主体解析 ──► User → resolveJudgementRoleIds（EFFECTIVE_ROLES 缓存＋互斥双删，T-PERM-075）/ Roles 直供
-    │
-    ├─ TYPE_GRANT（类型级目标）
-    │      ├─ 共享装载：类型/操作解析＋操作目录（蕴含边传递覆盖常开）
-    │      ├─ selectScopeAllPermsByOperationsBatch (1 SQL；depend_on 子行随装载进入，读侧不排除)
-    │      ├─ depend_on 父绑定（bind，先于评估：dependOn=null 或 ∈ 父判定命中权限集——
-    │      │     TYPE_LEVEL/无父上下文＝纯排除；带父上下文 TargetSet 保留匹配父权限的子行)
-    │      └─ 条件评估（请求级四态增量快照）──► allowed（DECISION 类型级放行可跳过 INSTANCE 阶段）
-    │
-    ├─ INSTANCE（实例目标集 TargetSet）
-    │      ├─ TYPE_GRANT 评估通过 → 提前放行（scopeAll 覆盖任意实例）
-    │      ├─ Inheritance.SELF_AND_ANCESTORS ──► selectSelfAndAncestorClosureBatch（判定面闭包 CTE，
-    │      │     查询前扩大目标集：{目标}∪同类型祖先链，止步同类型/软删截断/防环）
-    │      ├─ selectInstancePermsByOperationsBatch (1 SQL，目标下推含闭包集；分块 SQL 互斥前合并)
-    │      ├─ depend_on 父绑定（bind，先于评估——互斥在绑定后集合上判定）──► 条件评估＋PERM_MUTEX 共同集合语义
-    │      └─ 投影 ──► 描述块/操作覆盖/展示面展开（查询后克隆，不改变判定）
-    │
-    ├─ GRANT_LIST（清单/事实面，读来源 ROLE_SNAPSHOT 或 DATABASE）
-    │      ├─ ReadSupport 装载全量角色权限事实（ROLE_PERM_SNAPSHOT 读缓存 / 直查）
-    │      ├─ ParentRequirement 给出 ──► 父阶段独立判定 + depend_on 子权限过滤
-    │      ├─ 评估（EVALUATE/PRESERVE）──► raw/retained 分阶段事实
-    │      └─ 投影回传（presentation/effectiveOperations/descriptions——四态组装事实源）
-    │
-    └─ ADMISSION_CANDIDATES（操作准入，独立请求）
-           ├─ 新鲜完整操作目录核查要求（配置故障优先于 NO_ROLE）＋按类型取覆盖当前要求的操作 ID 集
-           ├─ ALL/实例候选合批读＋子行父结构批量核查（不评父条件）
-           └─ 在线评本行条件、可存在性短路；FACTS 核条件可用状态并完整保留分支
-              PERM_MUTEX 延后业务；AdmissionResult 恒要求最终检查
+    ├─ 结构校验（零权限 I/O）与调用方上下文边界
+    ├─ 主体解析 ──► User：有效角色（EFFECTIVE_ROLES）＋角色互斥双删（ROLE_MUTEX_RULE，T-PERM-075）/ Roles 直供
+    ├─ 执行体
+    │     判定（DecisionExecutor）
+    │       ├─ TYPE_GRANT：只消费整类授权（scopeAll，1 SQL）
+    │       │     类型级目标到此为止；实例目标在整类授权已通过时短路
+    │       └─ INSTANCE：实例目标下推；判定面继承取祖先闭包 CTE
+    │             每阶段：depend_on 父绑定（先于评估）→ 条件评估 → PERM_MUTEX 共同候选集合语义
+    │     清单/范围（ScopeAndResourceExecutor）
+    │       ├─ 装载整份授权事实（ROLE_PERM_SNAPSHOT 或数据库直查）
+    │       ├─ 范围查询：用同一份清单判定主资源父权限（不通过整体拒绝、不收集范围）
+    │       └─ depend_on 父绑定 → 关系适用性过滤 → 条件评估 → 权限互斥 → 展示投影 / 四态分组
+    │     准入（AdmissionExecutor）
+    │       ├─ 新鲜完整操作目录核查要求（配置故障优先于 NO_ROLE）＋覆盖当前要求的操作 ID 集
+    │       ├─ ALL/实例候选合批读＋子行父结构批量核查（不评父条件）
+    │       └─ 在线评本行条件、可存在性短路；候选收集只核条件可用状态并完整保留条件身份
+    │          PERM_MUTEX 延后业务；可进入恒要求最终检查
+    └─ 收尾 ──► 冲突证据 CONFLICT_DETECTED 本地 WARN 日志（不落库）→ 观测摘要 → 终态指标
 ```
 
-**评估口径**：管理面写门禁条件评估拉平为评估（门面自动装配当前请求 clientIp，`PermEvalContext` 多层条件上下文）；条目互斥（PERM_MUTEX）按 Evaluation/MutexMode 入参化；**角色互斥（ROLE_MUTEX）经 `resolveJudgementRoleIds` 进全部判定入口**（User 主体内部等价解析，T-PERM-075）——引擎主体解析/QueryGate 入口/菜单权限串/接口快照消费互斥过滤后角色集，双删命中记 ConflictEvidence（T-PERM-063/088）；授权时校验沿 T-PERM-063 落地：`user-role/assign`、`batch-assign`、sync/full-sync BIND 写路径守卫（候选=未过期原始持有候选，U002 口径）20062/ROLE_MUTEX_CONFLICT + 规则 create/update 存量守卫 20063（详见 implementation §2.4，[历史定案原文](../../archive/2026-09-26/decision-registry-before.md) 2026-09-22 行）。
+**评估口径**：管理面写门禁条件评估拉平为评估（门面自动装配当前请求 clientIp，`PermEvalContext` 多层条件上下文）；条目互斥（PERM_MUTEX）在判定、清单、范围三条路径上都按共同候选集合判定；**角色互斥（ROLE_MUTEX）在共享内核的主体解析阶段进全部查询入口**（User 主体内部等价解析，T-PERM-075）——判定/菜单权限串/接口快照消费互斥过滤后角色集，双删命中记 ConflictEvidence（T-PERM-063/088）；授权时校验沿 T-PERM-063 落地：`user-role/assign`、`batch-assign`、sync/full-sync BIND 写路径守卫（候选=未过期原始持有候选，U002 口径）20062/ROLE_MUTEX_CONFLICT + 规则 create/update 存量守卫 20063（详见 implementation §2.4，[历史定案原文](../../archive/2026-09-26/decision-registry-before.md) 2026-09-22 行）。
 
 **内部 `scopeAll` 作为一等权限维度，对外统一映射为 `scopeMode`**：
 
@@ -174,12 +171,12 @@ QueryExecutionEngine.execute(QueryRequest)
 
 **两语义拆分**（T-PERM-057，Q1 定案）：
 
-- **判定面继承（目标闭包）**：作用在查询前扩大目标集——查目标 X 时把 X∪同类型祖先链入查询（`Inheritance.SELF_AND_ANCESTORS`；`selectSelfAndAncestorClosureBatch` 递归 CTE，止步同类型、软删截断、UNION 防环）。改变 allowed/denied。默认值矩阵：管理面写门禁/读过滤面**开**；/auth-check **关** + `inheritMode` 参数显式开（PARENT/BOTH——契约参数从「对单点判定结论无效」接通为闭包真实语义）；网关快照天然关；清单面不适用。`QueryGate.getDenied*` 逐目标独立 item 判定后回映射输入键（条目挂祖先不误判 DENIED）。
-- **展示面展开（条目克隆）**：作用在查询后克隆结果行（`PresentationEntry`，`grantSource="INHERITED"`）——不改变判定，只改变返回集合内容。`OutputSpec.PresentationExpansion`（清单面 `includeInherited`/`includeChildren` 契约字段映射 CHILDREN/PARENTS/BOTH/NONE）；上溯/下溯均目标下推批量 CTE，不走全量图。scopeAll 条目（`resourceEntityId=null`）不参与展开。
+- **判定面继承（目标闭包）**：作用在查询前扩大目标集——查目标 X 时把 X∪同类型祖先链入查询（`DecisionTarget.inheritAncestors`；`selectSelfAndAncestorClosureBatch` 递归 CTE，止步同类型、软删截断、UNION 防环）。改变 allowed/denied。默认值矩阵：管理面写门禁/读过滤面**开**；/auth-check **关** + `inheritMode` 参数显式开（PARENT/BOTH——契约参数从「对单点判定结论无效」接通为闭包真实语义）；网关快照天然关；清单面不适用。`QueryGate.getDenied*` 逐目标独立判定后回映射输入键（条目挂祖先不误判 DENIED）。
+- **展示面展开（展示行派生）**：作用在查询后为保留事实派生展示行（`PresentationEntry`，对外 `grantSource=INHERITED`）——不新增授权、不改变判定，只改变返回集合内容。`ResourceListRequest.expansion`（清单面 `includeInherited`/`includeChildren` 契约字段映射 CHILDREN/PARENTS/BOTH/NONE）；上溯/下溯均目标下推批量 CTE，不走全量图。scopeAll 条目（`resourceEntityId=null`）不参与展开。
 
-**内部 AppService 使用 `PermResultUtils`** 将新结果纯转换为对外响应（不经中间结果对象，设计 §9.1）：
+**内部 AppService 使用 `PermResultUtils`** 将判定结果纯转换为对外响应（不经中间结果对象，设计 §9.1）：
 
-- `PermResultUtils.toAuthCheckResp(DecisionResult)` — `check` 响应（`batch-check` = 多个独立 DECISION item 一次 execute，item key=输入下标对齐，T-PERM-089）
+- `PermResultUtils.toAuthCheckResp(DecisionOutcome)` — `check` 响应（`batch-check` = 多个独立目标一次判定请求，目标键=输入下标对齐，T-PERM-089）
 - 拒绝抛出语义在调用方：AppService 显式 `if (!allowed) throw new SecurityException(...)`／管理轨经 `AdminPermissionValidator`（引擎与门面纯查询）
 
 ## 8. 场景五：配置子权限和数据范围
@@ -346,7 +343,7 @@ resource_dependency.resource_entity_id 是源，depends_on_resource_entity_id �
 
 ### 13.1 冲突证据的本地日志
 
-引擎运行时互斥命中不落库：`QueryAuditCollector` 在根级 execute 的 finally 一次受控输出 `CONFLICT_DETECTED` WARN 日志，每条证据一行；角色对按「租户×用户×角色对」每 JVM 1 小时至多一条，PERM 规则证据不去重；输出失败回滚该条去重标记，任何输出期异常不覆盖主查询结果。格式与字段见[契约总册 §16.2](../access-service-api-contract.md#contract-section-16-2)。
+引擎运行时互斥命中不落库：`QueryAuditCollector` 在每次执行结束时（`ExecutionObserver`）一次受控输出 `CONFLICT_DETECTED` WARN 日志，每条证据一行；角色对按「租户×用户×角色对」每 JVM 1 小时至多一条，PERM 规则证据不去重；输出失败回滚该条去重标记，任何输出期异常不覆盖主查询结果。格式与字段见[契约总册 §16.2](../access-service-api-contract.md#contract-section-16-2)。
 
 ### 13.2 排查链路（判定事实）
 
@@ -402,7 +399,7 @@ resource_dependency.resource_entity_id 是源，depends_on_resource_entity_id �
 - `type_definition.type_value` 必须在同一 `tenant_id + type_key` 内全局唯一，不能按业务域重复分配相同值。
 - `operationCode` 在解析时必须结合 `resourceTypeCode`，避免不同资源类型下同名操作产生歧义。
 - `resourceCode` 必须结合 `resourceTypeCode + codeType` 解析，避免多编码歧义（`domainCode` 不参与资源解析， P2-2 同步）。
-- `auth/query-resources` 和 `auth/query-scopes` 必须复用 `auth/check` 的鉴权计算链路，避免查询结果和布尔鉴权结果不一致。
+- `auth/query-resources` 和 `auth/query-scopes` 必须与 `auth/check` 共用同一共享内核与阶段算法（主体解析、条件、互斥、父绑定、关系过滤），避免查询结果和布尔鉴权结果不一致。
 - `role_resource_permission.scope_all` 必须显式参与查询结果，不能用空结果或特殊资源编码隐式表示全量范围。
 - `canManage=true` 只允许授权同一条权限，不能扩大资源、操作或范围；可授权对象候选范围由业务服务控制。
 - 所有 Request DTO 必须移除 `tenantId`。

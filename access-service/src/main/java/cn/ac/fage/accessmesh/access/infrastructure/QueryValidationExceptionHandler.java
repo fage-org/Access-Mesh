@@ -1,6 +1,6 @@
 package cn.ac.fage.accessmesh.access.infrastructure;
 
-import cn.ac.fage.accessmesh.access.engine.query.QueryValidationException;
+import cn.ac.fage.accessmesh.access.engine.kernel.QueryValidationException;
 import cn.ac.fage.accessmesh.common.enums.GlobalErrorCode;
 import cn.ac.fage.accessmesh.common.model.R;
 import org.slf4j.Logger;

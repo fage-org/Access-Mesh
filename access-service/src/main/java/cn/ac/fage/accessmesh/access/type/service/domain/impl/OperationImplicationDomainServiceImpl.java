@@ -1,6 +1,6 @@
 package cn.ac.fage.accessmesh.access.type.service.domain.impl;
 
-import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.type.entity.OperationImplication;

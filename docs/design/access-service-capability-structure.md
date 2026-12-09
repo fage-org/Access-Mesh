@@ -3,7 +3,7 @@ doc_type: design
 title: access-service 能力包结构与两域融合
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-08（T-ACCESS-172：OperationPermissionUtils 退役（覆盖计算归 engine.query.OperationCatalog）、operation_permission 全链归 type 包）；此前 2026-12-07（T-ACCESS-171：grant/resource 包登记授权版本与统一资源删除入口类）；此前 2026-12-07（T-ACCESS-170：菜单双轨对移除，projection 包增 ProjectionCleanupDomainService）；此前 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
+last_reviewed: 2026-12-09（T-ACCESS-173：§2 引擎包说明与 §8 归位表改共享内核＋三执行器口径，引擎对 rule 域评估 DomainService 的依赖改由共享内核承载）；此前 2026-12-08（T-ACCESS-172：OperationPermissionUtils 退役（覆盖计算归 engine.query.OperationCatalog）、operation_permission 全链归 type 包）；此前 2026-12-07（T-ACCESS-171：grant/resource 包登记授权版本与统一资源删除入口类）；此前 2026-12-07（T-ACCESS-170：菜单双轨对移除，projection 包增 ProjectionCleanupDomainService）；此前 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
 ---
 
 # access-service 能力包结构与两域融合
@@ -56,7 +56,7 @@ last_reviewed: 2026-12-08（T-ACCESS-172：OperationPermissionUtils 退役（覆
 
 ### 2.3 引擎子系统与 infrastructure
 
-权限引擎（QueryExecutionEngine/QueryGate + 事实/投影管线 + 引擎专属缓存）为独立子系统包（`engine`），不塞入任何能力包；infrastructure 底座（请求上下文、拦截器、TypeHandler、跨能力通用实体等）照旧。
+权限引擎（共享内核 `engine.kernel`＋三执行器 `engine.executor`＋判定面门面 `QueryGate`，T-ACCESS-173；事实/投影管线 + 引擎专属缓存）为独立子系统包（`engine`），不塞入任何能力包；infrastructure 底座（请求上下文、拦截器、TypeHandler、跨能力通用实体等）照旧。
 
 `bootstrap` 承载平台首次初始化与租户标准模板，`projection` 承载内部事实投影门面。Q-063 增加 tenant 能力后，当前顶层包由 §2.1 能力包以及 sync、engine、projection、bootstrap、infrastructure 构成；精确集合由 §8.4 的架构断言维护。
 
@@ -378,17 +378,17 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 
 | 源 | 目标 | 说明 |
 |---|---|---|
-| permission.service.domain.impl.PermQueryEngine | engine.core | 已随 T-PERM-092 删除（旧执行体；新执行主体=engine.query.QueryExecutionEngine） |
-| permission.service.domain：TypeResolutionService/Impl、ResolveContext、SubjectDomainService/Impl、BatchConditionEvaluator、BatchPermMutexEvaluator | engine.core | 类型解析/主体装载/批量评估器=引擎管线输入面与评估器；ResolveContext 已随 T-PERM-092 删除（新引擎解析记忆在 engine.query.QueryReadSupport） |
+| permission.service.domain.impl.PermQueryEngine | engine.core | 已随 T-PERM-092 删除（旧执行体；执行主体=engine.executor 三执行器，T-ACCESS-173） |
+| permission.service.domain：TypeResolutionService/Impl、ResolveContext、SubjectDomainService/Impl、BatchConditionEvaluator、BatchPermMutexEvaluator | engine.core | 类型解析/主体装载/批量评估器=引擎管线输入面与评估器；ResolveContext 已随 T-PERM-092 删除（新引擎的请求内装载与去重在共享内核 engine.kernel：RunContext/FactStore，T-ACCESS-173） |
 | permission.service：PermissionCheckAppService/Impl、PermissionQueryAppService/Impl、PermissionViewAppService/Impl | engine.service | 引擎对外查询编排 |
 | permission.controller：PermAuthController、PermissionViewController | engine.controller | check/batch-check/query-resources/query-scopes/interface-admission(-snapshot)/effective-permission-codes（旧 check-interface/interface-snapshot 已随 T-ACCESS-062 删除） |
 | admin.security.**AdminPermissionValidator** + application.security.**AdminPermissionValidatorImpl** | engine | 门禁门面（消费面横跨全部 admin 能力 Service、写编排与查询；Impl 委托 QueryGate〔T-PERM-089 起〕），裁决 7 |
 | admin.security.**AdminOperationCode** + permission.constant.**OperationCodeConstants** + admin.security.**OrgOperationCodeMapper** | engine.constant | 033 两册先随迁，034 合一为单册按资源类型分节（裁决 7） |
-| permission.util：PermResultUtils、SnapshotAssembler、PermViewAssembler、ScopeModeSupport、OperationPermissionUtils、RolePermEntryMapper；permission.vo.RolePermEntry | engine.util / engine.vo | SnapshotAssembler 已随 T-ACCESS-062 旧快照协议删除；OperationPermissionUtils 已随 T-ACCESS-172 去位掩码删除（覆盖计算归 `engine.query.OperationCatalog`）；操作准入快照装配=InterfaceAdmissionSnapshotAssembler |
-| permission.dto.query：PermBatchQuery、PermBatchResult、PermEvalContext、PermQuery、PermResult、PermViewFilter、PermViewResult；permission.dto.resp：AuthCheckResp、BatchAuthCheckResp、CheckInterfaceResp | engine.dto | 查询模型 + check 族响应；四旧 DTO（PermQuery/PermResult/PermBatchQuery/PermBatchResult）已随 T-PERM-092 删除、CheckInterfaceResp 已随 T-ACCESS-062 删除，新请求/结果模型在 engine.query |
+| permission.util：PermResultUtils、SnapshotAssembler、PermViewAssembler、ScopeModeSupport、OperationPermissionUtils、RolePermEntryMapper；permission.vo.RolePermEntry | engine.util / engine.vo | SnapshotAssembler 已随 T-ACCESS-062 旧快照协议删除；OperationPermissionUtils 已随 T-ACCESS-172 去位掩码删除（覆盖计算归 `engine.kernel.OperationCatalog`，T-ACCESS-173 起）；操作准入快照装配=InterfaceAdmissionSnapshotAssembler |
+| permission.dto.query：PermBatchQuery、PermBatchResult、PermEvalContext、PermQuery、PermResult、PermViewFilter、PermViewResult；permission.dto.resp：AuthCheckResp、BatchAuthCheckResp、CheckInterfaceResp | engine.dto | 查询模型 + check 族响应；四旧 DTO（PermQuery/PermResult/PermBatchQuery/PermBatchResult）已随 T-PERM-092 删除、CheckInterfaceResp 已随 T-ACCESS-062 删除，请求/结果模型在 engine.executor（T-ACCESS-173 起） |
 | permission.dto.req.**PermissionCheckReq** | —（**删除**） | 实测零消费方（僵尸 DTO，按「无消费即删」政策随 033 清除） |
 
-引擎无自有 mapper；其直读投影/映射表 mapper（PermissionView/QueryAppServiceImpl→ResourceEntityMapper、PermissionCheckAppServiceImpl→ResourceApiMappingMapper 等既有输入面装载形态）属 §8.4 断言显式豁免。`engine.service` 对外查询编排与能力包 DomainService 同层互调为既有形态（`PermissionQueryAppServiceImpl`→`DomainClassifyService`/`PermissionConflictDomainService`）；`engine.core` 对能力包 Service/DomainService 的依赖仅限 rule 域条件/冲突评估 DomainService（批量评估器条件四态与互斥评估的既有形态，拆包前同包直调、随本归属清单拆包显式化为 engine.core→rule.service.domain；评估器现由 engine.query 新执行主体消费）；其余能力包的 Service/DomainService 不依赖（对实体/DTO/枚举的跨包 import 与 mapper 直读为既有输入面形态，见 §8.4 豁免 1——非断言对象）。
+引擎无自有 mapper；其直读投影/映射表 mapper（共享内核 FactStore→RoleResourcePermissionMapper/ResourceEntityMapper/AbstractRoleMapper，PermissionAdmissionAppServiceImpl→ResourceApiMappingMapper/ServiceConfigMapper 等既有输入面装载形态）属 §8.4 断言显式豁免。`engine.service` 对外查询编排与能力包 DomainService 同层互调为既有形态（`PermissionQueryAppServiceImpl`→`DomainClassifyService`；互斥检测自 T-ACCESS-173 起由共享内核 `engine.kernel` 调用 `PermissionConflictDomainService`，`engine.service` 不再直接调用）；`engine.core` 对能力包 Service/DomainService 的依赖仅限 rule 域条件/冲突评估 DomainService（批量评估器条件四态与互斥评估的既有形态，拆包前同包直调、随本归属清单拆包显式化为 engine.core→rule.service.domain；评估器现由 `engine.kernel` 共享内核消费）；其余能力包的 Service/DomainService 不依赖（对实体/DTO/枚举的跨包 import 与 mapper 直读为既有输入面形态，见 §8.4 豁免 1——非断言对象）。
 
 #### projection（裁决 8）
 

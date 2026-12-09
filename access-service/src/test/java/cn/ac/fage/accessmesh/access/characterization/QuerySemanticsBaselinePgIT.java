@@ -134,7 +134,7 @@ class QuerySemanticsBaselinePgIT extends SharedPgItBase {
         AuthCheckResp resp = checkOf(R2BaselineFixture.USER_MUTEX,
             R2BaselineFixture.TYPE_T1_CODE, R2BaselineFixture.CODE_R2, "VIEW", null);
         assertThat(resp.allowed())
-            .as("u_mutex 持 X⊥Y 双角色：resolveJudgementRoleIds 双删 → 空集 → NO_ROLE").isFalse();
+            .as("u_mutex 持 X⊥Y 双角色：主体解析角色互斥双删 → 空集 → NO_ROLE").isFalse();
         assertThat(resp.reason()).isEqualTo("NO_ROLE");
     }
 
@@ -340,7 +340,7 @@ class QuerySemanticsBaselinePgIT extends SharedPgItBase {
         assertThat(allAccess.instanceIdsByType()).isEmpty();
     }
 
-    // ===== 转授族（T-PERM-091）：checkCanGrant 迁新 execute 后的 DB 直查/同行资格/不自动扩大 =====
+    // ===== 转授族（T-PERM-091）：checkCanGrant 读原始行（FRESH_DB）后的 DB 直查/同行资格/不自动扩大 =====
     // 每用例独立自定义类型（951+ 段）＋显式授权根行（异角色 scopeAll 可转授覆盖行）——
     // 既是 T-PERM-062 reason 细分的触发面隔离（自定义类型零授权根会改判
     // TYPE_GRANT_ORIGIN_MISSING），也消除类库共享下用例间顺序耦合。

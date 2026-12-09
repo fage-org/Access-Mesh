@@ -74,8 +74,8 @@ public final class AccessCacheCatalog {
      * Key: roleId
      * Value: List&lt;RolePermEntry&gt; 角色的原始权限记录（条件评估前、互斥过滤前）。
      * 空权限角色缓存空列表（List.of()，非 null）防穿透。
-     * T-PERM-018：GRANT_LIST 清单面读路径激活（QueryReadSupport getBatch 批量查
-     * roleIds，miss 集合 1 SQL，putBatch 回填）。
+     * T-PERM-018：可访问资源清单读路径激活（T-ACCESS-173 起经共享内核 FactStore getBatch
+     * 批量查 roleIds，miss 集合 1 SQL，putBatch 回填）。
      * </p>
      */
     public static final CacheCatalogEntry<List<cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry>> ROLE_PERM_SNAPSHOT =
@@ -132,7 +132,7 @@ public final class AccessCacheCatalog {
             .build();
 
     /**
-     * 角色互斥规则缓存（全部判定入口共同消费——resolveJudgementRoleIds 角色解析时叠加，T-PERM-075）
+     * 角色互斥规则缓存（全部判定入口共同消费——共享内核 SubjectResolver 主体解析时叠加，T-PERM-075）
      * <p>
      * Key: "all"（单一键）
      * Value: String JSON数组格式的互斥规则

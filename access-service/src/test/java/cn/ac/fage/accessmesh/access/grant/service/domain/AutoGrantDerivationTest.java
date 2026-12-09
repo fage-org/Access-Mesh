@@ -1,7 +1,7 @@
 package cn.ac.fage.accessmesh.access.grant.service.domain;
 
-import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
-import cn.ac.fage.accessmesh.access.engine.query.OperationDefinition;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationDefinition;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.DependencyEdge;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.Fact;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.Result;

@@ -1,6 +1,6 @@
 package cn.ac.fage.accessmesh.access.grant.service.domain;
 
-import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayDeque;

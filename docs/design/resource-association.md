@@ -3,7 +3,7 @@ doc_type: design
 title: 专属资源归属与通用资源引用
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-07   # 2026-12-07 T-ACCESS-169：类型声明迁至 type_definition 结构化列与 resource_type_relation（ASSOCIATION_PARENT 自动允许作为授权子权限），resource_association 去物理外键改为锁内应用层存在性与跨租户守卫
+last_reviewed: 2026-12-09   # 2026-12-09 T-ACCESS-173：授权与查询行及设计约束的判定入口表述改共享内核＋三执行器；此前 2026-12-07   # 2026-12-07 T-ACCESS-169：类型声明迁至 type_definition 结构化列与 resource_type_relation（ASSOCIATION_PARENT 自动允许作为授权子权限），resource_association 去物理外键改为锁内应用层存在性与跨租户守卫
 ---
 
 # 专属资源归属与通用资源引用
@@ -32,7 +32,7 @@ last_reviewed: 2026-12-07   # 2026-12-07 T-ACCESS-169：类型声明迁至 type_
 |---|---|
 | 资源身份与维护分工 | EXCLUSIVE 唯一主归属，SHARED 引用类型；sourceEntityId 区分同码代际，MANAGED/SYNC 约束维护来源 |
 | 发布和生命周期 | 复用 sync/FULL 原子发布，真实事务锁与数据库约束保护；解绑精确清理、停用退出实例贡献、删除主资源保留共享实例 |
-| 授权与查询 | 原 apply-grant-plan 写守卫；QueryExecutionEngine 完整收集父来源、按关系过滤事实与树闭包，专属 ALL 输出当前有效实例 |
+| 授权与查询 | 原 apply-grant-plan 写守卫；共享内核 AssociationFilter 完整收集父来源、按关系过滤事实与树闭包，范围与资源执行器的专属 ALL 输出当前有效实例 |
 | 管理页面 | 原子权限配置器按主资源取候选，通用整类目录仍可部分授权；只读关系与维护服务展示，主子联合保存 |
 | example | 报表发布整类引用、字段冻结归属；通用实例仅 IAM 管理，业务策略可提前保存映射；实际查询/写入/任务继续同源鉴权 |
 | 联合证据 | [T-ACCESS-150 验收](../archive/2026-10-22/tasks/evidence/T-ACCESS-150/verification.md)，含真实 PG、跨服务 E2E、浏览器保存回读及完整回归 |
@@ -84,7 +84,7 @@ last_reviewed: 2026-12-07   # 2026-12-07 T-ACCESS-169：类型声明迁至 type_
 
 “共用地区实例”不等于“共用子授权”：A 主授权下授 X 市，不使 B 主授权下自动得到 X 市。关系建立本身不新建角色授权，但已有 DIRECT / 类型级 ALL 可能在新关系上下文产生贡献，不能承诺关联变化完全没有授权影响。
 
-运行时必须消费关系及主/关联资源状态。关系过滤进入共享查询流程及同源范围投影，不能只在页面隐藏。保留 QueryGate / QueryExecutionEngine 为判定入口，不新增独立判定算法、不逐字段递归 execute、不在多个业务接口复制关联校验。过滤、四态及错误规则见[契约总册](access-service-api-contract.md#resource-association-contract)，父来源规则见[引擎设计](engine/implementation.md#association-parent-sources)。
+运行时必须消费关系及主/关联资源状态。关系过滤进入共享查询流程及同源范围投影，不能只在页面隐藏。保留 QueryGate（判定面门面）与共享内核＋三执行器为判定入口，不新增独立判定算法、不逐字段递归调用执行器、不在多个业务接口复制关联校验。过滤、四态及错误规则见[契约总册](access-service-api-contract.md#resource-association-contract)，父来源规则见[引擎设计](engine/implementation.md#association-parent-sources)。
 
 必须覆盖 query-scopes、带父上下文 check/batchCheck、DIRECT、DEPENDENT、资源树继承、转授检查与准入/快照的适用边界。无主上下文的直接检查不能虚构当前报表，准入不代替最终判定；普通类型和无关联语义的查询不增加无关扫描。
 

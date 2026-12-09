@@ -23,7 +23,7 @@ tasks:
   - T-ACCESS-177
   - T-ACCESS-178
 acceptance: "阶段一至阶段五（含子里程碑）按序完成设计落地、存留非设计缺陷复核修复、新一代租户审计与权限排障体系落地、全量回归（含容器与 E2E）通过、受影响权威设计回写且索引一致后归档。"
-last_updated: 2026-12-08
+last_updated: 2026-12-09
 ---
 
 # AccessMesh 通用 IAM 架构重构分阶段计划
@@ -128,7 +128,7 @@ last_updated: 2026-12-08
 | [T-ACCESS-170](../tasks/T-ACCESS-170.md) | 主体/组织/角色规范化、取消菜单投影与统一投影清理（2A-2） | ✅ | T-ACCESS-168 |
 | [T-ACCESS-171](../tasks/T-ACCESS-171.md) | 统一资源删除、授权乐观锁独立版本表与授权管线拆解（2A-3，含 2A 端到端回归） | ✅ | T-ACCESS-169、T-ACCESS-170 |
 | [T-ACCESS-172](../tasks/T-ACCESS-172.md) | 操作模型去位掩码、操作蕴含 DAG 与依赖图操作 ID 化（2B-1） | ✅ | T-ACCESS-171 |
-| [T-ACCESS-173](../tasks/T-ACCESS-173.md) | 共享内核与三执行器权限查询引擎重写（2B-2） | ⚙️ | T-ACCESS-172 |
+| [T-ACCESS-173](../tasks/T-ACCESS-173.md) | 共享内核与三执行器权限查询引擎重写（2B-2） | ✅ | T-ACCESS-172 |
 | [T-ACCESS-174](../tasks/T-ACCESS-174.md) | preview-grant-plan 有效操作/来源链后端增强与前端操作 ID 端到端切透（2B-3，含 2B 端到端回归） | ⚙️ | T-ACCESS-173 |
 | [T-ACCESS-175](../tasks/T-ACCESS-175.md) | Google CEL 共享运行时、授权行内联条件与互斥规则即时失效（2C-1） | ⚙️ | T-ACCESS-174 |
 | [T-ACCESS-176](../tasks/T-ACCESS-176.md) | Gateway CEL 求值与快照显式条件身份协议及前端 CEL 编辑器（2C-2，含 2C 端到端回归） | ⚙️ | T-ACCESS-175 |
@@ -143,5 +143,5 @@ last_updated: 2026-12-08
 
 ## 当前进度
 
-- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169`、`T-ACCESS-170`、`T-ACCESS-171`、`T-ACCESS-172` 已完成并验收通过）。
-- **下一步**：推进 [T-ACCESS-173](../tasks/T-ACCESS-173.md)（里程碑 2B）。
+- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169`、`T-ACCESS-170`、`T-ACCESS-171`、`T-ACCESS-172`、`T-ACCESS-173` 已完成并验收通过）。
+- **下一步**：推进 [T-ACCESS-174](../tasks/T-ACCESS-174.md)（里程碑 2B）。

@@ -1,6 +1,6 @@
 package cn.ac.fage.accessmesh.access.type.service.domain;
 
-import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 
 import java.util.List;

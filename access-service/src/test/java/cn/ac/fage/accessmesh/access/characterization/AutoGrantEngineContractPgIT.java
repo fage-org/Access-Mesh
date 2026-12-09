@@ -1,6 +1,6 @@
 package cn.ac.fage.accessmesh.access.characterization;
 
-import cn.ac.fage.accessmesh.access.engine.query.QueryEvidenceCapture;
+import cn.ac.fage.accessmesh.access.engine.kernel.QueryEvidenceCapture;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionCheckAppService;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionViewAppService;
@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>
  * T-PERM-092 起驱动面全部为生产消费面：check/batchCheck 经
  * {@code PermissionCheckAppService}（/auth/check 契约入口）、视图经
- * {@code PermissionViewAppService}（GRANT_LIST＋EVALUATE/ENFORCE）。
+ * {@code PermissionViewAppService}（listAccessibleResources，完整评估）。
  * </p>
  * <p>
  * T-ACCESS-172 起操作以 operation_permission.id 引用，操作间覆盖关系以蕴含边（DAG）表达：
@@ -109,7 +109,7 @@ class AutoGrantEngineContractPgIT extends SharedPgItBase {
         })).hasSize(1);
         assertThat(evidenceOf(() -> assertThat(batch(f, "VIEW", "UPDATE")).containsExactly(false, true))).hasSize(1);
         assertThat(evidenceOf(() -> assertThat(viewAppService.getEffectiveResourceAccess(TENANT, viewReq(f)).instanceIdsByType())
-            .as("视图面 GRANT_LIST＋ENFORCE：互斥两端同场双丢，无实例事实")
+            .as("视图面清单完整评估：互斥两端同场双丢，无实例事实")
             .isEmpty())).hasSize(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE abstract_role_id=? AND delete_flag=0",
                 Integer.class, f.role())).as("互斥不改变已保留的物化事实").isEqualTo(2);

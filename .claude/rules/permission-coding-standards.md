@@ -6,14 +6,14 @@ description: >-
   (engine 子系统、role/grant/resource/type/domain/rule/sync 能力包、user/org 的主体与投影轨、projection 门面；
   原独立 permission-center 模块经 T-ACCESS-001~012 归并、又经 T-ACCESS-033 能力包融合，
   「permission 域」口径已随 T-ACCESS-041 重写为能力+引擎口径).
-  Covers: layered architecture, QueryGate/QueryExecutionEngine, naming conventions, transaction boundaries,
+  Covers: layered architecture, QueryGate/三执行器（DecisionExecutor/ScopeAndResourceExecutor/AdmissionExecutor）/共享内核, naming conventions, transaction boundaries,
   batch loading, platform audit annotation boundary (tenant-side operation logging removed, T-ACCESS-164),
   domain classification, type resolution.
 origin: project
 metadata:
   project: AccessMesh
   module: access-service
-  version: "7.1.0"
+  version: "8.0.1"
 ---
 
 # 权限面（engine + 权限事实能力包）编码规范
@@ -41,7 +41,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
         // 1. 操作者解析（Controller 免登通道传 null 时从上下文回填，成熟先例 RoleManageAppServiceImpl）
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
         // 2. 门禁校验
-        if (!engine.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.ROLE, null, OperationCode.CREATE)) {
+        if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.ROLE, null, OperationCode.CREATE)) {
             throw new SecurityException("Permission denied");
         }
         // 2. 调用 DomainService
@@ -61,19 +61,20 @@ public R<RoleResp> create(@RequestBody RoleCreateReq req) {
 
 ## 2. 权限查询铁律
 
-**MUST** 所有判定经判定面薄门面 `QueryGate`（`engine.query` 包，T-PERM-089 起唯一入口，内部走新 `QueryExecutionEngine.execute`）：
+**MUST** 所有判定经判定面薄门面 `QueryGate`（`engine.query` 包，T-PERM-089 起唯一入口，内部经判定执行器 `DecisionExecutor`；引擎=共享内核 `engine.kernel`＋三执行器 `engine.executor`，T-ACCESS-173）：
 - 业务编码轨（对外，USER/ROLE 等业务对象门禁统一使用，`resource_entity(USER).code = subjectId`、`resource_entity(ROLE).code = roleId`）：`queryGate.hasPermissionByCode(tenantId, subjectId, type, code, op)`（code 传 null = 类型级）、`queryGate.getDeniedResourceCodes(...)`（门面纯查询，拒绝时调用方显式 throw）。
 - 实体 ID 轨（仅已完成解析的调用方：资源树、API 映射等 resource_entity 管理链路）：`queryGate.hasPermissionByEntityId(...)`、`queryGate.getDeniedEntityIds(...)`。
-- check/batchCheck 外部端点在 `PermissionCheckAppServiceImpl` 适配层直构 `QueryRequest`（不经门面四方法）。
+- check/batchCheck 外部端点在 `PermissionCheckAppServiceImpl` 适配层构造 `DecisionRequest` 调 `DecisionExecutor.check`（不经门面四方法）。
 
 旧 `PermQueryEngine` 与四旧 DTO（`PermQuery`/`PermResult`/`PermBatchQuery`/`PermBatchResult`）、
-`TargetMode`、`ResolveContext` 已删除（T-PERM-092：判定面/管理门禁/getDenied〔089〕、范围查询〔090〕、视图/转授〔091〕全部迁新 execute 后整删；X04 退役锁=
+`TargetMode`、`ResolveContext` 已删除（T-PERM-092：判定面/管理门禁/getDenied〔089〕、范围查询〔090〕、视图/转授〔091〕全部迁统一引擎后整删；X04 退役锁=
 `QueryBoundaryArchitectureTest` 断言主源码不得再现）——**禁止引用或恢复**；
 check 族 `inheritMode` 线格式解析收编于 `PermissionCheckAppServiceImpl.inheritClosureOf`。
+单入口混批执行器 `QueryExecutionEngine.execute(QueryRequest)` 及其协议类型（`QueryRequest`/`QueryItem`/`OutputSpec`/`ReadOptions`/`ListGrantRead`/`DecisionResult`/`GrantSetResult`/`AdmissionResult`/`ScopeCoverageProjector` 等）已于 T-ACCESS-173 删除、由共享内核＋三执行器取代——同样**禁止引用或恢复**（同一退役锁）。
 
 **仅**管理查询可直查 Mapper（如 `listResources`, `listRoles`）。
 
-判定面角色集一律经 `PermissionConflictDomainService.resolveJudgementRoleIds`（互斥过滤后集合，T-PERM-075 共同判定语义——引擎/菜单/快照收口同源；新引擎 User 主体内部等价解析）；用户-角色写入口的互斥守卫经 `SubjectDomainService.batchResolveRawHoldings`（原始持有窗口，写时看原始候选）。
+判定面角色集一律由共享内核在主体解析阶段给出（`SubjectResolver`：`resolveEffectiveRoles`＋`computeRoleMutex`，互斥过滤后集合，T-PERM-075 共同判定语义——三个执行器同源）；这些查询侧缓存读取入口（另含 `openBatchEvaluator`/`openBatchMutexEvaluator`/`batchResolveTypeValuesCached`/`batchResolveTypeCodesCached` 以及 `AccessCacheCatalog.ROLE_PERM_SNAPSHOT` 读取）只允许 `engine.kernel` 调用，业务代码不得直接调用（T-ACCESS-173 缓存入口锁）；用户-角色写入口的互斥守卫经 `SubjectDomainService.batchResolveRawHoldings`（原始持有窗口，写时看原始候选）。
 
 ```java
 // ✅ 正确 — 权限判定走 QueryGate 显式入口（T-PERM-089）
@@ -95,22 +96,24 @@ rolePermMapper.selectListByQuery(QueryWrapper.create().where(ROLE_RESOURCE_PERMI
 engine.hasPermissionByCode(...)   // T-PERM-089 起改 queryGate；PermQueryEngine 已不存在
 ```
 
-### Domain 层 API（check 族/范围/LEGACY_API/视图/转授均已迁新 execute）
+### 引擎适配层 API（check 族/清单/范围/转授经三执行器）
 
 ```java
-// ✅ check 族（T-PERM-089 已迁）— PermissionCheckAppServiceImpl 适配层直构 QueryRequest
-QueryItem item = QueryItem.decision("check", selection(req), checkOutput());
-QueryResult result = queryEngine.execute(new QueryRequest(tenantId, new User(userId),
-    callerContext(req.context()), ReadOptions.defaults(), List.of(item)));
-return PermResultUtils.toAuthCheckResp((DecisionResult) result.orderedResults().get(0));
+// ✅ check 族（T-PERM-089 已迁）— PermissionCheckAppServiceImpl 适配层构造判定请求
+DecisionBatchResult result = decisions.check(new DecisionRequest(tenantId, new User(userId),
+    callerContext(req.context()), List.of(target)));
+return PermResultUtils.toAuthCheckResp(result.outcome(CHECK_KEY));
 
-// batchCheck（T-PERM-089 已迁）：多个独立 DECISION item 一次 execute（item key=输入下标，
-// 原序/重复项天然对齐；禁循环 N 次公开 execute）
+// batchCheck（T-PERM-089 已迁）：多个独立目标一次判定请求（目标键=输入下标，
+// 原序/重复项天然对齐；禁循环 N 次调用）
 
-// 视图/转授（T-PERM-091 已迁）：视图=GRANT_LIST＋EVALUATE/ENFORCE＋KEPT＋descriptions＋
-// effectiveOperations（PermissionViewAppServiceImpl/PermViewAssembler/PermViewResult 消费
-// 保留事实＋有效操作投影）；转授 checkCanGrant=GRANT_LIST＋PRESERVE+SKIP＋FACTS＋
-// ReadOptions(ListGrantRead.DATABASE)（写校验面新鲜度；操作定义装载留领域侧，2026-09-27 拍板）
+// 清单/范围（T-PERM-090/091 已迁）：query-resources/权限码/菜单派生=listAccessibleResources
+// （读快照＋完整评估；PermissionQueryAppServiceImpl/PermissionViewAppServiceImpl/PermViewAssembler/
+// PermViewResult 消费保留事实＋展示投影＋有效操作投影）；query-scopes=queryScopes
+// （父权限判定与范围授权同源读取，端点固定 ReadMode.CACHED_SNAPSHOT）
+
+// 转授（T-PERM-091 已迁）：checkCanGrant=listRawFacts（ReadMode.FRESH_DB，不评估；
+// 写校验面新鲜度；操作定义装载留领域侧，2026-09-27 拍板）
 ```
 
 ### 异常边界（权限面）
@@ -133,7 +136,7 @@ return PermResultUtils.toAuthCheckResp((DecisionResult) result.orderedResults().
 
 ```java
 // ✅ 鉴权失败
-if (!engine.hasPermissionByCode(tenantId, subjectId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE)) {
+if (!queryGate.hasPermissionByCode(tenantId, subjectId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE)) {
     throw new SecurityException("Permission denied: MANAGE on ROLE:" + roleId);
 }
 
@@ -178,7 +181,7 @@ public class UserManageController { }
 
 ### Engine 层
 
-权限判定统一走 `engine.query.QueryGate`（T-PERM-089 起判定面唯一门面，内部经 `QueryExecutionEngine.execute`；引擎子系统独立于能力包，T-ACCESS-033 终态结构）；旧 `PermQueryEngine` 已删除（§2 铁律，T-PERM-092，禁止引用或恢复）。
+权限判定统一走 `engine.query.QueryGate`（T-PERM-089 起判定面唯一门面，内部经判定执行器 `DecisionExecutor`（引擎=`engine.kernel` 共享内核＋`engine.executor` 三执行器，T-ACCESS-173 重组）；引擎子系统独立于能力包，T-ACCESS-033 终态结构）；旧 `PermQueryEngine` 已删除（§2 铁律，T-PERM-092，禁止引用或恢复）。
 
 ## 4. 构造函数依赖
 
@@ -220,7 +223,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
 // 注：role_grant_version（T-ACCESS-171）是授权页乐观并发控制的版本，与缓存失效无关——
 // 随授权行写入在改权事务内递增（见本节末「授权行写入边界」），不广播、不登记缓存失效。
 // T-PERM-018（2026-06-20）缓存下沉：INTERFACE_SNAPSHOT(L2)/permissionVersion/notModified 已移除，
-// engine forUserView 激活 ROLE_PERM_SNAPSHOT 读缓存（per-role 精确失效）；事件载荷扩展 serviceCodes。
+// 引擎清单读取激活 ROLE_PERM_SNAPSHOT 读缓存（T-ACCESS-173 起经共享内核 FactStore 消费；per-role 精确失效）；事件载荷扩展 serviceCodes。
 //
 // AppService 写方法标注 @PermissionChange，方法体内登记影响范围：
 @Override
@@ -384,13 +387,13 @@ for (String code : codes) {
 
 ## 11. 角色解析
 
-**MUST** 通过 `SubjectDomainService` 进行用户-角色关系查询，并按语义选入口（T-PERM-075 起判定面/写守卫分离）：
+**MUST** 按语义分两条轨道，**禁止**业务代码直接绕过引擎调用查询侧角色缓存读取入口（T-PERM-075 判定面/写守卫分离；T-ACCESS-173 判定面角色解析收口共享内核 `SubjectResolver`，旧领域包装 `resolveJudgementRoleIds` / `filterRoleMutex` / `batchResolveEffectiveRoles` 已删除）：
 
 ```java
-// ✅ 正确 — 判定面（门禁/菜单/视图等消费角色集做权限判定的场景）：
-// 经共同判定语义入口（互斥过滤后的角色集），勿直接用 resolveEffectiveRoles/batchResolveEffectiveRoles
-// （那是过滤前集合，直连会重新引入 F004「同一时刻多判定面结论分叉」）
-Set<Long> roleIds = permissionConflictDomainService.resolveJudgementRoleIds(tenantId, userId);
+// ✅ 正确 — 判定面（门禁/菜单/视图/转授等权限判定场景）：
+// 一律经 QueryGate 或对应执行器（User 主体由共享内核 SubjectResolver 完成有效角色解析＋互斥双删，
+// 禁止业务侧直接调用 resolveEffectiveRoles / computeRoleMutex，架构测试缓存入口锁强制）
+boolean allowed = queryGate.hasPermissionByCode(tenantId, userId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE);
 
 // ✅ 正确 — 写守卫面（用户-角色持有写入口的互斥/重叠校验）：
 // 原始持有窗口（未过期含未来、含禁用，带有效期），DB 新鲜读不经缓存
@@ -398,16 +401,16 @@ Set<SubjectDomainService.RawHolding> raw = subjectDomainService.resolveRawHoldin
 Map<Long, Set<SubjectDomainService.RawHolding>> rawBatch =
     subjectDomainService.batchResolveRawHoldings(tenantId, userIds);
 
-// ❌ 禁止 — 自己查 UserRole 表
+// ❌ 禁止 — 自己查 UserRole 表，或内核外直调 resolveEffectiveRoles / computeRoleMutex
 userRoleMapper.selectListByQuery(...)
 ```
 
 ## 12. 操作覆盖（OperationCatalog 蕴含边闭包）
 
-**MUST** 使用 `engine.query.OperationCatalog`（T-ACCESS-172 去位掩码；`OperationPermissionUtils` 位运算方法族已删除，勿引用）。
+**MUST** 使用 `engine.kernel.OperationCatalog`（T-ACCESS-172 去位掩码；`OperationPermissionUtils` 位运算方法族已删除，勿引用）。
 
 ```java
-// ✅ 正确：按资源类型在请求内装载目录（QueryReadSupport.catalogs /
+// ✅ 正确：按资源类型在请求内装载目录（FactStore.catalogs /
 // OperationPermissionDomainService.selectCatalogsByResourceTypes），不缓存
 OperationCatalog catalog = catalogs.get(resourceType);
 boolean ok = catalog.covers(grantedOperationId, targetOperationId); // 沿同类型蕴含边传递覆盖
@@ -472,8 +475,8 @@ import cn.ac.fage.accessmesh.access.role.entity.table.Tables;
 // ✅ 正确
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 
-engine.hasPermissionByCode(tenantId, subjectId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE);
-engine.hasPermissionByCode(tenantId, subjectId, ResourceTypeCode.USER, String.valueOf(userId), OperationCode.CREATE);
+queryGate.hasPermissionByCode(tenantId, subjectId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE);
+queryGate.hasPermissionByCode(tenantId, subjectId, ResourceTypeCode.USER, String.valueOf(userId), OperationCode.CREATE);
 
 // ❌ 禁止
 OperationType.MANAGE          // 类已删除
@@ -489,10 +492,10 @@ OperationCodeConstants.XXX    // 册已删除（T-ACCESS-034 并入 OperationCod
 // ✅ 正确
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 
-engine.hasPermissionByCode(tenantId, subjectId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE);
+queryGate.hasPermissionByCode(tenantId, subjectId, ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE);
 
 // ❌ 禁止
-engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), "MANAGE");  // 拼写错误风险
+queryGate.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), "MANAGE");  // 拼写错误风险
 ```
 
 ### AccessErrorCode（错误码）
@@ -519,11 +522,14 @@ engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), 
 | `DomainPermissionStrategy`                        | 无需替代                                                     |
 | `TypeDefPermissionStrategy`                       | 直接查询实体检查                                             |
 | `PermissionCheckUtils`                            | 使用 `QueryGate` 或 `PermResultUtils`                        |
-| `OperationPermissionUtils`                        | 使用 `engine.query.OperationCatalog`（T-ACCESS-172 去位掩码删除） |
+| `OperationPermissionUtils`                        | 使用 `engine.kernel.OperationCatalog`（T-ACCESS-172 去位掩码删除） |
 | `AuthorizationService`                            | 已删除（Phase 3），授权校验已合并到各 AppService             |
-| `PermQueryEngine` / `ResolveContext`              | 使用 `QueryGate` / `QueryExecutionEngine.execute`（T-PERM-092 删除） |
-| `PermQuery` / `PermResult` / `PermBatchQuery` / `PermBatchResult` | 新请求/结果模型（`QueryRequest`/`QueryItem`/`DecisionResult`/`GrantSetResult`）；`inheritMode` 解析收编 `PermissionCheckAppServiceImpl.inheritClosureOf`（T-PERM-092 删除） |
-| `TargetMode` 枚举                                 | `Selection` 封闭变体（TypeLevel/TargetSet；T-PERM-092 删除） |
+| `PermQueryEngine` / `ResolveContext`              | 使用 `QueryGate` / 判定执行器 `DecisionExecutor`（T-PERM-092 删除） |
+| `PermQuery` / `PermResult` / `PermBatchQuery` / `PermBatchResult` | 判定请求/结果模型（`DecisionRequest`/`DecisionTarget`/`DecisionOutcome`）；`inheritMode` 解析收编 `PermissionCheckAppServiceImpl.inheritClosureOf`（T-PERM-092 删除） |
+| `TargetMode` 枚举                                 | `DecisionTarget` 两形态（类型级目标／实例目标；T-PERM-092 删除） |
+| `QueryExecutionEngine` / `QueryEngineConfiguration` / `QueryReadSupport` / `QueryProjector` / `QueryRequestValidator` / `RunState` / `CandidateEvaluator` | 共享内核 `EngineKernel`（`engine.kernel`）＋装配 `EngineConfiguration`；执行主体=`DecisionExecutor`/`ScopeAndResourceExecutor`/`AdmissionExecutor`（T-ACCESS-173 删除） |
+| `QueryRequest` / `QueryItem` / `OutputSpec` / `ReadOptions` / `ListGrantRead` / `Evaluation` / `ConditionMode` / `MutexMode` / `Inheritance` / `TypeFallback` / `ResultForm` / `FactDetail` / `Selection` / `TypeLevel` / `TargetSet` / `GrantList` / `OperationAdmission` | 每种用途一个强类型请求（`DecisionRequest`/`ResourceListRequest`/`ScopeRequest`/`RawFactsRequest`/`AdmissionCheckRequest`/`AdmissionCandidatesRequest`）；读取与评估口径在入口上焊死（T-ACCESS-173 删除） |
+| `DecisionResult` / `GrantSetResult` / `AdmissionResult` / `QueryResult` / `ItemResult` / `ResultDetails` / `EvaluationCoverage` / `ScopeCoverageProjector` | 对应结果模型（`DecisionBatchResult`/`DecisionOutcome`、`ResourceListResult`、`ScopeResult`/`ScopeGroup`、`RawFactsResult`、`AdmissionCheckResult`/`AdmissionCandidatesResult`）；四态分组在 `ScopeAndResourceExecutor` 内完成（T-ACCESS-173 删除） |
 | `ConfigManageController` / `ConfigManageService`  | 已拆分为 TypeDefinitionController + TypeDefinitionAppService |
 | `ConfigController` / `ConfigAppService(Impl)` / `ConfigUpdateReq` / `ConfigResp` | 已随 admin `/config` 入口退役删除（T-ACCESS-037，system_config 单入口 `/api/perm/system-config`） |
 | `*ManageService` / `*ManageServiceImpl`（旧命名） | 已重命名为 `*AppService` / `*AppServiceImpl`                 |
@@ -556,7 +562,7 @@ engine.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId), 
 | 3 | 是否引用了已删除的类？ | §17 已删除的类 |
 | 4 | 是否引用了已删除的实体字段（如 `bizDomainId`）？ | §18 已删除的实体字段 |
 | 5 | 批量操作是否使用 Mapper 批量方法（禁止循环单条）？ | §6 批量实体加载、§10 类型解析 |
-| 6 | 权限判定是否走判定面门面 `QueryGate`（四个显式入口 `hasPermissionByCode`/`getDeniedResourceCodes`/`hasPermissionByEntityId`/`getDeniedEntityIds`；复杂查询直构 `QueryRequest` 经 `QueryExecutionEngine.execute`）？ | §2 权限查询铁律 |
+| 6 | 权限判定是否走判定面门面 `QueryGate`（四个显式入口 `hasPermissionByCode`/`getDeniedResourceCodes`/`hasPermissionByEntityId`/`getDeniedEntityIds`；清单/范围/原始行/准入面调用对应执行器入口，不新增「读哪里、评不评」开关）？ | §2 权限查询铁律 |
 
 ### 编码后检查
 

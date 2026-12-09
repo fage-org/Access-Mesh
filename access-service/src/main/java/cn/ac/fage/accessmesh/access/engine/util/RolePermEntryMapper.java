@@ -2,7 +2,7 @@ package cn.ac.fage.accessmesh.access.engine.util;
 
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
-import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import org.springframework.stereotype.Component;
 

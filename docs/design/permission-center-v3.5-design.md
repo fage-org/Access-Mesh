@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 v3.5 端到端设计（简化版）
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-09（T-ACCESS-153：§1.3 两层判定与 perm-client 默认通道口径订正——原「接入侧鉴权全在 Gateway/无默认消费者」为 T-ACCESS-061 交付前旧口径）；此前 2026-10-04
+last_reviewed: 2026-12-09（T-ACCESS-173：§1.1 唯一鉴权入口铁律改共享内核＋三执行器口径）；此前 2026-11-09（T-ACCESS-153：§1.3 两层判定与 perm-client 默认通道口径订正——原「接入侧鉴权全在 Gateway/无默认消费者」为 T-ACCESS-061 交付前旧口径）；此前 2026-10-04
 ---
 
 # AccessMesh 权限中心 v3.5 端到端设计（简化版）
@@ -51,7 +51,7 @@ v3.5 范围外的后续增量（L3 字段维度、`sys_menu_ref` 跨业务线复
 
 ### 1.1 IR-1.1 唯一鉴权入口（铁律）
 
-> 所有授权决策必须经过判定面门面 `QueryGate` 与统一执行引擎 `QueryExecutionEngine.execute`（T-PERM-089 判定面唯一门面；T-PERM-092 旧 `PermQueryEngine` 已删除）——业务编码轨 `queryGate.hasPermissionByCode()` / `getDeniedResourceCodes()`；实体轨 `queryGate.hasPermissionByEntityId()` / `getDeniedEntityIds()`（仅已完成解析的调用方）；复杂查询面由对应 AppService/DomainService 直构 `QueryRequest` 经 `execute`。admin / 业务服务 / 前端不得旁路或封装权限语义，禁止绕过引擎直查 `rolePermMapper` 做权限判定。仅管理查询（list resources / list logs）可直查 Mapper。
+> 所有授权决策必须经过判定面门面 `QueryGate` 与统一权限查询引擎（共享内核＋三执行器，T-ACCESS-173；T-PERM-089 判定面唯一门面；T-PERM-092 旧 `PermQueryEngine` 已删除）——业务编码轨 `queryGate.hasPermissionByCode()` / `getDeniedResourceCodes()`；实体轨 `queryGate.hasPermissionByEntityId()` / `getDeniedEntityIds()`（仅已完成解析的调用方）；清单、范围、原始行与准入面由对应 AppService 调用范围与资源执行器、准入执行器的专用入口（读取来源与是否评估在入口上固定，T-ACCESS-173）。admin / 业务服务 / 前端不得旁路或封装权限语义，禁止绕过引擎直查 `rolePermMapper` 做权限判定。仅管理查询（list resources / list logs）可直查 Mapper。
 
 ### 1.2 IR-1.2 菜单 = UI 元素，不是权限对象
 

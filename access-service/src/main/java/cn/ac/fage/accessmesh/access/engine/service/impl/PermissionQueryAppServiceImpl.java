@@ -10,26 +10,24 @@ import cn.ac.fage.accessmesh.access.engine.service.PermissionQueryAppService;
 import cn.ac.fage.accessmesh.access.domain.enums.DomainQueryMode;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
-import cn.ac.fage.accessmesh.access.engine.query.ByCode;
-import cn.ac.fage.accessmesh.access.engine.query.CallerContext;
-import cn.ac.fage.accessmesh.access.engine.query.Evaluation;
-import cn.ac.fage.accessmesh.access.engine.query.FactDetail;
-import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
-import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
-import cn.ac.fage.accessmesh.access.engine.query.OperationCatalog;
-import cn.ac.fage.accessmesh.access.engine.query.OperationDefinition;
-import cn.ac.fage.accessmesh.access.engine.query.OutputSpec;
-import cn.ac.fage.accessmesh.access.engine.query.ParentRequirement;
-import cn.ac.fage.accessmesh.access.engine.query.PresentationEntry;
-import cn.ac.fage.accessmesh.access.engine.query.PresentationExpansion;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionEngine;
-import cn.ac.fage.accessmesh.access.engine.query.QueryItem;
-import cn.ac.fage.accessmesh.access.engine.query.QueryRequest;
-import cn.ac.fage.accessmesh.access.engine.query.ReadOptions;
-import cn.ac.fage.accessmesh.access.engine.query.ResultDetails;
-import cn.ac.fage.accessmesh.access.engine.query.ScopeCoverageProjector;
-import cn.ac.fage.accessmesh.access.engine.query.TypeOperation;
-import cn.ac.fage.accessmesh.access.engine.query.User;
+import cn.ac.fage.accessmesh.access.engine.kernel.ByCode;
+import cn.ac.fage.accessmesh.access.engine.kernel.CallerContext;
+import cn.ac.fage.accessmesh.access.engine.executor.ResourceListRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.ResourceListResult;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeAndResourceExecutor;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeResult;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeResult.ScopeStatus;
+import cn.ac.fage.accessmesh.access.engine.kernel.ReadMode;
+import cn.ac.fage.accessmesh.access.engine.kernel.ResourceDescription;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
+import cn.ac.fage.accessmesh.access.engine.kernel.OperationDefinition;
+import cn.ac.fage.accessmesh.access.engine.kernel.ParentRequirement;
+import cn.ac.fage.accessmesh.access.engine.kernel.PresentationEntry;
+import cn.ac.fage.accessmesh.access.engine.kernel.PresentationExpansion;
+import cn.ac.fage.accessmesh.access.engine.kernel.TypeOperation;
+import cn.ac.fage.accessmesh.access.engine.kernel.User;
 import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import org.springframework.stereotype.Service;
@@ -49,45 +47,43 @@ import java.util.stream.Collectors;
  * 权限查询应用服务实现
  * <p>
  * 提供高级查询功能：资源查询、范围查询。
- * T-PERM-090 起入口全部经新 {@link QueryExecutionEngine#execute} 表达
- * （设计 §6.2/§6.4/§6.6）：queryResources=GRANT_LIST＋EVALUATE/ENFORCE＋FACTS
- * （展示树扩展走 OutputSpec 展示展开，判定与展示分离）；queryScopes=GRANT_LIST＋
- * 父要求＋EVALUATE/ENFORCE＋RAW_AND_KEPT（四态组装交给 {@link ScopeCoverageProjector}
- * 纯投影）。
+ * 两个入口都交给范围与资源执行器：queryResources=评估后的可访问资源清单（展示树扩展走
+ * 展示投影，判定与展示分离）；queryScopes=主资源上下文下的数据范围（主资源权限判定与范围授权
+ * 同源读取，四态分组由执行器投影，本类只做线格式组装）。
  * </p>
  */
 @Service
 public class PermissionQueryAppServiceImpl implements PermissionQueryAppService {
 
-    /** 展示派生行的 grantSource（沿旧引擎 expandByPresentMode 克隆口径）。 */
+    /** 展示派生行的 grantSource（PARENT/CHILD 派生行克隆源事实并对外标 INHERITED）。 */
     private static final String GRANT_SOURCE_INHERITED = "INHERITED";
 
     private final TypeResolutionService typeResolutionService;
     private final DomainClassifyService domainClassifyService;
-    private final QueryExecutionEngine queryEngine;
+    private final ScopeAndResourceExecutor scopes;
 
     /**
      * 构造函数注入依赖
      *
      * @param typeResolutionService  类型解析服务（主体/父对象预检查与类型码解析）
      * @param domainClassifyService  域分类服务（queryResources 的 domainCode 过滤）
-     * @param queryEngine            新查询执行器（T-PERM-090 起入口统一）
+     * @param scopes                 范围与资源执行器
      */
     public PermissionQueryAppServiceImpl(TypeResolutionService typeResolutionService,
                                          DomainClassifyService domainClassifyService,
-                                         QueryExecutionEngine queryEngine) {
+                                         ScopeAndResourceExecutor scopes) {
         this.typeResolutionService = typeResolutionService;
         this.domainClassifyService = domainClassifyService;
-        this.queryEngine = queryEngine;
+        this.scopes = scopes;
     }
 
-    // ===== queryResources（GRANT_LIST＋EVALUATE/ENFORCE＋FACTS；展示面树扩展归展示展开） =====
+    // ===== queryResources（评估后的可访问资源清单；展示面树扩展归展示投影） =====
 
     /**
      * 查询用户有权限的资源列表
      * <p>
-     * 使用 GRANT_LIST 完整事实获取用户的所有权限（scopeAll 和实例级）；
-     * includeChildren/includeInherited 树扩展经 OutputSpec 展示展开
+     * 取用户评估后的完整授权清单（scopeAll 和实例级）；
+     * includeChildren/includeInherited 树扩展经展示投影派生
      * （T-PERM-057 第三套形态收编口径延续：清单面树扩展归口展示面展开，
      * 判定与展示分离，契约字段语义不变）。
      * 返回用户可访问的资源列表与缓存有效期（T-PERM-018 后不再返回 permissionVersion）。
@@ -104,10 +100,8 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
         if (userId == null) return new QueryResourcesResp(List.of(), 60);
 
         PresentationExpansion expansion = presentationExpansion(req.includeChildren(), req.includeInherited());
-        OutputSpec output = new OutputSpec(FactDetail.KEPT, false, true, false, expansion, Set.of(), false);
-        QueryItem item = QueryItem.grantListFacts("resources", null, Evaluation.full(), output);
-        GrantSetResult result = (GrantSetResult) queryEngine.execute(new QueryRequest(tenantId, new User(userId),
-            CallerContext.fromCallerMap(req.context()), ReadOptions.defaults(), List.of(item))).orderedResults().get(0);
+        ResourceListResult result = scopes.listAccessibleResources(new ResourceListRequest(tenantId, new User(userId),
+            CallerContext.fromCallerMap(req.context()), expansion));
         return buildQueryResourcesResponse(result, req, tenantId);
     }
 
@@ -122,41 +116,31 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
     }
 
     /**
-     * 响应组装（消费新结果：保留事实＋展示展开投影＋描述块）。
+     * 响应组装（消费清单结果：保留事实＋展示投影＋描述块）。
      * <p>
      * 展开行=PresentationEntry 按源授权关联（PARENT/CHILD 派生行 grantSource=INHERITED，
-     * 沿旧 allEntries 克隆口径）；T-PERM-058：子权限行不进清单面——其授权只在
+     * 克隆口径沿统一引擎前的清单实现）；T-PERM-058：子权限行不进清单面——其授权只在
      * query-scopes 主资源上下文内生效/可见，独立 INSTANCE 条目呈现会误导调用方。
      * </p>
      */
-    private QueryResourcesResp buildQueryResourcesResponse(GrantSetResult result, QueryResourcesReq req, Long tenantId) {
+    private QueryResourcesResp buildQueryResourcesResponse(ResourceListResult result, QueryResourcesReq req, Long tenantId) {
         Set<String> resourceTypeCodes = new HashSet<>(req.resourceTypeCodes());
         Set<String> operationCodes = new HashSet<>(req.operationCodes());
         String codeType = req.codeType();
         String domainCode = req.domainCode();
-        ResultDetails details = result.details();
-
-        List<GrantFact> rows = responseRows(details);
+        List<GrantFact> rows = responseRows(result);
         // T-PERM-058：depend_on 子行不进清单面（子行实例 ≠ 独立可访问）
         rows = rows.stream().filter(e -> e.dependOn() == null).toList();
 
-        Map<Long, ResultDetails.ResourceDescription> resMap = details.descriptions().resources();
-        Map<Integer, OperationCatalog> catalogs = OperationCatalog.byType(details.descriptions().operations().values());
+        Map<Long, ResourceDescription> resMap = result.descriptions().resources();
+        Map<Integer, OperationCatalog> catalogs = OperationCatalog.byType(result.descriptions().operations().values());
 
-        // Collect all resource types for batch resolution
-        Set<Integer> resourceTypesNeeded = new HashSet<>();
-        for (GrantFact e : rows) {
-            if (e.resourceType() != null) {
-                resourceTypesNeeded.add(e.resourceType());
-            }
-        }
-        Map<Integer, String> resourceTypeCodeMap = !resourceTypesNeeded.isEmpty()
-            ? typeResolutionService.batchResolveTypeCodes(tenantId, "resource_type", resourceTypesNeeded)
-            : Map.of();
+        // 资源类型码取引擎本次执行已解析的映射（查询侧走 TYPE_CODE 缓存的批量解析）
+        Map<Integer, String> resourceTypeCodeMap = result.resourceTypeCodes();
 
         // 按操作码过滤
         // 先构建 (类型, 操作码)→操作定义 索引用于 opMatch
-        Map<String, OperationDefinition> opByCode = details.descriptions().operations().values().stream()
+        Map<String, OperationDefinition> opByCode = result.descriptions().operations().values().stream()
             .collect(Collectors.toMap(
                 o -> BusinessKeyUtil.operationCodeKey(o.resourceType(), o.code()),
                 o -> o, (a, b) -> a));
@@ -192,7 +176,7 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
         java.util.function.Predicate<GrantFact> codeTypeMatch = entry -> {
             if (codeType == null || codeType.isBlank()) return true;
             if (entry.resourceEntityId() == null) return true; // scopeAll 不限 codeType
-            ResultDetails.ResourceDescription res = resMap.get(entry.resourceEntityId());
+            ResourceDescription res = resMap.get(entry.resourceEntityId());
             return res == null || res.codeType() == null
                 || codeType.equalsIgnoreCase(res.codeType());
         };
@@ -230,7 +214,7 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
             .filter(e -> e.resourceEntityId() != null)
             .collect(Collectors.groupingBy(GrantFact::resourceEntityId, LinkedHashMap::new, Collectors.toList()));
         for (Map.Entry<Long, List<GrantFact>> e : byResource.entrySet()) {
-            ResultDetails.ResourceDescription res = resMap.get(e.getKey());
+            ResourceDescription res = resMap.get(e.getKey());
             if (res == null) continue;
             String rtCode = resourceTypeCodeMap.get(res.resourceType());
             if (rtCode == null || (!resourceTypeCodes.isEmpty() && !resourceTypeCodes.contains(rtCode))) {
@@ -267,17 +251,16 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
     }
 
     /**
-     * 响应行集合＝旧 allEntries 等价物。
+     * 响应行集合＝对外清单行（保留事实＋展示派生行）。
      * <p>
      * 无展示展开：保留事实本身（grantSource 为存储值）；有展示展开：按
      * PresentationEntry 驱动——ORIGINAL 行取源事实，PARENT/CHILD 行以展示实体
-     * 克隆源事实（grantSource=INHERITED，沿旧 expandByPresentMode 口径）。
+     * 克隆源事实（grantSource=INHERITED，克隆口径沿统一引擎前的清单实现）。
      * </p>
      */
-    private List<GrantFact> responseRows(ResultDetails details) {
-        List<GrantFact> kept = details.stageFacts().stream()
-            .flatMap(stage -> stage.retainedAfterEvaluation().stream()).toList();
-        List<PresentationEntry> presentation = details.presentation();
+    private List<GrantFact> responseRows(ResourceListResult result) {
+        List<GrantFact> kept = result.retained();
+        List<PresentationEntry> presentation = result.presentation();
         if (presentation.isEmpty()) {
             return kept;
         }
@@ -300,17 +283,18 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
         return rows;
     }
 
-    // ===== queryScopes（GRANT_LIST＋父要求＋EVALUATE/ENFORCE＋RAW_AND_KEPT；四态组装=纯投影） =====
+    // ===== queryScopes（主资源上下文下的数据范围；父权限判定与范围授权同源读取） =====
 
     /**
      * 数据范围查询（T-PERM-057 第六套形态收编口径延续：评估全进引擎，AppService 只留四态线格式组装）。
      * <p>
-     * 条件评估、条目互斥、depend_on 子权限过滤（主资源上下文一等入参）全部由新引擎
-     * GRANT_LIST 管线执行；四态分组交给 {@link ScopeCoverageProjector} 纯投影（只消费
-     * 完整 raw/kept 结果与描述，不重跑判定）。父对象存在性由外层预检查返回
-     * OBJECT_KEY_NOT_FOUND（设计 §6.2）；NO_ROLE/父整集合门禁失败映射既有整体原因
-     * NO_PERMISSION 与全 DENIED 分组形状；matchedParentOperations 取
-     * ResultDetails.parentCheck.matchedOperationCodes（已执行父判断的命中摘要，不重跑）。
+     * 条件评估、条目互斥、depend_on 子权限过滤（主资源上下文一等入参）全部由范围与资源执行器
+     * 执行并投影四态分组；本类只做线格式组装，不重跑判定。主资源权限判定与范围授权读取同一份
+     * 数据（{@link ReadMode#CACHED_SNAPSHOT}，2026-12-09 拍板）：撤权经提交后的失效广播生效，
+     * 广播丢失时存在最长一个快照 TTL（10s）的窗口——期间 query-scopes 仍返回范围，而
+     * auth/check 已返回拒绝。父对象存在性由外层预检查返回 OBJECT_KEY_NOT_FOUND（设计 §6.2）；
+     * 无角色/主资源权限判定未通过映射既有整体原因 NO_PERMISSION 与全 DENIED 分组形状；
+     * matchedParentOperations 取执行器给出的父操作命中摘要（已执行父判定的结果，不重跑）。
      * </p>
      */
     @Override
@@ -328,15 +312,15 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
         }
 
         // 退化元素归一（沿 T-PERM-089 适配层归一口径）：父操作集过滤 null 元素后为空＝
-        // 父判定必不命中，语义等价旧引擎空父操作集下的 PARENT_NO_PERMISSION 整表拒绝，
-        // 不进引擎（避免新引擎父操作集空集的结构拒绝放大为 500）
+        // 主资源权限判定必不通过（PARENT_NO_PERMISSION 整表拒绝），不进引擎直接给全 DENIED
         Set<String> parentOperations = req.parentOperationCodes() == null ? Set.of()
             : Set.copyOf(req.parentOperationCodes().stream().filter(Objects::nonNull).collect(Collectors.toSet()));
         if (parentOperations.isEmpty()) {
             return new QueryScopesResp("NO_PERMISSION", List.of(), buildDeniedGroups(req), 60);
         }
 
-        // 范围要求＝类型×操作全组合（保持请求序）；null 元素组合不进引擎（旧引擎解析必落空=DENIED 同形）
+        // 范围要求＝类型×操作全组合（保持请求序）；null/空白元素的组合不进引擎，直接给 DENIED 分组
+        // （范围操作无法解析时执行器同样给出 DENIED，形状一致）
         List<TypeOperation> requirements = new ArrayList<>();
         List<TypeOperation> degeneratePairs = new ArrayList<>();
         for (String typeCode : req.scopeResourceTypeCodes()) {
@@ -354,33 +338,40 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
                 .toList(), 60);
         }
 
-        OutputSpec output = new OutputSpec(FactDetail.RAW_AND_KEPT, true, true, false,
-            PresentationExpansion.NONE, Set.copyOf(requirements), false);
         ParentRequirement parent = new ParentRequirement(req.parentResourceTypeCode(),
             new ByCode(req.parentResourceCode(), req.parentCodeType(), null), parentOperations);
-        QueryItem item = QueryItem.grantListFacts("scopes", parent, Evaluation.full(), output);
-        GrantSetResult result = (GrantSetResult) queryEngine.execute(new QueryRequest(tenantId, new User(userId),
-            CallerContext.fromCallerMap(req.context()), ReadOptions.defaults(), List.of(item))).orderedResults().get(0);
+        // 执行器要求范围要求互不重复：重复范围码去重后判定，线格式仍按请求的全组合逐项给出
+        // （重复项给重复分组，沿旧实现；claude 外评 P2）
+        ScopeResult result = scopes.queryScopes(new ScopeRequest(tenantId, new User(userId),
+            CallerContext.fromCallerMap(req.context()), parent, new ArrayList<>(new LinkedHashSet<>(requirements)),
+            ReadMode.CACHED_SNAPSHOT));
 
-        if (result.collectionStatus() == GrantSetResult.CollectionStatus.NO_ROLE
-            || result.collectionStatus() == GrantSetResult.CollectionStatus.PARENT_DENIED) {
-            // 仅「父资源无任何匹配权限 / 无角色」整表拒绝；条件评估清空与 depend_on 清空
-            // 不属此列——raw 事实源仍可四态分态（有覆盖→EMPTY），勿压成 DENIED
+        if (result.status() != ScopeStatus.GRANTED) {
+            // 仅「主资源权限判定未通过 / 无角色」整表拒绝；条件评估清空与 depend_on 清空
+            // 不属此列——评估前事实仍可四态分态（有覆盖→EMPTY），勿压成 DENIED
             // （grok 外评 P1：评估摘光范围类型时整表拒绝会让业务方把 EMPTY 误当 403）
             List<ScopeGroup> deniedGroups = buildDeniedGroups(req);
             return new QueryScopesResp("NO_PERMISSION", List.of(), deniedGroups, 60);
         }
 
-        List<ScopeGroup> scopeGroups = mergeDegenerateGroups(
-            ScopeCoverageProjector.project(result, requirements), degeneratePairs, req);
+        List<ScopeGroup> scopeGroups = mergeDegenerateGroups(toWireGroups(result.groups()),
+            degeneratePairs, req);
 
         // T-API-002：父权限 id 集合仅内部用于 DEPENDENT 子权限过滤，不再进线格式
         return new QueryScopesResp(
             null,
-            new ArrayList<>(result.details().parentCheck().matchedOperationCodes()),
+            new ArrayList<>(result.matchedParentOperations()),
             scopeGroups,
             60
         );
+    }
+
+    /** 引擎分组 → 线格式分组（四态枚举同源，字段平移，保持引擎给出的请求序）。 */
+    private static List<ScopeGroup> toWireGroups(List<cn.ac.fage.accessmesh.access.engine.executor.ScopeGroup> groups) {
+        return groups.stream().map(group -> new ScopeGroup(group.requirement().resourceTypeCode(),
+            group.requirement().operationCode(), group.mode(),
+            group.items().stream()
+                .map(item -> new QueryScopesResp.ScopeItem(item.code(), item.codeType(), item.name())).toList())).toList();
     }
 
     /**
@@ -399,27 +390,24 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
         return groups;
     }
 
-    /** 退化（null/空白元素）组合按请求序回插 DENIED 分组——旧引擎对这些组合解析必落空出 DENIED。 */
-    private List<ScopeGroup> mergeDegenerateGroups(List<ScopeGroup> projected, List<TypeOperation> degeneratePairs,
-                                                   QueryScopesReq req) {
-        if (degeneratePairs.isEmpty()) {
-            return projected;
-        }
+    /**
+     * 线格式分组按请求的类型×操作全组合逐项对齐：重复范围码给重复分组（执行器按去重后的要求判定），
+     * 退化（null/空白元素）组合为 DENIED——旧引擎对这些组合解析必落空出 DENIED。
+     */
+    private static List<ScopeGroup> mergeDegenerateGroups(List<ScopeGroup> projected,
+                                                          List<TypeOperation> degeneratePairs, QueryScopesReq req) {
         Map<TypeOperation, ScopeGroup> projectedByKey = new LinkedHashMap<>();
         projected.forEach(group -> projectedByKey.putIfAbsent(
             new TypeOperation(group.resourceTypeCode(), group.operationCode()), group));
-        Map<TypeOperation, ScopeGroup> degenerateByKey = new LinkedHashMap<>();
-        degeneratePairs.forEach(key -> degenerateByKey.put(key,
-            new ScopeGroup(key.resourceTypeCode(), key.operationCode(), ScopeMode.DENIED, List.of())));
+        Set<TypeOperation> degenerate = new HashSet<>(degeneratePairs);
         List<ScopeGroup> merged = new ArrayList<>();
         for (String typeCode : req.scopeResourceTypeCodes()) {
             for (String opCode : req.scopeOperationCodes()) {
                 TypeOperation key = new TypeOperation(typeCode, opCode);
-                ScopeGroup group = degenerateByKey.containsKey(key)
-                    ? degenerateByKey.get(key) : projectedByKey.get(key);
-                if (group != null) {
-                    merged.add(group);
-                }
+                // 执行器对每个范围要求都给出分组；对不上分组时按 DENIED 给出，不让分组数少于请求数
+                ScopeGroup group = degenerate.contains(key) || !projectedByKey.containsKey(key)
+                    ? new ScopeGroup(typeCode, opCode, ScopeMode.DENIED, List.of()) : projectedByKey.get(key);
+                merged.add(group);
             }
         }
         return merged;

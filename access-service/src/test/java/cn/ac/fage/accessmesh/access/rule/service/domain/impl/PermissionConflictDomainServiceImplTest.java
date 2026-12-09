@@ -9,9 +9,7 @@ import cn.ac.fage.accessmesh.access.rule.enums.ConflictType;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
-import cn.ac.fage.accessmesh.access.support.FailingAppender;
 import cn.ac.fage.accessmesh.access.support.LogCapture;
-import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -37,11 +35,11 @@ import static org.mockito.Mockito.when;
  * {@link PermissionConflictDomainServiceImpl} 互斥域测试。
  * <p>
  * PERM_MUTEX 剔除语义（两端同场双丢/I01 空规则短路/真实 triggeredRuleIds）由
- * {@code BatchPermMutexEvaluatorTest} 经批量评估器路径锁定——单条通知支线
- * filterPermMutex/computePermMutex 已随 T-PERM-092 裁剪删除。
- * 本类锁：T-PERM-063 filterRoleMutex 双删 + CONFLICT_DETECTED 日志去重限流
- * （旧实现双删静默无痕，日志断言在旧实现下必红）、授予前冲突检测（DB 直查）、
- * 存量双持查询（有效角色集收敛）。
+ * {@code BatchPermMutexEvaluatorTest} 经批量评估器路径锁定；ROLE_MUTEX 证据日志去重与回滚
+ * 由 {@code QueryAuditAndTraceTest} 经共享内核 {@code QueryAuditCollector} 锁定
+ * （原领域层包装 {@code filterRoleMutex}/{@code resolveJudgementRoleIds} 已随 T-ACCESS-173 Q-099 清理）。
+ * 本类锁：S/H-D 纯计算 {@code computeRoleMutex}（链式全命中/顺序无关/空规则防穿透缓存/不通知）、
+ * 授予前冲突检测（DB 直查）、存量双持查询（原始持有窗口区间交）。
  * </p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -66,94 +64,6 @@ class PermissionConflictDomainServiceImplTest {
         return new cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService.RawHolding(roleId,
             from == null ? null : java.time.LocalDateTime.parse(from),
             to == null ? null : java.time.LocalDateTime.parse(to));
-    }
-
-    /** 双删日志行（去掉固定尾注；尾注文案不在被锁范围）。 */
-    private static List<String> dropped(LogCapture logs) {
-        return logs.linesStartingWith("CONFLICT_DETECTED").stream()
-            .map(line -> line.substring(0, line.indexOf(" (both roles"))).toList();
-    }
-
-    private static String droppedLine(long userId, String roles) {
-        return "CONFLICT_DETECTED Role mutex dropped: tenantId=" + TENANT + ", userId=" + userId + ", roles=" + roles;
-    }
-
-    @Nested
-    class RoleMutexFilterAndLogging {
-
-        /** 双删命中记日志且去重：同用户同规则对窗口内重复快照不重复记（旧实现无日志，必红） */
-        @Test
-        void shouldDropBothRolesAndLogOncePerUserRuleWithinDedupWindow() {
-            when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all"))
-                .thenReturn("[{\"first\":100,\"second\":200}]");
-
-            try (var logs = LogCapture.warn(PermissionConflictDomainServiceImpl.class)) {
-                Set<Long> first = service.filterRoleMutex(TENANT, 20L, Set.of(100L, 200L, 300L));
-                assertEquals(Set.of(300L), first);
-
-                Set<Long> second = service.filterRoleMutex(TENANT, 20L, Set.of(100L, 200L, 300L));
-                assertEquals(Set.of(300L), second);
-
-                assertEquals(List.of(droppedLine(20L, "100 vs 200")), dropped(logs));
-            }
-        }
-
-        /** 不同用户/不同规则对各自记日志 */
-        @Test
-        void shouldLogAgainForDifferentUserOrPair() {
-            when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all"))
-                .thenReturn("[{\"first\":100,\"second\":200},{\"first\":300,\"second\":400}]");
-
-            try (var logs = LogCapture.warn(PermissionConflictDomainServiceImpl.class)) {
-                service.filterRoleMutex(TENANT, 20L, Set.of(100L, 200L));
-                service.filterRoleMutex(TENANT, 21L, Set.of(100L, 200L));
-                service.filterRoleMutex(TENANT, 20L, Set.of(300L, 400L));
-
-                assertEquals(List.of(droppedLine(20L, "100 vs 200"), droppedLine(21L, "100 vs 200"),
-                    droppedLine(20L, "300 vs 400")), dropped(logs));
-            }
-        }
-
-        /** 单侧在场不构成互斥：保留且不记日志 */
-        @Test
-        void shouldNotLogWhenNoPairBothPresent() {
-            when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all"))
-                .thenReturn("[{\"first\":100,\"second\":200}]");
-
-            try (var logs = LogCapture.warn(PermissionConflictDomainServiceImpl.class)) {
-                Set<Long> result = service.filterRoleMutex(TENANT, 20L, Set.of(100L, 300L));
-
-                assertEquals(Set.of(100L, 300L), result);
-                assertEquals(List.of(), dropped(logs));
-            }
-        }
-
-        /** 日志后端抛异常：判定结果不变、异常不外抛，且去重标记回滚（窗口内再次命中重新输出） */
-        @Test
-        void shouldKeepDecisionAndRollBackDedupMark_whenLogOutputFails() {
-            when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all"))
-                .thenReturn("[{\"first\":100,\"second\":200}]");
-            var logger = (org.apache.logging.log4j.core.Logger) org.apache.logging.log4j.LogManager
-                .getLogger(PermissionConflictDomainServiceImpl.class);
-            var failing = new FailingAppender(1);
-            failing.start();
-            logger.addAppender(failing);
-            logger.setLevel(org.apache.logging.log4j.Level.WARN);
-            try {
-                // 首次命中的日志输出抛异常：双删结果照常返回
-                assertEquals(Set.of(300L), service.filterRoleMutex(TENANT, 20L, Set.of(100L, 200L, 300L)));
-            } finally {
-                logger.removeAppender(failing);
-                logger.setLevel(null);
-                failing.stop();
-            }
-            try (var logs = LogCapture.warn(PermissionConflictDomainServiceImpl.class)) {
-                // 去重标记已随输出失败回滚：同一用户同一角色对在窗口内重新输出
-                service.filterRoleMutex(TENANT, 20L, Set.of(100L, 200L, 300L));
-
-                assertEquals(List.of(droppedLine(20L, "100 vs 200")), dropped(logs));
-            }
-        }
     }
 
     @Nested
@@ -276,27 +186,7 @@ class PermissionConflictDomainServiceImplTest {
     }
 
     @Nested
-    class JudgementEntryResolution {
-
-        /** T-PERM-075 共同判定入口：有效角色 + 互斥双删一次完成；空有效角色短路不读规则缓存 */
-        @Test
-        void shouldComposeEffectiveRolesWithMutexFilter() {
-            when(subjectDomainService.resolveEffectiveRoles(TENANT, 10L)).thenReturn(Set.of(100L, 200L, 300L));
-            when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all"))
-                .thenReturn("[{\"first\":100,\"second\":200}]");
-
-            assertEquals(Set.of(300L), service.resolveJudgementRoleIds(TENANT, 10L));
-            verify(cacheService).get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all");
-        }
-
-        /** 空有效角色短路：不触规则缓存读取（NO_ROLE 判定零额外开销） */
-        @Test
-        void shouldShortCircuitWhenNoEffectiveRoles() {
-            when(subjectDomainService.resolveEffectiveRoles(TENANT, 10L)).thenReturn(Set.of());
-
-            assertEquals(Set.of(), service.resolveJudgementRoleIds(TENANT, 10L));
-            verify(cacheService, never()).get(any(), anyLong(), any());
-        }
+    class ShdRoleMutex {
 
         /** 空规则集也写缓存（防穿透）：互斥过滤统一进全部判定入口后，
          *  空规则租户不缓存会使每次判定打 DB（旧「非空才回填」实现在此必红） */
@@ -305,18 +195,15 @@ class PermissionConflictDomainServiceImplTest {
             when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all")).thenReturn(null);
             when(conflictRuleMapper.selectByConflictType(TENANT, ConflictType.ROLE_MUTEX.getValue()))
                 .thenReturn(List.of());
-            when(subjectDomainService.resolveEffectiveRoles(TENANT, 10L)).thenReturn(Set.of(100L, 200L));
 
-            assertEquals(Set.of(100L, 200L), service.resolveJudgementRoleIds(TENANT, 10L));
+            var computation = service.computeRoleMutex(TENANT, Set.of(100L, 200L));
+            assertEquals(Set.of(100L, 200L), computation.keptRoleIds());
+            assertEquals(List.of(), computation.hits());
             // 空集 JSON "[]" 也回填（剩余 TTL 由 CacheReadToken 约束；显式类型见证消 put 重载歧义）
             verify(cacheService).put(
                 org.mockito.ArgumentMatchers.<cn.ac.fage.accessmesh.common.cache.CacheReadToken<String>>isNull(),
                 eq(TENANT), eq("all"), eq("[]"));
         }
-    }
-
-    @Nested
-    class ShdRoleMutex {
 
         /** S/H-D 链式全命中一次删净（T-PERM-083）：{A,B,C,D}+规则 A-B/B-C → 仅 D——
          *  旧顺序遍历边删边判保留一端（{C,D}），本用例必红 */
@@ -325,7 +212,7 @@ class PermissionConflictDomainServiceImplTest {
             when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all"))
                 .thenReturn("[{\"first\":100,\"second\":200},{\"first\":200,\"second\":300}]");
 
-            Set<Long> kept = service.filterRoleMutex(TENANT, 20L, Set.of(100L, 200L, 300L, 400L));
+            Set<Long> kept = service.computeRoleMutex(TENANT, Set.of(100L, 200L, 300L, 400L)).keptRoleIds();
 
             assertEquals(Set.of(400L), kept);
         }
@@ -337,7 +224,7 @@ class PermissionConflictDomainServiceImplTest {
             when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all"))
                 .thenReturn("[{\"first\":200,\"second\":300},{\"first\":100,\"second\":200}]");
 
-            Set<Long> kept = service.filterRoleMutex(TENANT, 20L, Set.of(100L, 200L, 300L, 400L));
+            Set<Long> kept = service.computeRoleMutex(TENANT, Set.of(100L, 200L, 300L, 400L)).keptRoleIds();
 
             assertEquals(Set.of(400L), kept);
         }
@@ -349,26 +236,13 @@ class PermissionConflictDomainServiceImplTest {
             when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all"))
                 .thenReturn("[{\"first\":100,\"second\":200},{\"first\":200,\"second\":300}]");
 
-            Set<Long> kept = service.filterRoleMutex(TENANT, 20L, Set.of(100L, 300L, 400L));
+            var computation = service.computeRoleMutex(TENANT, Set.of(100L, 300L, 400L));
 
-            assertEquals(Set.of(100L, 300L, 400L), kept);
+            assertEquals(Set.of(100L, 300L, 400L), computation.keptRoleIds());
+            assertEquals(List.of(), computation.hits());
         }
 
-        /** 链式命中对各通知一条：S/H-D 对原始集算 H，(A,B)(B,C) 都命中——
-         *  旧实现边删边判第二对不再两端在场只通知一条，本用例必红 */
-        @Test
-        void shouldNotifyEachHitPairComputedFromOriginalSet() {
-            when(cacheService.get(AccessCacheCatalog.ROLE_MUTEX_RULE, TENANT, "all"))
-                .thenReturn("[{\"first\":100,\"second\":200},{\"first\":200,\"second\":300}]");
-
-            try (var logs = LogCapture.warn(PermissionConflictDomainServiceImpl.class)) {
-                service.filterRoleMutex(TENANT, 20L, Set.of(100L, 200L, 300L));
-
-                assertEquals(List.of(droppedLine(20L, "100 vs 200"), droppedLine(20L, "200 vs 300")), dropped(logs));
-            }
-        }
-
-        /** 纯计算不通知 + 命中对证据直返（T-PERM-083 设计 §5.1）：computeRoleMutex
+        /** 纯计算不通知 + 链式命中对证据直返（T-PERM-083 设计 §5.1）：computeRoleMutex
          *  无 userId/通知参数——新核心消费面不立即通知的契约由本用例锁证 */
         @Test
         void computeRoleMutexShouldReturnHitsWithoutNotifying() {
@@ -382,7 +256,7 @@ class PermissionConflictDomainServiceImplTest {
                 assertEquals(List.of(
                     new PermissionConflictDomainService.RolePairRef(100L, 200L),
                     new PermissionConflictDomainService.RolePairRef(200L, 300L)), computation.hits());
-                assertEquals(List.of(), dropped(logs), "纯计算不输出冲突日志");
+                assertEquals(List.of(), logs.linesStartingWith("CONFLICT_DETECTED"), "纯计算不输出冲突日志");
             }
         }
 

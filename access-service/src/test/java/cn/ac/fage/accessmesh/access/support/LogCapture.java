@@ -19,13 +19,16 @@ import java.util.List;
  */
 public final class LogCapture extends AbstractAppender implements AutoCloseable {
 
+    /** appender 名去重序号：log4j2 同一 logger 上同名 appender 只保留先注册者的事件流，后注册者收不到日志。 */
+    private static final java.util.concurrent.atomic.AtomicInteger SEQUENCE = new java.util.concurrent.atomic.AtomicInteger();
+
     private final org.apache.logging.log4j.core.Logger logger;
     private final Level level;
     private final org.apache.logging.log4j.Level previousLevel;
     private final List<String> messages = new ArrayList<>();
 
     private LogCapture(Class<?> owner, Level level) {
-        super("test-log-capture-" + owner.getSimpleName(), null, null, true, Property.EMPTY_ARRAY);
+        super("test-log-capture-" + owner.getSimpleName() + "-" + SEQUENCE.incrementAndGet(), null, null, true, Property.EMPTY_ARRAY);
         this.logger = ((LoggerContext) LogManager.getContext(false)).getLogger(owner.getName());
         this.level = level;
         // 无 Spring 的单测走 log4j-core 默认配置（root=ERROR）：显式放开本 logger 到目标级别

@@ -215,18 +215,9 @@ public interface SubjectDomainService {
     Set<RawHolding> resolveRawHoldings(Long tenantId, Long userId);
 
     /**
-     * 批量解析多个用户的有效角色
-     *
-     * @param tenantId 租户ID
-     * @param userIds  用户ID集合
-     * @return 用户ID到角色ID集合的映射
-     */
-    Map<Long, Set<Long>> batchResolveEffectiveRoles(Long tenantId, Set<Long> userIds);
-
-    /**
      * 批量解析多个用户的原始持有候选（T-PERM-075 写守卫专用）。
      * <p>
-     * 与 {@link #batchResolveEffectiveRoles} 的差别——本方法刻意**不做**运行时过滤，
+     * 与 {@link #resolveEffectiveRoles} 的差别——本方法刻意**不做**运行时过滤，
      * 返回「未过期原始行闭包」，且**保留有效期窗口**供互斥重叠判定：
      * </p>
      * <ul>

@@ -6,7 +6,7 @@ domain: common
 design_refs:
   - docs/design/architecture.md
   - docs/design/access-service-api-contract.md
-last_reviewed: 2026-12-08（T-ACCESS-172：§3.2/§3.3/§3.5 操作创建与追加去位掩码、错误码 20069 改 OPERATION_REFERENCED 全引用守卫）；此前 2026-12-08（T-ACCESS-171：角色同步单条 DELETE 有子拒绝）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役）；此前 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
+last_reviewed: 2026-12-09（T-ACCESS-173：§1 架构原则的判定入口改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§3.2/§3.3/§3.5 操作创建与追加去位掩码、错误码 20069 改 OPERATION_REFERENCED 全引用守卫）；此前 2026-12-08（T-ACCESS-171：角色同步单条 DELETE 有子拒绝）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役）；此前 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
 ---
 
 # AccessMesh 扩展指南（接入与二次开发全景）
@@ -27,7 +27,7 @@ last_reviewed: 2026-12-08（T-ACCESS-172：§3.2/§3.3/§3.5 操作创建与追�
 | 4 | 条件与范围 | 「时间/IP 限制、数据范围怎么配？边界在哪？」 | api-contract §5.6/§6.7；core-flows | 条件双轨制用例组（T-PERM-048） |
 | 5 | 前端页面 | 「我想在管理台加自己的页面」 | `docs/design/frontend/README.md` 及各页面设计 | 前端 view hook 测试组 |
 
-**架构原则**：AccessMesh 的扩展模型是**数据声明式**，不是代码插件式。除前端页面外，所有扩展通过「声明类型 + 同步数据 + 配置授权」完成，不要求接入方编写平台内代码。无权限判定 SPI 插槽——判定语义由统一引擎（`QueryGate`/`QueryExecutionEngine`）唯一承载（见 §6 能力边界）。
+**架构原则**：AccessMesh 的扩展模型是**数据声明式**，不是代码插件式。除前端页面外，所有扩展通过「声明类型 + 同步数据 + 配置授权」完成，不要求接入方编写平台内代码。无权限判定 SPI 插槽——判定语义由统一引擎（`QueryGate` 判定面门面＋共享内核与三执行器）唯一承载（见 §6 能力边界）。
 
 **开始之前（全部场景的最小前置）**：
 

@@ -9,7 +9,7 @@ import cn.ac.fage.accessmesh.access.engine.dto.BatchAuthCheckResp;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConditionMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
-import cn.ac.fage.accessmesh.access.engine.query.QueryEvidenceCapture;
+import cn.ac.fage.accessmesh.access.engine.kernel.QueryEvidenceCapture;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionCheckAppService;
 import org.junit.jupiter.api.DisplayName;
 import java.util.concurrent.atomic.AtomicReference;
@@ -493,7 +493,7 @@ class BatchAuthCheckPgIT {
             BatchAuthCheckResp resp = appService.batchCheck(TENANT, batchReqOf(subjectId, List.of(
                 item(typeCodeOf(type), "b61-time-res", "VIEW"),
                 item(typeCodeOf(type), "b61-time-res", "VIEW"))));
-            // 批内单一评估时刻（RunState 单时钟）：第一个 now()=t1 钉住全链，第二个起不参与评估——
+            // 批内单一评估时刻（RunContext 单时钟）：第一个 now()=t1 钉住全链，第二个起不参与评估——
             // 逐 item 路径各 item 各自 now()（item2 拿 t2 越界 deny）会破坏一致性
             assertThat(resp.items()).hasSize(2);
             assertThat(resp.items()).allSatisfy(item -> assertThat(item.allowed()).isTrue());

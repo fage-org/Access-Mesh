@@ -1,6 +1,6 @@
 package cn.ac.fage.accessmesh.access.infrastructure;
 
-import cn.ac.fage.accessmesh.access.engine.query.AdmissionConfigurationException;
+import cn.ac.fage.accessmesh.access.engine.kernel.AdmissionConfigurationException;
 import cn.ac.fage.accessmesh.common.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;

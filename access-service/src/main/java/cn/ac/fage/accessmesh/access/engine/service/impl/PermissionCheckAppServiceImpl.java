@@ -13,26 +13,16 @@ import cn.ac.fage.accessmesh.perm.common.dto.req.BatchAuthCheckReq;
 import cn.ac.fage.accessmesh.access.engine.dto.AuthCheckResp;
 import cn.ac.fage.accessmesh.access.engine.dto.BatchAuthCheckResp;
 import cn.ac.fage.accessmesh.access.engine.dto.BatchAuthCheckResp.AuthCheckItemResult;
-import cn.ac.fage.accessmesh.access.engine.query.ByCode;
-import cn.ac.fage.accessmesh.access.engine.query.CallerContext;
-import cn.ac.fage.accessmesh.access.engine.query.DecisionResult;
-import cn.ac.fage.accessmesh.access.engine.query.FactDetail;
-import cn.ac.fage.accessmesh.access.engine.query.Inheritance;
-import cn.ac.fage.accessmesh.access.engine.query.OutputSpec;
-import cn.ac.fage.accessmesh.access.engine.query.ParentRequirement;
-import cn.ac.fage.accessmesh.access.engine.query.PresentationExpansion;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionEngine;
-import cn.ac.fage.accessmesh.access.engine.query.QueryItem;
-import cn.ac.fage.accessmesh.access.engine.query.QueryRequest;
-import cn.ac.fage.accessmesh.access.engine.query.QueryResult;
-import cn.ac.fage.accessmesh.access.engine.query.ReadOptions;
-import cn.ac.fage.accessmesh.access.engine.query.Selection;
-import cn.ac.fage.accessmesh.access.engine.query.TargetClause;
-import cn.ac.fage.accessmesh.access.engine.query.TargetSet;
-import cn.ac.fage.accessmesh.access.engine.query.TypeFallback;
-import cn.ac.fage.accessmesh.access.engine.query.TypeLevel;
-import cn.ac.fage.accessmesh.access.engine.query.TypeOperation;
-import cn.ac.fage.accessmesh.access.engine.query.User;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionBatchResult;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionExecutor;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionTarget;
+import cn.ac.fage.accessmesh.access.engine.kernel.ByCode;
+import cn.ac.fage.accessmesh.access.engine.kernel.CallerContext;
+import cn.ac.fage.accessmesh.access.engine.kernel.ParentRequirement;
+import cn.ac.fage.accessmesh.access.engine.kernel.TargetClause;
+import cn.ac.fage.accessmesh.access.engine.kernel.TypeOperation;
+import cn.ac.fage.accessmesh.access.engine.kernel.User;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionCheckAppService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.engine.util.PermResultUtils;
@@ -44,36 +34,38 @@ import org.springframework.transaction.annotation.Transactional;
  * 权限检查应用服务实现
  * <p>
  * 提供纯校验功能：单次校验、批量校验。
- * check/batchCheck 全部直构 QueryRequest
- * 经新 execute；外层职责保留——主体业务键解析、USER_NOT_FOUND 缺省、原序/重复项
- * （按下标 item key）、请求级父上下文与请求级单一评估时刻〔RunState 单时钟〕。
+ * check/batchCheck 全部表达为判定请求交给判定执行器；外层职责保留——主体业务键解析、
+ * USER_NOT_FOUND 缺省、原序/重复项（按下标作目标键）、请求级父上下文与请求级单一评估时刻
+ * （一次请求一个运行态）。
  * </p>
  */
 @Service
 public class PermissionCheckAppServiceImpl implements PermissionCheckAppService {
 
 
+    private static final String CHECK_KEY = "check";
+
     private final TypeResolutionService typeResolutionService;
-    private final QueryExecutionEngine queryEngine;
+    private final DecisionExecutor decisions;
 
     /**
      * 构造函数注入依赖
      *
      * @param typeResolutionService 类型解析服务
-     * @param queryEngine            新查询执行器（check/batchCheck）
+     * @param decisions              判定执行器（check/batchCheck）
      */
     public PermissionCheckAppServiceImpl(TypeResolutionService typeResolutionService,
-                                         QueryExecutionEngine queryEngine) {
+                                         DecisionExecutor decisions) {
         this.typeResolutionService = typeResolutionService;
-        this.queryEngine = queryEngine;
+        this.decisions = decisions;
     }
 
     /**
      * 单次权限校验
      * <p>
      * 校验指定用户对某资源的某操作是否有权限。
-     * 无编码目标（含空白串归一，2026-09-27 用户拍板）= TYPE_LEVEL；有编码目标 =
-     * 单 clause TARGET_SET，判定面继承按 inheritMode 显式开（PARENT/BOTH）。
+     * 无编码目标（含空白串归一，2026-09-27 用户拍板）= 类型级目标；有编码目标 =
+     * 单子句实例目标，判定面继承按 inheritMode 显式开（PARENT/BOTH）。
      * context.clientIp 提取为受信 IP（SDK 契约）；顶层 evaluatedAt/timestamp 键
      * 不再静默处理——CallerContext 结构拒绝（400 VALIDATION_FAILED，2026-09-27 外评处置修订）。
      * </p>
@@ -88,22 +80,21 @@ public class PermissionCheckAppServiceImpl implements PermissionCheckAppService 
         Long userId = typeResolutionService.resolveUserId(tenantId, req.subjectTypeCode(), req.subjectExternalId());
         if (userId == null) return AuthCheckResp.deny("USER_NOT_FOUND", false);
 
-        QueryItem item = QueryItem.decision("check", selection(req.resourceTypeCode(), req.resourceCode(),
-            req.operationCode(), req.codeType(), req.domainCode(), inheritClosureOf(req.inheritMode()),
+        DecisionTarget target = target(CHECK_KEY, req.resourceTypeCode(), req.resourceCode(), req.operationCode(),
+            req.codeType(), req.domainCode(), inheritClosureOf(req.inheritMode()),
             parentRequirement(req.parentResourceTypeCode(), req.parentResourceCode(),
-                req.parentCodeType(), req.parentOperationCodes())), checkOutput());
-        QueryResult result = queryEngine.execute(new QueryRequest(tenantId, new User(userId),
-            callerContext(req.context()), ReadOptions.defaults(), List.of(item)));
-        return PermResultUtils.toAuthCheckResp((DecisionResult) result.orderedResults().get(0));
+                req.parentCodeType(), req.parentOperationCodes()));
+        DecisionBatchResult result = decisions.check(new DecisionRequest(tenantId, new User(userId),
+            callerContext(req.context()), List.of(target)));
+        return PermResultUtils.toAuthCheckResp(result.outcome(CHECK_KEY));
     }
 
     /**
      * 批量权限校验
      * <p>
-     * 多个独立 DECISION item 一次 execute 批量表达（禁循环 N 次公开 execute）：
-     * item key=输入下标（原序/重复项天然对齐）；请求级单一评估时刻由新引擎
-     * RunState 单时钟承担（旧 a2 定案的钉住语义等价）；请求级父上下文＝同值
-     * ParentRequirement 挂全批 item（首版混批约束下单父共享，惰性判定一次）。
+     * 多个独立目标一次判定请求批量表达（禁循环 N 次调用）：目标键=输入下标（原序/重复项天然对齐）；
+     * 请求级单一评估时刻由引擎运行态承担（旧 a2 定案的钉住语义等价）；请求级父上下文＝同值
+     * ParentRequirement 挂全批目标（同值父要求在一次执行内只判定一次）。
      * </p>
      *
      * @param tenantId 租户ID
@@ -124,20 +115,18 @@ public class PermissionCheckAppServiceImpl implements PermissionCheckAppService 
         CallerContext caller = callerContext(req.context());
         ParentRequirement parent = parentRequirement(req.parentResourceTypeCode(), req.parentResourceCode(),
             req.parentCodeType(), req.parentOperationCodes());
-        List<QueryItem> items = new ArrayList<>(req.items().size());
+        List<DecisionTarget> targets = new ArrayList<>(req.items().size());
         for (int i = 0; i < req.items().size(); i++) {
             BatchAuthCheckReq.AuthCheckItem item = req.items().get(i);
-            items.add(QueryItem.decision(String.valueOf(i), selection(item.resourceTypeCode(),
-                item.resourceCode(), item.operationCode(), item.codeType(), item.domainCode(),
-                inheritClosureOf(item.inheritMode()), parent), checkOutput()));
+            targets.add(target(String.valueOf(i), item.resourceTypeCode(), item.resourceCode(),
+                item.operationCode(), item.codeType(), item.domainCode(),
+                inheritClosureOf(item.inheritMode()), parent));
         }
-        QueryResult result = queryEngine.execute(new QueryRequest(tenantId, new User(userId), caller,
-            ReadOptions.defaults(), items));
+        DecisionBatchResult result = decisions.check(new DecisionRequest(tenantId, new User(userId), caller, targets));
         List<AuthCheckItemResult> results = new ArrayList<>(req.items().size());
         for (int i = 0; i < req.items().size(); i++) {
             BatchAuthCheckReq.AuthCheckItem item = req.items().get(i);
-            DecisionResult outcome = (DecisionResult) result.orderedResults().get(i);
-            AuthCheckResp projected = PermResultUtils.toAuthCheckResp(outcome);
+            AuthCheckResp projected = PermResultUtils.toAuthCheckResp(result.outcome(String.valueOf(i)));
             results.add(new AuthCheckItemResult(
                 item.resourceTypeCode(), item.resourceCode(), item.operationCode(),
                 projected.allowed(), projected.reason(), projected.matchedRoleIds(),
@@ -157,18 +146,19 @@ public class PermissionCheckAppServiceImpl implements PermissionCheckAppService 
         return "PARENT".equalsIgnoreCase(inheritMode) || "BOTH".equalsIgnoreCase(inheritMode);
     }
 
-    /** 目标选择两档：无编码目标（含空白串归一 TYPE_LEVEL，2026-09-27 拍板）或单 clause TARGET_SET。 */
-    private static Selection selection(String resourceTypeCode, String resourceCode, String operationCode,
-                                        String codeType, String domainCode, boolean inheritClosure,
-                                        ParentRequirement parent) {
+    /**
+     * 判定目标两档：无编码目标（含空白串归一类型级目标，2026-09-27 拍板）或单子句实例目标
+     * （类型级授权先行放行；判定面继承按 inheritClosure 开关）。
+     */
+    private static DecisionTarget target(String key, String resourceTypeCode, String resourceCode,
+                                         String operationCode, String codeType, String domainCode,
+                                         boolean inheritClosure, ParentRequirement parent) {
         TypeOperation operation = new TypeOperation(resourceTypeCode, operationCode);
         if (resourceCode == null || resourceCode.isBlank()) {
-            return new TypeLevel(List.of(operation));
+            return DecisionTarget.typeLevel(key, List.of(operation));
         }
         TargetClause clause = new TargetClause(operation, new ByCode(resourceCode, codeType, domainCode));
-        return new TargetSet(List.of(clause),
-            inheritClosure ? Inheritance.SELF_AND_ANCESTORS : Inheritance.SELF,
-            TypeFallback.ALLOW, parent);
+        return new DecisionTarget(key, List.of(clause), inheritClosure, parent, false);
     }
 
     /**
@@ -191,11 +181,6 @@ public class PermissionCheckAppServiceImpl implements PermissionCheckAppService 
         }
         return new ParentRequirement(parentResourceTypeCode,
             new ByCode(parentResourceCode, parentCodeType, null), filtered);
-    }
-
-    /** 条件参与事实须保留评估前候选；只在适配层派生布尔值，不向外开放原始事实或 TRACE。 */
-    private static OutputSpec checkOutput() {
-        return OutputSpec.rawAndKept();
     }
 
     /** SDK 契约 {@code context.clientIp} 键提取为受信 IP，其余键归调用方属性；

@@ -68,7 +68,7 @@ Gateway (8080) -> access-service (9100)    能力包单体：管理面（用户/
 - 后端并发写入先读[工程规范 §9.4](docs/design/project-rules.md#backend-concurrency)；Redis 事务互斥必须复用 `RedisTransactionLocks` / 既有业务门面，锁序、读取及适用边界见[公共锁规范](docs/design/redis-transaction-locks.md)。
 - DTO 优先 Java 21 Record；禁止 `@Data`/`@Value` 等隐式生成过多逻辑的 Lombok 注解。
 - 日期统一 `java.time.LocalDateTime`（禁 `java.util.Date`），时间语义全链路 UTC（TypeHandler 显式换算，§7.4）。
-- 权限校验必须走 `QueryGate`（T-PERM-089 起判定面唯一门面；check/batchCheck 经新 `QueryExecutionEngine.execute`），禁止绕过引擎直查 `rolePermMapper`；旧 `PermQueryEngine` 与四旧 DTO 已删除（T-PERM-092，X04 退役锁=架构测试断言主源码不得再现）。
+- 权限校验必须走 `QueryGate`（T-PERM-089 起判定面唯一门面；check/batchCheck 在适配层调判定执行器 `DecisionExecutor`——引擎=共享内核 `engine.kernel`＋三执行器 `engine.executor`，T-ACCESS-173），禁止绕过引擎直查 `rolePermMapper`；旧 `PermQueryEngine` 与四旧 DTO 已删除（T-PERM-092）、单入口混批执行器 `QueryExecutionEngine` 已删除（T-ACCESS-173），X04 退役锁=架构测试断言主源码不得再现。
 - 后端业务键构造/解析唯一入口 `perm-common` 的 `BusinessKeyUtil`（格式 golden 锁），禁止裸拼；sync API 契约键（percent-encoded）仍走 `SyncKeyCodecUtil`。
 
 统一响应体、错误码分段、路径格式、Lombok 细则、同层横向调用边界、实体类约束等以 `project-rules.md` 为准。
@@ -90,7 +90,7 @@ Gateway (8080) -> access-service (9100)    能力包单体：管理面（用户/
 | 技能                          | 定位                                                                                                        |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `dual-layer-cache-framework`  | 统一缓存框架规范：涉及 CacheService/缓存目录/L1_ONLY 与 L2_ONLY 存储/TTL/evictAfterCommit 等缓存代码时读 skill（access-service 目录一律 L2_ONLY、gateway L1_ONLY，T-ACCESS-166） |
-| `permission-query-pipeline`   | 权限查询引擎规范：涉及 QueryGate/QueryExecutionEngine/权限校验/批量检查/OperationCode 时读 skill；禁止绕过引擎直查 rolePermMapper（旧 PermQueryEngine 与四旧 DTO 已删，T-PERM-092，退役锁在架构测试） |
+| `permission-query-pipeline`   | 权限查询引擎规范：涉及 QueryGate/三执行器（DecisionExecutor/ScopeAndResourceExecutor/AdmissionExecutor）/共享内核/权限校验/批量检查/OperationCode 时读 skill；禁止绕过引擎直查 rolePermMapper（旧 PermQueryEngine 与四旧 DTO 已删 T-PERM-092、单入口混批执行器壳已删 T-ACCESS-173，退役锁在架构测试） |
 | `accessmesh-patterns`         | 仓库级开发模式速查：分层边界/API 路径/DTO 命名/审计字段/N+1/禁止依赖/提交规范                                  |
 | `access-mesh-testing`         | 新增/修改/精简测试：先复用已有证据、选择可信层；删除与跨层替代按需加载精简检查表，硬约束仍以 testing-standards 为准 |
 | `dual-track-local-review`     | 任务本地双轨评审与收口 checklist（收口默认动作；不自动串联外部评审）                                           |

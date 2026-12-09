@@ -1,10 +1,10 @@
 package cn.ac.fage.accessmesh.access.engine.util;
 
-import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
-import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
-import cn.ac.fage.accessmesh.access.engine.query.EngineLimits;
-import cn.ac.fage.accessmesh.access.engine.query.QueryBudgetExceededException;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionException;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.TypeOperation;
+import cn.ac.fage.accessmesh.access.engine.kernel.EngineLimits;
+import cn.ac.fage.accessmesh.access.engine.kernel.QueryBudgetExceededException;
+import cn.ac.fage.accessmesh.access.engine.kernel.QueryExecutionException;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceApiMapping;
 import cn.ac.fage.accessmesh.access.rule.entity.PermissionCondition;
@@ -26,7 +26,6 @@ import java.time.LocalDateTime;
 import tools.jackson.core.JacksonException;
 import java.io.OutputStream;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -110,24 +109,14 @@ public class InterfaceAdmissionSnapshotAssembler {
     }
 
     /**
-     * 候选投影：每个去重要求消费其 admissionFacts 的保留事实，按
+     * 候选投影：每个去重要求消费准入执行器收集的候选授权，按
      * （条件身份｜无条件）× 候选类别归并；条件可本地评估性与规则内联共用
      * {@link GatewayPushableRules}。CONTEXT_DEFERRED 分支恒 gatewayEvaluable=false
      * （网关不做父运行时判定，业务必须传真实父上下文）。
      */
     public List<OperationCandidateEntry> projectCandidates(Long tenantId,
-                                                           Collection<AdmissionRequirement> requirements,
-                                                           Map<String, GrantSetResult> factsByRequirement) {
-        List<GrantFact> facts = new ArrayList<>();
-        Map<AdmissionRequirement, GrantSetResult> resultByRequirement = new LinkedHashMap<>();
-        for (AdmissionRequirement requirement : requirements) {
-            GrantSetResult grantSet = factsByRequirement.get(requirementKey(requirement));
-            if (grantSet == null) {
-                continue;
-            }
-            resultByRequirement.put(requirement, grantSet);
-            grantSet.details().stageFacts().forEach(stage -> facts.addAll(stage.retainedAfterEvaluation()));
-        }
+                                                           Map<TypeOperation, List<GrantFact>> candidatesByRequirement) {
+        List<GrantFact> facts = candidatesByRequirement.values().stream().flatMap(List::stream).toList();
         if (facts.isEmpty()) {
             return List.of();
         }
@@ -142,18 +131,16 @@ public class InterfaceAdmissionSnapshotAssembler {
 
         // 归并键：type-operation + 条件身份（null 占位）+ 候选类别（设计 §8.4 归并口径）
         Map<String, OperationCandidateEntry> merged = new LinkedHashMap<>();
-        for (Map.Entry<AdmissionRequirement, GrantSetResult> entry : resultByRequirement.entrySet()) {
-            AdmissionRequirement requirement = entry.getKey();
-            for (GrantFact fact : entry.getValue().details().stageFacts().stream()
-                .flatMap(stage -> stage.retainedAfterEvaluation().stream()).toList()) {
+        candidatesByRequirement.forEach((requirement, candidates) -> {
+            for (GrantFact fact : candidates) {
                 GrantFact.AdmissionCandidateKind kind = fact.admissionCandidateKind();
                 boolean hasCondition = fact.hasCondition() && fact.conditionId() != null;
                 boolean gatewayEvaluable = kind != GrantFact.AdmissionCandidateKind.CONTEXT_DEFERRED
                     && (!hasCondition || GatewayPushableRules.isGatewayEvaluable(conditionById.get(fact.conditionId())));
                 String rules = hasCondition && gatewayEvaluable
                     ? pushableRules.get(fact.conditionId()) : null;
-                String key = requirementKey(requirement) + "|" + (hasCondition ? fact.conditionId() : "-")
-                    + "|" + kind;
+                String key = requirement.resourceTypeCode() + ":" + requirement.operationCode()
+                    + "|" + (hasCondition ? fact.conditionId() : "-") + "|" + kind;
                 merged.putIfAbsent(key, new OperationCandidateEntry(
                     requirement.resourceTypeCode(),
                     requirement.operationCode(),
@@ -162,7 +149,7 @@ public class InterfaceAdmissionSnapshotAssembler {
                     kind.name(),
                     rules));
             }
-        }
+        });
         return List.copyOf(merged.values());
     }
 
@@ -217,10 +204,6 @@ public class InterfaceAdmissionSnapshotAssembler {
             return Map.of();
         }
         return typeResolutionService.batchResolveTypeCodes(tenantId, "resource_type", typeValues);
-    }
-
-    private static String requirementKey(AdmissionRequirement requirement) {
-        return requirement.resourceTypeCode() + ":" + requirement.operationCode();
     }
 
     private BizException configFault(String message) {

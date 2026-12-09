@@ -3,8 +3,8 @@ package cn.ac.fage.accessmesh.access.engine.util;
 import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
-import cn.ac.fage.accessmesh.access.engine.query.EngineLimits;
-import cn.ac.fage.accessmesh.access.engine.query.QueryBudgetExceededException;
+import cn.ac.fage.accessmesh.access.engine.kernel.EngineLimits;
+import cn.ac.fage.accessmesh.access.engine.kernel.QueryBudgetExceededException;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConditionMapper;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;
 import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq;

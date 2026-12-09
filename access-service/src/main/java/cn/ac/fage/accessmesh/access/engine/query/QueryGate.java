@@ -1,5 +1,16 @@
 package cn.ac.fage.accessmesh.access.engine.query;
 
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionBatchResult;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionExecutor;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionOutcome;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.DecisionTarget;
+import cn.ac.fage.accessmesh.access.engine.kernel.ByCode;
+import cn.ac.fage.accessmesh.access.engine.kernel.ByEntityId;
+import cn.ac.fage.accessmesh.access.engine.kernel.CallerContext;
+import cn.ac.fage.accessmesh.access.engine.kernel.TargetClause;
+import cn.ac.fage.accessmesh.access.engine.kernel.TypeOperation;
+import cn.ac.fage.accessmesh.access.engine.kernel.User;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -8,33 +19,34 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * 判定面薄门面（T-PERM-089，设计 §6.5/§9.4）：管理面单点门禁与批量拒绝集合的
- * 唯一公开入口，内部逐项构造 {@link QueryExecutionEngine#execute} 请求。
+ * 唯一公开入口，内部把每个调用表达为一个判定目标交给判定执行器。
  * <p>
  * 方法形状沿旧四入口（hasPermissionByCode/hasPermissionByEntityId/getDeniedResourceCodes/
- * getDeniedEntityIds），消费方按 X03 等价迁移；本类仅依赖新执行器——禁止注入权限
- * Mapper、解析角色或调用条件/互斥服务（§9.4 架构约束）。评估口径＝旧 forValidate 拉平：
- * EVALUATE+ENFORCE+DECISION、判定面继承开（SELF_AND_ANCESTORS）、类型级回退放行
- * （TypeFallback.ALLOW，scopeAll 先行）；clientIp 从当前请求自动装配（无请求上下文
- * 时 IP 类条件 fail-closed，沿旧 autoFillEvalContext 语义）。主体必须是权限域投影主体
+ * getDeniedEntityIds），消费方按 X03 等价迁移；本类仅依赖判定执行器与引擎共享词汇——禁止注入权限
+ * Mapper、解析角色或调用条件/互斥服务（引擎实现 §3.1 架构约束）。评估口径＝完整评估（先条件、
+ * 后权限互斥）、判定面继承开（授父覆盖子）、类型级授权先行放行；clientIp 从当前请求自动装配
+ * （无请求上下文时 IP 类条件 fail-closed，沿旧 autoFillEvalContext 语义）。主体必须是权限域投影主体
  * （abstract_user.id）。空输入零引擎调用直接返回。
  * </p>
  */
 @Component
 public class QueryGate {
 
-    private final QueryExecutionEngine engine;
+    private static final String GATE_KEY = "gate";
 
-    public QueryGate(QueryExecutionEngine engine) {
-        this.engine = engine;
+    private final DecisionExecutor decisions;
+
+    public QueryGate(DecisionExecutor decisions) {
+        this.decisions = decisions;
     }
 
     /**
      * 按业务编码检查是否有权限（code 传 null 或空白串 = 类型级校验——空白串归一与
-     * check/batchCheck 目标编码同口径，2026-09-27 拍板；门面无父上下文，旧 INSTANCE
-     * 不可解析形态的可观测结果与类型级等价〔scopeAll 放行/否则拒〕）。
+     * check/batchCheck 目标编码同口径，2026-09-27 拍板）。
      *
      * @param tenantId         租户ID
      * @param subjectId        权限域投影主体ID（abstract_user.id）
@@ -46,7 +58,8 @@ public class QueryGate {
     public boolean hasPermissionByCode(Long tenantId, Long subjectId, String resourceTypeCode,
                                         String resourceCode, String operationCode) {
         if (isBlankCode(resourceCode)) {
-            return decide(tenantId, subjectId, typeLevel(resourceTypeCode, operationCode));
+            return decide(tenantId, subjectId, DecisionTarget.typeLevel(GATE_KEY,
+                List.of(operation(resourceTypeCode, operationCode))));
         }
         return decide(tenantId, subjectId, target(new TargetClause(
             operation(resourceTypeCode, operationCode), new ByCode(resourceCode, null, null))));
@@ -70,7 +83,8 @@ public class QueryGate {
     public boolean hasPermissionByEntityId(Long tenantId, Long subjectId, String resourceTypeCode,
                                             Long resourceEntityId, String operationCode) {
         if (resourceEntityId == null) {
-            return decide(tenantId, subjectId, typeLevel(resourceTypeCode, operationCode));
+            return decide(tenantId, subjectId, DecisionTarget.typeLevel(GATE_KEY,
+                List.of(operation(resourceTypeCode, operationCode))));
         }
         return decide(tenantId, subjectId, target(new TargetClause(
             operation(resourceTypeCode, operationCode), new ByEntityId(resourceEntityId))));
@@ -79,7 +93,7 @@ public class QueryGate {
     /**
      * 批量获取被拒绝的业务编码集合（纯查询不抛异常）。
      * <p>
-     * 每个目标独立 DECISION item（PQ-01 修复语义随 T-PERM-095 已为现行行为）；
+     * 每个目标独立判定（PQ-01 修复语义随 T-PERM-095 已为现行行为）；
      * 未知类型/未知操作/未解析到投影实体的编码直接拒绝（fail-closed）；无角色全拒。
      * 输入原键按原序回映射（去重）。
      * </p>
@@ -110,8 +124,8 @@ public class QueryGate {
         if (!judgable.isEmpty()) {
             decideAll(tenantId, subjectId, judgable, code -> new TargetClause(
                 operation(resourceTypeCode, operationCode), new ByCode(code, null, null)))
-                .forEach((code, result) -> {
-                    if (result.outcome() == DecisionResult.Decision.DENY) {
+                .forEach((code, outcome) -> {
+                    if (!outcome.allowed()) {
                         denied.add(code);
                     }
                 });
@@ -122,7 +136,7 @@ public class QueryGate {
     /**
      * 批量获取被拒绝的 resource_entity.id 集合（纯查询不抛异常，ID 轨）。
      * <p>
-     * 按 ID 独立 item 判定后回映射输入 ID（不把 ID 转业务码）；fail-closed 口径同
+     * 按 ID 独立判定后回映射输入 ID（不把 ID 转业务码）；fail-closed 口径同
      * {@link #getDeniedResourceCodes}。
      * </p>
      *
@@ -138,62 +152,62 @@ public class QueryGate {
         if (resourceEntityIds == null || resourceEntityIds.isEmpty()) {
             return Set.of();
         }
-        Map<Long, DecisionResult> results = decideAll(tenantId, subjectId,
-            new ArrayList<>(new LinkedHashSet<>(resourceEntityIds)), id -> new TargetClause(
-                operation(resourceTypeCode, operationCode), new ByEntityId(id)));
+        // null 或非正数 ID 不进 ByEntityId（避免拆箱 NPE 或整批结构拒绝）：
+        // 与 getDeniedResourceCodes 保持同一单目标 fail-closed 隔离口径，单个退化输入不拖垮整批
         Set<Long> denied = new LinkedHashSet<>();
-        results.forEach((id, result) -> {
-            if (result.outcome() == DecisionResult.Decision.DENY) {
+        List<Long> judgable = new ArrayList<>();
+        for (Long id : new LinkedHashSet<>(resourceEntityIds)) {
+            if (id == null || id <= 0) {
                 denied.add(id);
+            } else {
+                judgable.add(id);
             }
-        });
+        }
+        if (!judgable.isEmpty()) {
+            decideAll(tenantId, subjectId, judgable, id -> new TargetClause(
+                operation(resourceTypeCode, operationCode), new ByEntityId(id)))
+                .forEach((id, outcome) -> {
+                    if (!outcome.allowed()) {
+                        denied.add(id);
+                    }
+                });
+        }
         return denied;
     }
 
-    private boolean decide(Long tenantId, Long subjectId, Selection selection) {
-        QueryItem item = QueryItem.decision("gate", selection, OutputSpec.minimal());
-        QueryResult result = engine.execute(request(tenantId, subjectId, List.of(item)));
-        return ((DecisionResult) result.orderedResults().get(0)).outcome() == DecisionResult.Decision.ALLOW;
+    private boolean decide(Long tenantId, Long subjectId, DecisionTarget target) {
+        DecisionBatchResult result = decisions.check(request(tenantId, subjectId, List.of(target)));
+        return result.outcome(GATE_KEY).allowed();
     }
 
-    /** 独立目标逐 item 批量表达（一次 execute，键=targetKey 字面值，去重后天然唯一）。 */
-    private <K> Map<K, DecisionResult> decideAll(Long tenantId, Long subjectId,
-                                                 List<K> distinctTargets,
-                                                 java.util.function.Function<K, TargetClause> clause) {
-        List<QueryItem> items = new ArrayList<>();
-        Map<String, K> targetsByItemKey = new LinkedHashMap<>();
+    /** 独立目标一次批量表达（键=targetKey 字面值，去重后天然唯一）。 */
+    private <K> Map<K, DecisionOutcome> decideAll(Long tenantId, Long subjectId, List<K> distinctTargets,
+                                                  Function<K, TargetClause> clause) {
+        List<DecisionTarget> targets = new ArrayList<>();
+        Map<String, K> targetsByKey = new LinkedHashMap<>();
         for (K targetKey : distinctTargets) {
-            String itemKey = String.valueOf(targetKey);
-            items.add(QueryItem.decision(itemKey, target(clause.apply(targetKey)), OutputSpec.minimal()));
-            targetsByItemKey.put(itemKey, targetKey);
+            String key = String.valueOf(targetKey);
+            TargetClause clauseOfTarget = clause.apply(targetKey);
+            targets.add(DecisionTarget.target(key, clauseOfTarget.operation(), clauseOfTarget.resource(), true));
+            targetsByKey.put(key, targetKey);
         }
-        QueryResult result = engine.execute(request(tenantId, subjectId, items));
-        Map<K, DecisionResult> byTarget = new LinkedHashMap<>();
-        result.orderedResults().forEach(itemResult -> {
-            DecisionResult decision = (DecisionResult) itemResult;
-            byTarget.put(targetsByItemKey.get(decision.key()), decision);
-        });
+        DecisionBatchResult result = decisions.check(request(tenantId, subjectId, targets));
+        Map<K, DecisionOutcome> byTarget = new LinkedHashMap<>();
+        result.outcomes().forEach((key, outcome) -> byTarget.put(targetsByKey.get(key), outcome));
         return byTarget;
     }
 
-    private static QueryRequest request(Long tenantId, Long subjectId, List<QueryItem> items) {
-        return new QueryRequest(tenantId, new User(subjectId), callerContext(), ReadOptions.defaults(), items);
-    }
-
-    private static CallerContext callerContext() {
-        return CallerContext.ofCurrentRequest();
-    }
-
-    private static TypeLevel typeLevel(String resourceTypeCode, String operationCode) {
-        return new TypeLevel(List.of(operation(resourceTypeCode, operationCode)));
+    private static DecisionRequest request(Long tenantId, Long subjectId, List<DecisionTarget> targets) {
+        return new DecisionRequest(tenantId, new User(subjectId), CallerContext.ofCurrentRequest(), targets);
     }
 
     private static boolean isBlankCode(String code) {
         return code == null || code.isBlank();
     }
 
-    private static TargetSet target(TargetClause clause) {
-        return new TargetSet(List.of(clause), Inheritance.SELF_AND_ANCESTORS, TypeFallback.ALLOW, null);
+    /** 实例目标：判定面继承开（授父覆盖子），类型级授权先行放行。 */
+    private static DecisionTarget target(TargetClause clause) {
+        return new DecisionTarget(GATE_KEY, List.of(clause), true, null, false);
     }
 
     private static TypeOperation operation(String resourceTypeCode, String operationCode) {

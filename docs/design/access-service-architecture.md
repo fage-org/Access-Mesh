@@ -4,7 +4,7 @@ title: access-service 目标架构与归并约束
 status: adopted
 domain: cross-service
 supersedes: docs/archive/2026-08-15/admin-permission-sync.md
-last_reviewed: 2026-12-08（T-ACCESS-172：§13.3 bit 终值表标注为历史记录、覆盖关系改蕴含边口径；§14.4/§14.5 固定图与授权页门禁改「经蕴含边覆盖」）；此前 2026-12-08（T-ACCESS-171：同步通道删除外部主体与外部角色接入统一投影清理，调用方与取锁位置登记，同步入口失效登记口径订正）；此前 2026-12-07（T-ACCESS-170：外部主体删除接入统一投影清理与调用方取锁要求；菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
+last_reviewed: 2026-12-09（T-ACCESS-173：§3 引擎包说明与依赖边界、§7 查询观测摘要落点改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§13.3 bit 终值表标注为历史记录、覆盖关系改蕴含边口径；§14.4/§14.5 固定图与授权页门禁改「经蕴含边覆盖」）；此前 2026-12-08（T-ACCESS-171：同步通道删除外部主体与外部角色接入统一投影清理，调用方与取锁位置登记，同步入口失效登记口径订正）；此前 2026-12-07（T-ACCESS-170：外部主体删除接入统一投影清理与调用方取锁要求；菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
 ---
 
 # access-service 目标架构与归并约束
@@ -61,7 +61,7 @@ cn.ac.fage.accessmesh.access
 ├── AccessServiceApplication
 ├── auth user org menu role grant resource type domain rule audit platform tenant   # 13 能力包
 ├── sync          # sync 通道包（4 组 sync/full-sync Controller + 守卫 + 记账 + 策略）
-├── engine        # 权限引擎子系统（QueryExecutionEngine + 管线 + 对外查询编排 + QueryGate 门禁门面/操作码册）
+├── engine        # 权限引擎子系统（engine.kernel 共享内核 + engine.executor 三执行器 + engine.query.QueryGate 判定面门面 + 对外查询编排/操作码册）
 ├── projection    # 内部事实投影统一门面（LocalProjectionDomainService）与投影软删级联清理（ProjectionCleanupDomainService）
 ├── bootstrap     # 空库自举（固定图种子，BootstrapSeedWriter 断言锁定）
 └── infrastructure # 底座（请求上下文/拦截器/TypeHandler/横切 AOP/共享 DTO/错误码册）
@@ -74,7 +74,7 @@ cn.ac.fage.accessmesh.access
 - `application` 包解散：写编排随主实体归位各能力包 AppService；原跨域组合查询按主实体归位（UserMenuQuery→menu、UserRoleQuery→role、OrgVisibilityQuery→org，改名 `XxxQueryAppService`）。
 - **能力包之间不互读 Mapper**（数据边界断言面=mapper 包；`QueryBoundaryArchitectureTest` 以能力为对象重建，豁免面=engine 输入面装载、projection 投影写路径、sync 记账、bootstrap 种子写入器，逐条声明见 capability-structure §8.4；存量 19 类 30 边冻结白名单已随 Q-009 收敛退役为零容忍绝对禁断，T-ACCESS-043~046，2026-09-15）。
 - AppService/DomainService 同层横向跨能力调用允许（2026-08-22 放开口径延续；仅限同层、禁循环依赖、复用优先于重实现，project-rules §8.2）。
-- 引擎核心（`engine.core`：类型解析/主体装载/批量评估器；执行主体在 `engine.query`）对能力包 **Service/DomainService** 的依赖仅限 rule 域条件/冲突评估 DomainService（引擎管线内条件四态与互斥评估的既有形态，拆包前同包直调）；其余能力包的 Service/DomainService 不依赖（对实体/DTO/枚举的跨包 import 与 mapper 直读为既有输入面形态，capability-structure §8.4 豁免 1，非断言对象）；`engine.service` 对外查询编排与能力包 DomainService 同层互调为既有形态（query-resources 域分类过滤→`DomainClassifyService`、互斥检测→`PermissionConflictDomainService`）。能力包 → engine（门禁查码/校验）为既有依赖方向。
+- 引擎核心（`engine.core`：类型解析/主体装载/批量评估器；共享内核在 `engine.kernel`、执行主体在 `engine.executor`）对能力包 **Service/DomainService** 的依赖仅限 rule 域条件/冲突评估 DomainService（引擎管线内条件四态与互斥评估的既有形态，拆包前同包直调）；其余能力包的 Service/DomainService 不依赖（对实体/DTO/枚举的跨包 import 与 mapper 直读为既有输入面形态，capability-structure §8.4 豁免 1，非断言对象）；`engine.service` 对外查询编排与能力包 DomainService 同层互调为既有形态（query-resources 域分类过滤→`DomainClassifyService`）；互斥检测自 T-ACCESS-173 起在共享内核 `engine.kernel` 内完成（主体解析的角色互斥过滤与策略求值的权限互斥，内核组件依赖 rule 域 `PermissionConflictDomainService`），`engine.service` 不再直接调用。能力包 → engine（门禁查码/校验）为既有依赖方向。
 - QueryMapper 归位各能力包（XML 随迁 `resources/mapper/{org,menu,role}/`）；只读前缀、显式租户条件、禁写 SQL 契约不变（`QueryMapperXmlContractTest`）。
 - URL 维持两风格（admin 裸路径 + perm `/api/access/**`）——已知问题登记 [docs/pending-problems.md](../pending-problems.md) Q-001，后续单独改。
 - 架构测试将上述边界固化（五测试能力口径重建设计见 capability-structure §8.4）。
@@ -321,7 +321,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 
 **配置形态（2026-11-02 拍板）**：退役字段复用 `accessmesh.query.limits` 原键名与原默认值，语义由硬拒绝阈值改为 WARN 观测线（0=该项不告警）；保留字段语义不变。本仓 yml 无显式配置实例，Nacos 既有覆盖键零迁移、语义随版本说明更新。
 
-**观测摘要（日志定稿）**：落点为 `QueryExecutionEngine.execute` 的 finally（与执行终态指标同点、RunState 释放前）；成功与失败执行各输出一条（失败摘要终态字段区分），任一原阈值触发时该次仅输出一条 WARN（含触发项清单）替代 DEBUG。字段：executionId、tenantId（2026-11-02 拍板增补）、输入项数与展开要求数、累计授权读取/闭包/候选/输出/证据数量、耗时毫秒、终态（SUCCESS / TECHNICAL_FAILURE / BUDGET_EXCEEDED）。结构化单行，不记录上下文内容、授权明细或凭证，不逐行打日志；计数和日志失败不得改变查询结果（沿用 GuardedQueryEngineMetrics 防御形态）。
+**观测摘要（日志定稿）**：落点为共享内核 `EngineKernel.execute` 的 finally（`ExecutionObserver.completed`，与执行终态指标同点、`RunContext` 释放前）；成功与失败执行各输出一条（失败摘要终态字段区分），任一原阈值触发时该次仅输出一条 WARN（含触发项清单）替代 DEBUG。字段：executionId、tenantId（2026-11-02 拍板增补）、输入项数与展开要求数、累计授权读取/闭包/候选/输出/证据数量、耗时毫秒、终态（SUCCESS / TECHNICAL_FAILURE / BUDGET_EXCEEDED）。结构化单行，不记录上下文内容、授权明细或凭证，不逐行打日志；计数和日志失败不得改变查询结果（沿用 GuardedQueryEngineMetrics 防御形态）。
 
 **异常与指标分类**：`QueryBudgetExceededException` 与指标终态 `BUDGET_EXCEEDED` 收窄为仅保留边界（上下文三字段、准入快照两字段）超限时出现，对外仍技术失败 500+99999、不冒充 NO_PERMISSION；退役字段超阈不再是失败终态（只升 WARN）。契约总册 §25.4 执行容量叙述随实施订正，准入快照容量边界（§25.4 末段）不动。
 

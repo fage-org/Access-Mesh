@@ -5,22 +5,14 @@ import cn.ac.fage.accessmesh.access.projection.PermConstants;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveKey;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
-import cn.ac.fage.accessmesh.access.engine.query.Evaluation;
-import cn.ac.fage.accessmesh.access.engine.query.EvaluationCoverage;
-import cn.ac.fage.accessmesh.access.engine.query.FactDetail;
-import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
-import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
-import cn.ac.fage.accessmesh.access.engine.query.ListGrantRead;
-import cn.ac.fage.accessmesh.access.engine.query.OutputSpec;
-import cn.ac.fage.accessmesh.access.engine.query.PresentationExpansion;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionEngine;
-import cn.ac.fage.accessmesh.access.engine.query.QueryItem;
-import cn.ac.fage.accessmesh.access.engine.query.QueryRequest;
-import cn.ac.fage.accessmesh.access.engine.query.QueryResult;
-import cn.ac.fage.accessmesh.access.engine.query.ReadOptions;
-import cn.ac.fage.accessmesh.access.engine.query.ResultDetails;
-import cn.ac.fage.accessmesh.access.engine.query.Stage;
-import cn.ac.fage.accessmesh.access.engine.query.StageFacts;
+import cn.ac.fage.accessmesh.access.engine.executor.RawFactsRequest;
+import cn.ac.fage.accessmesh.access.engine.executor.RawFactsResult;
+import cn.ac.fage.accessmesh.access.engine.executor.ScopeAndResourceExecutor;
+import cn.ac.fage.accessmesh.access.engine.kernel.CallerContext;
+import cn.ac.fage.accessmesh.access.engine.kernel.CollectionStatus;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.ReadMode;
+import cn.ac.fage.accessmesh.access.engine.kernel.User;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantDomainService.GrantCheckKey;
@@ -46,6 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -57,7 +50,7 @@ class PermissionGrantDomainServiceImplTest {
     @Mock
     private OperationPermissionDomainService operationPermissionMapper;
     @Mock
-    private QueryExecutionEngine queryEngine;
+    private ScopeAndResourceExecutor scopes;
     @Mock
     private cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper roleResourcePermissionMapper;
     @Mock
@@ -69,7 +62,7 @@ class PermissionGrantDomainServiceImplTest {
     void setUp() {
         service = new PermissionGrantDomainServiceImpl(
             typeResolutionService,
-            queryEngine,
+            scopes,
             operationPermissionMapper,
             roleResourcePermissionMapper,
             typeDefinitionMapper
@@ -89,10 +82,10 @@ class PermissionGrantDomainServiceImplTest {
         when(typeResolutionService.batchResolveResourceIds(any(), any()))
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "sys:user", PermConstants.CodeType.DEFAULT, null), 100L));
 
-        // T-PERM-091 迁新 execute：授权事实来自引擎 GRANT_LIST（PRESERVE+SKIP）保留事实
+        // T-PERM-091 起授权事实来自引擎：listRawFacts 不评估的原始授权行（T-ACCESS-173）
         // （MANAGE 授予行 canGrant=true，经蕴含边覆盖 VIEW 目标操作）；授予目录领域自查
         GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 102L, false, true, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(grantedEntry));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(grantedEntry));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp, manageOp));
 
         boolean allowed = service.canGrantPermission(1L, 10L, "MENU", "sys:user", PermConstants.CodeType.DEFAULT, "VIEW", false, null);
@@ -113,7 +106,7 @@ class PermissionGrantDomainServiceImplTest {
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "sys:user", "ID", null), 200L));
 
         GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 101L, false, true, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(grantedEntry));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(grantedEntry));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp));
 
         boolean allowed = service.canGrantPermission(1L, 10L, "MENU", "sys:user", "ID", "VIEW", false, null);
@@ -189,18 +182,30 @@ class PermissionGrantDomainServiceImplTest {
             service.checkCanGrant(1L, 10L, Set.of(invalid), null);
 
         assertEquals("INVALID_PERMISSION_KEY", results.values().iterator().next().reason());
-        verify(queryEngine, never()).execute(any(QueryRequest.class));
+        verifyNoInteractions(scopes);
     }
 
-    // ========== T-PERM-091 转授四例（设计 §10.2 T01~T04，迁新 execute 回归锁） ==========
+    /** reason 区分（运维归因通道）：无角色=NO_ROLE、有角色零授权行=NO_PERMISSION。 */
+    @Test
+    void checkCanGrantShouldDistinguishNoRoleFromRoleWithoutGrantRows() {
+        GrantCheckKey key = new GrantCheckKey("MENU", "sys:user", PermConstants.CodeType.DEFAULT, "VIEW", false);
+        when(scopes.listRawFacts(any(RawFactsRequest.class)))
+            .thenReturn(new RawFactsResult("canGrant-exec", LocalDateTime.now(), CollectionStatus.NO_ROLE, List.of()))
+            .thenReturn(rawFacts());
+
+        assertEquals("NO_ROLE", service.checkCanGrant(1L, 10L, Set.of(key), null).get(key).reason());
+        assertEquals("NO_PERMISSION", service.checkCanGrant(1L, 10L, Set.of(key), null).get(key).reason());
+    }
+
+    // ========== T-PERM-091 转授四例（设计 §10.2 T01~T04，范围与资源执行器回归锁） ==========
 
     /**
-     * T01 转授授权撤销后清单 DB 读取：checkCanGrant 的引擎请求必须钉 DATABASE 读来源
+     * T01 转授授权撤销后清单 DB 读取：checkCanGrant 的原始行读取请求必须钉 FRESH_DB 读来源
      * （不读不回填 ROLE_PERM_SNAPSHOT——撤权后 TTL 陈旧/旧读回填竞态可放行已撤销的
-     * 转授资格，权限提升），且评估口径=PRESERVE+SKIP（转授资格看原始行，不评估条件/互斥）。
+     * 转授资格，权限提升），且只走原始行读取（转授资格看原始行，不评估条件/互斥）。
      */
     @Test
-    void t01CanGrantShouldReadGrantsFromDatabaseWithPreserveSkipEvaluation() {
+    void t01CanGrantShouldReadRawFactsFreshFromDatabase() {
         when(typeResolutionService.batchResolveTypeValues(1L, "resource_type", Set.of("MENU")))
             .thenReturn(Map.of("MENU", 1));
         OperationPermission viewOp = operation(101L, 1, "VIEW");
@@ -209,21 +214,20 @@ class PermissionGrantDomainServiceImplTest {
         when(typeResolutionService.batchResolveResourceIds(any(), any()))
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "sys:user", PermConstants.CodeType.DEFAULT, null), 100L));
         GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 101L, false, true, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(grantedEntry));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(grantedEntry));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp));
 
         service.canGrantPermission(1L, 10L, "MENU", "sys:user", PermConstants.CodeType.DEFAULT, "VIEW", false, null);
 
-        ArgumentCaptor<QueryRequest> captor = ArgumentCaptor.forClass(QueryRequest.class);
-        verify(queryEngine).execute(captor.capture());
-        QueryRequest request = captor.getValue();
-        assertEquals(ListGrantRead.DATABASE, request.reads().listGrantRead());
-        QueryItem item = request.items().get(0);
-        assertEquals(Evaluation.preserveSkip(), item.evaluation());
-        assertEquals(FactDetail.KEPT, item.output().factDetail());
-        assertFalse(item.output().descriptions());
-        assertFalse(item.output().effectiveOperations());
-        assertEquals(PresentationExpansion.NONE, item.output().presentationExpansion());
+        ArgumentCaptor<RawFactsRequest> captor = ArgumentCaptor.forClass(RawFactsRequest.class);
+        verify(scopes).listRawFacts(captor.capture());
+        RawFactsRequest request = captor.getValue();
+        assertEquals(1L, request.tenantId());
+        assertEquals(new User(10L), request.subject());
+        assertEquals(ReadMode.FRESH_DB, request.readMode());
+        // 不走评估后的清单/范围读取：原始行之外没有第二类读取
+        verify(scopes, never()).listAccessibleResources(any());
+        verify(scopes, never()).queryScopes(any());
     }
 
     /**
@@ -245,7 +249,7 @@ class PermissionGrantDomainServiceImplTest {
         // 行 A：MANAGE（覆盖 VIEW）但 canGrant=false；行 B：SYNC（不覆盖 VIEW）canGrant=true
         GrantFact coveringRow = fact(500L, 20L, 1, 100L, 102L, false, false, null, false, null, "MANUAL");
         GrantFact grantRightRow = fact(501L, 21L, 1, 100L, 103L, false, true, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(coveringRow, grantRightRow));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(coveringRow, grantRightRow));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp, manageOp, syncOp));
 
         Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results = service.checkCanGrant(
@@ -271,7 +275,7 @@ class PermissionGrantDomainServiceImplTest {
         // 操作者仅持类型 5 的授权行（无类型 1 任何行）——有角色有授权行，对目标类型零覆盖
         OperationPermission otherView = operation(202L, 5, "VIEW");
         GrantFact otherEntry = fact(500L, 20L, 5, null, 202L, true, false, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(otherEntry));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(otherEntry));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(5))).thenReturn(catalogs(otherView));
 
         Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results = service.checkCanGrant(
@@ -297,7 +301,7 @@ class PermissionGrantDomainServiceImplTest {
         when(typeResolutionService.batchResolveResourceIds(any(), any()))
             .thenReturn(Map.of(new ResourceResolveKey("MENU", "child", PermConstants.CodeType.DEFAULT, null), 200L));
         GrantFact parentRow = fact(500L, 20L, 1, 300L, 102L, false, true, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(parentRow));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(parentRow));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp, manageOp));
 
         Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results = service.checkCanGrant(
@@ -330,7 +334,7 @@ class PermissionGrantDomainServiceImplTest {
                 new ResourceResolveKey("MENU", "a", "b:c", null), 200L));
         // 操作者仅持实体 100 的可转授 VIEW 行
         GrantFact grantedEntry = fact(500L, 20L, 1, 100L, 101L, false, true, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(grantedEntry));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(grantedEntry));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(1))).thenReturn(catalogs(viewOp));
         // refine 分支：MENU 为内置类型，不参与 TYPE_GRANT_ORIGIN_MISSING 细分（候选行零查询）
         cn.ac.fage.accessmesh.access.type.entity.TypeDefinition builtinMenu = customTypeRow(1);
@@ -366,7 +370,7 @@ class PermissionGrantDomainServiceImplTest {
         // 操作者持有另一类型（typeValue=5）的条目：有角色有授权行，但对目标类型零覆盖 → 主路径 NO_PERMISSION
         OperationPermission otherView = operation(202L, 5, "VIEW");
         GrantFact otherEntry = fact(500L, 20L, 5, null, 202L, true, false, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(otherEntry));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(otherEntry));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(5))).thenReturn(catalogs(otherView));
         when(typeDefinitionMapper.selectValidByTenant(1L)).thenReturn(List.of(customTypeRow(12)));
         when(roleResourcePermissionMapper.selectGrantableCoveringCandidates(eq(1L), eq(Set.of(12)), any()))
@@ -390,7 +394,7 @@ class PermissionGrantDomainServiceImplTest {
             .thenReturn(List.of(orderView));
         OperationPermission otherView = operation(202L, 5, "VIEW");
         GrantFact otherEntry = fact(500L, 20L, 5, null, 202L, true, false, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(otherEntry));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(otherEntry));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(5))).thenReturn(catalogs(otherView));
         when(typeDefinitionMapper.selectValidByTenant(1L)).thenReturn(List.of(customTypeRow(12)));
         RoleResourcePermission originRow = permission(900L, "AUTHORITY_ROOT", null, 201L);
@@ -418,7 +422,7 @@ class PermissionGrantDomainServiceImplTest {
             .thenReturn(List.of(serviceView));
         OperationPermission otherView = operation(202L, 5, "VIEW");
         GrantFact otherEntry = fact(500L, 20L, 5, null, 202L, true, false, null, false, null, "MANUAL");
-        when(queryEngine.execute(any(QueryRequest.class))).thenReturn(grantResult(otherEntry));
+        when(scopes.listRawFacts(any(RawFactsRequest.class))).thenReturn(rawFacts(otherEntry));
         when(operationPermissionMapper.selectCatalogsByResourceTypes(1L, Set.of(5))).thenReturn(catalogs(otherView));
         cn.ac.fage.accessmesh.access.type.entity.TypeDefinition builtin = customTypeRow(4);
         builtin.setIsSystem(true);
@@ -433,19 +437,10 @@ class PermissionGrantDomainServiceImplTest {
 
     // ========== 夹具 ==========
 
-    /** PRESERVE+SKIP 单阶段保留事实结果（PRESERVE 下 raw=retained），包装为 execute 返回形态。 */
-    private QueryResult grantResult(GrantFact... facts) {
-        GrantSetResult.CollectionStatus status = facts.length == 0
-            ? GrantSetResult.CollectionStatus.NO_MATCH : GrantSetResult.CollectionStatus.PRESENT;
-        List<StageFacts> stages = facts.length == 0 ? List.of()
-            : List.of(new StageFacts(Stage.GRANT_LIST, List.of(facts), List.of(facts), StageFacts.Status.PRESENT));
-        GrantSetResult item = new GrantSetResult("canGrant", status,
-            new EvaluationCoverage(EvaluationCoverage.SubjectResolution.USER_EFFECTIVE_WITH_MUTEX,
-                EvaluationCoverage.ConditionCoverage.PRESERVED, EvaluationCoverage.MutexCoverage.SKIPPED,
-                EvaluationCoverage.ParentCheckCoverage.NOT_REQUIRED,
-                Set.of(Stage.GRANT_LIST), Map.of(), true, EvaluationCoverage.AuthorizationStage.FACT_COLLECTION),
-            new ResultDetails(Set.of(), List.of(), List.of(), stages));
-        return new QueryResult("canGrant-exec", LocalDateTime.now(), List.of(item));
+    /** 原始授权行读取结果：零行按「有角色无授权行」形态给 NO_MATCH。 */
+    private RawFactsResult rawFacts(GrantFact... facts) {
+        return new RawFactsResult("canGrant-exec", LocalDateTime.now(),
+            facts.length == 0 ? CollectionStatus.NO_MATCH : CollectionStatus.PRESENT, List.of(facts));
     }
 
     private GrantFact fact(Long permissionId, Long roleId, Integer resourceType, Long resourceEntityId,
@@ -495,10 +490,10 @@ class PermissionGrantDomainServiceImplTest {
     }
 
     /** 由操作行与登记的蕴含边构造类型目录（模拟目录读取的返回值）。 */
-    private Map<Integer, cn.ac.fage.accessmesh.access.engine.query.OperationCatalog> catalogs(
+    private Map<Integer, cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog> catalogs(
             OperationPermission... operations) {
-        return cn.ac.fage.accessmesh.access.engine.query.OperationCatalog.byType(java.util.Arrays.stream(operations)
-            .map(operation -> cn.ac.fage.accessmesh.access.engine.query.OperationDefinition.of(
+        return cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog.byType(java.util.Arrays.stream(operations)
+            .map(operation -> cn.ac.fage.accessmesh.access.engine.kernel.OperationDefinition.of(
                 operation, implied.getOrDefault(operation.getId(), Set.of())))
             .toList());
     }

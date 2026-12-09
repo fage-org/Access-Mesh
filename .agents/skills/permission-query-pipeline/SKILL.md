@@ -1,21 +1,23 @@
 ---
 name: permission-query-pipeline
 description: >-
-  统一权限查询引擎使用规范。
-  TRIGGER when: 涉及 QueryGate、QueryExecutionEngine、权限查询、权限校验、OperationCode、
-  ResourceTypeCode、批量权限检查、validate、hasPermission、getDeniedIds。
+  统一权限查询引擎规范（共享内核 + 三执行器）。
+  TRIGGER when: 涉及 QueryGate、DecisionExecutor、ScopeAndResourceExecutor、AdmissionExecutor、权限查询、
+  权限校验、OperationCode、ResourceTypeCode、批量权限检查、validate、hasPermission、getDeniedIds。
 origin: project
 metadata:
   project: AccessMesh
-  version: "8.0.0"
+  version: "9.0.0"
 ---
 
 # 统一权限查询引擎规范
 
-> **执行主体唯一（T-PERM-092 终态）**：旧 `PermQueryEngine` 与四旧 DTO
-> （`PermQuery`/`PermResult`/`PermBatchQuery`/`PermBatchResult`）、`TargetMode`、
-> `ResolveContext` 已删除——判定面/管理门禁/getDenied（T-PERM-089）、范围查询（T-PERM-090）、视图/转授（T-PERM-091）全部经新 `QueryExecutionEngine.execute`
-> 后整删；X04 退役锁=`QueryBoundaryArchitectureTest`（主源码再现即红）。
+> **现行形态（T-ACCESS-173）**：权限查询 = 共享内核（`engine.kernel`）＋ 三个语义专用执行器
+> （`engine.executor`）；`engine.query` 只保留判定面薄门面 `QueryGate`。旧 `PermQueryEngine` 与四旧 DTO
+> （`PermQuery`/`PermResult`/`PermBatchQuery`/`PermBatchResult`）、`TargetMode`、`ResolveContext`
+> （T-PERM-092）与单入口混批协议壳 `QueryExecutionEngine.execute(QueryRequest)`（及其
+> `QueryRequest`/`QueryItem`/`OutputSpec`/`ReadOptions` 等，T-ACCESS-173）均已删除；X04 退役锁=
+> `QueryBoundaryArchitectureTest`（主源码再现即红）。
 > check 族 `inheritMode` 线格式解析收编于 `PermissionCheckAppServiceImpl.inheritClosureOf`。
 
 ## 核心组件
@@ -23,8 +25,10 @@ metadata:
 | 组件 | 职责 | 使用场景 |
 |------|------|---------|
 | `QueryGate` | 判定面薄门面：`hasPermissionByCode` / `hasPermissionByEntityId` / `getDeniedResourceCodes` / `getDeniedEntityIds`（T-PERM-089） | 管理面单点门禁与批量拒绝集合的唯一入口 |
-| `QueryExecutionEngine` | 唯一执行主体 `execute(QueryRequest)`（T-PERM-082~088：规范化→共享装载→分集合评估→事实与展示投影） | 全部权限查询（check/batchCheck 在 AppService 适配层直构请求） |
-| `PermEvalContext` | 条件评估多层上下文（clientIp 用户环境 + evaluatedAt 服务器环境 + attributes 调用方上下文，T-PERM-057；`RunState` 据此构建评估输入，`CallerContext` 承载调用方层） | 条件评估入参 |
+| `DecisionExecutor` | `check(DecisionRequest)`：主体能否对目标做操作（授权行精确查库，条件与权限互斥都评估） | check/batchCheck 适配层与 `QueryGate` |
+| `ScopeAndResourceExecutor` | `listAccessibleResources` 可访问资源清单（固定读快照）/ `queryScopes` 主资源上下文下的数据范围（父权限判定与范围授权同源读取）/ `listRawFacts` 不评估的原始授权行（读取来源必须显式给出） | query-resources、权限码与菜单派生、query-scopes、转授校验 |
+| `AdmissionExecutor` | `checkAdmission` 在线操作准入 / `collectCandidates` 准入候选分支（网关快照） | interface-admission 族 |
+| `EngineKernel` | 三执行器共用：结构校验 → 运行态（单时钟、请求内记忆、预算观测）→ 主体解析（有效角色＋角色互斥）→ 执行体 → 证据与指标收尾；查询侧缓存读取全部经内核 | 只经执行器间接使用，业务代码不直接注入 |
 | `OperationCode` | 操作码常量（CREATE/MANAGE/DELETE等） | 业务层权限校验参数 |
 | `ResourceTypeCode` | 资源类型常量（ROLE/USER/SERVICE等） | 业务层权限校验参数 |
 
@@ -42,7 +46,7 @@ private final QueryGate queryGate;
 // —— 业务编码轨（对外；USER/ROLE 等业务对象门禁与跨服务 SDK 统一使用）——
 // resource_entity(USER).code = subjectId、resource_entity(ROLE).code = roleId（architecture §12.3）
 
-// 非抛出检查（返回 boolean；code 传 null = 类型级校验）
+// 非抛出检查（返回 boolean；code 传 null/空白 = 类型级校验）
 boolean allowed = queryGate.hasPermissionByCode(tenantId, subjectId,
     ResourceTypeCode.ROLE, String.valueOf(roleId), OperationCode.MANAGE);
 
@@ -62,91 +66,78 @@ Set<Long> deniedEntityIds = queryGate.getDeniedEntityIds(tenantId, subjectId,
     ResourceTypeCode.RESOURCE, resourceEntityIds, OperationCode.DELETE);
 ```
 
-> **门面评估口径（T-PERM-089）**：EVALUATE+ENFORCE+DECISION、判定面继承开
-> （SELF_AND_ANCESTORS——授父覆盖子）、类型级回退放行（TypeFallback.ALLOW，
-> scopeAll 先行）；clientIp 自动装配（无请求上下文时 IP 类条件 fail-closed）。
+> **门面评估口径（T-PERM-089）**：实例目标先判类型级授权再判实例授权（整类授权覆盖任意实例）、
+> 判定面继承开（授父覆盖子）；clientIp 自动装配（无请求上下文时 IP 类条件 fail-closed）。
 > 门面纯查询不抛 `SecurityException`——管理轨 AppService（auth/menu/user/org/platform 管理入口与 role 包 `UserRoleQueryAppService` 读聚合）经引擎门面 `AdminPermissionValidator`（`checkTypeLevel` / `checkInstanceLevel` / `checkBatchInstanceLevel`）抛出；权限轨 AppService（角色/主体/授权/资源/类型/条件等管理入口）显式 `if-throw`——按调用入口的轨道分，不按能力包分（role 包内两轨并存）。
 
-## check/batchCheck（服务面适配层直构 QueryRequest）
+## 执行器直连面（引擎 AppService / DomainService 适配层）
 
-外部 check 族在 `PermissionCheckAppServiceImpl` 适配层直构 `QueryRequest`（外层职责：
-主体业务键解析/USER_NOT_FOUND、原序/重复项〔item key=输入下标〕、请求级父上下文、
-context.clientIp 提取为受信 IP）：
+新业务代码一律走 `QueryGate`；下列直连只属于既有的引擎适配层，新增直连入口须先确认没有可复用入口。
 
 ```java
-// check：无编码目标（含空白串归一 TYPE_LEVEL）→ TypeLevel；有编码 → 单 clause TargetSet
-// （inheritMode PARENT/BOTH → Inheritance.SELF_AND_ANCESTORS，否则 SELF——
-//  线格式解析=适配层私有 inheritClosureOf，T-PERM-092 收编）
-QueryItem item = QueryItem.decision("check", selection(req), checkOutput()); // matchedIds+RAW_AND_KEPT（适配层派生条件参与事实）
-QueryResult result = queryEngine.execute(new QueryRequest(tenantId, new User(userId),
-    callerContext(req.context()), ReadOptions.defaults(), List.of(item)));
-return PermResultUtils.toAuthCheckResp((DecisionResult) result.orderedResults().get(0));
+// check / batchCheck — PermissionCheckAppServiceImpl 适配层
+// check：空白 resourceCode 归一为类型级目标；有编码 → 实例目标（inheritMode PARENT/BOTH → inheritAncestors）
+DecisionBatchResult result = decisions.check(new DecisionRequest(tenantId, new User(userId),
+    callerContext(req.context()), List.of(target)));
+return PermResultUtils.toAuthCheckResp(result.outcome(CHECK_KEY));
 
-// batchCheck：多个独立 DECISION item 一次 execute 批量表达（禁循环 N 次公开 execute）；
-// 拒绝原因词表（NO_ROLE/NO_PERMISSION/CONDITION_NOT_MET/PERMISSION_CONFLICT/DEPENDENT_NOT_IN_PARENT_CONTEXT/RESOURCE_NOT_IN_PARENT_CONTEXT）
-// 与 DecisionResult.Reason 枚举 1:1（.name() 输出）
-```
+// batchCheck：多个独立目标一次判定请求（目标键=输入下标，原序/重复项天然对齐；禁循环 N 次调用）
+// 拒绝原因词表（NO_ROLE/NO_PERMISSION/CONDITION_NOT_MET/PERMISSION_CONFLICT/
+// DEPENDENT_NOT_IN_PARENT_CONTEXT/RESOURCE_NOT_IN_PARENT_CONTEXT）与 DenyReason 枚举 1:1（.name() 输出）
 
-退化输入定案（2026-09-27 用户拍板）：resourceCode 空白串归一 TYPE_LEVEL；
-context 顶层 evaluatedAt/timestamp 保留键由 CallerContext 结构拒绝（400 VALIDATION_FAILED），clientIp 提取不受影响。
+// 可访问资源清单 — query-resources / effective-permission-codes / 菜单派生
+// （固定读 ROLE_PERM_SNAPSHOT、完整评估；expansion=includeChildren/includeInherited → CHILDREN/PARENTS/BOTH/NONE）
+ResourceListResult listed = scopes.listAccessibleResources(
+    new ResourceListRequest(tenantId, new User(userId), CallerContext.fromCallerMap(req.context()), expansion));
 
-## Domain 层 API（范围/视图/转授直构 QueryRequest）
+// 数据范围 — query-scopes（父对象存在性预检查在外层：resolveResourceId 落空 → OBJECT_KEY_NOT_FOUND）
+// 端点固定 ReadMode.CACHED_SNAPSHOT：父权限判定与范围授权读同一份快照；撤权经 afterCommit 失效传播，
+// 广播丢失时最长一个快照 TTL（10s）内仍可能读到旧范围。NO_ROLE/NO_PERMISSION → 顶层 reason="NO_PERMISSION"
+ScopeResult scoped = scopes.queryScopes(new ScopeRequest(tenantId, new User(userId),
+    CallerContext.fromCallerMap(req.context()), parent, requirements, ReadMode.CACHED_SNAPSHOT));
+// scoped.groups() 即四态分组（DENIED/EMPTY/ALL/INSTANCE），AppService 只做线格式平移
 
-授权传递校验使用 `PermissionGrantDomainService`。
-
-> **主体契约**：各面 `userId`/`subjectId` 均指权限面投影主体（`abstract_user.id`）——T-ORG-001 统一后
-> `sys_user.id` 与之同值，操作者 ID 直接传入即可（与业务层 API 节同口径，无运行时 ID 空间转换层）。
-
-```java
-// queryResources — GRANT_LIST＋EVALUATE/ENFORCE＋FACTS（树扩展=OutputSpec 展示展开，判定与展示分离）
-PresentationExpansion expansion = /* includeChildren/includeInherited → CHILDREN/PARENTS/BOTH/NONE */;
-QueryItem item = QueryItem.grantListFacts("resources", null, Evaluation.full(),
-    new OutputSpec(FactDetail.KEPT, false, true, false, expansion, Set.of(), false));
-
-// scopeQuery — GRANT_LIST＋父要求＋EVALUATE/ENFORCE＋RAW_AND_KEPT；四态组装=ScopeCoverageProjector 纯投影
-// （父对象存在性预检查在外层：resolveResourceId 落空 → OBJECT_KEY_NOT_FOUND；matchedParentOperations
-//  取 result.details().parentCheck().matchedOperationCodes，不重跑父判断；NO_ROLE/PARENT_DENIED → NO_PERMISSION）
-OutputSpec output = new OutputSpec(FactDetail.RAW_AND_KEPT, true, true, false,
-    PresentationExpansion.NONE, Set.copyOf(requirements), false); // requirements=类型×操作全组合
-QueryItem item = QueryItem.grantListFacts("scopes", parent, Evaluation.full(), output);
-List<ScopeGroup> groups = ScopeCoverageProjector.project((GrantSetResult) result, requirements);
-
-// grant check — 授权传递检查（canGrant 校验；T-PERM-091：GRANT_LIST＋PRESERVE+SKIP＋FACTS＋
-// 读来源 DATABASE〔写校验面新鲜度〕，操作定义装载留领域侧〔2026-09-27 拍板〕）
+// 转授校验 — 授权传递检查（canGrant；读原始授权行、不评估，ReadMode.FRESH_DB 保证写校验面新鲜度；
+// 操作定义装载留领域侧〔2026-09-27 拍板〕）
 boolean canGrant = permissionGrantDomainService.canGrantPermission(
   tenantId, subjectId, resourceTypeCode, resourceCode, codeType, operationCode, scopeAll, domainCode
 );
-
 // 结果键 = GrantCheckKey 元组本身（T-PERM-096；旧 Map<String,...> 拼接键有碰撞对已退役）
 Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.GrantCheckResult> results =
   permissionGrantDomainService.checkCanGrant(tenantId, subjectId, permissions, domainCode);
 ```
 
-## 引擎执行管线（现行唯一管线）
+退化输入定案（2026-09-27 用户拍板）：resourceCode 空白串归一类型级目标；
+context 顶层 evaluatedAt/timestamp 保留键由 CallerContext 结构拒绝（400 VALIDATION_FAILED），clientIp 提取不受影响。
+
+## 引擎执行管线
 
 ```
-execute(QueryRequest)
-  主体解析（User→互斥过滤后角色集 / Roles 直供）
-  → TYPE_GRANT / INSTANCE / GRANT_LIST / ADMISSION_CANDIDATES 分阶段评估（scopeAll 先行、候选按 clause 精确切分、
-    条件评估、互斥 ENFORCE 与证据受控提交〔ConflictEvidence：execution＋item＋stage＋ruleRef 聚合〕）
-  → 事实（GrantFact 保留/raw）与展示投影（描述块/操作覆盖/父子展开）
-（完整设计：docs/design/r2-unified-query-and-admission.md §4；实现：docs/design/engine/implementation.md）
+EngineKernel.execute（三执行器共用）
+  结构校验（零权限 I/O） → RunContext（固定评估时刻 + 请求内记忆 + 观测预算） → 调用方上下文边界
+  → 主体解析（User→有效角色＋角色互斥双删 / Roles 直供）
+  → 执行体：
+      判定    操作解析 → 关系核验 → TYPE_GRANT（整类授权）→ INSTANCE（实例＋祖先闭包）
+              每阶段：候选按子句配对还原 → 关系适用性过滤 → depend_on 父绑定 → 条件 → 权限互斥
+      清单    整份授权清单 → 条件 → 权限互斥 → 展示投影/有效操作投影/描述块
+      范围    整份授权清单 → 父权限判定（同一份清单）→ 父绑定 → 关系过滤 → 条件 → 权限互斥 → 四态分组
+      准入    要求解析（配置故障 20071 优先于 NO_ROLE）→ 候选装载 → 子行核父结构 → 评估本行条件/只核条件状态
+  → 收尾：冲突证据一次受控输出（ConflictEvidence：execution＋item＋stage＋ruleRef）→ 观测摘要 → 终态指标
+（设计：docs/design/engine/implementation.md §3；落地口径：docs/design/iam-architecture-refactoring-design.md §3）
 ```
 
-操作准入用 `QueryItem.admission/admissionFacts` 构造独立请求（T-ACCESS-057）：新鲜完整操作目录先核查要求，再按「类型 → 覆盖当前要求的操作 ID 集」（`OperationCatalog.covering`，蕴含边传递闭包）批量读 ALL/实例候选（T-ACCESS-172 去位掩码）；配置故障优先于 NO_ROLE。子行只批量核父结构，标 CONTEXT_DEFERRED，不评父条件；PERM_MUTEX 固定延后业务。在线评本行条件并可存在性短路，FACTS 核条件可用状态、排除坏条件、完整保留有效条件身份而不按当前环境过滤。禁止从旧 GRANT_LIST 结果推导（原对照的长 TTL 操作目录缓存已随 T-PERM-113 退役）；AdmissionResult 恒要求最终检查。端点已随 T-ACCESS-059 落地：`POST /api/access/auth/interface-admission`（在线判定，PermissionAdmissionAppService）与 `interface-admission-snapshot`（快照构建，InterfaceAdmissionSnapshotAssembler＋configGeneration 自一致校验）；网关消费新链（InterfaceAdmissionMatcher 四态），旧 check-interface/interface-snapshot、专用 DTO 与装配器已删除（T-ACCESS-062）；服务不再提供模式配置，API 类型只登记、不授权。
+**读取与评估在入口上焊死**：清单固定读快照并完整评估；范围由调用方给出 `ReadMode`（端点固定快照）；原始行不评估、`ReadMode` 必须显式给出（转授校验固定 `FRESH_DB`）；判定与准入的授权行精确查库、不经快照。**不要给执行器加「读哪里、评不评」的开关**——这是混批协议壳被取代的原因。
 
-**判定/展示两语义拆分**：判定面继承（`Inheritance.SELF_AND_ANCESTORS`，查询前目标∪同类型祖先链，
-改变 allowed/denied）≠ 展示面展开（`PresentationExpansion`，查询后克隆 `grantSource=INHERITED`，
-不改变判定）。**角色互斥经 User 主体内部等价解析进全部判定入口**（T-PERM-075 共同判定语义；
-判定面外部消费角色集时经 `PermissionConflictDomainService.resolveJudgementRoleIds` 同源口径；
-写守卫看原始持有窗口经 `SubjectDomainService.batchResolveRawHoldings`，不经此入口）。
+操作准入（T-ACCESS-057）：准入要求的操作定义不存在即配置故障（20071），该校验先于「无角色」短路；候选按角色的整类与实例原行一次装载（`OperationCatalog.covering`，蕴含边传递闭包，T-ACCESS-172 去位掩码）；子行只批量核父结构，标 CONTEXT_DEFERRED，不评父条件；PERM_MUTEX 固定延后业务。在线评本行条件并可存在性短路；候选收集只核条件可用状态、排除坏条件、完整保留有效条件身份而不按当前环境过滤。禁止从清单结果推导准入候选；可进入（MAY_ENTER）恒要求最终检查。端点：`POST /api/access/auth/interface-admission`（在线判定，PermissionAdmissionAppService）与 `interface-admission-snapshot`（快照构建，InterfaceAdmissionSnapshotAssembler＋configGeneration 自一致校验）；网关消费新链（InterfaceAdmissionMatcher 四态），旧 check-interface/interface-snapshot、专用 DTO 与装配器已删除（T-ACCESS-062）；服务不再提供模式配置，API 类型只登记、不授权。
+
+**判定/展示两语义拆分**：判定面继承（`DecisionTarget.inheritAncestors`，查询前目标∪同类型祖先链，改变 allowed/denied）≠ 展示面展开（`ResourceListRequest.expansion`，查询后为保留事实派生 PARENT/CHILD 展示行，对外 `grantSource=INHERITED`，不改变判定）。**角色互斥经 User 主体在共享内核主体解析阶段统一过滤**（T-PERM-075 共同判定语义，三个执行器同源；写守卫看原始持有窗口经 `SubjectDomainService.batchResolveRawHoldings`，不经此入口）。
 
 ## 工具类
 
 | 工具类 | 方法 | 用途 |
 |--------|------|------|
-| `PermResultUtils` | `toAuthCheckResp(DecisionResult)` | 新单项判定→AuthCheckResp（纯转换，T-PERM-089） |
-| `OperationCatalog`（engine.query） | `covers(grantedId, targetId)` | 操作覆盖检查：沿同类型蕴含边传递闭包（T-ACCESS-172 取代位掩码 `OperationPermissionUtils`） |
+| `PermResultUtils` | `toAuthCheckResp(DecisionOutcome)` | 单项判定→AuthCheckResp（纯转换，T-PERM-089） |
+| `OperationCatalog`（engine.kernel） | `covers(grantedId, targetId)` | 操作覆盖检查：沿同类型蕴含边传递闭包（T-ACCESS-172 取代位掩码 `OperationPermissionUtils`） |
 | `OperationCatalog` | `covering(targetId)` | 能命中目标操作的全部操作 ID（含自身），按操作 ID 精确查授权行 |
 | `OperationCatalog` | `byType` / `of` | 按资源类型在请求内装载目录（不缓存）；出边目标不在目录内时该边不参与闭包 |
 | `ConditionEvalUtils` | `evalDateRange()` | 日期评估 |
@@ -185,9 +176,11 @@ ResourceTypeCode.API               // API接口
 - ❌ 禁止使用 `ResourcePermissionValidator`（已删除）— 使用 `QueryGate`
 - ❌ 禁止使用 `OperationType` 枚举（已删除）— 使用 `OperationCode`
 - ❌ 禁止使用 `ResourcePermissionStrategy`（已删除）— ID转换由 Engine 内部处理
-- ❌ 禁止引用/恢复 `PermQueryEngine`、`PermQuery`、`PermResult`、`PermBatchQuery`、`PermBatchResult`、`TargetMode`、`ResolveContext`（T-PERM-092 删除，X04 退役锁）
-- ❌ 禁止直接调 `rolePermMapper.selectListByQuery()` 做权限判定 — 通过 Engine
-- ❌ 禁止在 service impl 中写权限查询逻辑 — 通过 Engine
+- ❌ 禁止引用/恢复 `PermQueryEngine`、`PermQuery`、`PermResult`、`PermBatchQuery`、`PermBatchResult`、`TargetMode`、`ResolveContext`（T-PERM-092 删除），以及 `QueryExecutionEngine`、`QueryRequest`、`QueryItem`、`OutputSpec`、`ReadOptions`、`ListGrantRead`、`DecisionResult`、`GrantSetResult`、`AdmissionResult`、`ScopeCoverageProjector` 等混批协议壳类型（T-ACCESS-173 删除）——X04 退役锁
+- ❌ 禁止直接调 `rolePermMapper.selectListByQuery()` 做权限判定 — 通过 `QueryGate` / 执行器
+- ❌ 禁止在 service impl 中写权限查询逻辑 — 通过 `QueryGate` / 执行器
+- ❌ 禁止在 `engine.kernel` 之外调用查询侧缓存读取入口（`resolveEffectiveRoles`、`computeRoleMutex`、`openBatchEvaluator`、`openBatchMutexEvaluator`、`batchResolveTypeValuesCached`、`batchResolveTypeCodesCached` 与 `AccessCacheCatalog.ROLE_PERM_SNAPSHOT` 读取；`QueryBoundaryArchitectureTest` 缓存入口锁）
+- ❌ 禁止给执行器新增「读取来源/是否评估」开关或把清单结果当判定结果用 — 用途变了就找对应执行器入口
 - ❌ 禁止 new `RolePermEntry(...)` — 使用 `RolePermEntryMapper`
 - ❌ 禁止私有 `loadResources/loadOperations/loadRoles` — 使用对应 Mapper 批量查询（`selectValidByIds(tenantId, ids)` 等；`EntityBatchLoadDomainService` 已删除勿引用）
 
@@ -196,12 +189,15 @@ ResourceTypeCode.API               // API接口
 | 文件 | 说明 |
 |------|------|
 | `engine/query/QueryGate.java` | 判定面薄门面（四方法，T-PERM-089） |
-| `engine/query/QueryExecutionEngine.java` | 唯一执行主体 execute |
-| `engine/query/QueryEngineConfiguration.java` | 引擎 Bean 装配（T-PERM-089 起） |
-| `engine/util/PermResultUtils.java` | 新结果→外部响应纯转换 |
+| `engine/executor/DecisionExecutor.java` | 判定执行器 `check(DecisionRequest)` |
+| `engine/executor/ScopeAndResourceExecutor.java` | 清单 / 范围 / 原始行执行器 |
+| `engine/executor/AdmissionExecutor.java` | 在线准入与准入候选执行器 |
+| `engine/kernel/EngineKernel.java` | 共享内核入口（运行态生命周期与组件装配） |
+| `engine/EngineConfiguration.java` | 内核一个 Bean、三执行器各一个 Bean 的装配 |
+| `engine/util/PermResultUtils.java` | 判定结果→外部响应纯转换 |
 | `engine/constant/OperationCode.java` | 操作码常量 |
 | `type/enums/ResourceTypeCode.java` | 资源类型常量 |
-| `engine/query/OperationCatalog.java` | 蕴含边闭包（covers/covering；写入口禁环复用 `wouldFormCycle`） |
+| `engine/kernel/OperationCatalog.java` | 蕴含边闭包（covers/covering；写入口禁环复用 `wouldFormCycle`） |
 | `perm-common` 的 `cn.ac.fage.accessmesh.perm.common.util.ConditionEvalUtils` | 条件评估 |
 | `engine/util/RolePermEntryMapper.java` | 实体→VO（ROLE_PERM_SNAPSHOT 缓存载荷例外保留对象） |
 | `engine/service/impl/PermissionAdmissionAppServiceImpl.java` | interface-admission 族两端点（T-ACCESS-059） |

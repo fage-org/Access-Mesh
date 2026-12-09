@@ -120,19 +120,16 @@ class SubjectDomainServiceImplTest {
     }
 
     @Test
-    void batchResolveEffectiveRolesShouldUseBatchCacheGetAndPut() {
-        Set<Long> userIds = new LinkedHashSet<>(Set.of(1L, 2L));
-
-        when(cacheService.getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, 1L, userIds))
-            .thenReturn(Map.of(1L, Set.of(10L)));
+    void resolveEffectiveRolesShouldUseCacheGetAndTokenBackfillOnMiss() {
+        when(cacheService.getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, 1L, Set.of(2L)))
+            .thenReturn(Map.of());
         when(userRoleMapper.selectValidByUserIdsWithValidity(eq(1L), eq(Set.of(2L)), any(LocalDateTime.class)))
             .thenReturn(List.of());
 
-        Map<Long, Set<Long>> result = service.batchResolveEffectiveRoles(1L, userIds);
+        Set<Long> result = service.resolveEffectiveRoles(1L, 2L);
 
-        assertEquals(Set.of(10L), result.get(1L));
-        assertEquals(Set.of(), result.get(2L));
-        verify(cacheService).getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, 1L, userIds);
+        assertEquals(Set.of(), result);
+        verify(cacheService).getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, 1L, Set.of(2L));
         // T-ACCESS-008：回填走读取令牌（剩余 TTL），验证令牌绑定同一 catalog
         var tokenCaptor = org.mockito.ArgumentCaptor.forClass(
             cn.ac.fage.accessmesh.common.cache.CacheReadToken.class);
@@ -162,7 +159,7 @@ class SubjectDomainServiceImplTest {
         when(abstractRoleMapper.selectEnabledIdsByIds(eq(1L), any()))
             .thenAnswer(inv -> List.copyOf(inv.<Set<Long>>getArgument(1)));
 
-        assertEquals(Set.of(30L, 31L), service.batchResolveEffectiveRoles(1L, Set.of(1L)).get(1L));
+        assertEquals(Set.of(30L, 31L), service.resolveEffectiveRoles(1L, 1L));
         assertEquals(Set.of(new SubjectDomainService.RawHolding(30L, null, null),
                 new SubjectDomainService.RawHolding(31L, null, null)),
             service.batchResolveRawHoldings(1L, Set.of(1L)).get(1L));
@@ -176,16 +173,13 @@ class SubjectDomainServiceImplTest {
      * EFFECTIVE_ROLES 全 hit 是快照链路的常态路径，任何回源都会放大 DB 压力。
      */
     @Test
-    void batchResolveEffectiveRolesShouldSkipDbAndBackfillWhenAllCached() {
-        Set<Long> userIds = Set.of(1L, 2L);
+    void resolveEffectiveRolesShouldSkipDbAndBackfillWhenCached() {
+        when(cacheService.getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, 1L, Set.of(1L)))
+            .thenReturn(Map.of(1L, Set.of(10L)));
 
-        when(cacheService.getBatch(AccessCacheCatalog.EFFECTIVE_ROLES, 1L, userIds))
-            .thenReturn(Map.of(1L, Set.of(10L), 2L, Set.of(20L)));
+        Set<Long> result = service.resolveEffectiveRoles(1L, 1L);
 
-        Map<Long, Set<Long>> result = service.batchResolveEffectiveRoles(1L, userIds);
-
-        assertEquals(Set.of(10L), result.get(1L));
-        assertEquals(Set.of(20L), result.get(2L));
+        assertEquals(Set.of(10L), result);
         verify(userRoleMapper, never()).selectValidByUserIdsWithValidity(anyLong(), any(), any(LocalDateTime.class));
         // 零回填：两个 putBatch 重载（token / catalog）都不得调用，
         // 全 hit 也不应进入 miss 分支（beginRead 仅在存在未命中用户时发起）

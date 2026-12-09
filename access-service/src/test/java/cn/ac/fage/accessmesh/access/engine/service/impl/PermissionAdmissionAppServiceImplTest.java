@@ -1,14 +1,12 @@
 package cn.ac.fage.accessmesh.access.engine.service.impl;
 
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
-import cn.ac.fage.accessmesh.access.engine.query.QueryExecutionEngine;
+import cn.ac.fage.accessmesh.access.engine.executor.AdmissionExecutor;
 import cn.ac.fage.accessmesh.access.engine.util.InterfaceAdmissionSnapshotAssembler;
 import cn.ac.fage.accessmesh.access.engine.util.InterfaceAdmissionSnapshotAssembler.RouteRequirement;
-import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.resource.entity.ServiceConfig;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceApiMappingMapper;
 import cn.ac.fage.accessmesh.access.resource.mapper.ServiceConfigMapper;
-import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.common.exception.SystemException;
 import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
@@ -26,7 +24,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,13 +43,13 @@ class PermissionAdmissionAppServiceImplTest {
     private static final InterfaceAdmissionSnapshotReq REQ =
         new InterfaceAdmissionSnapshotReq("LOCAL_USER", "1", SERVICE);
 
-    private final QueryExecutionEngine queryEngine = mock(QueryExecutionEngine.class);
+    private final AdmissionExecutor admissions = mock(AdmissionExecutor.class);
     private final TypeResolutionService typeResolutionService = mock(TypeResolutionService.class);
     private final ResourceApiMappingMapper apiMappingMapper = mock(ResourceApiMappingMapper.class);
     private final ServiceConfigMapper serviceConfigMapper = mock(ServiceConfigMapper.class);
     private final InterfaceAdmissionSnapshotAssembler snapshotAssembler = mock(InterfaceAdmissionSnapshotAssembler.class);
     private final PermissionAdmissionAppServiceImpl admission = new PermissionAdmissionAppServiceImpl(
-        queryEngine, typeResolutionService, apiMappingMapper, serviceConfigMapper, snapshotAssembler);
+        admissions, typeResolutionService, apiMappingMapper, serviceConfigMapper, snapshotAssembler);
 
     @BeforeEach
     void setUp() {

@@ -382,20 +382,6 @@ public class SubjectDomainServiceImpl implements SubjectDomainService {
     }
 
     /**
-     * 批量解析多个用户的有效角色
-     * <p>
-     * 使用批量查询方法避免N+1问题。
-     * </p>
-     */
-    @Override
-    public Map<Long, Set<Long>> batchResolveEffectiveRoles(Long tenantId, Set<Long> userIds) {
-        if (userIds == null || userIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-        return resolveEffectiveRolesBatch(tenantId, userIds);
-    }
-
-    /**
      * 批量解析多个用户的有效角色（内部实现）
      * <p>
      * 实现真正的批量查询逻辑：

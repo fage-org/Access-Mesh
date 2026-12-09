@@ -1,7 +1,10 @@
 package cn.ac.fage.accessmesh.access.architecture;
 
+import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.BeforeAll;
@@ -168,34 +171,102 @@ class QueryBoundaryArchitectureTest {
     }
 
     /**
-     * QueryGate 薄门面约束（T-PERM-089，设计 §9.4）：getDenied 等四方法可留作薄门面，
-     * 但门面仅依赖新执行器——禁止注入权限 Mapper、解析角色或调用条件/互斥服务
+     * QueryGate 薄门面约束（T-PERM-089，引擎实现 §3.1/§3.9）：getDenied 等四方法可留作薄门面，
+     * 但门面仅依赖判定执行器与引擎共享词汇——禁止注入权限 Mapper、解析角色或调用条件/互斥服务
      * （依赖蔓延即门面退化为第二执行体，违反唯一执行主体）。
      */
     @Test
-    @DisplayName("QueryGate 薄门面约束：仅依赖新执行器与基础设施工具，禁止 Mapper/DomainService 依赖")
-    void queryGateMustRemainThinFacadeOverQueryExecutionEngine() {
+    @DisplayName("QueryGate 薄门面约束：仅依赖执行器与引擎共享词汇及基础设施工具，禁止 Mapper/DomainService 依赖")
+    void queryGateMustRemainThinFacadeOverDecisionExecutor() {
         JavaClass gate = classes.stream()
             .filter(clazz -> clazz.getFullName().equals(BASE + ".engine.query.QueryGate"))
             .findFirst().orElseThrow(() -> new AssertionError("engine.query.QueryGate 未在主源码中找到"));
         Set<String> violations = new java.util.TreeSet<>();
-        for (com.tngtech.archunit.core.domain.Dependency dep : gate.getDirectDependenciesFromSelf()) {
+        for (Dependency dep : gate.getDirectDependenciesFromSelf()) {
             String target = dep.getTargetClass().getFullName();
             if (target.startsWith("java.") || target.startsWith("org.springframework.")
-                || target.startsWith("cn.ac.fage.accessmesh.access.engine.query.")
-                || target.startsWith("cn.ac.fage.accessmesh.access.infrastructure.")) {
+                || target.startsWith(BASE + ".engine.query.")
+                || target.startsWith(BASE + ".engine.kernel.")
+                || target.startsWith(BASE + ".engine.executor.")
+                || target.startsWith(BASE + ".infrastructure.")) {
                 continue;
             }
             violations.add(target);
         }
         assertThat(violations)
-            .as("QueryGate 允许依赖面=engine.query 包 + JDK/Spring 基础设施；越界依赖（Mapper/DomainService/其他能力包）即门面增重（设计 §9.4）")
+            .as("QueryGate 允许依赖面=engine.query/kernel/executor 包 + JDK/Spring 基础设施；越界依赖（Mapper/DomainService/其他能力包）即门面增重（引擎实现 §3.1）")
             .isEmpty();
     }
 
+    /** 混批协议壳的退役 FQCN（T-ACCESS-173 删除；engine.query 只保留 QueryGate）。 */
+    static final Set<String> RETIRED_MIXED_BATCH_SHELL = Set.of(
+        BASE + ".engine.query.QueryExecutionEngine",
+        BASE + ".engine.query.QueryEngineConfiguration",
+        BASE + ".engine.query.QueryRequest",
+        BASE + ".engine.query.QueryRequestValidator",
+        BASE + ".engine.query.QueryItem",
+        BASE + ".engine.query.QueryResult",
+        BASE + ".engine.query.QueryReadSupport",
+        BASE + ".engine.query.QueryProjector",
+        BASE + ".engine.query.RunState",
+        BASE + ".engine.query.CandidateEvaluator",
+        BASE + ".engine.query.Selection",
+        BASE + ".engine.query.TargetSet",
+        BASE + ".engine.query.TypeLevel",
+        BASE + ".engine.query.GrantList",
+        BASE + ".engine.query.OperationAdmission",
+        BASE + ".engine.query.TypeFallback",
+        BASE + ".engine.query.Inheritance",
+        BASE + ".engine.query.Evaluation",
+        BASE + ".engine.query.ConditionMode",
+        BASE + ".engine.query.MutexMode",
+        BASE + ".engine.query.OutputSpec",
+        BASE + ".engine.query.FactDetail",
+        BASE + ".engine.query.ReadOptions",
+        BASE + ".engine.query.ListGrantRead",
+        BASE + ".engine.query.ResultForm",
+        BASE + ".engine.query.ItemResult",
+        BASE + ".engine.query.DecisionResult",
+        BASE + ".engine.query.GrantSetResult",
+        BASE + ".engine.query.AdmissionResult",
+        BASE + ".engine.query.EvaluationCoverage",
+        BASE + ".engine.query.ResultDetails",
+        BASE + ".engine.query.ScopeCoverageProjector");
+
     /**
-     * 旧执行体退役锁（T-PERM-092，设计 §9.4 X04）：旧执行体与四旧 DTO 自主源码退出后
+     * 查询侧缓存消费入口（T-ACCESS-173）：有效角色、角色互斥、条件规则、权限互斥规则与
+     * 类型码缓存的读取全部经下列领域入口；它们只能由共享内核 {@code engine.kernel} 调用，
+     * 入口自身的声明与实现类除外。
+     */
+    static final Set<String> QUERY_CACHE_ENTRY_METHODS = Set.of(
+        "resolveEffectiveRoles", "computeRoleMutex", "openBatchEvaluator", "openBatchMutexEvaluator",
+        "batchResolveTypeValuesCached", "batchResolveTypeCodesCached");
+
+    static final Set<String> QUERY_CACHE_ENTRY_OWNERS = Set.of(
+        BASE + ".engine.core.SubjectDomainService",
+        BASE + ".engine.core.SubjectDomainServiceImpl",
+        BASE + ".engine.core.TypeResolutionService",
+        BASE + ".engine.core.TypeResolutionServiceImpl",
+        BASE + ".rule.service.domain.PermissionConflictDomainService",
+        BASE + ".rule.service.domain.impl.PermissionConflictDomainServiceImpl",
+        BASE + ".rule.service.domain.PermissionConditionDomainService",
+        BASE + ".rule.service.domain.impl.PermissionConditionDomainServiceImpl");
+
+    /**
+     * 允许在 {@code engine.kernel} 之外访问 {@code AccessCacheCatalog.ROLE_PERM_SNAPSHOT} 的类：
+     * 仅目录定义本身、提交后失效切面与启动期边界校验器——查询侧读取只允许 {@code engine.kernel}。
+     */
+    static final String ACCESS_CACHE_CATALOG = BASE + ".infrastructure.cache.AccessCacheCatalog";
+    static final String ROLE_PERM_SNAPSHOT_FIELD = "ROLE_PERM_SNAPSHOT";
+    static final Set<String> ROLE_PERM_SNAPSHOT_NON_KERNEL_OWNERS = Set.of(
+        ACCESS_CACHE_CATALOG,
+        BASE + ".infrastructure.PermissionChangeAspect",
+        BASE + ".infrastructure.cache.PermCacheBoundaryValidator");
+
+    /**
+     * 旧执行体退役锁（T-PERM-092，引擎实现 §3.9 X04）：旧执行体与四旧 DTO 自主源码退出后
      * 不得回潮——任何形态的复活（含改名同形）都意味着第二执行主体或绕过引擎判定面。
+     * 混批协议壳（T-ACCESS-173）同锁：其复活意味着第二套点查/清单/准入口径绕过共享内核的缓存与去重。
      * 供负向自证（夹具占用退役 FQCN）与主扫描面复用同一规则。
      */
     static void checkRetiredClassesAbsent(JavaClasses imported) {
@@ -209,17 +280,87 @@ class QueryBoundaryArchitectureTest {
             BASE + ".grant.enums.TargetMode");
         Set<String> present = imported.stream()
             .map(JavaClass::getFullName)
-            .filter(retired::contains)
+            .filter(name -> retired.contains(name) || RETIRED_MIXED_BATCH_SHELL.contains(name))
             .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
         assertThat(present)
-            .as("旧执行体/四旧 DTO 已于 T-PERM-092 删除，主源码再现即退役回潮（设计 §9.4）")
+            .as("旧执行体/四旧 DTO 已于 T-PERM-092 删除、混批协议壳已于 T-ACCESS-173 删除，主源码再现即退役回潮（引擎实现 §3.9）")
+            .isEmpty();
+    }
+
+    /**
+     * 查询侧缓存消费入口锁：{@link #QUERY_CACHE_ENTRY_METHODS} 只能从 {@code engine.kernel}
+     * 调用（入口自身的声明与实现类除外）——在内核之外直接调用等于绕开内核另起一条读取路径
+     * （缓存读写与请求内去重不再集中）。
+     */
+    static void checkQueryCacheEntriesConsumedFromKernel(JavaClasses imported, Set<String> kernelPackages) {
+        Set<String> violations = new java.util.TreeSet<>();
+        for (JavaClass clazz : imported) {
+            String outer = outerClassName(clazz.getFullName());
+            if (kernelPackages.contains(clazz.getPackageName()) || QUERY_CACHE_ENTRY_OWNERS.contains(outer)) {
+                continue;
+            }
+            for (JavaMethodCall call : clazz.getMethodCallsFromSelf()) {
+                String owner = call.getTargetOwner().getFullName();
+                if (QUERY_CACHE_ENTRY_OWNERS.contains(owner) && QUERY_CACHE_ENTRY_METHODS.contains(call.getTarget().getName())) {
+                    violations.add(outer + " -> " + owner + "." + call.getTarget().getName());
+                }
+            }
+        }
+        assertThat(violations)
+            .as("查询侧缓存消费入口只允许 engine.kernel 调用（T-ACCESS-173）；内核之外直接调用即绕开共享内核")
+            .isEmpty();
+    }
+
+    /**
+     * 缓存入口锁的反向核对：每个被锁方法至少在一个 owner 类上真实声明。方法改名或删除后
+     * {@link #QUERY_CACHE_ENTRY_METHODS} 留下死条目不会让正向扫描报错，只会让锁的覆盖面静默缩小。
+     */
+    static void checkCacheEntryMethodsDeclared(JavaClasses imported, Set<String> owners, Set<String> methods) {
+        Set<String> declared = imported.stream()
+            .filter(clazz -> owners.contains(clazz.getFullName()))
+            .flatMap(clazz -> clazz.getMethods().stream())
+            .map(JavaMethod::getName)
+            .collect(java.util.stream.Collectors.toSet());
+        assertThat(methods.stream().filter(method -> !declared.contains(method)).toList())
+            .as("查询侧缓存消费入口白名单中的方法没有在任一 owner 类上声明（方法改名或删除后锁会静默缩小）")
+            .isEmpty();
+    }
+
+    /**
+     * 角色权限快照缓存目录锁：{@code AccessCacheCatalog.ROLE_PERM_SNAPSHOT} 在查询侧只能由
+     * {@code engine.kernel} 消费（写侧失效切面与启动期边界校验器除外），防止内核之外直接经
+     * {@code CacheService.get/getBatch} 读取角色快照。
+     */
+    static void checkRolePermSnapshotConsumedFromKernel(JavaClasses imported, Set<String> kernelPackages) {
+        Set<String> violations = new java.util.TreeSet<>();
+        for (JavaClass clazz : imported) {
+            String outer = outerClassName(clazz.getFullName());
+            if (kernelPackages.contains(clazz.getPackageName()) || ROLE_PERM_SNAPSHOT_NON_KERNEL_OWNERS.contains(outer)) {
+                continue;
+            }
+            for (var access : clazz.getFieldAccessesFromSelf()) {
+                if (ACCESS_CACHE_CATALOG.equals(access.getTargetOwner().getFullName())
+                    && ROLE_PERM_SNAPSHOT_FIELD.equals(access.getTarget().getName())) {
+                    violations.add(outer + " -> " + ACCESS_CACHE_CATALOG + "." + ROLE_PERM_SNAPSHOT_FIELD);
+                }
+            }
+        }
+        assertThat(violations)
+            .as("ROLE_PERM_SNAPSHOT 查询侧只允许 engine.kernel 访问（除写侧失效与启动校验外禁止直接消费）")
             .isEmpty();
     }
 
     @Test
-    @DisplayName("旧执行体退役锁：PermQueryEngine/四旧 DTO/TargetMode/ResolveContext 不得存在于主源码（X04 双向锁）")
+    @DisplayName("旧执行体退役锁：PermQueryEngine/四旧 DTO/TargetMode/ResolveContext 与混批协议壳不得存在于主源码（X04 双向锁）")
     void retiredLegacyEngineClassesMustNotBeReintroduced() {
         checkRetiredClassesAbsent(classes);
+    }
+
+    @Test
+    @DisplayName("查询侧缓存消费入口锁：缓存读取入口与 ROLE_PERM_SNAPSHOT 只能由 engine.kernel 调用")
+    void queryCacheEntriesMustBeConsumedFromKernelOnly() {
+        checkQueryCacheEntriesConsumedFromKernel(classes, Set.of(BASE + ".engine.kernel"));
+        checkRolePermSnapshotConsumedFromKernel(classes, Set.of(BASE + ".engine.kernel"));
     }
 
     // ------------------------------------------------------------------
@@ -269,6 +410,56 @@ class QueryBoundaryArchitectureTest {
         assertThatThrownBy(() -> checkRetiredClassesAbsent(fixture))
             .isInstanceOf(AssertionError.class)
             .hasMessageContaining("PermResult");
+    }
+
+    @Test
+    @DisplayName("负向自证：占用混批协议壳退役 FQCN 的夹具类必被退役锁拒绝")
+    void retiredClassLockRejectsFixtureOccupyingRetiredShellFqcn() {
+        // 测试源集夹具（engine.query.QueryRequest，故意占用已退役的混批协议壳 FQCN）——
+        // 退役锁必须按混批壳清单拒绝；同时证明 QueryGate 所在的 engine.query 包本身不被误杀。
+        JavaClasses fixture = new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_JARS)
+            .importPackages(BASE + ".engine.query");
+        assertThat(fixture.size()).as("夹具包必须被导入").isGreaterThan(0);
+        assertThatThrownBy(() -> checkRetiredClassesAbsent(fixture))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("engine.query.QueryRequest");
+    }
+
+    @Test
+    @DisplayName("负向自证：缓存消费入口锁对内核之外的调用有牙，且入口白名单无陈旧条目")
+    void queryCacheEntryLockRejectsCallsOutsideKernel() {
+        // 测试源集夹具（architecture.fixture.CacheEntryBypassFixture，故意在内核之外调用
+        // SubjectDomainService.resolveEffectiveRoles）经专用 ClassFileImporter 单独导入——
+        // 入口锁必须按「内核之外调用」拒绝（DO_NOT_INCLUDE_TESTS 使其永不进入主扫描面）。
+        JavaClasses fixture = new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_JARS)
+            .importPackages(BASE + ".architecture.fixture");
+        assertThat(fixture.size()).as("夹具包必须被导入").isGreaterThan(0);
+        assertThatThrownBy(() -> checkQueryCacheEntriesConsumedFromKernel(fixture, java.util.Set.of(BASE + ".engine.kernel")))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("CacheEntryBypassFixture -> " + BASE + ".engine.core.SubjectDomainService.resolveEffectiveRoles");
+        assertThatThrownBy(() -> checkRolePermSnapshotConsumedFromKernel(fixture, java.util.Set.of(BASE + ".engine.kernel")))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("CacheEntryBypassFixture -> " + ACCESS_CACHE_CATALOG + "." + ROLE_PERM_SNAPSHOT_FIELD);
+        // 双向锁：白名单里的每个入口类与快照字段都必须真实存在，每个被锁方法都必须真实声明——防止改名或删除后
+        // 白名单留下死条目使锁静默缩小（claude 外评 P3）
+        Set<String> present = classes.stream().map(JavaClass::getFullName).collect(java.util.stream.Collectors.toSet());
+        assertThat(QUERY_CACHE_ENTRY_OWNERS.stream().filter(owner -> !present.contains(owner)).toList())
+            .as("查询侧缓存消费入口白名单存在主源码中不存在的类")
+            .isEmpty();
+        assertThat(ROLE_PERM_SNAPSHOT_NON_KERNEL_OWNERS.stream().filter(owner -> !present.contains(owner)).toList())
+            .as("ROLE_PERM_SNAPSHOT 白名单存在主源码中不存在的类")
+            .isEmpty();
+        assertThat(classes.get(ACCESS_CACHE_CATALOG).tryGetField(ROLE_PERM_SNAPSHOT_FIELD))
+            .as("ROLE_PERM_SNAPSHOT 字段必须真实存在")
+            .isPresent();
+        checkCacheEntryMethodsDeclared(classes, QUERY_CACHE_ENTRY_OWNERS, QUERY_CACHE_ENTRY_METHODS);
+        // 反向锁有牙：方法名不在任一 owner 类上声明（改名/删除后的死条目）必须被拒绝
+        assertThatThrownBy(() -> checkCacheEntryMethodsDeclared(classes, QUERY_CACHE_ENTRY_OWNERS,
+            java.util.Set.of("resolveEffectiveRoles", "renamedCacheEntry")))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("renamedCacheEntry");
     }
 
     @Test

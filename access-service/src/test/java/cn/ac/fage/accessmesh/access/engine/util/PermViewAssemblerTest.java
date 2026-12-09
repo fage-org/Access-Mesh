@@ -1,12 +1,13 @@
 package cn.ac.fage.accessmesh.access.engine.util;
 
-import cn.ac.fage.accessmesh.access.engine.query.EvaluationCoverage;
-import cn.ac.fage.accessmesh.access.engine.query.GrantFact;
-import cn.ac.fage.accessmesh.access.engine.query.GrantSetResult;
-import cn.ac.fage.accessmesh.access.engine.query.ResultDetails;
-import cn.ac.fage.accessmesh.access.engine.query.ResultDetails.ResourceDescription;
-import cn.ac.fage.accessmesh.access.engine.query.Stage;
-import cn.ac.fage.accessmesh.access.engine.query.StageFacts;
+import cn.ac.fage.accessmesh.access.engine.kernel.CollectionStatus;
+import cn.ac.fage.accessmesh.access.engine.kernel.Descriptions;
+import cn.ac.fage.accessmesh.access.engine.kernel.EffectiveOperationEntry;
+import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
+import cn.ac.fage.accessmesh.access.engine.kernel.PresentationEntry;
+import cn.ac.fage.accessmesh.access.engine.kernel.PresentationEntry.Derivation;
+import cn.ac.fage.accessmesh.access.engine.kernel.ResourceDescription;
+import cn.ac.fage.accessmesh.access.engine.executor.ResourceListResult;
 import cn.ac.fage.accessmesh.access.domain.entity.BizDomain;
 import cn.ac.fage.accessmesh.access.domain.mapper.BizDomainMapper;
 import cn.ac.fage.accessmesh.access.domain.service.domain.DomainClassifyService;
@@ -17,23 +18,26 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
-import static cn.ac.fage.accessmesh.access.engine.query.PresentationEntry.Derivation.CHILD;
-import static cn.ac.fage.accessmesh.access.engine.query.PresentationEntry.Derivation.OPERATION_COVERAGE;
-import static cn.ac.fage.accessmesh.access.engine.query.PresentationEntry.Derivation.ORIGINAL;
-import static cn.ac.fage.accessmesh.access.engine.query.PresentationEntry.Derivation.PARENT;
+import static cn.ac.fage.accessmesh.access.engine.kernel.PresentationEntry.Derivation.CHILD;
+import static cn.ac.fage.accessmesh.access.engine.kernel.PresentationEntry.Derivation.OPERATION_COVERAGE;
+import static cn.ac.fage.accessmesh.access.engine.kernel.PresentationEntry.Derivation.ORIGINAL;
+import static cn.ac.fage.accessmesh.access.engine.kernel.PresentationEntry.Derivation.PARENT;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
  * 权限视图装配器测试（登录权限串唯一存续消费面的域归属映射构建；
- * T-PERM-091 起消费新 execute 的 GrantSetResult 投影）
+ * T-ACCESS-173 起消费范围与资源执行器的可访问资源清单结果）
  */
 @ExtendWith(MockitoExtension.class)
 class PermViewAssemblerTest {
@@ -58,15 +62,14 @@ class PermViewAssemblerTest {
     @Test
     void shouldResolveDomainIdsForAllDistinctTypeCodesInSingleBatchCall() {
         // MENU 两行（res-200/201 同类型去重）+ DEPT 一行（res-300）
-        GrantSetResult result = grantResult(
+        ResourceListResult result = listResult(
             List.of(entry(401L, 200L, 1), entry(402L, 201L, 1), entry(403L, 300L, 2)),
             Map.of(
                 200L, resource(200L, 1, "menu:list"),
                 201L, resource(201L, 1, "menu:detail"),
-                300L, resource(300L, 2, "dept-a")));
+                300L, resource(300L, 2, "dept-a")),
+            List.of(), Map.of(1, "MENU", 2, "DEPT"));
 
-        when(typeResolutionService.batchResolveTypeCodes(1L, "resource_type", Set.of(1, 2)))
-            .thenReturn(Map.of(1, "MENU", 2, "DEPT"));
         when(domainClassifyService.findDomainIdsByTypeCodes(1L, Set.of("MENU", "DEPT")))
             .thenReturn(Map.of("MENU", 10L, "DEPT", 20L));
         when(bizDomainMapper.selectValidByIds(1L, Set.of(10L, 20L))).thenReturn(List.of(
@@ -76,6 +79,8 @@ class PermViewAssemblerTest {
 
         assertEquals(Map.of(200L, "OPS", 201L, "OPS", 300L, "HR"), view.getDomainCodeMap());
         verify(domainClassifyService, times(1)).findDomainIdsByTypeCodes(1L, Set.of("MENU", "DEPT"));
+        // 资源类型码取执行器结果已解析的映射，装配器不二次解析
+        verifyNoInteractions(typeResolutionService);
     }
 
     /**
@@ -84,14 +89,13 @@ class PermViewAssemblerTest {
      */
     @Test
     void shouldSkipResourcesWhoseTypeIsMissingFromBatchDomainMap() {
-        GrantSetResult result = grantResult(
+        ResourceListResult result = listResult(
             List.of(entry(401L, 200L, 1), entry(403L, 300L, 2)),
             Map.of(
                 200L, resource(200L, 1, "menu:list"),
-                300L, resource(300L, 2, "dept-a")));
+                300L, resource(300L, 2, "dept-a")),
+            List.of(), Map.of(1, "MENU", 2, "DEPT"));
 
-        when(typeResolutionService.batchResolveTypeCodes(1L, "resource_type", Set.of(1, 2)))
-            .thenReturn(Map.of(1, "MENU", 2, "DEPT"));
         // DEPT 未被认领：批量映射缺 key
         when(domainClassifyService.findDomainIdsByTypeCodes(1L, Set.of("MENU", "DEPT")))
             .thenReturn(Map.of("MENU", 10L));
@@ -113,15 +117,15 @@ class PermViewAssemblerTest {
     void shouldKeepParentAndChildExpansionEntriesJoinedBySourcePermission() {
         GrantFact source = new GrantFact(401L, 20L, 1, 100L, 2L,
             false, false, null, false, null, "MANUAL");
-        GrantSetResult result = grantResult(List.of(source), Map.of(), List.of(
-            eff(401L, 100L, ORIGINAL, "UPDATE", "UPDATE", 2L),
-            eff(401L, 100L, OPERATION_COVERAGE, "UPDATE", "VIEW", 1L),
-            eff(401L, 90L, PARENT, "UPDATE", "UPDATE", 2L),
-            eff(401L, 90L, PARENT, "UPDATE", "VIEW", 1L),
-            eff(401L, 110L, CHILD, "UPDATE", "UPDATE", 2L),
-            eff(401L, 110L, CHILD, "UPDATE", "VIEW", 1L)));
-        when(typeResolutionService.batchResolveTypeCodes(1L, "resource_type", Set.of(1)))
-            .thenReturn(Map.of(1, "MENU"));
+        ResourceListResult result = expanded(List.of(source),
+            List.of(
+                eff(401L, 100L, ORIGINAL, "UPDATE", "UPDATE", 2L),
+                eff(401L, 100L, OPERATION_COVERAGE, "UPDATE", "VIEW", 1L),
+                eff(401L, 90L, PARENT, "UPDATE", "UPDATE", 2L),
+                eff(401L, 90L, PARENT, "UPDATE", "VIEW", 1L),
+                eff(401L, 110L, CHILD, "UPDATE", "UPDATE", 2L),
+                eff(401L, 110L, CHILD, "UPDATE", "VIEW", 1L)),
+            Map.of(1, "MENU"));
 
         cn.ac.fage.accessmesh.access.engine.dto.PermViewResult view = assembler.assemble(1L, result, null);
 
@@ -129,15 +133,20 @@ class PermViewAssemblerTest {
         assertEquals(6, view.getEffectiveOperationEntries().size());
         // 方向优先：父/子行保持 PARENT/CHILD，不因操作覆盖被改标或筛掉
         Map<Long, List<String>> derivationsByEntity = view.getEffectiveOperationEntries().stream()
-            .collect(java.util.stream.Collectors.groupingBy(
-                cn.ac.fage.accessmesh.access.engine.query.ResultDetails.EffectiveOperationEntry::displayedEntityId,
-                java.util.stream.Collectors.mapping(
+            .collect(Collectors.groupingBy(
+                EffectiveOperationEntry::displayedEntityId,
+                Collectors.mapping(
                     e -> e.derivation() + ":" + e.operationCode(),
-                    java.util.stream.Collectors.toList())));
+                    Collectors.toList())));
         assertEquals(Map.of(
             100L, List.of("ORIGINAL:UPDATE", "OPERATION_COVERAGE:VIEW"),
             90L, List.of("PARENT:UPDATE", "PARENT:VIEW"),
             110L, List.of("CHILD:UPDATE", "CHILD:VIEW")), derivationsByEntity);
+        // 展示投影原样透传：源资源自身＋展开到的父/子实例
+        assertEquals(List.of(
+            "ORIGINAL:100", "PARENT:90", "CHILD:110"), view.getPresentation().stream()
+            .map(entry -> entry.derivation() + ":" + entry.displayedEntityId())
+            .toList());
     }
 
     /**
@@ -148,15 +157,15 @@ class PermViewAssemblerTest {
     void shouldMatchOperationCodeAcrossAllDerivationsWhenFilteringByOperation() {
         GrantFact source = new GrantFact(401L, 20L, 1, 100L, 2L,
             false, false, null, false, null, "MANUAL");
-        GrantSetResult result = grantResult(List.of(source), Map.of(), List.of(
-            eff(401L, 100L, ORIGINAL, "UPDATE", "UPDATE", 2L),
-            eff(401L, 100L, OPERATION_COVERAGE, "UPDATE", "VIEW", 1L),
-            eff(401L, 90L, PARENT, "UPDATE", "UPDATE", 2L),
-            eff(401L, 90L, PARENT, "UPDATE", "VIEW", 1L),
-            eff(401L, 110L, CHILD, "UPDATE", "UPDATE", 2L),
-            eff(401L, 110L, CHILD, "UPDATE", "VIEW", 1L)));
-        when(typeResolutionService.batchResolveTypeCodes(1L, "resource_type", Set.of(1)))
-            .thenReturn(Map.of(1, "MENU"));
+        ResourceListResult result = expanded(List.of(source),
+            List.of(
+                eff(401L, 100L, ORIGINAL, "UPDATE", "UPDATE", 2L),
+                eff(401L, 100L, OPERATION_COVERAGE, "UPDATE", "VIEW", 1L),
+                eff(401L, 90L, PARENT, "UPDATE", "UPDATE", 2L),
+                eff(401L, 90L, PARENT, "UPDATE", "VIEW", 1L),
+                eff(401L, 110L, CHILD, "UPDATE", "UPDATE", 2L),
+                eff(401L, 110L, CHILD, "UPDATE", "VIEW", 1L)),
+            Map.of(1, "MENU"));
         cn.ac.fage.accessmesh.access.engine.dto.PermViewFilter filter =
             new cn.ac.fage.accessmesh.access.engine.dto.PermViewFilter();
         filter.setOperationCodes(Set.of("VIEW"));
@@ -173,25 +182,64 @@ class PermViewAssemblerTest {
         assertEquals(1, view.getEntries().size());
     }
 
-    // ========== 夹具（新 execute 结果构造） ==========
+    @Test
+    @org.junit.jupiter.api.DisplayName("展示投影与过滤后条目同源收敛：白名单外父类型的 CHILD 展开行不得泄漏到 PermViewResult")
+    void assembleShouldFilterPresentationByRetainedSourceEntries() {
+        // 501 落在白名单类型 REPORT（resourceType=1），502 落在白名单外类型 FOLDER（resourceType=2）
+        GrantFact reportFact = entry(501L, 100L, 1);
+        GrantFact folderFact = entry(502L, 200L, 2);
+        Map<Long, ResourceDescription> resources = Map.of(
+            100L, resource(100L, 1, "report-1"),
+            200L, resource(200L, 2, "folder-1"));
+        List<PresentationEntry> presentation = List.of(
+            new PresentationEntry(501L, 20L, 100L, ORIGINAL),
+            new PresentationEntry(501L, 20L, 101L, CHILD),
+            new PresentationEntry(502L, 20L, 200L, ORIGINAL),
+            new PresentationEntry(502L, 20L, 201L, CHILD));
+        ResourceListResult result = listResult(List.of(reportFact, folderFact), resources, presentation, List.of(),
+            Map.of(1, "REPORT", 2, "FOLDER"));
+        when(domainClassifyService.findDomainIdsByTypeCodes(1L, Set.of("REPORT"))).thenReturn(Map.of());
 
-    private GrantSetResult grantResult(List<GrantFact> facts, Map<Long, ResourceDescription> resources) {
-        return grantResult(facts, resources, List.of());
+        cn.ac.fage.accessmesh.access.engine.dto.PermViewFilter filter =
+            new cn.ac.fage.accessmesh.access.engine.dto.PermViewFilter();
+        filter.setResourceTypes(Set.of("REPORT"));
+
+        cn.ac.fage.accessmesh.access.engine.dto.PermViewResult view = assembler.assemble(1L, result, filter);
+
+        assertEquals(List.of(501L), view.getEntries().stream().map(GrantFact::permissionId).toList());
+        assertEquals(List.of(100L, 101L), view.getPresentation().stream()
+            .map(PresentationEntry::displayedEntityId).toList());
     }
 
-    private GrantSetResult grantResult(List<GrantFact> facts, Map<Long, ResourceDescription> resources,
-                                       List<cn.ac.fage.accessmesh.access.engine.query.ResultDetails.EffectiveOperationEntry> effectiveOperations) {
-        StageFacts stage = new StageFacts(Stage.GRANT_LIST, facts, facts, StageFacts.Status.PRESENT);
-        ResultDetails details = new ResultDetails(Set.of(), List.of(), List.of(), List.of(stage),
-            new ResultDetails.Descriptions(resources, Map.of(), Map.of(), Map.of()),
-            effectiveOperations, List.of(), new ResultDetails.ParentCheckSummary(List.of()),
-            new ResultDetails.ExecutionTrace(List.of(), List.of(), List.of(), List.of()));
-        return new GrantSetResult("view", GrantSetResult.CollectionStatus.PRESENT,
-            new EvaluationCoverage(EvaluationCoverage.SubjectResolution.USER_EFFECTIVE_WITH_MUTEX,
-                EvaluationCoverage.ConditionCoverage.EVALUATED, EvaluationCoverage.MutexCoverage.EVALUATED,
-                EvaluationCoverage.ParentCheckCoverage.NOT_REQUIRED, Set.of(Stage.GRANT_LIST),
-                Map.of(), true, EvaluationCoverage.AuthorizationStage.FACT_COLLECTION),
-            details);
+    // ========== 夹具（可访问资源清单结果构造） ==========
+
+    private ResourceListResult listResult(List<GrantFact> facts, Map<Long, ResourceDescription> resources,
+                                          List<EffectiveOperationEntry> effectiveOperations,
+                                          Map<Integer, String> resourceTypeCodes) {
+        // 不做展示展开：展示投影只有保留事实自身
+        return listResult(facts, resources,
+            facts.stream().map(fact -> new PresentationEntry(fact.permissionId(), fact.roleId(),
+                fact.resourceEntityId(), ORIGINAL)).toList(), effectiveOperations, resourceTypeCodes);
+    }
+
+    /** 资源 100 的授权展开到父 90/子 110 的展示投影。 */
+    private ResourceListResult expanded(List<GrantFact> facts,
+                                        List<EffectiveOperationEntry> effectiveOperations,
+                                        Map<Integer, String> resourceTypeCodes) {
+        return listResult(facts, Map.of(),
+            List.of(new PresentationEntry(401L, 20L, 100L, ORIGINAL),
+                new PresentationEntry(401L, 20L, 90L, PARENT),
+                new PresentationEntry(401L, 20L, 110L, CHILD)),
+            effectiveOperations, resourceTypeCodes);
+    }
+
+    private ResourceListResult listResult(List<GrantFact> facts, Map<Long, ResourceDescription> resources,
+                                          List<PresentationEntry> presentation,
+                                          List<EffectiveOperationEntry> effectiveOperations,
+                                          Map<Integer, String> resourceTypeCodes) {
+        return new ResourceListResult("list-exec", LocalDateTime.now(), CollectionStatus.PRESENT, facts,
+            presentation, effectiveOperations, new Descriptions(resources, Map.of(), Map.of(), Map.of()),
+            resourceTypeCodes);
     }
 
     private static GrantFact entry(Long permissionId, Long resourceEntityId, Integer resourceType) {
@@ -200,11 +248,10 @@ class PermViewAssemblerTest {
     }
 
     /** 有效操作投影行：授予 UPDATE（操作 2，经蕴含边覆盖 VIEW=操作 1）。 */
-    private static cn.ac.fage.accessmesh.access.engine.query.ResultDetails.EffectiveOperationEntry eff(
-            Long sourcePermissionId, Long displayedEntityId,
-            cn.ac.fage.accessmesh.access.engine.query.PresentationEntry.Derivation derivation,
-            String grantedOperationCode, String operationCode, Long coveredOperationId) {
-        return new cn.ac.fage.accessmesh.access.engine.query.ResultDetails.EffectiveOperationEntry(
+    private static EffectiveOperationEntry eff(
+        Long sourcePermissionId, Long displayedEntityId, Derivation derivation,
+        String grantedOperationCode, String operationCode, Long coveredOperationId) {
+        return new EffectiveOperationEntry(
             sourcePermissionId, 20L, displayedEntityId, derivation, 1, 2L,
             grantedOperationCode, operationCode, coveredOperationId);
     }

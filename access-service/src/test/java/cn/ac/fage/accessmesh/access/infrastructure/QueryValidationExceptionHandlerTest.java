@@ -1,6 +1,6 @@
 package cn.ac.fage.accessmesh.access.infrastructure;
 
-import cn.ac.fage.accessmesh.access.engine.query.CallerContext;
+import cn.ac.fage.accessmesh.access.engine.kernel.CallerContext;
 import cn.ac.fage.accessmesh.common.enums.GlobalErrorCode;
 import cn.ac.fage.accessmesh.common.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
