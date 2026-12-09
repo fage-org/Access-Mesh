@@ -3,7 +3,7 @@ doc_type: design
 title: 4.1 权限授予 前端设计（v3）
 status: adopted # v3.1 已实现；角色/组织两入口均已完成真实接口联调（T-FE-018 2026-09-02 / T-FE-037 2026-09-04）
 domain: frontend
-last_reviewed: 2026-12-09（T-ACCESS-174 双轨评审残留清扫：§0 决策 2/§1/§3.1/§3.2/§3.3 键表/§3.4/§6 确定语义/§7/§8 S8-3/S8-6/§13.2 决策 7/§13.6 决策 5 共 13 处位掩码残留改蕴含边/操作 ID 口径）；此前 2026-12-09（T-ACCESS-174：来源链收归后端——删除 source-chain.ts/bits.ts 与全部 BigInt 位运算复刻，矩阵改消费 preview-grant-plan 生效集合段（§3.5/§0 决策 14/§7.2/§12/§13 重写；预览请求解耦无版本字段，空 plan 纯读形态放行 ROLE:VIEW））；此前 2026-12-07（T-ACCESS-171：授权版本乐观并发——list/apply-grant-plan 响应携带 grantVersion、保存回传 expectedGrantVersion、20082 冲突自动重拉并重定基；§3.6/§6.1/§6.4/§6.5/§7/§8/§11/§12/§13 同步）；此前 2026-12-07（T-ACCESS-170：分组角色类型整体退役，前端表述同步）；此前 2026-11-28
+last_reviewed: 2026-12-09（T-ACCESS-174 收尾订正：授权页设计中「前端从 list 主权限计算来源链」的旧表述统一改为记录级数据消费、来源链由后端生效集合段提供；§13.3 标注 `source-chain.spec.ts` 已删除）；此前 2026-12-09（T-ACCESS-174 双轨评审残留清扫：§0 决策 2/§1/§3.1/§3.2/§3.3 键表/§3.4/§6 确定语义/§7/§8 S8-3/S8-6/§13.2 决策 7/§13.6 决策 5 共 13 处位掩码残留改蕴含边/操作 ID 口径）；此前 2026-12-09（T-ACCESS-174：来源链收归后端——删除 source-chain.ts/bits.ts 与全部 BigInt 位运算复刻，矩阵改消费 preview-grant-plan 生效集合段（§3.5/§0 决策 14/§7.2/§12/§13 重写；预览请求解耦无版本字段，空 plan 纯读形态放行 ROLE:VIEW））；此前 2026-12-07（T-ACCESS-171：授权版本乐观并发——list/apply-grant-plan 响应携带 grantVersion、保存回传 expectedGrantVersion、20082 冲突自动重拉并重定基；§3.6/§6.1/§6.4/§6.5/§7/§8/§11/§12/§13 同步）；此前 2026-12-07（T-ACCESS-170：分组角色类型整体退役，前端表述同步）；此前 2026-11-28
 ---
 
 # 4.1 权限授予 前端设计（v3）
@@ -249,7 +249,7 @@ interface MatrixContext {
    - 当前类型资源树（`resource-entity/tree` + `resourceTypeCode`）；
    - 当前类型操作权限（`operation-permission/list` + `resourceTypeCode`，§3.2）；
    - 当前类型角色权限记录（`role-resource-permission/list` 按当前类型过滤，含 `scopeMode=ALL` 记录）。
-4. **全部完成后构建**：三类数据齐备后一次构建来源链（§3.5）与矩阵（含 ALL 虚拟行），再渲染。
+4. **全部完成后构建**：三类数据齐备后请求 `preview-grant-plan` 生效集合段（空 plan 纯读形态，§3.5），将其投影为矩阵（含 ALL 虚拟行），再渲染；来源链由后端给出，前端不构建。
 5. **加载期间显示统一骨架屏**（中栏矩阵区 `el-skeleton`），不渲染半成品矩阵。
 6. **丢弃旧请求**：维护请求序号（自增 id），响应返回时序号 ≠ 当前序号则丢弃（防止旧类型晚到覆盖新类型数据——"旧请求晚于新请求返回必须丢弃"）。
 
@@ -338,7 +338,7 @@ interface MatrixContext {
 ### 6.1 草稿模型
 
 - `baseline`（进入时的 list 数据）+ `draft`（变更后集合），按直接授权键定位语义记录、按持久化 id 更新/删除（§4 确定语义；对齐 v1 §16 草稿模型）。
-- **baseline 加载口径（T-FE-036 实现注记，2026-08-02）**：页面进入时 `list(includeChildren=true)` **一次取全量**（主权限 + 子权限），来源链计算仅消费 `dependOn==null` 主权限（§3.5 输入不变），详情层按 `dependOn` 分组子权限——免逐项懒加载（对齐 §12 缺口 5 的 `childCount` 设计意图）；替代本节原"includeChildren=false"两次拉取文字。
+- **baseline 加载口径（T-FE-036 实现注记，2026-08-02）**：页面进入时 `list(includeChildren=true)` **一次取全量**（主权限 + 子权限），记录级数据供弹窗预填、详情层与 plan 构建使用（矩阵来源链由 `preview-grant-plan` 生效集合段提供，§3.5），详情层按 `dependOn` 分组子权限——免逐项懒加载（对齐 §12 缺口 5 的 `childCount` 设计意图）；替代本节原"includeChildren=false"两次拉取文字。
 - **授权版本随 baseline 成对持有（T-ACCESS-171）**：list 响应为 `{ items, grantVersion }`，两者取自后端同一快照；store 以 `GrantBaseline = { items, grantVersion }` 整体接收，基线怎么变版本就怎么变（选主体、刷新、切换矩阵类型、保存成功、冲突重拉同批写入）。版本只来自服务端响应，页面不自增；保存请求回传的 `expectedGrantVersion` 即基线加载时的 `grantVersion`（§6.4）。
 - 变更类型：`add` / `update` / `remove`（对齐 apply-grant-plan 记录级 creates/updates/removes）+ `replace`（跨键替换组合变更 = removes 旧 + creates 新，清单单条可撤销，plan 构建时展开为两段）。
 - **suspended（弹窗本地暂存态，v3.1）**：取消勾选（撤权）时该记录的变更草稿**不丢弃**，暂存为 suspended；同弹窗内重新勾选恢复。确认弹窗提交时按来源分支：**baseline 持久化记录**保持未勾选 -> 生成 remove（update/子权限草稿随记录丢弃）；**待新增 add 草稿**保持未勾选 -> 取消整个 add 变更组（含其子权限变更），不生成 remove（无持久化 ID）。取消整个弹窗 -> 恢复进入弹窗前的页面草稿，suspended 不影响页面。suspended 不进入 DraftChange/变更清单，仅存在于弹窗本地草稿层。
@@ -409,7 +409,7 @@ interface MatrixContext {
 | grantSource                 | string  | MANUAL \| AUTO_DEP \| AUTHORITY_ROOT \| BOOTSTRAP_SEED（来源标注四值域，对齐契约 §11.2——2026-10-06 逐任务评审补齐；后两值为只读种子来源）                                              | 已随 T-PERM-034 先行落地 ✅ |
 | createdAt                   | string  | 创建时间（悬浮详情展示）                                                                                                                                       | 已随 T-PERM-034 先行落地 ✅ |
 | childCount                  | number  | 子权限数量（list 时按 depend_on 分组 COUNT；悬浮详情展示）                                                                                                     | 已随 T-PERM-034 先行落地 ✅ |
-| list `includeChildren` 参数 | boolean | `true`=返回当前类型主权限及挂载子权限（baseline 用，§6.1）；`false`=只返回主权限（辅助查询用）；**来源链无论哪种响应都只消费 `dependOn==null` 主权限**（现 `selectValidByRoleId` 未过滤 depend_on） | 已随 T-PERM-034 先行落地 ✅ |
+| list `includeChildren` 参数 | boolean | `true`=返回当前类型主权限及挂载子权限（baseline 用，§6.1）；`false`=只返回主权限（辅助查询用）；**弹窗预填与详情层按 `dependOn` 区分主权限与子权限消费；矩阵来源链由 `preview-grant-plan` 生效集合段提供（§3.5）**（现 `selectValidByRoleId` 未过滤 depend_on） | 已随 T-PERM-034 先行落地 ✅ |
 | 子权限新增/撤销             | —       | 无独立接口：creates 挂父（conditionCode=null、canGrant=false）/ removes 撤销子权限，全部并入 apply-grant-plan；界面不发起子权限 updates                         | 已随 T-PERM-034 先行落地 ✅ |
 
 ### 7.3 生效视图投影字段（消费后端 `preview-grant-plan` 生效集合段，§3.5 / T-ACCESS-174）
@@ -425,7 +425,7 @@ interface MatrixContext {
 | 主体树（组织入口）         | admin-service `org-tree`（`includePositions=true`，岗位为组织子节点，T-ADMIN-021）                    | admin-service，`access-service-api-contract.md §8.1`（契约总册） |
 | 统一提交（全部写操作）     | `role-resource-permission/apply-grant-plan`（**唯一写入口**，§6.4；creates/updates/removes 记录级；请求带 `expectedGrantVersion`，响应含保存后的 `grantVersion`） | access-service-api-contract.md §11.4（契约总册）                           |
 | 生效视图与授撤影响预览     | `role-resource-permission/preview-grant-plan`（矩阵生效视图传 `effectiveResourceTypeCode` + `includeImpact=false`；变更清单「预览影响」传 `includeEffective=false`；无版本字段，空 plan 放行 ROLE:VIEW，非空 ROLE:MANAGE） | access-service-api-contract.md §11.4.1（契约总册） |
-| 直接授权列表               | `role-resource-permission/list`（`includeChildren=true` 一次取全量，来源链仅消费 `dependOn==null` 主权限，对齐 §6.1 加载口径；响应 `{ items, grantVersion }`，版本随基线成对持有） | access-service-api-contract.md §11.2（契约总册；Resp 见 §7）               |
+| 直接授权列表               | `role-resource-permission/list`（`includeChildren=true` 一次取全量，按 `dependOn` 区分主权限与子权限消费，对齐 §6.1 加载口径（矩阵来源链由 `preview-grant-plan` 提供，§3.5）；响应 `{ items, grantVersion }`，版本随基线成对持有） | access-service-api-contract.md §11.2（契约总册；Resp 见 §7）               |
 | 子权限（并入统一提交）     | 无独立接口（creates parentPermissionId / updates / removes）                                          | api-contract.md §6.5/§6.5.1                      |
 | 子权限类型过滤（v3.1，后端已落地 2026-08-30） | `role-resource-permission/sub-perm-allowed-types`（按父资源类型返回 SUB_PERM 允许子类型）              | api-contract.md §6.5.2                           |
 | 资源树                     | `resource-entity/tree`                                                                                | api-contract.md §5.x（3.1 页契约）               |
@@ -476,7 +476,7 @@ interface MatrixContext {
 - **S3 授权弹窗（v3.1 记录级聚焦编辑）**：打开即见资源树；未选操作时只读，选择操作后已有 INSTANCE 授权正确勾选；**矩阵无权限单元格打开时自动聚焦 initial 资源**（未授权也聚焦，设置区只读展示默认值）；**复选框切换勾选**（取消已有节点生成 remove、新勾选生成 add 且属性=新增默认值），**点击行其余区域聚焦该记录**；**焦点为空时首次勾选自动聚焦，焦点非空时批量勾选不抢焦点**；未授权资源可聚焦（设置区只读，勾选后启用）；聚焦记录的条件/canGrant 修改只生成该记录自己的 update，不产生其他记录变更；**取消勾选焦点记录时焦点清空**；聚焦记录带条件且当前角色已加载来源中存在其他无条件来源时展示有效来源提示（限定当前角色，不声称用户级最终权限）；**显式复制**：源=聚焦记录的条件+再授予，目标=已勾选 MANUAL 记录多选+确认覆盖，不复制子权限，条件非空时目标 canGrant=false；右上角“全量”可新增/保留/撤销当前类型 ALL（ALL 焦点=ALL 虚拟记录，可独立配置条件/再授予/子权限）；子权限入口在设置区、挂载到聚焦记录（单父记录上下文），资源类型选择按 SUB_PERM 允许集过滤（ALLOW_ALL/ALLOW_LIST/ALLOW_NONE），**启用条件=焦点为有效 MANUAL 或待新增 add 草稿**（未授权/仅 AUTO_DEP 槽位时禁用）；**焦点=MANUAL 编辑槽位**（仅 AUTO_DEP 来源的资源行也可聚焦，勾选创建并存 MANUAL，AUTO_DEP 只在详情只读）；**取消勾选焦点记录：焦点清空+草稿 suspended**（同弹窗重新勾选恢复；提交时 baseline 记录生成 remove、待新增 add 草稿取消整个变更组、取消弹窗恢复进入前页面草稿）；**选择 ALL 聚焦 ALL 槽位，取消 ALL 回 INSTANCE 清空焦点**；**条件选择/复制条件无 CONDITION:VIEW 门禁**（产品确认条件规则全租户开放）；**停用条件**：新选仅启用（停用灰显）、存量停用绑定回显标注"条件已停用"且未改 conditionCode 时保存保留、**源条件停用时复制入口禁用**（提示"请先选择启用条件或清除条件后再复制"，避免隐式清空目标条件导致权限扩大）；**显式复制启用条件=焦点为有效 MANUAL 或待新增草稿**，目标排除源、跳过同值、add 就地改属性、update 合并单条、禁止同一 id 追加多条 update、**合并后 after==before 归一化删除**；**已勾选/待撤销 MANUAL 节点行内显示紧凑摘要**（条件/再授予/子权限数/草稿状态，remove 显示红色待撤销）；取消弹窗不泄漏草稿，确认后主子权限一起进入变更清单；无步骤编号和独立现状表；确定后矩阵实时 diff；**确定语义只匹配 MANUAL**（AUTO_DEP 不进比对）。
 - **S4 权限详情**：授权记录、来源、条件、子权限、草稿状态均可查看；不显示添加、编辑、删除入口，点击详情不产生授权变更。
 - **S5 变更提交**：矩阵标记 + 右栏清单（定位/逐条撤销）正确；绿色=有效/新增、黄色=待更新、红色=待撤销，三态完整复用直接/继承/条件/canGrant 形态；同格按状态各聚合一个；不使用减号、删除线或“粗黑边框=删除”等额外状态符号；保存全部 = **单请求 apply-grant-plan**（记录级 creates/updates/removes，单事务原子 + 受影响行数断言；跨键替换 = removes+creates 原子且变更清单提示子权限随主权限移除）；**请求失败后全部草稿保留并标红，整体重试**（前端 saving 期间按钮 disabled 防重复提交；apply-grant-plan 单事务原子，**数据库无部分状态**，不存在部分成功）；**授权版本冲突（20082，T-ACCESS-171）**：两名管理员先后保存同一角色的授权，后保存者被整批拒绝，页面自动加载最新授权与版本、保留其全部变更并提示核对后重新保存，再次保存按新版本提交；放弃全部回滚；未保存离开拦截。**（✅ T-FE-039 已实现，2026-08-08）**
-- **S6 数据正确性**：来源链前端计算与引擎语义抽查一致（父资源授权 → 子孙行 INHERITED；MANAGE 授权 → VIEW 列 INHERITED；**父资源 MANAGE → 子资源 VIEW 单元格出现且来源链含两段（资源继承 + 操作继承）**；**ALL/MANAGE → ALL/VIEW 列出现且标注操作继承（节点段为空）**；AUTO_DEP 标注且只读；ALL 记录落虚拟行）。
+- **S6 数据正确性**：矩阵来源链由后端 `preview-grant-plan` 生效集合段计算（T-ACCESS-174 起，语义由后端 `GoldenFixturePgIT` 与 `AutoGrantInsightPgIT` 锁定），与引擎语义一致（父资源授权 → 子孙行 INHERITED；MANAGE 授权 → VIEW 列 INHERITED；**父资源 MANAGE → 子资源 VIEW 单元格出现且来源链含两段（资源继承 + 操作继承）**；**ALL/MANAGE → ALL/VIEW 列出现且标注操作继承（节点段为空）**；AUTO_DEP 标注且只读；ALL 记录落虚拟行）。
 - **S7 边界**：无权限主体空态（**🔧 T-FE-038 修订：矩阵始终渲染当前类型，无权限空态被类型级空态取代，§3.1**）；operationCode=null 记录不崩溃（展示兜底）；list 数据量大时矩阵渲染不卡顿（虚拟滚动，如资源节点 > 500）。
 - **S8 单类型矩阵上下文（🔧 T-FE-038，需求验收 9 项；✅ 已实现，2026-08-07）**：
   1. 切换 `resourceTypeCode` 后，操作列同步变化（重新查询，非复用旧列）。
@@ -498,7 +498,7 @@ interface MatrixContext {
 
 1. **`RolePermissionItemResp` 暴露 `grantSource`**（MANUAL / AUTO_DEP / AUTHORITY_ROOT / BOOTSTRAP_SEED 四值域，对齐契约 §11.2——2026-10-06 逐任务评审补齐本行旧值域）：来源标注与 AUTO_DEP 只读需要（当前实体有、Resp 未暴露，`PermissionGrantAppServiceImpl.toItemRespList`）。
 2. ~~**`RolePermissionItemResp` 暴露 `grantedBits`**：`operationCode=null`（组合位无对应操作定义）时前端按位拆解展示与操作继承展开~~（T-ACCESS-172 去位掩码：Resp 改暴露 `operationPermissionId`，一行一操作，组合位概念整体退役）。
-3. **`role-resource-permission/list` 增加 `includeChildren` 参数**（默认 true 兼容）：`true` 返回主权限及挂载子权限（baseline 一次取全量，§6.1）；`false` 只返回主权限（辅助查询）；**来源链只消费 `dependOn==null` 主权限**（当前 `selectValidByRoleId` 未过滤 depend_on）。
+3. **`role-resource-permission/list` 增加 `includeChildren` 参数**（默认 true 兼容）：`true` 返回主权限及挂载子权限（baseline 一次取全量，§6.1）；`false` 只返回主权限（辅助查询）；**按 `dependOn` 区分主权限与子权限消费；矩阵来源链由 `preview-grant-plan` 生效集合段提供（§3.5）**（当前 `selectValidByRoleId` 未过滤 depend_on）。
 4. ~~新增 update-child~~（已移除，T-FE-038 当前口径）：子权限不提供条件权限或再授予编辑，界面不发起子权限 updates；新增固定 `conditionCode=null`、`canGrant=false`，撤销走 removes。
 5. **`RolePermissionItemResp` 增补 `createdAt` / `childCount`**：悬浮详情展示创建时间与子权限数量（list 时按 depend_on 分组 COUNT 一次返回，免逐项懒加载）。
 6. ~~新增 children-save~~（已移除）：子权限新增/撤销并入 apply-grant-plan（creates parentPermissionId / removes，同一事务原子）；历史属性仅兼容读取，不由本界面隐式迁移。
@@ -555,7 +555,7 @@ interface MatrixContext {
 
 ### 13.3 验证证据
 
-- 单测 61 全过：`source-chain.spec.ts`（Golden 用例集全字段断言 + 前端补充覆盖；历史计数，用例集现为 5 例）/ `grant-plan.spec.ts`（plan 构建 + 方案二弹窗 diff）/ `grant-store.spec.ts`（四态迁移 + baseline 迁移 + 失败保留重试）+ 既有 `condition-rules.spec.ts`。
+- 单测 61 全过：~~`source-chain.spec.ts`（Golden 用例集全字段断言 + 前端补充覆盖；历史计数，用例集现为 5 例）~~（已随 T-ACCESS-174 删除，见 §12 方案三）/ `grant-plan.spec.ts`（plan 构建 + 方案二弹窗 diff）/ `grant-store.spec.ts`（四态迁移 + baseline 迁移 + 失败保留重试）+ 既有 `condition-rules.spec.ts`。
 - `vue-tsc --noEmit` / `eslint` / `vite build` 全过。
 - mock 端点运行时冒烟：list（includeChildren 两态 + childCount）/ apply-grant-plan（creates 带 children 建树 / updates 三态 / removes 级联 / 错误码 20033/20034/20036/20011/20010/20040 演练）/ REPORT 625 节点树。
 - S1~S7 交互验收（DoD-4）以 mock 环境人工验收为准。

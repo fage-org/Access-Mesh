@@ -50,7 +50,7 @@ export type GrantBaseline = Pick<
 export type GrantStoreState = {
   /** 主体上下文（GrantContext，左栏选中节点派生；domainCode 恒 null） */
   context: GrantContext | null;
-  /** 基线（list includeChildren=true 全量：主权限 + 子权限；来源链仅消费主权限） */
+  /** 基线（list includeChildren=true 全量：主权限 + 子权限；记录级数据供弹窗预填、详情层与 plan 构建使用，矩阵来源链由 preview-grant-plan 生效集合段提供） */
   baseline: RolePermissionItem[];
   /** 基线对应的角色授权版本（list 响应 grantVersion）：saveAll 作为 expectedGrantVersion 回传 */
   grantVersion: number;
@@ -185,8 +185,6 @@ export const useGrantStore = defineStore("perm-grant", {
     /** 是否存在未保存变更（右栏清单/底部保存条/离开保护） */
     isDirty: state => state.changes.length > 0,
     changeCount: state => state.changes.length,
-    /** 主权限（dependOn==null；来源链计算输入） */
-    mainRecords: state => state.baseline.filter(r => r.dependOn == null),
     /** 保存中（按钮 disabled 防重复点击，§6.5） */
     isSaving: state => state.submit.kind === "saving"
   },

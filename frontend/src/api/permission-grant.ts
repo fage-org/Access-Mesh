@@ -271,8 +271,9 @@ export type RolePermissionItemsResp = ItemsResp<RolePermissionItem> & {
 /**
  * 查询角色权限配置（POST /api/access/role-resource-permission/list）。
  * 门禁：目标抽象角色 ROLE:VIEW（失败返回空列表）。
- * 本页调用约定：includeChildren=true 一次取全量（主+子），来源链计算仅消费 dependOn==null
- * 主权限，详情层按 dependOn 分组子权限（免逐项懒加载，对齐设计 §12 缺口 5）。
+ * 本页调用约定：includeChildren=true 一次取全量（主+子），记录级数据供弹窗预填、详情层与 plan
+ * 构建使用（详情层按 dependOn 分组子权限，免逐项懒加载，对齐设计 §12 缺口 5）；
+ * 矩阵来源链由 preview-grant-plan 生效集合段提供。
  * 响应的 grantVersion 与条目取自同一快照，授权页保存时作为 expectedGrantVersion 回传。
  */
 export const getRolePermissionList = async (

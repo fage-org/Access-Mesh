@@ -112,7 +112,7 @@ export function persistedParentKey(parentId: number): string {
   return `id:${parentId}`;
 }
 
-/** baseline + draft → 生效记录视图（矩阵来源链输入 / 详情层子权限列表） */
+/** baseline + draft → 生效记录视图（弹窗预填 / 详情层子权限分组 / 变更定位；不承载闭包展开） */
 export function applyDraftToRecords(input: {
   baseline: RolePermissionItem[];
   changes: DraftChange[];
