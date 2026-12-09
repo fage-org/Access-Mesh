@@ -171,20 +171,20 @@ last_updated: 2026-12-09
 <a id="q-101"></a>
 ## Q-101 角色权限只读查看面不足
 
-- **状态**：open（暂缓——2026-12-09 用户拍板「两个类似问题登记成一个问题，后面统一处理」）
+- **状态**：converted（2026-12-09 方案定案：网关 `ROLE:VIEW` 映射对齐已在 `T-ACCESS-174` 落地；其余部分纳入重构计划阶段四，待阶段四启动拆卡回填任务 ID）
 - **登记**：2026-12-09
 - **来源**：T-ACCESS-174 本地双轨评审（2026-12-09）；[T-ACCESS-174](tasks/T-ACCESS-174.md)「非目标 / 遗留」
-- **关联**：[Q-060](#q-060)（权限排障能力重做——同属使用者看不清权限，范围是单用户诊断）；[Q-100](#q-100)（同属 `preview-grant-plan` 生效集合段的口径问题）
+- **关联**：[T-ACCESS-174](tasks/T-ACCESS-174.md)（已落地角色授权读/分档端点网关 `ROLE:VIEW` 映射对齐）；[重构分阶段计划](plans/iam-architecture-refactoring-plan.md)（阶段四）；[重构方案 §9.3](design/iam-architecture-refactoring-design.md#s9-3-role-and-self-perm-view)；关联演进：[Q-060](#q-060)（阶段五单用户排障与审计时间线）、[Q-100](#q-100)（同属 `preview-grant-plan` 生效集合段的口径问题）
 
-**现象与证据**：两项表现，共同点是查看者看不到被查看角色的全部权限。
+**现象与证据**：两项表现，共同点是查看者看不到被查看角色的全部权限；另核查发现的网关层准入映射错配（`BootstrapGraphDefinition.java:136-138` 原绑定 `ROLE:MANAGE`）已随 [T-ACCESS-174](tasks/T-ACCESS-174.md) 修正为 `ROLE:VIEW`（存量开发库需按 [部署基线](ops/deployment.md) 重建或手工更新映射）。
 
-① **看得到角色、但看不到某些资源的管理员，授权页上看不到该角色在这些资源上的权限。** 接口侧按被查看角色的全部授权计算，不按操作者的资源可见范围裁剪：`preview-grant-plan` 生效集合（`AutoGrantInsightDomainService.java:704` `computeEffective`，无可见范围过滤）与 `role-resource-permission/list`（`PermissionGrantAppServiceImpl.java:237` `selectPermissionItems`，按角色取行）。页面侧的资源树按操作者自己的可见范围裁剪（`ResourceManageAppServiceImpl.java:486`、`:804`），矩阵只画树里有的行（`GrantMatrixPanel.vue:213` `sourcesOf` 按行取格）。例：操作者只有实例级 `SERVICE:service-a` 的 VIEW，查看角色「审计员」；审计员另有 `SERVICE:service-b:VIEW`。两个接口都返回 service-b 这一条，页面只有 service-a 一行。平台管理员持有 `*:*:*`，资源树不裁剪，碰不到此项。
+① **看得到角色、但看不到某些资源的管理员，授权页上看不到该角色在这些资源上的权限。** 接口侧按被查看角色的全部授权计算，不按操作者的资源可见范围裁剪：`preview-grant-plan` 生效集合（`AutoGrantInsightDomainService.java:704` `computeEffective`，无可见范围过滤）与 `role-resource-permission/list`（`PermissionGrantAppServiceImpl.java:237` `selectPermissionItems`，按角色取行）。页面侧的资源树按操作者自己的可见范围裁剪（`ResourceManageAppServiceImpl.java:486`、`:804`），矩阵只画树里有的行（`GrantMatrixPanel.vue:153`、`:213` 按树行取格）。例：操作者只有实例级 `SERVICE:service-a` 的 VIEW，查看角色「审计员」；审计员另有 `SERVICE:service-b:VIEW`。两个接口都返回 service-b 这一条，页面只有 service-a 一行。平台管理员持有 `*:*:*`，资源树不裁剪，碰不到此项。
 
 ② **没有 `ROLE:VIEW` 的用户没有任何页面能查看角色有什么权限。** 授权页路由与入口按钮要求 `ROLE:VIEW`（`frontend/src/router/gate.ts:27`），角色管理页同样以 `ROLE:VIEW` 为读门禁（[契约 §10.3](design/access-service-api-contract.md#contract-section-10-3)）。后端两个接口在无查看权限时口径不同：`list` 返回空列表（`PermissionGrantAppServiceImpl.java:222`），`preview-grant-plan` 空草稿返回 403（同文件 `:180`）。旧权限查询页已删除（见 Q-060），仓库内没有其他角色权限只读页面。页面表现按代码推导，未做浏览器复现。
 
-**影响与边界**：① 审批人按页面判断角色范围会低估——上例中把「审计员」分配给新员工，以为只放开 service-a，实际连带 service-b；接口响应与页面显示不一致。② 用户申请角色前只能问管理员或按角色名称猜；用户 2026-12-09 提出「应该有页面让用户查看角色有什么权限，不一定在角色管理页面；只是查看，不会完成越权」。既有口径：类型级读门禁（T-PERM-022——`list` 信息量不低于 `tree`，不设门禁会使 `tree` 门禁可绕）与实例准入后的目录裁剪（T-ACCESS-052，[契约 §12.1](design/access-service-api-contract.md#contract-section-12-1)「资源目录可见集合维持门票加裁剪」）；`abstract-role/detail` 按无权与不存在同返回防探测。角色权限含资源名称与操作名，放开只读后，对某资源没有可见范围的人也能从角色权限里看到它的名称——这是②放开时要定的边界。
+**影响与边界**：① 审批人按页面判断角色范围会低估——上例中把「审计员」分配给新员工，以为只放开 service-a，实际连带 service-b；接口响应与页面显示不一致。② 用户申请角色前只能问管理员或按角色名称猜。
 
-**设想方向（未定案）**：按用户方向提供角色权限的只读查看入口（放在角色详情、独立只读页或申请流程内，待定）。待定项：① 的授权页资源树是否对被查看角色已授权的资源放开（T-ACCESS-052 的例外）或另设只读视图；② 放开到哪些角色；资源名称对无该资源可见范围的人是否显示；与 `detail` 防探测口径及 Q-060 重做范围的关系。
+**处理入口**：定案方案见[重构方案 §9.3](design/iam-architecture-refactoring-design.md#s9-3-role-and-self-perm-view)，实施编排纳入[重构分阶段计划](plans/iam-architecture-refactoring-plan.md)阶段四（授权页树外权限独立只读平铺区 + 按角色 `discoverable` 开关控制的独立基础角色只读目录且隐去 CEL 原文；同期阶段四另设独立任务落地「我的权限」自助查看页）。
 
 ## 已收敛（含合并索引；详情在关联问题/任务或历史来源）
 

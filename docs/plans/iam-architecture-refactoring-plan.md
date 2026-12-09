@@ -91,10 +91,13 @@ last_updated: 2026-12-09
 - **阶段准出**：标准 OAuth2/OIDC 端点与 JWKS、非对称网关凭证、两层快照匹配（含矩阵参数 `;` 负测）及跨服务垂直切片 E2E 全部通过。
 
 ### 阶段四：菜单可见规则与前端管理台深化重构
-- **设计锚点**：[§9.1 声明式菜单可见规则](../design/iam-architecture-refactoring-design.md#s9-1-menu-rules)、[§9.2 授权页组件拆解](../design/iam-architecture-refactoring-design.md#s9-2-frontend-grant)
-- **编排范围**：落地 `sys_menu.visibility_rules`；拆解 `GrantDialog.vue`、`AbortController` 替代手工序号锁、草稿防抖写入及 CEL 高级编辑交互完善。
+- **设计锚点**：[§9.1 声明式菜单可见规则](../design/iam-architecture-refactoring-design.md#s9-1-menu-rules)、[§9.2 授权页组件拆解](../design/iam-architecture-refactoring-design.md#s9-2-frontend-grant)、[§9.3 角色权限只读查看面与「我的权限」自助页](../design/iam-architecture-refactoring-design.md#s9-3-role-and-self-perm-view)
+- **编排范围**：
+  - 落地 `sys_menu.visibility_rules`；拆解 `GrantDialog.vue`、`AbortController` 替代手工序号锁、草稿防抖写入及 CEL 高级编辑交互完善；
+  - 授权页矩阵下方增设树外权限独立只读平铺区（并在契约总册 §12.1 登记例外）；为 `abstract_role` 新增 `discoverable` 布尔列（默认关闭）并落地独立基础角色只读目录接口与页面（仅开放已启用且公开的 `BASIC_ROLE`，条件隐去 CEL 原文，承接 [Q-101](../pending-problems.md#q-101)）；
+  - 以独立任务落地「我的权限」独立自助接口（不动 `/api/access/role/my-info`）与页面（计算绑定引擎层、含 `PERSONAL` 角色与 `PERM_MUTEX`、三档条件状态、`scopeAll` 不展开实例、带 `maxItems`/`truncated` 预算、排除 `API` 资源且不透出 `TRACE` 与历史时间线；拆卡前确定 [Q-100](../pending-problems.md#q-100) 子权限呈现口径）。
 - **直接依赖**：阶段三完成。
-- **阶段准出**：前端构建、Vitest 单测及关键管理路径端到端联调冒烟通过。
+- **阶段准出**：前端构建、Vitest 单测及关键管理路径与角色只读目录、「我的权限」自助查看端到端联调冒烟通过。
 
 ### 阶段五：存留非设计缺陷清扫 + 新一代租户审计与权限排障重设计
 - **设计锚点**：[§11.1 租户审计后置边界](../design/iam-architecture-refactoring-design.md#s11-1-audit-boundary)
