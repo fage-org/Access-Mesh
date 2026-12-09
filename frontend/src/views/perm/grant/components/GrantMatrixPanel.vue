@@ -15,16 +15,16 @@ import type { TypeDefResp } from "@/api/type-def";
 import {
   allRowKey,
   instanceRowKey,
-  type SourceChainResult
-} from "../utils/source-chain";
-import type { CellSource } from "../utils/source-chain";
+  type CellSource,
+  type EffectiveMatrix
+} from "../utils/effective-view";
 import MatrixCell from "./MatrixCell.vue";
 import PermissionIconLegend from "./PermissionIconLegend.vue";
 
 type UnionColumn = { code: string; name: string };
 
 const props = defineProps<{
-  sourceChain: SourceChainResult;
+  sourceChain: EffectiveMatrix;
   resourceForest: ResourceTreeNode[];
   /** 资源类型定义全集（类型下拉候选，§2.2；候选=全集，防首次授权死锁） */
   typeCandidates: TypeDefResp[];
@@ -42,10 +42,6 @@ const props = defineProps<{
   includeResourceInherit: boolean;
   includeOpInherit: boolean;
   keyword: string;
-  markInfo: Map<
-    number,
-    { mark: "add" | "update" | "remove"; changeId: string }
-  >;
   capability: "edit" | "view";
   /** 矩阵数据加载中（§3.6 中栏统一骨架屏） */
   matrixLoading: boolean;
@@ -460,7 +456,7 @@ function cellFlashClass(row: MatrixRow, opCode: string): string {
           </span>
         </el-tooltip>
         <el-tooltip
-          content="操作继承：被高级操作 inheritMask 覆盖的列显示为继承（查看态过滤）"
+          content="操作继承：被蕴含边覆盖的列显示为继承（查看态过滤）"
           placement="top"
         >
           <span class="toolbar-switch">
@@ -580,7 +576,6 @@ function cellFlashClass(row: MatrixRow, opCode: string): string {
             >
               <MatrixCell
                 :sources="sourcesOf(rowData, column.opCode)"
-                :mark-info="markInfo"
                 :capability="capability"
                 @select="handleCellSelect(rowData, column.opCode)"
               />

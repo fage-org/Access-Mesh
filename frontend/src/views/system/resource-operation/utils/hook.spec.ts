@@ -16,6 +16,10 @@ const mockUpdateOperation = vi.fn();
 const mockCreateOperation = vi.fn();
 const mockMoveResource = vi.fn();
 const mockRemoveOperations = vi.fn();
+const mockListImplications = vi.fn();
+const mockAddImplication = vi.fn();
+const mockRemoveImplication = vi.fn();
+const mockMessage = vi.fn();
 
 let hasPermsValue = true;
 
@@ -23,7 +27,9 @@ let hasPermsValue = true;
 vi.mock("element-plus", () => ({
   ElMessageBox: { confirm: vi.fn().mockResolvedValue(undefined) }
 }));
-vi.mock("@/utils/message", () => ({ message: vi.fn() }));
+vi.mock("@/utils/message", () => ({
+  message: (...args: unknown[]) => mockMessage(...args)
+}));
 vi.mock("@/utils/auth", () => ({
   hasPerms: () => hasPermsValue
 }));
@@ -36,7 +42,14 @@ vi.mock("@/api/resource-operation", () => ({
   removeResources: (...args: unknown[]) => mockRemoveResources(...args),
   createOperation: (...args: unknown[]) => mockCreateOperation(...args),
   updateOperation: (...args: unknown[]) => mockUpdateOperation(...args),
-  removeOperations: (...args: unknown[]) => mockRemoveOperations(...args)
+  removeOperations: (...args: unknown[]) => mockRemoveOperations(...args),
+  listImplications: (...args: unknown[]) => mockListImplications(...args),
+  addImplication: (...args: unknown[]) => mockAddImplication(...args),
+  removeImplication: (...args: unknown[]) => mockRemoveImplication(...args),
+  OPERATION_IMPLICATION_ERROR_MESSAGES: {
+    20083: "该蕴含边会形成覆盖环（含自环或双向互相覆盖），禁止添加",
+    20084: "该覆盖关系已存在"
+  }
 }));
 vi.mock("@/api/type-def", () => ({
   getTypeDefList: vi.fn().mockResolvedValue({ items: [] }),
@@ -60,9 +73,7 @@ function operationOf(typeCode: string) {
     id: 1,
     resourceTypeCode: typeCode,
     code: "READ",
-    name: "读",
-    binaryBit: "1",
-    inheritMask: "0"
+    name: "读"
   } as any;
 }
 
@@ -79,6 +90,10 @@ describe("资源与操作定义页共享列表上下文（T-FE-059 / F011 同模
     mockCreateOperation.mockReset().mockResolvedValue(undefined);
     mockMoveResource.mockReset().mockResolvedValue(undefined);
     mockRemoveOperations.mockReset().mockResolvedValue(undefined);
+    mockListImplications.mockReset().mockResolvedValue({ items: [] });
+    mockAddImplication.mockReset().mockResolvedValue(undefined);
+    mockRemoveImplication.mockReset().mockResolvedValue(undefined);
+    mockMessage.mockReset();
     hasPermsValue = true;
   });
 
@@ -92,7 +107,7 @@ describe("资源与操作定义页共享列表上下文（T-FE-059 / F011 同模
     });
     const ok = await hook.deleteResource(nodeOf(1, "DATA"));
     expect(ok).toBe(false);
-    expect((await import("@/utils/message")).message).toHaveBeenCalledWith(
+    expect(mockMessage).toHaveBeenCalledWith(
       "已删除 0 项，无权跳过 0 项，不存在 1 项",
       { type: "info" }
     );
@@ -169,9 +184,7 @@ describe("资源与操作定义页共享列表上下文（T-FE-059 / F011 同模
       {
         resourceTypeCode: "type-a",
         code: "EXPORT",
-        name: "导出",
-        binaryBit: "16",
-        inheritMask: 0
+        name: "导出"
       },
       "create"
     );
@@ -179,16 +192,14 @@ describe("资源与操作定义页共享列表上下文（T-FE-059 / F011 同模
     expect(mockCreateOperation).not.toHaveBeenCalled();
   });
 
-  it("新增操作：自动生成的高位十进制字符串原样发送", async () => {
+  it("新增操作：按资源类型、编码与名称提交（无旧位字段）", async () => {
     const hook = useResourceOperation();
     hook.selectedResourceTypeCode.value = "type-a";
     const saved = await hook.submitOperation(
       {
         resourceTypeCode: "type-a",
         code: "EXPORT",
-        name: "导出",
-        binaryBit: "4611686018427387904",
-        inheritMask: 0
+        name: "导出"
       },
       "create"
     );
@@ -196,9 +207,7 @@ describe("资源与操作定义页共享列表上下文（T-FE-059 / F011 同模
     expect(mockCreateOperation).toHaveBeenCalledWith({
       resourceTypeCode: "type-a",
       code: "EXPORT",
-      name: "导出",
-      binaryBit: "4611686018427387904",
-      inheritMask: "0"
+      name: "导出"
     });
   });
 
@@ -211,9 +220,7 @@ describe("资源与操作定义页共享列表上下文（T-FE-059 / F011 同模
       {
         resourceTypeCode: "type-a",
         code: "READ",
-        name: "读",
-        binaryBit: 1,
-        inheritMask: 0
+        name: "读"
       } as any,
       "edit",
       operationOf("type-a")
@@ -248,5 +255,122 @@ describe("资源与操作定义页共享列表上下文（T-FE-059 / F011 同模
     await hook.deleteOperation(operationOf("type-a"));
 
     expect(mockRemoveOperations).not.toHaveBeenCalled();
+  });
+
+  it("覆盖关系新增：提交成功刷新列表；成环 20083 与重复 20084 映射友好文案", async () => {
+    const hook = useResourceOperation();
+    hook.selectedResourceTypeCode.value = "DATA";
+    mockListImplications.mockResolvedValue({
+      items: [
+        {
+          id: 10,
+          resourceTypeCode: "DATA",
+          parentOperationId: 2,
+          parentOperationCode: "MANAGE",
+          impliedOperationId: 1,
+          impliedOperationCode: "VIEW",
+          createdAt: "2026-12-09T10:00:00"
+        }
+      ]
+    });
+
+    const ok = await hook.submitImplication({
+      resourceTypeCode: "DATA",
+      parentOperationCode: "MANAGE",
+      impliedOperationCode: "VIEW"
+    });
+    expect(ok).toBe(true);
+    expect(mockAddImplication).toHaveBeenCalledWith({
+      resourceTypeCode: "DATA",
+      parentOperationCode: "MANAGE",
+      impliedOperationCode: "VIEW"
+    });
+    expect(hook.implications.value).toHaveLength(1);
+
+    mockAddImplication.mockRejectedValueOnce(
+      Object.assign(new Error("cycle"), { appCode: 20083 })
+    );
+    expect(
+      await hook.submitImplication({
+        resourceTypeCode: "DATA",
+        parentOperationCode: "VIEW",
+        impliedOperationCode: "MANAGE"
+      })
+    ).toBe(false);
+    expect(mockMessage).toHaveBeenCalledWith(
+      "该蕴含边会形成覆盖环（含自环或双向互相覆盖），禁止添加",
+      { type: "error" }
+    );
+
+    mockAddImplication.mockRejectedValueOnce(
+      Object.assign(new Error("dup"), { appCode: 20084 })
+    );
+    expect(
+      await hook.submitImplication({
+        resourceTypeCode: "DATA",
+        parentOperationCode: "MANAGE",
+        impliedOperationCode: "VIEW"
+      })
+    ).toBe(false);
+    expect(mockMessage).toHaveBeenCalledWith("该覆盖关系已存在", {
+      type: "error"
+    });
+  });
+
+  it("覆盖关系守卫：自环、跨类型新增与跨类型删除均拒绝且不发请求", async () => {
+    const hook = useResourceOperation();
+    hook.selectedResourceTypeCode.value = "type-b";
+
+    expect(
+      await hook.submitImplication({
+        resourceTypeCode: "type-b",
+        parentOperationCode: "VIEW",
+        impliedOperationCode: "VIEW"
+      })
+    ).toBe(false);
+    expect(
+      await hook.submitImplication({
+        resourceTypeCode: "type-a",
+        parentOperationCode: "MANAGE",
+        impliedOperationCode: "VIEW"
+      })
+    ).toBe(false);
+    expect(
+      await hook.deleteImplication({
+        id: 1,
+        resourceTypeCode: "type-a",
+        parentOperationId: 2,
+        parentOperationCode: "MANAGE",
+        impliedOperationId: 1,
+        impliedOperationCode: "VIEW",
+        createdAt: "2026-12-09T10:00:00"
+      })
+    ).toBe(false);
+
+    expect(mockAddImplication).not.toHaveBeenCalled();
+    expect(mockRemoveImplication).not.toHaveBeenCalled();
+  });
+
+  it("覆盖关系移除：确认后调用移除接口并刷新列表", async () => {
+    const hook = useResourceOperation();
+    hook.selectedResourceTypeCode.value = "DATA";
+    const ok = await hook.deleteImplication({
+      id: 10,
+      resourceTypeCode: "DATA",
+      parentOperationId: 2,
+      parentOperationCode: "MANAGE",
+      impliedOperationId: 1,
+      impliedOperationCode: "VIEW",
+      createdAt: "2026-12-09T10:00:00"
+    });
+    expect(ok).toBe(true);
+    expect(mockRemoveImplication).toHaveBeenCalledWith({
+      resourceTypeCode: "DATA",
+      parentOperationCode: "MANAGE",
+      impliedOperationCode: "VIEW"
+    });
+    expect(mockListImplications).toHaveBeenCalledWith({
+      resourceTypeCode: "DATA"
+    });
   });
 });

@@ -51,14 +51,15 @@ export type SubjectTreeNode = {
 
 // ========== 操作定义（页面模型） ==========
 
-/** 操作定义（binaryBit/inheritMask 已解析为 BigInt；列合并后模型见 source-chain.ts MergedOperation） */
+/** 操作定义（T-ACCESS-172 去位掩码：无位值/掩码字段；覆盖关系经蕴含边由后端闭包计算，
+ *  前端不复刻任何传递覆盖推导——生效操作集合唯一来自 preview-grant-plan） */
 export type OperationDef = {
+  /** 操作 ID（operation_permission.id；按 id 升序稳定列序） */
+  id: number;
   code: string;
   name: string;
   /** 操作定义必属某类型（全局操作概念已退役） */
   resourceTypeCode: string;
-  binaryBit: bigint;
-  inheritMask: bigint;
 };
 
 // ========== 草稿变更模型（设计 §6.1） ==========

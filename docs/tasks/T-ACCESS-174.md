@@ -2,7 +2,7 @@
 doc_type: task
 id: T-ACCESS-174
 title: preview-grant-plan 有效操作/来源链后端增强与前端操作 ID 端到端切透（2B-3，含 2B 端到端回归）
-status: proposed
+status: in_progress
 plan: docs/plans/iam-architecture-refactoring-plan.md
 domain: cross-service
 design_refs:
@@ -21,8 +21,8 @@ acceptance:
   - "里程碑 2B 端到端验证通过：后端全模块编译/单测/关键跨服务与容器回归通过，前端 `typecheck`/`lint:check`/`test`/`contracts:check`/`build` 全部通过。"
 design_writeback:
   required: true
-  status: pending
-last_updated: 2026-12-08
+  status: done
+last_updated: 2026-12-09
 ---
 
 ## 背景
@@ -35,7 +35,7 @@ last_updated: 2026-12-08
 |---|---|
 | `access-service`（`grant`） | 预览请求的内层 `request` 由 `ApplyGrantPlanReq` 改为新增的预览专用请求记录（`domainCode`、`roleTypeCode`、`roleExternalId`、`plan`，不含版本字段；建议类名 `GrantPlanPreviewRequest`——`PreviewGrantPlanReq` 已是外层信封，保留不动），保存请求 `ApplyGrantPlanReq` 及其 DTO 校验不变；增强 `AutoGrantInsightDomainService.previewGrantPlan` 与 `GrantPlanPreviewResp`：返回草稿应用后的有效操作集合（合并操作 DAG 传递闭包、资源树继承与 `AUTO_DEP` 推导）及结构化来源链；保持 `REPEATABLE_READ` 只读事务无写锁语义与 `maxItems`/`truncated` 响应预算保护。 |
 | `frontend` | 彻底删除 `frontend/src/views/perm/grant/utils/source-chain.ts` 及其 `BigInt` 位运算辅助逻辑；授权页（`grant-plan`/`grant-store`/`GrantMatrixPanel`/`ExplainViewerDrawer` 等）改为消费操作 ID/操作码与后端 `preview-grant-plan` 返回的有效操作/来源链；资源与操作定义页新增操作蕴含覆盖边（`operation_implication`）查看与增删交互；预览请求的 TS 类型随内层请求解耦去掉 `expectedGrantVersion`（`PreviewGrantPlanReq.request` 与授权页预览调用处）；同步改造 Vitest 单测。 |
-| `gateway` / `perm-sdk` / `example-service` / `e2e` / `tools` | 清理跨服务 DTO 与测试夹具中的 `binaryBit`/`grantedBits`/`inheritMask` 残留；更新 `tools/contracts/dto-fields.json`（登记新增的预览请求类型）；补齐端到端授权与操作覆盖传播验收用例。 |
+| `gateway` / `perm-sdk` / `example-service` / `e2e` / `tools` | 清理跨服务 DTO 与测试夹具中的 `binaryBit`/`grantedBits`/`inheritMask` 残留；更新 `tools/contracts/dto-fields.json`（登记新增的预览请求类型）。端到端授权与操作覆盖传播验收用例不在本卡新增，由 [T-ACCESS-177](T-ACCESS-177.md) 的联合回归承接。 |
 
 ## 当前口径
 
@@ -55,3 +55,6 @@ last_updated: 2026-12-08
 
 - 不在本卡拆解 `GrantDialog.vue` 组件树或将序号锁改为 `AbortController`（归阶段四 §9.2）。
 - 不在本卡替换旧 JSON 条件编辑器为 CEL 编辑器（归 [T-ACCESS-176](T-ACCESS-176.md)）。
+- 不在本卡新增端到端授权与操作覆盖传播验收用例——由 [T-ACCESS-177](T-ACCESS-177.md) 的联合回归承接（2026-12-09 拍板）。
+- 生效集合不含子权限（`dependOn` 非空的授权行不进 `preview-grant-plan` 生效集合段，父权限已授予时运行时判定仍生效）——保持现状，是否纳入与契约措辞另行决策（[Q-100](../pending-problems.md#q-100)）。
+- 生效集合与授权列表按被查看角色的全部授权返回，不按操作者的资源可见范围裁剪；授权页资源树仍按查看者范围裁剪，页面看不到被查看角色在其余资源上的权限。无 `ROLE:VIEW` 的用户也没有页面可查看角色权限。两者保持现状，登记 [Q-101](../pending-problems.md#q-101) 统一处理（2026-12-09 拍板）。

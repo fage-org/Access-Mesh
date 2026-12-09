@@ -893,5 +893,145 @@
         "name": "ResourceAssociationDetailResp"
       }
     ]
+  },
+  {
+    "name": "PreviewGrantPlanReq",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/grant/dto/req/PreviewGrantPlanReq.java",
+        "name": "PreviewGrantPlanReq"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/permission-grant.ts",
+        "name": "PreviewGrantPlanReq"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "PreviewGrantPlanReq"
+      }
+    ]
+  },
+  {
+    "name": "GrantPlanPreviewRequest",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/grant/dto/req/GrantPlanPreviewRequest.java",
+        "name": "GrantPlanPreviewRequest"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/permission-grant.ts",
+        "name": "GrantPlanPreviewRequest"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "GrantPlanPreviewRequest"
+      }
+    ]
+  },
+  {
+    "name": "GrantPlanPreviewResp",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/grant/dto/resp/GrantPlanPreviewResp.java",
+        "name": "GrantPlanPreviewResp"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/permission-grant.ts",
+        "name": "GrantPlanPreviewResp"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "GrantPlanPreviewResp"
+      }
+    ]
+  },
+  {
+    "name": "EffectiveElement",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/grant/dto/resp/GrantPlanPreviewResp.java",
+        "name": "EffectiveElement"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/permission-grant.ts",
+        "name": "PreviewEffectiveElement"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "EffectiveElement"
+      }
+    ]
+  },
+  {
+    "name": "EffectiveSource",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/grant/dto/resp/GrantPlanPreviewResp.java",
+        "name": "EffectiveSource"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/permission-grant.ts",
+        "name": "PreviewEffectiveSource"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "EffectiveSource"
+      }
+    ]
+  },
+  {
+    "name": "OperationImplicationReq",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/type/dto/req/OperationImplicationReq.java",
+        "name": "OperationImplicationReq"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/resource-operation.ts",
+        "name": "OperationImplicationReq"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "OperationImplicationReq"
+      }
+    ]
+  },
+  {
+    "name": "OperationImplicationResp",
+    "targets": [
+      {
+        "kind": "java",
+        "file": "access-service/src/main/java/cn/ac/fage/accessmesh/access/type/dto/resp/OperationImplicationResp.java",
+        "name": "OperationImplicationResp"
+      },
+      {
+        "kind": "typescript",
+        "file": "frontend/src/api/resource-operation.ts",
+        "name": "OperationImplicationResp"
+      },
+      {
+        "kind": "markdown",
+        "file": "docs/design/dto-field-coverage.md",
+        "name": "OperationImplicationResp"
+      }
+    ]
   }
 ]

@@ -1,5 +1,6 @@
 /**
- * 矩阵单元格图标正交模型（纯函数，设计文档 permission-grant.md §3.3/§6.2，🔧 T-FE-039）。
+ * 矩阵单元格图标正交模型（纯函数，设计文档 permission-grant.md §3.3/§6.2，🔧 T-FE-039；
+ * T-ACCESS-174 随来源链收归后端改造：草稿标记内置于 CellSource.mark）。
  *
  * 图标正交模型（2026-08-05 二轮评审映射定稿）：
  * - 条纹 = 最终权限受条件约束（全部有效来源均带条件）；
@@ -16,14 +17,12 @@
  * - 条纹：全部有效来源带条件 -> 条纹；任一来源无条件 -> 普通填充。
  * - 聚合范围包含全部有效来源（含 AUTO_DEP：不占独立来源图标，仍参与全部聚合计算）。
  *
- * 待更新/待撤销来源复用同一聚合形态，只在渲染层切换黄/红色板。
- *
  * 子权限数量精确投影（§3.3）：
  * - 仅统计当前格 childCount>0 的直接主权限记录（直接 = 无资源/操作继承段）；
  * - 继承投影来源不复制来源记录的子权限数量；
  * - 子权限数量由独立标识汇总展示，不叠加到来源/状态图标上。
  */
-import type { CellSource } from "./source-chain";
+import type { CellSource } from "./effective-view";
 
 /** 权限图标聚合视觉（颜色无关；§3.3 多来源聚合归并结果） */
 export type PermissionIconVisual = {
@@ -74,10 +73,8 @@ export function aggregatePermissionIcon(
   return {
     solid: hasDirect,
     arrow,
-    // 条纹=全部来源带条件（managed 引用或内联定义，T-PERM-048 内联同口径）
-    striped: sources.every(
-      s => s.conditionCode != null || s.inlineCondition != null
-    ),
+    // 条纹=全部来源带条件（EXISTING 引用或 PREVIEW_INLINE 内联，T-PERM-048 同口径）
+    striped: sources.every(s => s.conditionRef.kind !== "NONE"),
     boldBorder: sources.some(s => s.canGrant)
   };
 }
@@ -91,35 +88,27 @@ export function childPermissionCountOf(sources: CellSource[]): number {
   );
 }
 
-/** 草稿标记结构（与 grant-plan.ts markInfo 同构；避免循环依赖，此处内联声明） */
-export type SourceDraftMark = {
-  mark: "add" | "update" | "remove";
-  changeId: string;
-};
-
 /**
  * 单元格 diff 背景标记（§6.2；🔧 T-FE-039 评审 P2-1 修正）。
  *
- * 与 cellDraftMark（remove 优先，用于撤销图标视觉）不同，本函数基于**有效侧**来源
- * 独立计算新增背景——撤销旧来源与新增来源混合时，新增背景不再被 remove 吞掉：
+ * 基于**有效侧**来源独立计算新增背景——撤销旧来源与新增来源混合时，新增背景不再被
+ * remove 吞掉：
  * - 全部来源均为新增（无 remove 混合）→ "add"（绿底）
  * - 有效侧存在新增来源（已有格新增；含与 remove 混合）→ "partial-add"（淡绿底）
  * - update/remove 由同形异色图标表达，不叠加整格背景
  * - 其余 → null
  */
 export function cellBackgroundMark(
-  sources: CellSource[],
-  markInfo: ReadonlyMap<number, SourceDraftMark>
+  sources: CellSource[]
 ): "add" | "partial-add" | null {
   const total = sources.length;
   if (total === 0) return null;
   let addCount = 0;
   let validCount = 0;
   for (const s of sources) {
-    const mark = markInfo.get(s.recordId)?.mark;
-    if (mark === "remove") continue; // 被撤销来源不计入有效侧
+    if (s.mark === "remove") continue; // 被撤销来源不计入有效侧
     validCount++;
-    if (mark === "add") addCount++;
+    if (s.mark === "add") addCount++;
   }
   if (validCount === 0) return null; // 纯 remove：由撤销图标表达
   if (addCount === total) return "add"; // 整格新增（validCount === total 且全部为新增）
@@ -131,10 +120,7 @@ export function cellBackgroundMark(
  * 按草稿标记拆分来源：current=未标记/add，updated=update，removed=remove；
  * valid 保留“除 remove 外全部来源”的兼容语义。
  */
-export function splitSourcesByDraft(
-  sources: CellSource[],
-  markInfo: ReadonlyMap<number, SourceDraftMark>
-): {
+export function splitSourcesByDraft(sources: CellSource[]): {
   current: CellSource[];
   updated: CellSource[];
   valid: CellSource[];
@@ -145,10 +131,9 @@ export function splitSourcesByDraft(
   const valid: CellSource[] = [];
   const removed: CellSource[] = [];
   for (const s of sources) {
-    const mark = markInfo.get(s.recordId)?.mark;
-    if (mark === "remove") {
+    if (s.mark === "remove") {
       removed.push(s);
-    } else if (mark === "update") {
+    } else if (s.mark === "update") {
       updated.push(s);
       valid.push(s);
     } else {

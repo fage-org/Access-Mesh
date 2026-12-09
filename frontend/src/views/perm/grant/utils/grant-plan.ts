@@ -4,7 +4,7 @@
  *
  * 单记录模型：
  * - 直接授权键 = (resourceTypeCode, resourceCode, codeType, operationKey, scopeMode, parent)，
- *   operationKey = operationCode ?? "bits:"+grantedBits（组合位记录以位串为键）；
+ *   operationKey = operationCode（一行一操作，T-ACCESS-172 起组合位概念退役）；
  * - 同一直接授权键只允许一条 MANUAL 记录，conditionCode/canGrant 是可变属性；
  * - 匹配范围仅限 MANUAL：直接授权键比对/草稿 diff 只匹配 grantSource=MANUAL 记录，
  *   AUTO_DEP 记录不进比对（只读），同键并存不冲突。
@@ -25,9 +25,7 @@ import type {
   UpdateChange
 } from "./types";
 import { nextChangeId } from "./types";
-import { mergeOperationsForType, type OperationDefInput } from "./source-chain";
 import { grantTupleKey, resourceNodeKey, resourceTupleKey } from "./grant-keys";
-import { toBigIntBits } from "./bits";
 
 // ========== 单记录键模型 ==========
 
@@ -37,11 +35,10 @@ type KeyLike = {
   codeType: string | null;
   operationCode: string | null;
   scopeMode: string;
-  grantedBits?: string;
 };
 
 /**
- * 直接授权键（operationKey = operationCode ?? "bits:"+grantedBits，P1-4）。
+ * 直接授权键（operationKey = operationCode，一行一操作；T-ACCESS-174 组合位防御口径退役）。
  * 编码=grant-keys 单源 JSON 元组（T-FE-060）：resourceCode/codeType 可含分隔符，
  * 旧 `|` 拼接无法区分 (TD,"a|b","c") 与 (TD,"a","b|c") 碰撞对。
  */
@@ -50,7 +47,8 @@ export function groupKeyOf(k: KeyLike): string {
     resourceTypeCode: k.resourceTypeCode,
     resourceCode: k.resourceCode,
     codeType: k.codeType,
-    operationKey: k.operationCode ?? `bits:${k.grantedBits ?? ""}`,
+    // 一行一操作（T-ACCESS-172）：operationCode 恒有值；防御 null 回退空串（组合位概念已退役）
+    operationKey: k.operationCode ?? "",
     scopeMode: k.scopeMode
   });
 }
@@ -114,28 +112,12 @@ export function persistedParentKey(parentId: number): string {
   return `id:${parentId}`;
 }
 
-/**
- * 解析新增记录 grantedBits（operationCode → 合并列 binaryBit 十进制字符串）。
- * 本页不支持组合位新增（设计 §12 注），新增记录 operationCode 必传；
- * 解析不到定义时兜底 "0"（不点亮任何列，防御性）。
- */
-export function resolveGrantedBits(
-  recordKey: GrantRecordKey,
-  operations: OperationDefInput[]
-): string {
-  if (recordKey.operationCode == null) return "0";
-  const merged = mergeOperationsForType(operations, recordKey.resourceTypeCode);
-  const col = merged.find(c => c.code === recordKey.operationCode);
-  return col ? col.binaryBit.toString(10) : "0";
-}
-
 /** baseline + draft → 生效记录视图（矩阵来源链输入 / 详情层子权限列表） */
 export function applyDraftToRecords(input: {
   baseline: RolePermissionItem[];
   changes: DraftChange[];
-  operations: OperationDefInput[];
 }): DraftAppliedView {
-  const { baseline, changes, operations } = input;
+  const { baseline, changes } = input;
   const removedIds = new Set<number>();
   const updateById = new Map<number, UpdateChange>();
   const markInfo = new Map<
@@ -183,12 +165,13 @@ export function applyDraftToRecords(input: {
       codeType: recordKey.codeType,
       resourceName: null,
       operationCode: recordKey.operationCode,
+      // 计划新建未持久化：操作 ID 无真实值，占位 0（保存响应回填真实行）
+      operationPermissionId: 0,
       canGrant: recordKey.canGrant ?? false,
       conditionCode: recordKey.conditionCode,
       scopeMode: recordKey.scopeMode,
       dependOn,
       grantSource: "MANUAL",
-      grantedBits: resolveGrantedBits(recordKey, operations),
       createdAt: "",
       childCount: dependOn == null ? childAdds.length : 0,
       draftMark: "add",
@@ -397,7 +380,7 @@ export function buildSummary(input: {
       recordKey.inlineCondition != null ? recordKey.inlineCondition.name : null,
     canGrant: recordKey.canGrant ?? false,
     scopeMode: recordKey.scopeMode,
-    label: `${input.resourceLabel} · ${recordKey.operationCode ?? "组合位"} · ${conditionLabel}`,
+    label: `${input.resourceLabel} · ${recordKey.operationCode ?? "未知操作"} · ${conditionLabel}`,
     resourceLabel: input.resourceLabel,
     resourceTypeCode: recordKey.resourceTypeCode,
     resourceCode: recordKey.resourceCode,
@@ -539,7 +522,6 @@ export function applyDialogResultToDraft(input: {
   baseline: RolePermissionItem[];
   changes: DraftChange[];
   dialog: DialogResult;
-  operations: OperationDefInput[];
 }): DialogApplyResult {
   // 条件不可转授（🔧 T-FE-039/T-PERM-041）：弹窗结果 conditionCode 非空时 canGrant 强制 false。
   // 纯函数层最终状态兜底——组件互斥/调度层 enforce 之外的统一防线，草稿不变量恒成立。
@@ -548,7 +530,6 @@ export function applyDialogResultToDraft(input: {
     rawDialog.conditionCode != null
       ? { ...rawDialog, canGrant: false }
       : rawDialog;
-  const operations = input.operations;
   let changes = [...input.changes];
   const revertedChangeIds: string[] = [];
 
@@ -558,7 +539,7 @@ export function applyDialogResultToDraft(input: {
   };
 
   // 生效视图（含草稿标记）
-  const view = applyDraftToRecords({ baseline, changes, operations });
+  const view = applyDraftToRecords({ baseline, changes });
 
   // 本弹窗比对集（问题 2）：MANUAL 主权限 + 同操作码 + 同范围 + 类型限定
   // （操作定义按类型隔离——全局操作概念已退役，一律限所属类型；
@@ -601,7 +582,7 @@ export function applyDialogResultToDraft(input: {
     }
 
     // 撤销后重算本资源直接授权（含恢复的记录）。后端唯一约束保证最多一条 MANUAL。
-    const restoredView = applyDraftToRecords({ baseline, changes, operations });
+    const restoredView = applyDraftToRecords({ baseline, changes });
     const directRecords = restoredView.mains.filter(
       m =>
         m.grantSource === "MANUAL" &&
@@ -637,7 +618,7 @@ export function applyDialogResultToDraft(input: {
       rawAttributes.conditionCode != null
         ? { ...rawAttributes, canGrant: false }
         : rawAttributes;
-    const focusView = applyDraftToRecords({ baseline, changes, operations });
+    const focusView = applyDraftToRecords({ baseline, changes });
     const focusRecord = findSlotRecord(focusView, dialog.focusSlot);
     if (focusRecord) {
       if (focusRecord.draftMark === "add" && focusRecord.changeId) {
@@ -792,7 +773,6 @@ export function applyDialogResultsToDraft(input: {
   baseline: RolePermissionItem[];
   changes: DraftChange[];
   dialogs: DialogResult[];
-  operations: OperationDefInput[];
 }): DialogApplyResult {
   let changes = input.changes;
   const revertedChangeIds: string[] = [];
@@ -800,8 +780,7 @@ export function applyDialogResultsToDraft(input: {
     const result = applyDialogResultToDraft({
       baseline: input.baseline,
       changes,
-      dialog,
-      operations: input.operations
+      dialog
     });
     changes = result.changes;
     revertedChangeIds.push(...result.revertedChangeIds);
@@ -981,9 +960,6 @@ export function parentLocateOf(
     operationCode: parent.operationCode
   };
 }
-
-/** 位运算工具 re-export（组件层便利性） */
-export { toBigIntBits };
 
 // ========== v3.1 记录槽位 reducer（T-FE-040：焦点生命周期/显式复制/停用条件） ==========
 // 设计依据：docs/design/frontend/permission-grant.md §4（v3.1 记录级聚焦编辑）/ §6.1（suspended 双路径）。
@@ -1183,7 +1159,6 @@ export function resumeSlot(
     slot: FocusSlot;
     view: DraftAppliedView;
     baseline: RolePermissionItem[];
-    operations: OperationDefInput[];
   }
 ): SlotDraftState {
   const slotKey = slotKeyOf(input.slot);
@@ -1308,8 +1283,7 @@ export function resumeSlot(
   }
   const view = applyDraftToRecords({
     baseline: input.baseline,
-    changes,
-    operations: input.operations
+    changes
   });
   const matched = findSlotRecord(view, input.slot);
   if (!matched) {

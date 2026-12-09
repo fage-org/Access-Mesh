@@ -3,7 +3,7 @@ doc_type: design
 title: DTO 字段对账覆盖
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-08（T-ACCESS-172：RolePermissionItemResp 以 operationPermissionId 取代 grantedBits；OperationPermissionResp 去位字段并登记 impliedOperationIds）；此前 2026-12-07（T-ACCESS-171：登记 RolePermissionItemsResp 与 ApplyGrantPlanReq——授权版本随条目信封返回、提交时回传）；此前 2026-12-06（T-ACCESS-169：TypeDefinition/BizDomain 强类型结构化字段同步，淘汰 DomainConfigResp/DomainConfigReq）；此前 2026-12-06（T-ACCESS-168：SystemConfigResp/SystemConfigReq 随零消费 system_config 移除）；此前 2026-12-05
+last_reviewed: 2026-12-09（T-ACCESS-174：登记 GrantPlanPreviewRequest/GrantPlanPreviewResp（预览请求解耦 + 生效集合段）与 OperationImplicationResp——前端操作覆盖配置消费）；此前 2026-12-08（T-ACCESS-172：RolePermissionItemResp 以 operationPermissionId 取代 grantedBits；OperationPermissionResp 去位字段并登记 impliedOperationIds）；此前 2026-12-07（T-ACCESS-171：登记 RolePermissionItemsResp 与 ApplyGrantPlanReq——授权版本随条目信封返回、提交时回传）；此前 2026-12-06（T-ACCESS-169：TypeDefinition/BizDomain 强类型结构化字段同步，淘汰 DomainConfigResp/DomainConfigReq）；此前 2026-12-06（T-ACCESS-168：SystemConfigResp/SystemConfigReq 随零消费 system_config 移除）；此前 2026-12-05
 ---
 
 # DTO 字段对账覆盖
@@ -21,6 +21,13 @@ RolePermissionItemResp 与其列表信封 RolePermissionItemsResp（条目 + 授
 | `RolePermissionItemResp` | canGrant, childCount, codeType, conditionCode, createdAt, dependOn, grantSource, id, operationCode, operationPermissionId, resourceCode, resourceName, resourceTypeCode, scopeMode |
 | `RolePermissionItemsResp` | grantVersion, items |
 | `ApplyGrantPlanReq` | domainCode, expectedGrantVersion, plan, roleExternalId, roleTypeCode |
+| `PreviewGrantPlanReq` | effectiveResourceTypeCode, includeEffective, includeImpact, maxItems, request |
+| `GrantPlanPreviewRequest` | domainCode, plan, roleExternalId, roleTypeCode |
+| `GrantPlanPreviewResp` | added, addedTotal, advisory, driftDetected, effective, effectiveTotal, effectiveTruncated, removed, removedTotal, retained, retainedTotal, totalCount, truncated, viewedAt |
+| `EffectiveElement` | operationCode, scopeAll, sources, target |
+| `EffectiveSource` | canGrant, childCount, conditionRef, createdAt, grantSource, inheritedFrom, seed, viaOperationCode |
+| `OperationImplicationReq` | impliedOperationCode, parentOperationCode, resourceTypeCode |
+| `OperationImplicationResp` | createdAt, id, impliedOperationCode, impliedOperationId, parentOperationCode, parentOperationId, resourceTypeCode |
 | `TypeDefinitionResp` | associationMode, associationParentTypeCodes, createdAt, description, extra, grantOriginRoleId, id, isSystem, managedMode, name, ownerRoleExternalId, ownerRoleTypeCode, sortOrder, subPermChildTypeCodes, syncSourceService, tenantId, typeCode, typeKey, typeValue |
 | `RoleResp` | createdAt, externalId, extra, id, name, parentId, roleTypeCode, roleTypeName, sortOrder, status, tenantId, updatedAt |
 | `ResourceResp` | code, codeType, createdAt, extra, id, name, parentId, path, resourceTypeCode, resourceTypeName, status, tenantId, updatedAt |

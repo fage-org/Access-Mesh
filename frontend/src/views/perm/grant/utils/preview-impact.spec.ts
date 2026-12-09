@@ -23,6 +23,9 @@ function respOf(
     retainedTotal: 0,
     totalCount: 0,
     truncated: false,
+    effective: [],
+    effectiveTotal: 0,
+    effectiveTruncated: false,
     driftDetected: false,
     ...overrides
   };

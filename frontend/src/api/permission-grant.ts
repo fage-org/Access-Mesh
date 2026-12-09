@@ -15,7 +15,9 @@
  * - 授权版本乐观并发控制（T-ACCESS-171，契约 §11.2/§11.4）：list 与 apply-grant-plan 响应携带
  *   角色 `grantVersion`（与条目取自同一快照），提交时以 `expectedGrantVersion` 原样回传；
  *   版本不一致返回 20082，服务端一行不落。
- * - grantedBits 为 63 位位图十进制字符串（避免 JSON number 精度丢失），前端 BigInt 解析。
+ * - T-ACCESS-174：preview-grant-plan 内层解耦为 GrantPlanPreviewRequest（无版本字段）并增补
+ *   生效集合段（effective/effectiveTotal/effectiveTruncated）；grantedBits 已随 T-ACCESS-172
+ *   去位掩码退役（一行一个操作），生效操作集合与来源链由后端单一权威计算。
  */
 import { http } from "@/utils/http";
 import { type R, unwrap } from "./_envelope";
@@ -129,8 +131,9 @@ export const GRANT_ERROR_MESSAGES: Readonly<Record<number, string>> = {
 // ========== 类型定义 ==========
 
 /**
- * 角色权限配置项（对齐后端 RolePermissionItemResp，14 字段）。
- * grantSource/grantedBits/createdAt/childCount 已由权限中心列表与提交结果统一返回。
+ * 角色权限配置项（对齐后端 RolePermissionItemResp）。
+ * grantSource/createdAt/childCount 已由权限中心列表与提交结果统一返回；
+ * grantedBits 已随 T-ACCESS-172 去位掩码退役（一行一个操作，operationCode 恒有值）。
  */
 export type RolePermissionItem = {
   /** 记录 id（持久化行键，update/remove 按 id） */
@@ -145,6 +148,8 @@ export type RolePermissionItem = {
   resourceName: string | null;
   /** 操作码；契约 §11.2 MANUAL 一行一操作恒有值（T-FE-018 收紧，不再容 null） */
   operationCode: string;
+  /** 授予的操作 ID（operation_permission.id，T-ACCESS-172 取代 grantedBits） */
+  operationPermissionId: number;
   /** 是否可再授予 */
   canGrant: boolean;
   /** 条件码；无条件为 null */
@@ -155,8 +160,6 @@ export type RolePermissionItem = {
   dependOn: number | null;
   /** 授权来源 MANUAL / AUTO_DEP / AUTHORITY_ROOT（授权根种子，只读） */
   grantSource: GrantSource;
-  /** 63 位操作位图，十进制字符串（如 "9223372036854775807"），必有值；前端 BigInt 解析 */
-  grantedBits: string;
   /** 创建时间，ISO-8601 无时区（如 2026-04-20T10:30:00） */
   createdAt: string;
   /** 直接子权限数（depend_on = 本 id，不含孙代） */
@@ -338,9 +341,37 @@ export type PreviewFactElement = {
   seeds: PreviewSeedRef[];
 };
 
+/** 生效来源：一条授权（或 AUTO_DEP 推导事实）经（可能的）资源继承与操作蕴含闭包
+ *  展开后命中本格的投影（T-ACCESS-174 生效集合段）。 */
+export type PreviewEffectiveSource = {
+  /** 来源行引用：现有行 permissionId / 计划新建 requestItemRef / AUTO_DEP 尚未物化（两者皆空） */
+  seed: PreviewSeedRef;
+  /** MANUAL / AUTO_DEP / AUTHORITY_ROOT / BOOTSTRAP_SEED */
+  grantSource: GrantSource;
+  /** 资源继承段：来源授权所在资源（目标行自身或 ALL 行时为 null） */
+  inheritedFrom: PreviewResourceKey | null;
+  /** 操作覆盖段：命中的授予操作码（本列直接授予时为 null） */
+  viaOperationCode: string | null;
+  conditionRef: PreviewConditionRef;
+  canGrant: boolean;
+  /** 来源行创建时间（计划新建为 null） */
+  createdAt: string | null;
+  /** 来源行直接子权限数 */
+  childCount: number;
+};
+
+/** 生效单元格：目标资源 × 操作码 × 生效来源链（scopeAll=true 为 ALL 虚拟行，code/codeType 为 null） */
+export type PreviewEffectiveElement = {
+  target: PreviewResourceKey;
+  scopeAll: boolean;
+  operationCode: string | null;
+  sources: PreviewEffectiveSource[];
+};
+
 /** 授撤影响预览响应：仅供参考（advisory 恒 true），保存按最新事实重算（M5 定案）。
  *  removed/added/retained 为计划导致的变化；driftDetected 表示现有漂移（非计划导致）；
- *  truncated=true 时空数组不能独立解释为无影响。 */
+ *  truncated=true 时空数组不能独立解释为无影响；effective 为草稿应用后的生效集合
+ *  （后端单一权威：操作蕴含闭包 × 资源树继承 × AUTO_DEP 推导，T-ACCESS-174）。 */
 export type GrantPlanPreviewResp = {
   advisory: boolean;
   viewedAt: string;
@@ -354,18 +385,40 @@ export type GrantPlanPreviewResp = {
   totalCount: number;
   truncated: boolean;
   driftDetected: boolean;
+  /** 草稿应用后的生效单元格（maxItems 截断展示） */
+  effective: PreviewEffectiveElement[];
+  /** 生效单元格完整数量（矩阵计数以本字段为准） */
+  effectiveTotal: number;
+  /** 生效集合输出数小于 effectiveTotal 时 true——矩阵视图不完整 */
+  effectiveTruncated: boolean;
 };
 
-/** preview-grant-plan 请求：request 复用 ApplyGrantPlanReq 全量结构 + 可选展示预算。
- *  request.expectedGrantVersion 随同构结构必填，但预览不据此拒绝（只读，仅供参考）。 */
+/** 预览专用授权计划请求（T-ACCESS-174 预览/保存解耦）：无 expectedGrantVersion——
+ *  预览只读、不做版本漂移提示，旧版本由保存时的 20082 拦截。
+ *  plan 三个列表全空 = 纯读形态（授权矩阵生效视图，门禁降为 ROLE:VIEW）。 */
+export type GrantPlanPreviewRequest = {
+  domainCode?: string | null;
+  roleTypeCode: string;
+  roleExternalId: string;
+  plan: GrantPlan;
+};
+
+/** preview-grant-plan 请求：预览专用内层请求 + 可选展示预算 + 单类型生效过滤与分段开关。 */
 export type PreviewGrantPlanReq = {
-  request: ApplyGrantPlanReq;
+  request: GrantPlanPreviewRequest;
   maxItems?: number;
+  /** 可选：限定生效集合仅投影指定资源类型（缺省=全类型；未知类型 fail-closed 返回空集） */
+  effectiveResourceTypeCode?: string | null;
+  /** 可选：是否计算授撤影响段（added/removed/retained/driftDetected），缺省 true */
+  includeImpact?: boolean;
+  /** 可选：是否计算生效集合段（effective/effectiveTotal/effectiveTruncated），缺省 true */
+  includeEffective?: boolean;
 };
 
 /**
  * 授撤影响预览（POST /api/access/role-resource-permission/preview-grant-plan）。
- * 只读：与保存同源校验（不创建 INLINE 条件）；门禁=ROLE:MANAGE + 启用角色。
+ * 只读：非空 plan 与保存同源校验（不创建 INLINE 条件）、门禁=ROLE:MANAGE；
+ * 空 plan 为纯读形态（矩阵生效视图），门禁=ROLE:VIEW（T-ACCESS-174 分档）。
  * 预览失败 = 无法预览（显式标识），不能展示为零影响；保存独立进行、不依赖预览。
  */
 export const previewGrantPlan = async (

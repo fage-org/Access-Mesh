@@ -5,7 +5,6 @@ import { addDialog } from "@/components/ReDialog";
 import { hasPerms } from "@/utils/auth";
 import { useRenderIcon } from "@/components/ReIcon/src/hooks";
 import { message } from "@/utils/message";
-import { toErrorMessage } from "@/api/_envelope";
 import ResourceAssociationInfo from "./components/ResourceAssociationInfo.vue";
 import {
   resourceDeclaration,
@@ -13,18 +12,18 @@ import {
 } from "@/utils/resource-association";
 import ResourceForm from "./components/ResourceForm.vue";
 import OperationForm from "./components/OperationForm.vue";
+import ImplicationForm from "./components/ImplicationForm.vue";
 import ResourceMoveForm from "./components/ResourceMoveForm.vue";
 import { useResourceOperation } from "./utils/hook";
 import { RESOURCE_OPERATION_PERMS } from "./utils/perms";
 import {
-  nextAvailableOperationBit,
   type ResourceFormData,
   type OperationFormData,
-  type ResourceMoveFormData
+  type ResourceMoveFormData,
+  type ImplicationFormData
 } from "./utils/types";
 import {
   getResourceDetail,
-  getOperationList,
   type ResourceResp,
   type ResourceTreeNode,
   type OperationPermissionResp
@@ -61,6 +60,12 @@ const {
   loadOperations,
   submitOperation,
   deleteOperation,
+  implications,
+  implicationLoading,
+  implicationLabel,
+  loadImplications,
+  submitImplication,
+  deleteImplication,
   refreshAll
 } = useResourceOperation();
 
@@ -118,9 +123,7 @@ const resourceTypeOptions = computed(() =>
 const operationColumns = [
   { label: "操作编码", prop: "code", minWidth: 120, slot: "code" },
   { label: "名称", prop: "name", minWidth: 100 },
-  { label: "独占位", prop: "binaryBit", width: 90, slot: "binaryBit" },
-  { label: "继承掩码", prop: "inheritMask", width: 90, slot: "inheritMask" },
-  { label: "有效位", prop: "effective", width: 90, slot: "effective" },
+  { label: "覆盖", prop: "implied", minWidth: 160, slot: "implied" },
   { label: "更新时间", prop: "updatedAt", width: 160, slot: "updatedAt" },
   {
     label: "操作",
@@ -259,26 +262,6 @@ async function openOperationForm(
 ) {
   const typeCode = selectedResourceTypeCode.value;
   if (!typeCode || !canViewOperation.value) return;
-  let currentOperations: OperationPermissionResp[];
-  try {
-    currentOperations = (await getOperationList({ resourceTypeCode: typeCode }))
-      .items;
-  } catch (error) {
-    message(toErrorMessage(error, "加载操作权限失败"), { type: "error" });
-    return;
-  }
-  if (selectedResourceTypeCode.value !== typeCode || !canViewOperation.value)
-    return;
-  const suggestedBit =
-    mode === "create"
-      ? nextAvailableOperationBit(currentOperations.map(op => op.binaryBit))
-      : undefined;
-  if (suggestedBit === null) {
-    message("当前资源类型的 63 个操作位已用尽，无法新增操作", {
-      type: "warning"
-    });
-    return;
-  }
   let formRef: DialogForm<OperationFormData> | null = null;
   addDialog({
     title:
@@ -293,8 +276,6 @@ async function openOperationForm(
         },
         mode,
         resourceTypeCode: typeCode,
-        operations: currentOperations,
-        suggestedBit,
         initialData: row ?? null
       }),
     beforeSure: async (done, { closeLoading }) => {
@@ -303,6 +284,40 @@ async function openOperationForm(
         return;
       }
       const saved = await submitOperation(formRef.getFormData(), mode, row);
+      if (saved) done();
+      else closeLoading();
+    }
+  });
+}
+
+// ========== 操作覆盖关系（operation_implication，T-ACCESS-174） ==========
+
+/** 蕴含边新增弹窗：同类型两端操作下拉（排除对方端，禁自环）——真组件渲染（评审 P1：
+ *  h() 字符串标签不会解析为全局注册组件，只能渲染原生元素导致下拉不可用） */
+function openImplicationForm() {
+  const typeCode = selectedResourceTypeCode.value;
+  if (!typeCode || !canViewOperation.value) return;
+  let formRef: DialogForm<ImplicationFormData> | null = null;
+  addDialog({
+    title: `新增覆盖关系 · ${typeCode}`,
+    width: "480px",
+    contentRenderer: () =>
+      h(ImplicationForm, {
+        ref: element => {
+          formRef = getDialogForm<ImplicationFormData>(element);
+        },
+        resourceTypeCode: typeCode,
+        operations: operations.value
+      }),
+    beforeSure: async (done, { closeLoading }) => {
+      if (!formRef || !(await formRef.validate())) {
+        message("请选择覆盖方与被覆盖操作（不能为同一操作）", {
+          type: "warning"
+        });
+        closeLoading();
+        return;
+      }
+      const saved = await submitImplication(formRef.getFormData());
       if (saved) done();
       else closeLoading();
     }
@@ -319,16 +334,16 @@ function filterTreeNode(value: string, data: ResourceTreeNode) {
   return data.name.includes(value) || data.code.includes(value);
 }
 
-/** 有效位 = 独占位 | 继承掩码。
- *  BigInt 位或（兼容 63 位 schema）；JS `|` 强转 32 位，>2^31 截断。
- *  位字段为十进制字符串线格式（T-PERM-028），结果转字符串显示防 >2^53 丢精度。 */
-function effectiveBits(row: OperationPermissionResp): string {
-  return (BigInt(row.binaryBit) | BigInt(row.inheritMask)).toString();
-}
-
 watch(resourceSearch, val => {
   treeRef.value?.filter(val);
 });
+
+/** 操作行的直接覆盖出边（蕴含边列表按覆盖方聚合，展示操作码） */
+function impliedCodesOf(code: string): string[] {
+  return implications.value
+    .filter(row => row.parentOperationCode === code)
+    .map(row => row.impliedOperationCode);
+}
 </script>
 
 <template>
@@ -580,16 +595,14 @@ watch(resourceSearch, val => {
                 <template #code="{ row }">
                   <span class="font-mono font-600">{{ row.code }}</span>
                 </template>
-                <template #binaryBit="{ row }">
-                  <span class="bit-cell">{{ row.binaryBit }}</span>
-                </template>
-                <template #inheritMask="{ row }">
-                  <span class="bit-cell">{{ row.inheritMask }}</span>
-                </template>
-                <template #effective="{ row }">
-                  <span class="bit-cell effective">{{
-                    effectiveBits(row)
-                  }}</span>
+                <template #implied="{ row }">
+                  <span
+                    v-if="impliedCodesOf(row.code).length > 0"
+                    class="implied-cell"
+                  >
+                    {{ impliedCodesOf(row.code).join("、") }}
+                  </span>
+                  <span v-else class="text-sm text-gray-400">-</span>
                 </template>
                 <template #updatedAt="{ row }">
                   <span class="time-cell">{{ row.updatedAt }}</span>
@@ -631,6 +644,96 @@ watch(resourceSearch, val => {
               </pure-table>
             </template>
           </PureTableBar>
+        </div>
+
+        <!-- 操作覆盖关系（operation_implication）：同类型蕴含边查看与增删（T-ACCESS-174） -->
+        <div
+          v-if="selectedResourceTypeCode && canViewOperation"
+          class="implication-panel"
+        >
+          <div class="implication-header">
+            <span class="implication-title">操作覆盖关系</span>
+            <span class="implication-desc">
+              持有覆盖方自动覆盖被覆盖方（沿边传递）；新增/移除将触发受影响角色自动授权重算
+            </span>
+            <el-button
+              v-if="canEditOperation"
+              type="primary"
+              link
+              :icon="useRenderIcon(AddFill)"
+              @click="openImplicationForm()"
+            >
+              新增覆盖关系
+            </el-button>
+          </div>
+          <el-table
+            v-loading="implicationLoading"
+            :data="implications"
+            size="small"
+            row-key="id"
+            table-layout="auto"
+            max-height="220"
+            :header-cell-style="{
+              background: 'var(--el-fill-color-light)',
+              color: 'var(--el-text-color-primary)'
+            }"
+          >
+            <el-table-column
+              label="覆盖方"
+              prop="parentOperationCode"
+              min-width="120"
+            >
+              <template #default="{ row }">
+                <span class="font-mono font-600">{{
+                  row.parentOperationCode
+                }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="方向" width="70">
+              <template #default>覆盖</template>
+            </el-table-column>
+            <el-table-column
+              label="被覆盖方"
+              prop="impliedOperationCode"
+              min-width="120"
+            >
+              <template #default="{ row }">
+                <span class="font-mono font-600">{{
+                  row.impliedOperationCode
+                }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="语义" min-width="220">
+              <template #default="{ row }">
+                <span class="text-sm">{{ implicationLabel(row) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="创建时间" prop="createdAt" width="160" />
+            <el-table-column
+              v-if="canEditOperation"
+              label="操作"
+              width="80"
+              fixed="right"
+            >
+              <template #default="{ row }">
+                <el-button
+                  class="reset-margin"
+                  link
+                  type="danger"
+                  size="small"
+                  @click="deleteImplication(row)"
+                >
+                  移除
+                </el-button>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <el-empty
+                :image-size="60"
+                description="该资源类型暂无覆盖关系，可按需配置（如 UPDATE → VIEW）"
+              />
+            </template>
+          </el-table>
         </div>
 
         <el-empty
@@ -894,17 +997,6 @@ watch(resourceSearch, val => {
   flex: 1;
 }
 
-.bit-cell {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 13px;
-  color: var(--el-text-color-regular);
-
-  &.effective {
-    font-weight: 600;
-    color: var(--el-color-primary);
-  }
-}
-
 .time-cell {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: var(--el-font-size-extra-small);
@@ -917,5 +1009,30 @@ watch(resourceSearch, val => {
    特异性：(class+class) 0,2,0 vs (class+attr) 0,2,0 -> 同级看顺序，再加 tag 提升至 0,2,1 */
 div.resource-operation-page.main-content {
   margin: var(--space-3);
+}
+</style>
+
+<style lang="scss" scoped>
+.implication-panel {
+  flex-shrink: 0;
+  padding: var(--space-3);
+  border-top: 1px solid var(--el-border-color-lighter);
+
+  .implication-header {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+    margin-bottom: var(--space-2);
+
+    .implication-title {
+      font-weight: 600;
+    }
+
+    .implication-desc {
+      flex: 1;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+    }
+  }
 }
 </style>

@@ -34,7 +34,7 @@ const {
   resourceTypeOptions,
   resolveResourceName,
   resolveResourceTypeCode,
-  bitsToOpNames
+  opNameOf
 } = useResourceDependency();
 
 // 依赖页只读；声明变更由所属服务发布。
@@ -190,8 +190,8 @@ const explainVisible = ref(false);
             </template>
             <template #sourceOps="{ row }">
               <span class="text-sm">{{
-                bitsToOpNames(
-                  row.sourceOperationBits,
+                opNameOf(
+                  row.sourceOperationCode,
                   row.sourceResourceTypeCode ??
                     resolveResourceTypeCode(row.resourceEntityId)
                 )
@@ -199,8 +199,8 @@ const explainVisible = ref(false);
             </template>
             <template #requiredOps="{ row }">
               <span class="text-sm">{{
-                bitsToOpNames(
-                  row.requiredOperationBits,
+                opNameOf(
+                  row.requiredOperationCode,
                   row.targetResourceTypeCode ??
                     resolveResourceTypeCode(row.dependsOnResourceEntityId)
                 )

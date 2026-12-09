@@ -7,11 +7,14 @@ import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp.ConditionRef;
+import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp.EffectiveElement;
+import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp.EffectiveSource;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp.FactElement;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp.FactKey;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp.ResourceKey;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp.SeedRef;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
+import cn.ac.fage.accessmesh.access.grant.enums.GrantSource;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.DependencyEdge;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation.Fact;
@@ -32,6 +35,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
@@ -58,7 +62,8 @@ import java.util.stream.Collectors;
  * </p>
  * <p>
  * 硬契约：无缓存直读、不声明独立事务（AppService 只读一致视图事务包裹）、不写任何数据；
- * preview 经 {@link PermissionGrantPlanDomainService#prepare} 与保存同源校验（不写 INLINE），
+ * preview 经 {@link PermissionGrantPlanDomainService#prepare} 与保存同源校验（不写 INLINE；
+ * 空 plan 纯读形态绕过 prepare 改用 {@code PlannedGrantPlan.empty}，T-ACCESS-174），
  * 禁止另写宽松预览算法。能力包 Mapper 边界不变——编译图/声明经
  * {@link DependencyCompilationDomainService} 读取。
  * </p>
@@ -221,14 +226,17 @@ public class AutoGrantInsightDomainService {
                 resourceById.put(entity.getId(), entity);
             }
         });
-        // 类型值全集 = 行携带（资源软删防御）∪ 资源行 ∪ 图端点；一次反查类型编码
+        // 类型值全集 = 行携带（含 scopeAll=true 无资源实例行 + 资源软删防御）∪ 资源行 ∪ 图端点；一次反查类型编码
         Map<Long, Integer> typeByEntity = new HashMap<>(graph.resourceTypeByEntity());
+        Set<Integer> typeValues = new LinkedHashSet<>(typeByEntity.values());
         rows.forEach(row -> {
-            if (row.getResourceEntityId() != null && row.getResourceType() != null) {
-                typeByEntity.put(row.getResourceEntityId(), row.getResourceType());
+            if (row.getResourceType() != null) {
+                typeValues.add(row.getResourceType());
+                if (row.getResourceEntityId() != null) {
+                    typeByEntity.put(row.getResourceEntityId(), row.getResourceType());
+                }
             }
         });
-        Set<Integer> typeValues = new LinkedHashSet<>(typeByEntity.values());
         Map<Integer, String> typeCodeByValue = typeValues.isEmpty() ? Map.of()
             : typeResolutionService.batchResolveTypeCodes(tenantId, "resource_type", typeValues);
 
@@ -490,8 +498,28 @@ public class AutoGrantInsightDomainService {
      */
     public GrantPlanPreviewResp previewGrantPlan(Long tenantId, Long subjectId, Long roleId, String domainCode,
                                                  ApplyGrantPlanReq.GrantPlan plan, int maxItems) {
+        return previewGrantPlan(tenantId, subjectId, roleId, domainCode, plan, maxItems, null, true, true);
+    }
+
+    /**
+     * 授撤影响预览与生效集合计算（契约 §11.4.1）：支持按 {@code effectiveResourceTypeCode} 将生效集合投影
+     * 收窄到单个资源类型（避免跨类型共享 maxItems 预算互相截断），以及经 {@code includeImpact}/{@code includeEffective}
+     * 按需跳过不需要的分段计算（矩阵刷新跳过影响 diff 两次额外推导；影响抽屉跳过生效集合子孙展开）。
+     */
+    public GrantPlanPreviewResp previewGrantPlan(Long tenantId, Long subjectId, Long roleId, String domainCode,
+                                                 ApplyGrantPlanReq.GrantPlan plan, int maxItems,
+                                                 String effectiveResourceTypeCode,
+                                                 boolean includeImpact, boolean includeEffective) {
         AutoGrantView view = loadAutoGrantView(tenantId, roleId);
-        PlannedGrantPlan planned = planDomainService.prepare(tenantId, subjectId, roleId, domainCode, plan);
+        boolean planChanges = !plan.createItems().isEmpty() || !plan.updateItems().isEmpty() || !plan.removeIds().isEmpty();
+        // 空 plan = 纯读形态（授权矩阵生效视图）：无计划条目可准备，绕过 prepare 的 20002 空计划拒绝
+        PlannedGrantPlan planned = planChanges
+            ? planDomainService.prepare(tenantId, subjectId, roleId, domainCode, plan)
+            : PlannedGrantPlan.empty(tenantId, roleId);
+        if (!includeImpact && !includeEffective) {
+            return new GrantPlanPreviewResp(true, LocalDateTime.now(), List.of(), List.of(), List.of(),
+                0L, 0L, 0L, 0L, false, false, List.of(), 0L, false);
+        }
         Map<Long, RoleResourcePermission> beforeById = view.rows().stream()
             .collect(Collectors.toMap(RoleResourcePermission::getId, Function.identity()));
 
@@ -519,19 +547,6 @@ public class AutoGrantInsightDomainService {
             }
         }
 
-        // affectedOld = 被删种子 + 被改种子的旧身份
-        Set<Fact> affectedOldFacts = new LinkedHashSet<>();
-        for (Long removedId : removedIds) {
-            RoleResourcePermission row = beforeById.get(removedId);
-            if (row != null && AutoGrantFacts.isSeed(row)) affectedOldFacts.add(AutoGrantFacts.factOf(row));
-        }
-        for (RoleResourcePermission updated : planned.updates()) {
-            RoleResourcePermission before = beforeById.get(updated.getId());
-            if (before != null && AutoGrantFacts.isSeed(before) && !AutoGrantFacts.factOf(before).equals(AutoGrantFacts.factOf(updated))) {
-                affectedOldFacts.add(AutoGrantFacts.factOf(before));
-            }
-        }
-
         // 类型索引扩展：计划新建行资源类型并入（推导触发判定需要；行携带类型，无需再查库）
         Map<Long, Integer> graphTypes = new HashMap<>(view.graph().resourceTypeByEntity());
         for (var create : planned.creates()) {
@@ -546,57 +561,383 @@ public class AutoGrantInsightDomainService {
             }
         }
 
-        List<Fact> beforeSeedFacts = view.seeds().stream().map(AutoGrantFacts::factOf).toList();
-        // 三次推导（before/after/affected）共享同一张图的只读索引
+        // 共享只读图索引；includeImpact=false 时仅跑 1 次 after 推导（跳过 before/affected 与根传播）
         AutoGrantDerivation.PreparedGraph preparedGraph = derivation.prepareGraph(
             view.graph().edges(), view.graph().catalogs(), view.graph().pausedResourceIds());
-        AutoGrantDerivation.Result before = derivation.derive(beforeSeedFacts, graphTypes, preparedGraph);
         AutoGrantDerivation.Result after = derivation.derive(new ArrayList<>(afterSeedSources.keySet()),
             graphTypes, preparedGraph);
-        AutoGrantDerivation.Result affected = derivation.derive(new ArrayList<>(affectedOldFacts),
-            graphTypes, preparedGraph);
-
-        Set<Fact> beforeDesired = new HashSet<>(before.desiredFacts());
-        Set<Fact> afterDesired = new HashSet<>(after.desiredFacts());
-        List<Fact> added = afterDesired.stream().filter(fact -> !beforeDesired.contains(fact)).toList();
-        List<Fact> removed = beforeDesired.stream().filter(fact -> !afterDesired.contains(fact)).toList();
-        Set<Fact> retainedSet = new TreeSet<>();
-        for (Fact fact : affected.desiredFacts()) {
-            if (afterDesired.contains(fact)) retainedSet.add(fact);
-        }
 
         // 渲染上下文扩展：计划新建行资源 + 计划解析条件并入
         RenderContext extendedRender = extendRenderContext(tenantId, view, planned);
         AutoGrantView afterView = new AutoGrantView(view.rows(), view.seeds(), view.autoDepByFact(),
             view.graph(), extendedRender);
-        Map<Fact, List<SeedSource>> beforeSeedSources = view.seeds().stream().collect(Collectors.groupingBy(
-            AutoGrantFacts::factOf,
-            Collectors.mapping(seed -> SeedSource.existing(seed), Collectors.toList())));
 
-        // 根显式来源归属：added/retained 用 after-DAG（存续来源）、removed 用 before-DAG（旧根）
-        Map<Fact, Set<SeedSource>> rootsAfter = rootSupport(after, afterSeedSources);
-        Map<Fact, Set<SeedSource>> rootsBefore = rootSupport(before, beforeSeedSources);
+        List<FactElement> removedOut = List.of();
+        List<FactElement> addedOut = List.of();
+        List<FactElement> retainedOut = List.of();
+        long removedTotal = 0L;
+        long addedTotal = 0L;
+        long retainedTotal = 0L;
+        long totalCount = 0L;
+        boolean impactTruncated = false;
+        boolean driftDetected = false;
+        if (includeImpact) {
+            // affectedOld = 被删种子 + 被改种子的旧身份
+            Set<Fact> affectedOldFacts = new LinkedHashSet<>();
+            for (Long removedId : removedIds) {
+                RoleResourcePermission row = beforeById.get(removedId);
+                if (row != null && AutoGrantFacts.isSeed(row)) affectedOldFacts.add(AutoGrantFacts.factOf(row));
+            }
+            for (RoleResourcePermission updated : planned.updates()) {
+                RoleResourcePermission beforeRow = beforeById.get(updated.getId());
+                if (beforeRow != null && AutoGrantFacts.isSeed(beforeRow)
+                    && !AutoGrantFacts.factOf(beforeRow).equals(AutoGrantFacts.factOf(updated))) {
+                    affectedOldFacts.add(AutoGrantFacts.factOf(beforeRow));
+                }
+            }
+            List<Fact> beforeSeedFacts = view.seeds().stream().map(AutoGrantFacts::factOf).toList();
+            AutoGrantDerivation.Result before = derivation.derive(beforeSeedFacts, graphTypes, preparedGraph);
+            AutoGrantDerivation.Result affected = derivation.derive(new ArrayList<>(affectedOldFacts),
+                graphTypes, preparedGraph);
 
-        List<FactElement> removedElements = sortedByFactKey(removed.stream()
-            .map(fact -> renderElement(afterView, planned, fact, rootsBefore, beforeSeedSources)).toList());
-        List<FactElement> addedElements = sortedByFactKey(added.stream()
-            .map(fact -> renderElement(afterView, planned, fact, rootsAfter, afterSeedSources)).toList());
-        List<FactElement> retainedElements = sortedByFactKey(retainedSet.stream()
-            .map(fact -> renderElement(afterView, planned, fact, rootsAfter, afterSeedSources)).toList());
+            Set<Fact> beforeDesired = new HashSet<>(before.desiredFacts());
+            Set<Fact> afterDesired = new HashSet<>(after.desiredFacts());
+            List<Fact> added = afterDesired.stream().filter(fact -> !beforeDesired.contains(fact)).toList();
+            List<Fact> removed = beforeDesired.stream().filter(fact -> !afterDesired.contains(fact)).toList();
+            Set<Fact> retainedSet = new TreeSet<>();
+            for (Fact fact : affected.desiredFacts()) {
+                if (afterDesired.contains(fact)) retainedSet.add(fact);
+            }
 
-        // 展示预算：removed → added → retained 顺序全局取前 maxItems
-        long totalCount = addedElements.size() + removedElements.size() + retainedElements.size();
-        List<FactElement> removedOut = truncatedCopy(removedElements, maxItems);
-        int remaining = maxItems - removedOut.size();
-        List<FactElement> addedOut = remaining <= 0 ? List.of() : truncatedCopy(addedElements, remaining);
-        remaining -= addedOut.size();
-        List<FactElement> retainedOut = remaining <= 0 ? List.of() : truncatedCopy(retainedElements, remaining);
-        int outputCount = removedOut.size() + addedOut.size() + retainedOut.size();
+            Map<Fact, List<SeedSource>> beforeSeedSources = view.seeds().stream().collect(Collectors.groupingBy(
+                AutoGrantFacts::factOf,
+                Collectors.mapping(seed -> SeedSource.existing(seed), Collectors.toList())));
 
-        boolean driftDetected = !beforeDesired.equals(view.autoDepByFact().keySet());
+            // 根显式来源归属：added/retained 用 after-DAG（存续来源）、removed 用 before-DAG（旧根）
+            Map<Fact, Set<SeedSource>> rootsAfter = rootSupport(after, afterSeedSources);
+            Map<Fact, Set<SeedSource>> rootsBefore = rootSupport(before, beforeSeedSources);
+
+            List<FactElement> removedElements = sortedByFactKey(removed.stream()
+                .map(fact -> renderElement(afterView, planned, fact, rootsBefore, beforeSeedSources)).toList());
+            List<FactElement> addedElements = sortedByFactKey(added.stream()
+                .map(fact -> renderElement(afterView, planned, fact, rootsAfter, afterSeedSources)).toList());
+            List<FactElement> retainedElements = sortedByFactKey(retainedSet.stream()
+                .map(fact -> renderElement(afterView, planned, fact, rootsAfter, afterSeedSources)).toList());
+
+            // 展示预算：removed → added → retained 顺序全局取前 maxItems
+            removedTotal = removedElements.size();
+            addedTotal = addedElements.size();
+            retainedTotal = retainedElements.size();
+            totalCount = addedTotal + removedTotal + retainedTotal;
+            removedOut = truncatedCopy(removedElements, maxItems);
+            int remaining = maxItems - removedOut.size();
+            addedOut = remaining <= 0 ? List.of() : truncatedCopy(addedElements, remaining);
+            remaining -= addedOut.size();
+            retainedOut = remaining <= 0 ? List.of() : truncatedCopy(retainedElements, remaining);
+            int outputCount = removedOut.size() + addedOut.size() + retainedOut.size();
+            impactTruncated = outputCount < totalCount;
+            driftDetected = !beforeDesired.equals(view.autoDepByFact().keySet());
+        }
+
+        // 生效集合（T-ACCESS-174）：草稿应用后的最终有效操作 × 来源链，后端单一权威
+        //（渲染经 afterView：计划新建行资源/解析条件已并入扩展渲染上下文）
+        EffectiveOutput effective = includeEffective
+            ? computeEffective(tenantId, afterView, planned, after, removedIds, updatedIds, maxItems,
+                effectiveResourceTypeCode)
+            : new EffectiveOutput(List.of(), 0L, false);
         return new GrantPlanPreviewResp(true, LocalDateTime.now(), removedOut, addedOut, retainedOut,
-            removedElements.size(), addedElements.size(), retainedElements.size(),
-            totalCount, outputCount < totalCount, driftDetected);
+            removedTotal, addedTotal, retainedTotal, totalCount, impactTruncated, driftDetected,
+            effective.elements(), effective.total(), effective.truncated());
+    }
+
+    // ===== 生效集合（T-ACCESS-174，重构方案 §9.2） =====
+
+    /** 生效集合输出（元素 + 完整计数 + 截断标识）。 */
+    private record EffectiveOutput(List<EffectiveElement> elements, long total, boolean truncated) {}
+
+    /**
+     * 生效投影的源行统一视图：现有存留行 / 更新后行（rowId）与计划新建主行（requestItemRef）。
+     * AUTO_DEP 不入此列——生效集合的 AUTO_DEP 投影一律来自 afterDesired（保存后物化结果）。
+     */
+    private record EffectiveRow(Long rowId, String requestItemRef, Long resourceEntityId, Integer resourceType,
+                                boolean scopeAll, Long operationPermissionId, Long conditionId,
+                                String grantSource, boolean canGrant, LocalDateTime createdAt, int childCount) {}
+
+    /** 单元格内部工作键：（ALL/实例， 资源 ID， 操作 ID）；ALL 行资源 ID 为 null、类型由 {@code allType} 携带。 */
+    private record CellKey(boolean scopeAll, Long resourceEntityId, Long operationId, Integer allType) {
+
+        static CellKey instance(Long resourceEntityId, Long operationId) {
+            return new CellKey(false, resourceEntityId, operationId, null);
+        }
+
+        static CellKey all(Integer typeValue, Long operationId) {
+            return new CellKey(true, null, operationId, typeValue);
+        }
+    }
+
+    /** 生效来源内部累积形态（渲染前：资源/操作以 ID 携带，输出时统一转业务键）。 */
+    private record PendingSource(SeedRef seed, String grantSource, Long inheritedFromId, Long viaOperationId,
+                                 Long conditionId, boolean canGrant, LocalDateTime createdAt, int childCount) {}
+
+    /** 生效元素渲染元组序：typeCode → scopeAll（实例在前 ALL 在后）→ resourceCode → codeType → operationCode。 */
+    private static final Comparator<EffectiveElement> EFFECTIVE_ORDER = Comparator
+        .comparing((EffectiveElement element) -> element.target().resourceTypeCode(), Comparator.nullsFirst(Comparator.naturalOrder()))
+        .thenComparing(element -> element.scopeAll())
+        .thenComparing(element -> element.target().resourceCode(), Comparator.nullsFirst(Comparator.naturalOrder()))
+        .thenComparing(element -> element.target().codeType(), Comparator.nullsFirst(Comparator.naturalOrder()))
+        .thenComparing(element -> element.operationCode(), Comparator.nullsFirst(Comparator.naturalOrder()));
+
+    /** SeedRef 身份序（permissionId 数值在前，requestItemRef 码点在后；均可空）。 */
+    private static final Comparator<SeedRef> SEED_REF_NULLABLE_ORDER = Comparator
+        .comparing((SeedRef ref) -> ref.permissionId() == null ? Long.MAX_VALUE : ref.permissionId())
+        .thenComparing(ref -> ref.requestItemRef() == null ? "" : ref.requestItemRef());
+
+    /**
+     * 计算草稿应用后的生效操作集合与来源链（契约 §11.4.1 生效集合段）。
+     * <p>构成：后置显式主行（存留 + 更新后 + 计划新建；AUTO_DEP 实际行除外）与 afterDesired
+     * 推导事实，各自经「操作蕴含闭包（{@link OperationCatalog#covers()} 前向集）× 资源树继承
+     * （{@code batchGetDescendantIds} 与引擎展示面同口径的有效子孙展开；ALL 行不展开树）」
+     * 投影到（目标资源 × 操作）单元格，来源链按两段标注（资源继承段 inheritedFrom +
+     * 操作覆盖段 viaOperationCode）。操作目录按生效面涉及类型请求内装载（图端点类型 ∪
+     * 行携带类型），与判定面同口径不缓存。maxItems 只截断输出，不影响完整计算。</p>
+     */
+    private EffectiveOutput computeEffective(Long tenantId, AutoGrantView view, PlannedGrantPlan planned,
+                                             AutoGrantDerivation.Result after,
+                                             Set<Long> removedIds, Set<Long> updatedIds, int maxItems,
+                                             String effectiveResourceTypeCode) {
+        // 单类型过滤（T-ACCESS-174）：指定类型时只投影该类型，未知类型 fail-closed 返回空集
+        Integer filterTypeValue = null;
+        if (effectiveResourceTypeCode != null) {
+            filterTypeValue = typeResolutionService.resolveTypeValue(
+                tenantId, "resource_type", effectiveResourceTypeCode);
+            if (filterTypeValue == null) {
+                return new EffectiveOutput(List.of(), 0L, false);
+            }
+        }
+        // ---- 后置显式主行（子权限不进生效集；AUTO_DEP 走 afterDesired 投影） ----
+        // childCount 为计划后口径：被删子行不计（removes 级联与单条删均覆盖），
+        // 既有父的计划挂子（parentPermissionId 独立 creates）计入（嵌套 children 走新建主行自身计数）
+        Map<Long, Long> childCountByRowId = new HashMap<>();
+        for (RoleResourcePermission row : view.rows()) {
+            if (row.getDependOn() != null && row.getId() != null && !removedIds.contains(row.getId())) {
+                childCountByRowId.merge(row.getDependOn(), 1L, Long::sum);
+            }
+        }
+        for (var create : planned.creates()) {
+            if (create.permission().getDependOn() != null) {
+                childCountByRowId.merge(create.permission().getDependOn(), 1L, Long::sum);
+            }
+        }
+        List<EffectiveRow> rows = new ArrayList<>();
+        for (RoleResourcePermission row : view.rows()) {
+            if (removedIds.contains(row.getId()) || updatedIds.contains(row.getId())) continue;
+            if (row.getDependOn() != null || AutoGrantFacts.isAutoDep(row)) continue;
+            if (filterTypeValue != null && !filterTypeValue.equals(row.getResourceType())) continue;
+            rows.add(toEffectiveRow(row, row.getId(), null,
+                childCountByRowId.getOrDefault(row.getId(), 0L).intValue()));
+        }
+        for (RoleResourcePermission updated : planned.updates()) {
+            if (updated.getDependOn() != null || AutoGrantFacts.isAutoDep(updated)) continue;
+            if (filterTypeValue != null && !filterTypeValue.equals(updated.getResourceType())) continue;
+            rows.add(toEffectiveRow(updated, updated.getId(), null,
+                childCountByRowId.getOrDefault(updated.getId(), 0L).intValue()));
+        }
+        for (int index = 0; index < planned.creates().size(); index++) {
+            var create = planned.creates().get(index);
+            RoleResourcePermission permission = create.permission();
+            if (permission.getDependOn() != null || AutoGrantFacts.isAutoDep(permission)) continue;
+            if (filterTypeValue != null && !filterTypeValue.equals(permission.getResourceType())) continue;
+            // 计划新建行未持久化：createdAt 恒 null（prepare 合成行的当前时间戳不对外，防误导）
+            rows.add(new EffectiveRow(null, planned.createItemRefs().get(index),
+                permission.getResourceEntityId(), permission.getResourceType(),
+                Boolean.TRUE.equals(permission.getScopeAll()), permission.getOperationPermissionId(),
+                permission.getConditionId(), permission.getGrantSource(),
+                Boolean.TRUE.equals(permission.getCanGrant()), null,
+                create.children() == null ? 0 : create.children().size()));
+        }
+        List<Fact> targetDesiredFacts = new ArrayList<>();
+        for (Fact fact : after.desiredFacts()) {
+            Integer typeValue = view.render().resourceTypeByEntity().get(fact.resourceEntityId());
+            if (filterTypeValue != null && !filterTypeValue.equals(typeValue)) continue;
+            targetDesiredFacts.add(fact);
+        }
+        if (rows.isEmpty() && targetDesiredFacts.isEmpty()) {
+            return new EffectiveOutput(List.of(), 0L, false);
+        }
+
+        // ---- 涉及类型全集的操作目录（请求内新鲜装载；单类型过滤时仅装载该类型） ----
+        Set<Integer> effectiveTypes = new LinkedHashSet<>();
+        if (filterTypeValue != null) {
+            effectiveTypes.add(filterTypeValue);
+        } else {
+            effectiveTypes.addAll(view.render().resourceTypeByEntity().values());
+            for (EffectiveRow row : rows) {
+                if (row.resourceType() != null) effectiveTypes.add(row.resourceType());
+            }
+            for (Fact fact : targetDesiredFacts) {
+                Integer typeValue = view.render().resourceTypeByEntity().get(fact.resourceEntityId());
+                if (typeValue != null) effectiveTypes.add(typeValue);
+            }
+        }
+        // ---- 资源树继承展开：涉及实例资源的有效子孙（分批防 IN 参数上限；ALL 行不展开） ----
+        Set<Long> involvedInstanceIds = new LinkedHashSet<>();
+        for (EffectiveRow row : rows) {
+            if (!row.scopeAll() && row.resourceEntityId() != null) involvedInstanceIds.add(row.resourceEntityId());
+        }
+        for (Fact fact : targetDesiredFacts) {
+            involvedInstanceIds.add(fact.resourceEntityId());
+        }
+        Map<Long, List<Long>> descendantsByResource = new HashMap<>();
+        SqlBatches.forEach(new ArrayList<>(involvedInstanceIds), batch -> {
+            descendantsByResource.putAll(
+                resourceEntities.batchGetDescendantIds(tenantId, new LinkedHashSet<>(batch)));
+        });
+
+        // ---- 渲染上下文补装：继承展开命中的子孙实体（行资源/图端点之外） ----
+        // 不补装则纯子孙目标渲染为全空业务键，前端整体丢弃该继承单元格并虚占 maxItems 预算
+        Set<Long> missingEntities = new LinkedHashSet<>();
+        descendantsByResource.values().forEach(descendants -> descendants.forEach(id -> {
+            if (!view.render().resourceById().containsKey(id)) missingEntities.add(id);
+        }));
+        RenderContext effectiveRender = missingEntities.isEmpty() ? view.render()
+            : extendRenderContextWithEntities(tenantId, view.render(), missingEntities);
+        if (filterTypeValue == null) {
+            for (ResourceEntity entity : effectiveRender.resourceById().values()) {
+                if (entity.getResourceType() != null) effectiveTypes.add(entity.getResourceType());
+            }
+        }
+        AutoGrantView renderView = new AutoGrantView(view.rows(), view.seeds(),
+            view.autoDepByFact(), view.graph(), effectiveRender);
+        Map<Integer, OperationCatalog> catalogs = effectiveTypes.isEmpty() ? Map.of()
+            : operations.selectCatalogsByResourceTypes(tenantId, effectiveTypes);
+
+        // ---- 单元格累积：显式行 × 闭包 × 子孙；AUTO_DEP 事实 × 闭包 × 子孙 ----
+        Map<CellKey, List<PendingSource>> cells = new HashMap<>();
+        for (EffectiveRow row : rows) {
+            OperationCatalog catalog = row.resourceType() == null ? null : catalogs.get(row.resourceType());
+            Set<Long> closure = closureOf(catalog, row.operationPermissionId());
+            SeedRef seed = new SeedRef(row.rowId(), row.requestItemRef());
+            for (Long targetId : nodeTargets(row.scopeAll(), row.resourceEntityId(), descendantsByResource)) {
+                for (Long coveredOperationId : closure) {
+                    CellKey cellKey = row.scopeAll()
+                        ? CellKey.all(row.resourceType(), coveredOperationId)
+                        : CellKey.instance(targetId, coveredOperationId);
+                    addPendingSource(cells, cellKey,
+                        new PendingSource(seed, row.grantSource(),
+                            isSelfTarget(row, targetId) ? null : row.resourceEntityId(),
+                            coveredOperationId.equals(row.operationPermissionId()) ? null : row.operationPermissionId(),
+                            row.conditionId(), row.canGrant(), row.createdAt(), row.childCount()));
+                }
+            }
+        }
+        for (Fact fact : targetDesiredFacts) {
+            Integer typeValue = view.render().resourceTypeByEntity().get(fact.resourceEntityId());
+            OperationCatalog catalog = typeValue == null ? null : catalogs.get(typeValue);
+            Set<Long> closure = closureOf(catalog, fact.operationPermissionId());
+            // 实际 AUTO_DEP 行存在时携带其行 id 与创建时间；计划新推导的事实两者皆空（尚未物化）
+            RoleResourcePermission actual = view.autoDepByFact()
+                .getOrDefault(fact, List.of()).stream().findFirst().orElse(null);
+            SeedRef seed = new SeedRef(actual == null ? null : actual.getId(), null);
+            for (Long targetId : nodeTargets(false, fact.resourceEntityId(), descendantsByResource)) {
+                for (Long coveredOperationId : closure) {
+                    addPendingSource(cells, CellKey.instance(targetId, coveredOperationId),
+                        new PendingSource(seed, GrantSource.AUTO_DEP.getValue(),
+                            targetId.equals(fact.resourceEntityId()) ? null : fact.resourceEntityId(),
+                            coveredOperationId.equals(fact.operationPermissionId()) ? null : fact.operationPermissionId(),
+                            fact.conditionId(), false,
+                            actual == null ? null : actual.getCreatedAt(),
+                            actual == null ? 0 : childCountByRowId.getOrDefault(actual.getId(), 0L).intValue()));
+                }
+            }
+        }
+
+        // ---- 渲染（业务键/操作码/条件身份）→ 排序 → maxItems 截断 ----
+        // 实体缺失的实例格（软删等）不产出空目标元素：前端无法落位且虚占排序/预算
+        List<EffectiveElement> rendered = new ArrayList<>(cells.size());
+        cells.forEach((key, sources) -> {
+            if (!key.scopeAll() && effectiveRender.resourceById().get(key.resourceEntityId()) == null) return;
+            rendered.add(renderEffectiveElement(renderView, planned, catalogs, key, sources));
+        });
+        rendered.sort(EFFECTIVE_ORDER);
+        List<EffectiveElement> output = rendered.size() <= maxItems ? rendered : rendered.subList(0, maxItems);
+        return new EffectiveOutput(List.copyOf(output), rendered.size(), output.size() < rendered.size());
+    }
+
+    private EffectiveRow toEffectiveRow(RoleResourcePermission row, Long rowId, String requestItemRef, int childCount) {
+        return new EffectiveRow(rowId, requestItemRef, row.getResourceEntityId(), row.getResourceType(),
+            Boolean.TRUE.equals(row.getScopeAll()), row.getOperationPermissionId(), row.getConditionId(),
+            row.getGrantSource(), Boolean.TRUE.equals(row.getCanGrant()), row.getCreatedAt(), childCount);
+    }
+
+    /** 操作的前向覆盖闭包（含自身）；目录缺失时退化为仅自身（防御软删类型）。 */
+    private Set<Long> closureOf(OperationCatalog catalog, Long operationId) {
+        if (catalog == null || operationId == null) {
+            return operationId == null ? Set.of() : Set.of(operationId);
+        }
+        return catalog.covers().getOrDefault(operationId, Set.of(operationId));
+    }
+
+    /** 节点目标集：ALL 行 = 单个 null 虚拟目标（CellKey.scopeAll 表达，不展开树）；实例行 = 自身 ∪ 有效子孙。 */
+    private List<Long> nodeTargets(boolean scopeAll, Long resourceEntityId,
+                                   Map<Long, List<Long>> descendantsByResource) {
+        if (scopeAll) return Collections.singletonList(null);
+        if (resourceEntityId == null) return List.of();
+        List<Long> targets = new ArrayList<>();
+        targets.add(resourceEntityId);
+        targets.addAll(descendantsByResource.getOrDefault(resourceEntityId, List.of()));
+        return targets;
+    }
+
+    private boolean isSelfTarget(EffectiveRow row, Long targetId) {
+        return row.resourceEntityId() == null || row.resourceEntityId().equals(targetId);
+    }
+
+    private static void addPendingSource(Map<CellKey, List<PendingSource>> cells, CellKey key, PendingSource source) {
+        cells.computeIfAbsent(key, ignored -> new ArrayList<>()).add(source);
+    }
+
+    /** 单元格渲染：目标/继承段资源业务键 + 列/覆盖段操作码 + 条件身份；来源按 SeedRef 身份序。 */
+    private EffectiveElement renderEffectiveElement(AutoGrantView view, PlannedGrantPlan planned,
+                                                    Map<Integer, OperationCatalog> catalogs,
+                                                    CellKey key, List<PendingSource> sources) {
+        Integer typeValue = key.scopeAll() ? key.allType()
+            : (key.resourceEntityId() == null ? null
+                : view.render().resourceTypeByEntity().get(key.resourceEntityId()));
+        ResourceKey target = key.scopeAll()
+            ? new ResourceKey(typeValue == null ? null : view.render().resourceTypeCodeByValue().get(typeValue), null, null)
+            : renderResourceKey(view, key.resourceEntityId());
+        String operationCode = operationCodeOf(view, catalogs, typeValue, key.operationId());
+        List<EffectiveSource> renderedSources = sources.stream()
+            .map(source -> new EffectiveSource(source.seed(), source.grantSource(),
+                source.inheritedFromId() == null ? null : renderResourceKey(view, source.inheritedFromId()),
+                source.viaOperationId() == null ? null
+                    : operationCodeOf(view, catalogs, typeValue, source.viaOperationId()),
+                renderCondition(view, planned, source.conditionId()),
+                source.canGrant(), source.createdAt(), source.childCount()))
+            .sorted(Comparator.comparing(EffectiveSource::seed, SEED_REF_NULLABLE_ORDER))
+            .toList();
+        return new EffectiveElement(target, key.scopeAll(), operationCode, renderedSources);
+    }
+
+    /** 资源业务键渲染（codeType 归一为非空默认值；防御面资源已软删时字段为 null）。 */
+    private ResourceKey renderResourceKey(AutoGrantView view, Long resourceEntityId) {
+        ResourceEntity entity = view.render().resourceById().get(resourceEntityId);
+        Integer typeValue = view.render().resourceTypeByEntity().get(resourceEntityId);
+        String typeCode = typeValue == null ? null : view.render().resourceTypeCodeByValue().get(typeValue);
+        return new ResourceKey(typeCode,
+            entity == null ? null : entity.getCode(),
+            entity == null ? null : (entity.getCodeType() == null ? "default" : entity.getCodeType()));
+    }
+
+    /** 操作码渲染：优先生效目录定义，兜底渲染上下文的孤立行操作码反查。 */
+    private String operationCodeOf(AutoGrantView view, Map<Integer, OperationCatalog> catalogs,
+                                   Integer typeValue, Long operationId) {
+        if (typeValue != null) {
+            OperationCatalog catalog = catalogs.get(typeValue);
+            OperationDefinition definition = catalog == null ? null : catalog.operations().get(operationId);
+            if (definition != null) return definition.code();
+        }
+        return view.render().fallbackOperationCodeById().get(operationId);
     }
 
     /** 渲染上下文扩展：计划新建行引用的资源行 + 计划解析条件（引用轨/现绑定轨）并入。 */
@@ -613,19 +954,45 @@ public class AutoGrantInsightDomainService {
         }
         Map<Long, Integer> typeByEntity = new HashMap<>(view.render().resourceTypeByEntity());
         resourceById.forEach((id, entity) -> typeByEntity.putIfAbsent(id, entity.getResourceType()));
+        Set<Integer> newTypeValues = new LinkedHashSet<>(typeByEntity.values());
         planned.creates().forEach(create -> {
             RoleResourcePermission permission = create.permission();
-            if (permission.getResourceEntityId() != null && permission.getResourceType() != null) {
-                typeByEntity.putIfAbsent(permission.getResourceEntityId(), permission.getResourceType());
+            if (permission.getResourceType() != null) {
+                newTypeValues.add(permission.getResourceType());
+                if (permission.getResourceEntityId() != null) {
+                    typeByEntity.putIfAbsent(permission.getResourceEntityId(), permission.getResourceType());
+                }
             }
         });
-        Set<Integer> typeValues = new LinkedHashSet<>(typeByEntity.values());
-        Map<Integer, String> typeCodeByValue = typeValues.isEmpty() ? Map.of()
-            : typeResolutionService.batchResolveTypeCodes(tenantId, "resource_type", typeValues);
+        newTypeValues.removeAll(view.render().resourceTypeCodeByValue().keySet());
+        Map<Integer, String> typeCodeByValue = new HashMap<>(view.render().resourceTypeCodeByValue());
+        if (!newTypeValues.isEmpty()) {
+            typeCodeByValue.putAll(typeResolutionService.batchResolveTypeCodes(tenantId, "resource_type", newTypeValues));
+        }
         Map<Long, PermissionCondition> conditionById = new HashMap<>(view.render().conditionById());
         conditionById.putAll(planned.resolvedConditions());
         return new RenderContext(resourceById, typeByEntity, typeCodeByValue, conditionById,
             view.render().fallbackOperationCodeById());
+    }
+
+    /** 渲染上下文补装（生效集合继承展开）：装入缺失实例实体并增量解析类型编码（评审 P1 修复）。 */
+    private RenderContext extendRenderContextWithEntities(Long tenantId, RenderContext base, Set<Long> entityIds) {
+        Map<Long, ResourceEntity> resourceById = new HashMap<>(base.resourceById());
+        SqlBatches.forEach(new ArrayList<>(entityIds), batch -> {
+            for (ResourceEntity entity : resourceEntities.selectValidByIds(tenantId, new LinkedHashSet<>(batch))) {
+                resourceById.put(entity.getId(), entity);
+            }
+        });
+        Map<Long, Integer> typeByEntity = new HashMap<>(base.resourceTypeByEntity());
+        resourceById.forEach((id, entity) -> typeByEntity.putIfAbsent(id, entity.getResourceType()));
+        Set<Integer> newTypeValues = new LinkedHashSet<>(typeByEntity.values());
+        newTypeValues.removeAll(base.resourceTypeCodeByValue().keySet());
+        Map<Integer, String> typeCodeByValue = new HashMap<>(base.resourceTypeCodeByValue());
+        if (!newTypeValues.isEmpty()) {
+            typeCodeByValue.putAll(typeResolutionService.batchResolveTypeCodes(tenantId, "resource_type", newTypeValues));
+        }
+        return new RenderContext(resourceById, typeByEntity, typeCodeByValue,
+            base.conditionById(), base.fallbackOperationCodeById());
     }
 
     /**

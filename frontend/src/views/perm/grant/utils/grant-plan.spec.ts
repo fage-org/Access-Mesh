@@ -26,7 +26,6 @@ import {
   parentLocateOf,
   persistedParentKey,
   resourceGroupKeyOf,
-  resolveGrantedBits,
   computePreset,
   resumeSlot,
   validateInlineDefs,
@@ -54,6 +53,7 @@ function makeRecord(
   idSeq += 1;
   return {
     id: idSeq,
+    operationPermissionId: 9000 + idSeq,
     resourceTypeCode: "DATA",
     resourceCode: "data:r1",
     codeType: "default",
@@ -64,29 +64,11 @@ function makeRecord(
     scopeMode: "INSTANCE",
     dependOn: null,
     grantSource: "MANUAL",
-    grantedBits: "2",
     createdAt: "2026-08-01T10:00:00",
     childCount: 0,
     ...overrides
   };
 }
-
-const OPS = [
-  {
-    code: "VIEW",
-    name: "查看",
-    resourceTypeCode: "DATA",
-    binaryBit: "2",
-    inheritMask: "0"
-  },
-  {
-    code: "UPDATE",
-    name: "更新",
-    resourceTypeCode: "DATA",
-    binaryBit: "4",
-    inheritMask: "2"
-  }
-];
 
 function summaryOf(record: RolePermissionItem): ChangeSummary {
   return buildSummary({
@@ -121,13 +103,13 @@ function addChangeOf(record: RolePermissionItem): AddChange {
 // ========== groupKeyOf ==========
 
 describe("groupKeyOf（单记录键模型）", () => {
-  it("operationKey = operationCode ?? bits:+grantedBits（组合位记录以位串为键不折叠）", () => {
-    const a = makeRecord({ operationCode: "VIEW", grantedBits: "2" });
-    const b = makeRecord({ operationCode: null, grantedBits: "6" });
-    const c = makeRecord({ operationCode: null, grantedBits: "10" });
+  it("operationKey = operationCode（一行一操作；防御 null 回退空串不折叠真实键）", () => {
+    const a = makeRecord({ operationCode: "VIEW" });
+    const b = makeRecord({ operationCode: null });
+    const c = makeRecord({ operationCode: null });
     expect(groupKeyOf(a)).toContain("VIEW");
-    expect(groupKeyOf(b)).toContain("bits"); // percent-encode 后 ':' 为 %3A，不锁字面
-    expect(groupKeyOf(b)).not.toBe(groupKeyOf(c));
+    expect(groupKeyOf(b)).not.toBe(groupKeyOf(a));
+    expect(groupKeyOf(b)).toBe(groupKeyOf(c)); // 防御空串键自身一致
   });
 
   it("分隔符碰撞对各归各（T-FE-060：resourceCode 含 | 或 : 不与相邻段混并）", () => {
@@ -314,8 +296,7 @@ describe("applyDraftToRecords（草稿生效视图）", () => {
     ];
     const view = applyDraftToRecords({
       baseline: [r1, r2],
-      changes,
-      operations: OPS
+      changes
     });
     expect(view.mains).toHaveLength(3);
     const m1 = view.mains.find(m => m.id === 5000)!;
@@ -326,7 +307,6 @@ describe("applyDraftToRecords（草稿生效视图）", () => {
     expect(m2.draftMark).toBe("remove");
     const added = view.mains.find(m => m.draftMark === "add")!;
     expect(added.id).toBeLessThan(0);
-    expect(added.grantedBits).toBe("2"); // VIEW binaryBit 解析
     expect(view.removedIds.has(5001)).toBe(true);
   });
 
@@ -340,8 +320,7 @@ describe("applyDraftToRecords（草稿生效视图）", () => {
     };
     const view = applyDraftToRecords({
       baseline: [parent, baselineChild],
-      changes: [draftParent, draftChild],
-      operations: OPS
+      changes: [draftParent, draftChild]
     });
     expect(
       view.childrenByParent.get(persistedParentKey(6000))!.map(c => c.id)
@@ -395,8 +374,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
     const result = applyDialogResultToDraft({
       baseline: [],
       changes: [],
-      dialog: dialogOf(),
-      operations: OPS
+      dialog: dialogOf()
     });
     expect(result.changes).toHaveLength(1);
     expect(result.changes[0].kind).toBe("add");
@@ -408,8 +386,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
     const checked = applyDialogResultToDraft({
       baseline: [existing],
       changes: [],
-      dialog: dialogOf({ canGrant: true }),
-      operations: OPS
+      dialog: dialogOf({ canGrant: true })
     });
     expect(checked.changes).toHaveLength(0);
     // 属性修改只作用于聚焦记录（记录级）
@@ -419,8 +396,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
       dialog: dialogOf({
         focusSlot: slotOf(existing),
         focusAttributes: { conditionCode: null, canGrant: true }
-      }),
-      operations: OPS
+      })
     });
     expect(result.changes).toHaveLength(1);
     expect(result.changes[0].kind).toBe("update");
@@ -430,8 +406,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
       dialog: dialogOf({
         focusSlot: slotOf(existing),
         focusAttributes: { conditionCode: null, canGrant: false }
-      }),
-      operations: OPS
+      })
     });
     expect(noop.changes).toHaveLength(0);
   });
@@ -444,8 +419,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
       dialog: dialogOf({
         focusSlot: slotOf(existing),
         focusAttributes: { conditionCode: "office-hours", canGrant: false }
-      }),
-      operations: OPS
+      })
     });
     expect(result.changes).toHaveLength(1);
     expect(result.changes[0].kind).toBe("update");
@@ -469,8 +443,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
         conditionCode: null,
         canGrant: true,
         untouchedResourceKeys: [resourceGroupKeyOf(existing)]
-      }),
-      operations: OPS
+      })
     });
     expect(result.changes).toHaveLength(0);
   });
@@ -483,8 +456,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
       dialog: dialogOf({
         focusSlot: slotOf(existing),
         focusAttributes: { conditionCode: "office-hours", canGrant: true }
-      }),
-      operations: OPS
+      })
     });
     expect(result.changes).toHaveLength(1);
     const update = result.changes[0] as Extract<
@@ -503,8 +475,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
         resources: [],
         focusSlot: slotOf(makeRecord({ id: 9999 })),
         focusAttributes: { conditionCode: "office-hours", canGrant: false }
-      }),
-      operations: OPS
+      })
     });
     expect(result.changes).toHaveLength(0);
   });
@@ -514,8 +485,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
     const result = applyDialogResultToDraft({
       baseline: [existing],
       changes: [],
-      dialog: dialogOf({ conditionCode: "office-hours", canGrant: true }),
-      operations: OPS
+      dialog: dialogOf({ conditionCode: "office-hours", canGrant: true })
     });
     expect(result.changes).toHaveLength(0);
   });
@@ -526,8 +496,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
     const result = applyDialogResultToDraft({
       baseline: [b1, autoDep],
       changes: [],
-      dialog: dialogOf({ resources: [] }), // 全部取消勾选
-      operations: OPS
+      dialog: dialogOf({ resources: [] }) // 全部取消勾选
     });
     const removes = result.changes.filter(c => c.kind === "remove");
     expect(removes).toHaveLength(1);
@@ -545,8 +514,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
     const result = applyDialogResultToDraft({
       baseline: [],
       changes: [add],
-      dialog: dialogOf({ resources: [] }),
-      operations: OPS
+      dialog: dialogOf({ resources: [] })
     });
     expect(result.changes).toHaveLength(0);
     expect(result.revertedChangeIds).toContain(add.changeId);
@@ -563,8 +531,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
     const result = applyDialogResultToDraft({
       baseline: [existing],
       changes: [remove],
-      dialog: dialogOf(),
-      operations: OPS
+      dialog: dialogOf()
     });
     expect(result.revertedChangeIds).toContain(remove.changeId);
     expect(result.changes.filter(c => c.kind === "remove")).toHaveLength(0);
@@ -597,8 +564,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
             name: "数据三"
           }
         ]
-      }),
-      operations: OPS
+      })
     });
     expect(result.changes).toHaveLength(3);
     expect(result.changes.every(c => c.kind === "add")).toBe(true);
@@ -608,8 +574,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
     const first = applyDialogResultToDraft({
       baseline: [],
       changes: [],
-      dialog: dialogOf(), // add 默认属性：无条件、不可再授予
-      operations: OPS
+      dialog: dialogOf() // add 默认属性：无条件、不可再授予
     });
     const added = first.changes[0] as AddChange;
     expect(added.recordKey.canGrant).toBe(false);
@@ -625,8 +590,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
           scopeMode: added.recordKey.scopeMode
         },
         focusAttributes: { conditionCode: null, canGrant: true }
-      }),
-      operations: OPS
+      })
     });
     expect(second.changes).toHaveLength(1);
     expect(second.changes[0].kind).toBe("add");
@@ -641,8 +605,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
       dialog: dialogOf({
         focusSlot: slotOf(existing),
         focusAttributes: { conditionCode: null, canGrant: true }
-      }),
-      operations: OPS
+      })
     });
     expect(first.changes).toHaveLength(1);
     // 改回 false → 与 baseline 无差异 → 幽灵剔除
@@ -652,8 +615,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
       dialog: dialogOf({
         focusSlot: slotOf(existing),
         focusAttributes: { conditionCode: null, canGrant: false }
-      }),
-      operations: OPS
+      })
     });
     expect(second.changes).toHaveLength(0);
   });
@@ -668,8 +630,7 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
     const result = applyDialogResultToDraft({
       baseline: [existing],
       changes: [update],
-      dialog: dialogOf({ resources: [] }),
-      operations: OPS
+      dialog: dialogOf({ resources: [] })
     });
     expect(result.revertedChangeIds).toContain(update.changeId);
     const plan = buildGrantPlan(result.changes);
@@ -681,23 +642,6 @@ describe("applyDialogResultToDraft（弹窗确定语义，匹配仅限 MANUAL）
 // ========== 问题 2：全局 ALL/INSTANCE 跨类型撤权边界 ==========
 
 describe("applyDialogResultToDraft 类型隔离边界（问题 2；全局操作概念已退役，仅类型内边界）", () => {
-  const TYPED_OPS = [
-    {
-      code: "VIEW",
-      name: "查看",
-      resourceTypeCode: "DATA",
-      binaryBit: "2",
-      inheritMask: "0"
-    },
-    {
-      code: "VIEW",
-      name: "查看",
-      resourceTypeCode: "MENU",
-      binaryBit: "2",
-      inheritMask: "0"
-    }
-  ];
-
   it("专属操作始终只影响其所属资源类型（问题 2）", () => {
     const dataView = makeRecord({
       id: 7400,
@@ -705,8 +649,7 @@ describe("applyDialogResultToDraft 类型隔离边界（问题 2；全局操作�
       resourceCode: "data:r1",
       codeType: "default",
       operationCode: "VIEW",
-      scopeMode: "INSTANCE",
-      grantedBits: "2"
+      scopeMode: "INSTANCE"
     });
     const menuView = makeRecord({
       id: 7401,
@@ -714,8 +657,7 @@ describe("applyDialogResultToDraft 类型隔离边界（问题 2；全局操作�
       resourceCode: "menu:m1",
       codeType: "default",
       operationCode: "VIEW",
-      scopeMode: "INSTANCE",
-      grantedBits: "2"
+      scopeMode: "INSTANCE"
     });
     const result = applyDialogResultToDraft({
       baseline: [dataView, menuView],
@@ -733,8 +675,7 @@ describe("applyDialogResultToDraft 类型隔离边界（问题 2；全局操作�
         ],
         conditionCode: null,
         canGrant: false
-      },
-      operations: TYPED_OPS
+      }
     });
     const removes = result.changes.filter(c => c.kind === "remove");
     expect(removes).toHaveLength(0); // DATA 保留，MENU 不在比对集（专属限本类型）
@@ -747,8 +688,7 @@ describe("applyDialogResultToDraft 类型隔离边界（问题 2；全局操作�
       resourceCode: null,
       codeType: null,
       operationCode: "VIEW",
-      scopeMode: "ALL",
-      grantedBits: "2"
+      scopeMode: "ALL"
     });
     const existingInstance = makeRecord({
       id: 7451,
@@ -756,8 +696,7 @@ describe("applyDialogResultToDraft 类型隔离边界（问题 2；全局操作�
       resourceCode: "data:r1",
       codeType: "default",
       operationCode: "VIEW",
-      scopeMode: "INSTANCE",
-      grantedBits: "2"
+      scopeMode: "INSTANCE"
     });
     const existingKey = resourceGroupKeyOf(existingInstance);
 
@@ -793,8 +732,7 @@ describe("applyDialogResultToDraft 类型隔离边界（问题 2；全局操作�
           conditionCode: null,
           canGrant: false
         }
-      ],
-      operations: TYPED_OPS
+      ]
     });
 
     const removes = result.changes.filter(
@@ -832,8 +770,7 @@ describe("applyDialogResultToDraft 类型隔离边界（问题 2；全局操作�
           conditionCode: null,
           canGrant: false
         }
-      ],
-      operations: TYPED_OPS
+      ]
     });
     const parent = mainResult.changes.find(
       (change): change is AddChange =>
@@ -861,8 +798,7 @@ describe("applyDialogResultToDraft 类型隔离边界（问题 2；全局操作�
     const changes = [...mainResult.changes, child];
     const view = applyDraftToRecords({
       baseline: [],
-      changes,
-      operations: TYPED_OPS
+      changes
     });
     expect(
       view.childrenByParent.get(draftParentKey(parent!.changeId))
@@ -908,27 +844,6 @@ describe("cellDraftMark（§6.2 部分移除与整格移除标记区分）", () 
     expect(cellDraftMark({ sources: [{ recordId: 9 }], markInfo }).mark).toBe(
       null
     );
-  });
-});
-
-// ========== resolveGrantedBits（旧响应缺 grantedBits 的回退解析） ==========
-
-describe("resolveGrantedBits（旧响应缺 grantedBits 的回退解析）", () => {
-  it("operationCode 为 null -> 0（组合位不解析）", () => {
-    expect(
-      resolveGrantedBits(
-        {
-          resourceTypeCode: "WIDGET",
-          resourceCode: "w1",
-          codeType: "default",
-          operationCode: null,
-          scopeMode: "INSTANCE",
-          conditionCode: null,
-          canGrant: false
-        },
-        []
-      )
-    ).toBe("0");
   });
 });
 
@@ -1251,7 +1166,7 @@ const SLOT: FocusSlot = {
 
 describe("slotKeyOf / findSlotRecord（焦点槽位模型）", () => {
   it("slotKeyOf 与 groupKeyOf 同构（完整授权键）", () => {
-    expect(slotKeyOf(SLOT)).toBe(groupKeyOf({ ...SLOT, grantedBits: "2" }));
+    expect(slotKeyOf(SLOT)).toBe(groupKeyOf({ ...SLOT }));
   });
 
   it.each(["AUTO_DEP", "AUTHORITY_ROOT", "BOOTSTRAP_SEED"] as const)(
@@ -1273,8 +1188,7 @@ describe("slotKeyOf / findSlotRecord（焦点槽位模型）", () => {
             reason: "detail-delete",
             summary: summaryOf(removed)
           })
-        ],
-        operations: OPS
+        ]
       });
       expect(findSlotRecord(view, slotOf(record))?.id).toBe(9001);
       expect(findSlotRecord(view, slotOf(autoDep))).toBeNull(); // AUTO_DEP 不进比对
@@ -1291,8 +1205,7 @@ describe("computePreset（BOOTSTRAP_SEED 种子授权：已勾选+锁定集，20
       op: { code: "VIEW", resourceTypeCode: "DATA" },
       records: applyDraftToRecords({
         baseline: [seed, manual],
-        changes: [],
-        operations: OPS
+        changes: []
       }).mains
     });
     expect(
@@ -1320,8 +1233,7 @@ describe("computePreset（BOOTSTRAP_SEED 种子授权：已勾选+锁定集，20
       op: { code: "VIEW", resourceTypeCode: "DATA" },
       records: applyDraftToRecords({
         baseline: [seedAll],
-        changes: [],
-        operations: OPS
+        changes: []
       }).mains
     });
     expect(preset.scopeMode).toBe("ALL");
@@ -1340,8 +1252,7 @@ describe("computePreset（BOOTSTRAP_SEED 种子授权：已勾选+锁定集，20
       op: { code: "VIEW", resourceTypeCode: "DATA" },
       records: applyDraftToRecords({
         baseline: [autoDep, manual],
-        changes: [],
-        operations: OPS
+        changes: []
       }).mains
     });
     expect(preset.seedTripleKeys.size).toBe(0);
@@ -1361,8 +1272,7 @@ describe("uncheckSlot（取消勾选 → suspended 暂存，§6.1）", () => {
     const state = createSlotDraftState([update]);
     const view = applyDraftToRecords({
       baseline: [existing],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     const next = uncheckSlot(state, { slot: slotOf(existing), view });
     expect(next.changes).toHaveLength(0); // update 草稿移出，不生成 remove
@@ -1395,8 +1305,7 @@ describe("uncheckSlot（取消勾选 → suspended 暂存，§6.1）", () => {
     const state = createSlotDraftState([]);
     const view = applyDraftToRecords({
       baseline: [collisionA, collisionB],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const afterA = uncheckSlot(state, { slot: slotOf(collisionA), view });
     const afterB = uncheckSlot(afterA, { slot: slotOf(collisionB), view });
@@ -1444,8 +1353,7 @@ describe("uncheckSlot（取消勾选 → suspended 暂存，§6.1）", () => {
     const state = createSlotDraftState([parentAdd, childAdd]);
     const view = applyDraftToRecords({
       baseline: [],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     const slot: FocusSlot = {
       resourceTypeCode: "DATA",
@@ -1474,8 +1382,7 @@ describe("uncheckSlot（取消勾选 → suspended 暂存，§6.1）", () => {
     };
     const view = applyDraftToRecords({
       baseline: [existing, other],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const next = uncheckSlot(state, { slot: slotOf(existing), view });
     expect(next.focusSlotKey).toBeNull(); // 焦点记录被取消 → 焦点清空
@@ -1503,14 +1410,12 @@ describe("resumeSlot（重新勾选恢复）", () => {
     };
     const view = applyDraftToRecords({
       baseline: [],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const next = resumeSlot(state, {
       slot: SLOT,
       view,
-      baseline: [],
-      operations: OPS
+      baseline: []
     });
     expect(next.changes).toHaveLength(1);
     expect(next.changes[0].kind).toBe("add");
@@ -1563,14 +1468,12 @@ describe("resumeSlot（重新勾选恢复）", () => {
     };
     const view = applyDraftToRecords({
       baseline: [],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const next = resumeSlot(state, {
       slot: SLOT,
       view,
-      baseline: [],
-      operations: OPS
+      baseline: []
     });
     expect(next.changes).toHaveLength(2);
     const add = next.changes[0] as AddChange;
@@ -1615,14 +1518,12 @@ describe("resumeSlot（重新勾选恢复）", () => {
     };
     const view = applyDraftToRecords({
       baseline: [existing],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const next = resumeSlot(state, {
       slot: slotOf(existing),
       view,
-      baseline: [existing],
-      operations: OPS
+      baseline: [existing]
     });
     // 子权限草稿恢复 + 属性差异 update
     expect(next.changes.map(c => c.changeId)).toContain(childAdd.changeId);
@@ -1646,14 +1547,12 @@ describe("resumeSlot（重新勾选恢复）", () => {
     const state = createSlotDraftState([remove]);
     const view = applyDraftToRecords({
       baseline: [existing],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     const next = resumeSlot(state, {
       slot: slotOf(existing),
       view,
-      baseline: [existing],
-      operations: OPS
+      baseline: [existing]
     });
     expect(next.changes).toHaveLength(0); // remove 撤销，无新变更
   });
@@ -1662,14 +1561,12 @@ describe("resumeSlot（重新勾选恢复）", () => {
     const state = createSlotDraftState([]);
     const view = applyDraftToRecords({
       baseline: [],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const next = resumeSlot(state, {
       slot: SLOT,
       view,
-      baseline: [],
-      operations: OPS
+      baseline: []
     });
     expect(next.changes).toHaveLength(1);
     const add = next.changes[0] as AddChange;
@@ -1683,8 +1580,7 @@ describe("applyFocusAttributes（设置区修改只作用于聚焦记录）", ()
     const existing = makeRecord({ id: 9001, canGrant: false });
     const view = applyDraftToRecords({
       baseline: [existing],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const next = applyFocusAttributes(createSlotDraftState([]), {
       slot: slotOf(existing),
@@ -1717,8 +1613,7 @@ describe("applyFocusAttributes（设置区修改只作用于聚焦记录）", ()
     const state = createSlotDraftState([add]);
     const view = applyDraftToRecords({
       baseline: [],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     const slot: FocusSlot = {
       resourceTypeCode: "DATA",
@@ -1742,8 +1637,7 @@ describe("applyFocusAttributes（设置区修改只作用于聚焦记录）", ()
   it("无 MANUAL 记录（未授权资源）→ 不生成变更（设置区只读默认值）", () => {
     const view = applyDraftToRecords({
       baseline: [],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const next = applyFocusAttributes(createSlotDraftState([]), {
       slot: SLOT,
@@ -1778,8 +1672,7 @@ describe("copySlotAttributes（显式复制，设计 §4 v3.1）", () => {
     const state = createSlotDraftState([staleUpdate]);
     const view = applyDraftToRecords({
       baseline: [source, target],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     const next = copySlotAttributes(state, {
       sourceSlot: slotOf(source),
@@ -1811,8 +1704,7 @@ describe("copySlotAttributes（显式复制，设计 §4 v3.1）", () => {
     const state = createSlotDraftState([targetAdd]);
     const view = applyDraftToRecords({
       baseline: [source],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     const next = copySlotAttributes(state, {
       sourceSlot: slotOf(source),
@@ -1837,8 +1729,7 @@ describe("copySlotAttributes（显式复制，设计 §4 v3.1）", () => {
     });
     const view = applyDraftToRecords({
       baseline: [source, sameAsSource],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const next = copySlotAttributes(createSlotDraftState([]), {
       sourceSlot: slotOf(source),
@@ -1929,14 +1820,12 @@ describe("评审修复回归（ALL 勾选 / add 恢复 / update 恢复去重 / �
     let state = createSlotDraftState([]);
     const view0 = applyDraftToRecords({
       baseline: [],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     state = resumeSlot(state, {
       slot: allSlot,
       view: view0,
-      baseline: [],
-      operations: OPS
+      baseline: []
     });
     expect(state.changes).toHaveLength(1);
     const add = state.changes[0] as AddChange;
@@ -1946,22 +1835,19 @@ describe("评审修复回归（ALL 勾选 / add 恢复 / update 恢复去重 / �
     // 取消 ALL → suspended（add 路径）
     const view1 = applyDraftToRecords({
       baseline: [],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     state = uncheckSlot(state, { slot: allSlot, view: view1 });
     expect(state.changes).toHaveLength(0);
     // 重新勾选 → 原样恢复（保留 changeId）
     const view2 = applyDraftToRecords({
       baseline: [],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     state = resumeSlot(state, {
       slot: allSlot,
       view: view2,
-      baseline: [],
-      operations: OPS
+      baseline: []
     });
     expect(state.changes).toHaveLength(1);
     expect(state.changes[0].kind).toBe("add");
@@ -2005,8 +1891,7 @@ describe("评审修复回归（ALL 勾选 / add 恢复 / update 恢复去重 / �
     // 取消 → addChange 完整保存 + 子权限移入 suspended
     const view1 = applyDraftToRecords({
       baseline: [],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     state = uncheckSlot(state, { slot, view: view1 });
     expect(state.changes).toHaveLength(0);
@@ -2016,14 +1901,12 @@ describe("评审修复回归（ALL 勾选 / add 恢复 / update 恢复去重 / �
     // 重新勾选 → add 原样放回（原 changeId）+ 子权限恢复（parentChangeId 无需重映射）
     const view2 = applyDraftToRecords({
       baseline: [],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     state = resumeSlot(state, {
       slot,
       view: view2,
-      baseline: [],
-      operations: OPS
+      baseline: []
     });
     expect(state.changes).toHaveLength(2);
     const restoredParent = state.changes.find(
@@ -2057,8 +1940,7 @@ describe("评审修复回归（ALL 勾选 / add 恢复 / update 恢复去重 / �
     // 取消：主记录自身 update 丢弃，不入 childChanges（后者仅子权限变更）
     const view1 = applyDraftToRecords({
       baseline: [existing],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     state = uncheckSlot(state, { slot: slotOf(existing), view: view1 });
     expect(state.changes).toHaveLength(0);
@@ -2068,14 +1950,12 @@ describe("评审修复回归（ALL 勾选 / add 恢复 / update 恢复去重 / �
     // 重新勾选：相对 baseline 重建恰好一条 update
     const view2 = applyDraftToRecords({
       baseline: [existing],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     state = resumeSlot(state, {
       slot: slotOf(existing),
       view: view2,
-      baseline: [existing],
-      operations: OPS
+      baseline: [existing]
     });
     const updates = state.changes.filter(c => c.kind === "update") as Array<
       Extract<DraftChange, { kind: "update" }>
@@ -2088,20 +1968,17 @@ describe("评审修复回归（ALL 勾选 / add 恢复 / update 恢复去重 / �
     const noMod = createSlotDraftState([]);
     const view3 = applyDraftToRecords({
       baseline: [existing],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const unmod = uncheckSlot(noMod, { slot: slotOf(existing), view: view3 });
     const view4 = applyDraftToRecords({
       baseline: [existing],
-      changes: unmod.changes,
-      operations: OPS
+      changes: unmod.changes
     });
     const resumed = resumeSlot(unmod, {
       slot: slotOf(existing),
       view: view4,
-      baseline: [existing],
-      operations: OPS
+      baseline: [existing]
     });
     expect(resumed.changes).toHaveLength(0);
   });
@@ -2130,8 +2007,7 @@ describe("评审修复回归（ALL 勾选 / add 恢复 / update 恢复去重 / �
     const state = createSlotDraftState([firstUpdate]);
     const view = applyDraftToRecords({
       baseline: [source, target],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     const next = copySlotAttributes(state, {
       sourceSlot: slotOf(source),
@@ -2361,8 +2237,7 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
     const state = createSlotDraftState([edited]);
     const view = applyDraftToRecords({
       baseline: [baseline],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     const slot: FocusSlot = {
       resourceTypeCode: "DATA",
@@ -2374,14 +2249,12 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
     const unchecked = uncheckSlot(state, { slot, view });
     const resumedView = applyDraftToRecords({
       baseline: [baseline],
-      changes: unchecked.changes,
-      operations: OPS
+      changes: unchecked.changes
     });
     const resumed = resumeSlot(unchecked, {
       slot,
       view: resumedView,
-      baseline: [baseline],
-      operations: OPS
+      baseline: [baseline]
     });
     const update = resumed.changes.find(c => c.kind === "update");
     expect(update).toBeDefined();
@@ -2412,8 +2285,7 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
     const state = createSlotDraftState([add]);
     const view = applyDraftToRecords({
       baseline: [],
-      changes: state.changes,
-      operations: OPS
+      changes: state.changes
     });
     const slot: FocusSlot = {
       resourceTypeCode: "DATA",
@@ -2444,8 +2316,7 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
     const state = createSlotDraftState([]);
     const view = applyDraftToRecords({
       baseline: [source, target],
-      changes: [],
-      operations: OPS
+      changes: []
     });
     const sourceSlot: FocusSlot = {
       resourceTypeCode: "DATA",

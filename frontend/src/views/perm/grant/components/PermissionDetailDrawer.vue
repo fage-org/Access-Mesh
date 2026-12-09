@@ -27,8 +27,6 @@ const props = defineProps<{
   records: EffectiveRecord[];
   childrenProvider: (record: EffectiveRecord) => EffectiveRecord[];
   conditions: ConditionResp[];
-  /** 组合位未定义位（只读防御性展示）。 */
-  undefinedBitsByRecord: Map<number, string>;
 }>();
 
 const emit = defineEmits<{
@@ -175,9 +173,6 @@ function handleClose() {
                 <span v-if="record.createdAt"
                   >创建：{{ record.createdAt }}</span
                 >
-                <span v-if="undefinedBitsByRecord.get(record.id)">
-                  未定义位：{{ undefinedBitsByRecord.get(record.id) }}
-                </span>
               </div>
               <div
                 v-if="!!GRANT_SOURCE_READONLY_HINTS[record.grantSource]"

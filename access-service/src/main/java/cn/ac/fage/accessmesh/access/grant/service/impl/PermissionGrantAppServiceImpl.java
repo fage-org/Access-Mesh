@@ -160,11 +160,12 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
     }
 
     /**
-     * 授撤影响预览（T-PERM-073，契约 §11.4.1）。
-     * <p>门禁/角色有效性与保存同源（ROLE:MANAGE + 启用角色）；计算经
-     * {@link AutoGrantInsightDomainService#previewGrantPlan}（纯准备 + 三次共享推导）。
-     * REPEATABLE_READ 只读事务提供单次一致视图；预览不取写锁、不写任何数据——
-     * 预览仅供参考（advisory），保存按最新事实重算（M5 定案）。</p>
+     * 授撤影响预览（T-PERM-073，契约 §11.4.1；T-ACCESS-174 预览请求解耦 + 生效集合段）。
+     * <p>门禁分档（2026-12-09 拍板）：空 plan 为纯读形态（授权矩阵生效视图），放行 ROLE:VIEW；
+     * 携带计划变更保持 ROLE:MANAGE 与保存同源。角色启用校验两种形态同口径（授权页主体树仅启用
+     * 角色，停用角色不可达）。计算经 {@link AutoGrantInsightDomainService#previewGrantPlan}
+     * （纯准备 + 三次共享推导 + 生效集合投影）。REPEATABLE_READ 只读事务提供单次一致视图；
+     * 预览不取写锁、不写任何数据——预览仅供参考（advisory），保存按最新事实重算（M5 定案）。</p>
      */
     @Override
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
@@ -175,9 +176,12 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
             throw biz(AccessErrorCode.ROLE_NOT_FOUND);
         }
         Long operatorId = OperatorContext.getOperatorId();
+        // 空 plan（纯读形态，矩阵生效视图）放行 ROLE:VIEW；携带计划变更保持 ROLE:MANAGE（T-ACCESS-174）
+        String gateOperation = req.request().hasPlanChanges()
+            ? OperationCode.MANAGE : OperationCode.VIEW;
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.ROLE,
-            String.valueOf(roleId), OperationCode.MANAGE)) {
-            throw new SecurityException("Permission denied: MANAGE on ROLE:" + roleId);
+            String.valueOf(roleId), gateOperation)) {
+            throw new SecurityException("Permission denied: " + gateOperation + " on ROLE:" + roleId);
         }
         AbstractRole role = subjectDomainService.selectValidRoleById(tenantId, roleId);
         if (role == null) {
@@ -187,7 +191,8 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
             throw biz(AccessErrorCode.ROLE_DISABLED);
         }
         return autoGrantInsightDomainService.previewGrantPlan(tenantId, operatorId, roleId,
-            req.request().domainCode(), req.request().plan(), req.resolvedMaxItems());
+            req.request().domainCode(), req.request().plan(), req.resolvedMaxItems(),
+            req.resolvedEffectiveResourceTypeCode(), req.resolvedIncludeImpact(), req.resolvedIncludeEffective());
     }
 
     /**

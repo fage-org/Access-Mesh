@@ -35,6 +35,7 @@ const MATRIX_TYPE = "DATA";
 function makeRecord(id: number): RolePermissionItem {
   return {
     id,
+    operationPermissionId: 9000 + id,
     resourceTypeCode: "DATA",
     resourceCode: `data:r${id}`,
     codeType: "default",
@@ -45,7 +46,6 @@ function makeRecord(id: number): RolePermissionItem {
     scopeMode: "INSTANCE",
     dependOn: null,
     grantSource: "MANUAL",
-    grantedBits: "2",
     createdAt: "2026-08-01T10:00:00",
     childCount: 0
   };

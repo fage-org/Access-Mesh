@@ -22,6 +22,7 @@ const refreshCapabilityMock = vi.fn();
 const confirmDiscardMock = vi.fn();
 const sessionEndedMock = vi.fn(() => false);
 const applyGrantPlanMock = vi.fn();
+const previewGrantPlanMock = vi.fn();
 const leaveCallbacks: Array<() => Promise<boolean>> = [];
 const unmountCallbacks: Array<() => void> = [];
 let draftOwner: { tenantId: string; userId: string } | null = null;
@@ -80,13 +81,15 @@ vi.mock("@/api/permission-grant", async () => ({
     "@/api/permission-grant"
   )),
   getRolePermissionList: vi.fn(),
-  applyGrantPlan: (...args: unknown[]) => applyGrantPlanMock(...args)
+  applyGrantPlan: (...args: unknown[]) => applyGrantPlanMock(...args),
+  previewGrantPlan: (...args: unknown[]) => previewGrantPlanMock(...args)
 }));
 
 import { ref } from "vue";
 import { PERMISSION_GRANT_PERMS } from "./perms";
 import { usePermissionGrant } from "./hook";
 import { buildAddChange, buildSummary, buildUpdateChange } from "./grant-plan";
+import { instanceRowKey } from "./effective-view";
 
 /** SecurityException 经 GlobalExceptionHandler 映射：HTTP 403 + R code=403 */
 function axios403() {
@@ -556,12 +559,12 @@ describe("授权草稿会话恢复", () => {
       codeType: "default",
       resourceName: "数据301",
       operationCode: "VIEW",
+      operationPermissionId: 9001,
       canGrant: true,
       conditionCode: null,
       scopeMode: "INSTANCE" as const,
       dependOn: null,
       grantSource: "MANUAL" as const,
-      grantedBits: "2",
       createdAt: "2026-08-01T10:00:00",
       childCount: 0
     };
@@ -719,6 +722,440 @@ describe("授权草稿会话恢复", () => {
       expect.stringContaining("已加载最新授权"),
       { type: "error" }
     );
+    unmountCallbacks.at(-1)!();
+  });
+});
+
+describe("生效视图预览刷新链路（T-ACCESS-174：后端单一权威 + 草稿触发 + 乱序守卫）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("sessionStorage", {
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(),
+      removeItem: vi.fn()
+    });
+    vi.stubGlobal("localStorage", { getItem: vi.fn(), setItem: vi.fn() });
+    vi.stubGlobal("window", {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    });
+    setActivePinia(createPinia());
+    draftOwner = null;
+    sessionEndedMock.mockReturnValue(false);
+    hasPermsMock.mockReturnValue(true);
+    getTypeDefList.mockResolvedValue({ items: [] });
+    getResourceTree.mockResolvedValue({ items: [] });
+    getOperationList.mockResolvedValue({ items: [] });
+    getConditionList.mockResolvedValue({ items: [] });
+    leaveCallbacks.length = 0;
+    unmountCallbacks.length = 0;
+    routeMock.query = {};
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const context = {
+    domainCode: null,
+    roleTypeCode: "BASIC_ROLE",
+    roleExternalId: "role-7",
+    displayName: "角色 7"
+  };
+  const NONE_COND = {
+    kind: "NONE" as const,
+    conditionId: null,
+    conditionCode: null,
+    requestItemRef: null
+  };
+
+  function effSource(
+    partial: Partial<
+      import("@/api/permission-grant").PreviewEffectiveSource
+    > = {}
+  ): import("@/api/permission-grant").PreviewEffectiveSource {
+    return {
+      seed: { permissionId: 1, requestItemRef: null },
+      grantSource: "MANUAL",
+      inheritedFrom: null,
+      viaOperationCode: null,
+      conditionRef: { ...NONE_COND },
+      canGrant: false,
+      createdAt: "2026-12-09T10:00:00",
+      childCount: 0,
+      ...partial
+    };
+  }
+
+  function effElement(
+    resourceCode: string,
+    opCode: string,
+    sources: import("@/api/permission-grant").PreviewEffectiveSource[]
+  ): import("@/api/permission-grant").PreviewEffectiveElement {
+    return {
+      target: {
+        resourceTypeCode: "DATA",
+        resourceCode,
+        codeType: "default"
+      },
+      scopeAll: false,
+      operationCode: opCode,
+      sources
+    };
+  }
+
+  function previewResp(
+    effective: import("@/api/permission-grant").PreviewEffectiveElement[],
+    extra: Partial<import("@/api/permission-grant").GrantPlanPreviewResp> = {}
+  ): import("@/api/permission-grant").GrantPlanPreviewResp {
+    return {
+      advisory: true,
+      viewedAt: "2026-12-09T00:00:00",
+      removed: [],
+      added: [],
+      retained: [],
+      removedTotal: 0,
+      addedTotal: 0,
+      retainedTotal: 0,
+      totalCount: effective.length,
+      truncated: false,
+      driftDetected: false,
+      effective,
+      effectiveTotal: effective.length,
+      effectiveTruncated: false,
+      ...extra
+    };
+  }
+
+  function addChangeFor(code: string) {
+    const recordKey = {
+      resourceTypeCode: "DATA",
+      resourceCode: code,
+      codeType: "default",
+      operationCode: "VIEW",
+      scopeMode: "INSTANCE" as const,
+      conditionCode: null,
+      canGrant: false
+    };
+    return buildAddChange({
+      recordKey,
+      summary: buildSummary({ recordKey, resourceLabel: `数据-${code}` })
+    });
+  }
+
+  async function loadedHook() {
+    const api = await import("@/api/permission-grant");
+    vi.mocked(api.getRolePermissionList).mockResolvedValue({
+      items: [],
+      grantVersion: 0
+    });
+    previewGrantPlanMock.mockResolvedValue(
+      previewResp([effElement("one", "VIEW", [effSource()])])
+    );
+    const hook = usePermissionGrant();
+    hook.typeCandidates.value = [{ typeCode: "DATA", sortOrder: 0 } as any];
+    await hook.handleSelectSubject(context);
+    return hook;
+  }
+
+  it("主体切换加载基线生效视图：空 plan 纯读形状 + maxItems 预算，元素落入矩阵", async () => {
+    const hook = await loadedHook();
+    expect(previewGrantPlanMock).toHaveBeenCalledTimes(1);
+    expect(previewGrantPlanMock).toHaveBeenCalledWith({
+      request: {
+        domainCode: null,
+        roleTypeCode: "BASIC_ROLE",
+        roleExternalId: "role-7",
+        plan: { creates: [], updates: [], removes: [] }
+      },
+      maxItems: 2000,
+      effectiveResourceTypeCode: "DATA",
+      includeImpact: false,
+      includeEffective: true
+    });
+    const cell = hook.sourceChain.value.cells.get(
+      instanceRowKey("DATA", "one", "default")
+    );
+    expect(cell?.get("VIEW")?.sources).toHaveLength(1);
+    expect(hook.effectiveTruncated.value).toBe(false);
+    unmountCallbacks.at(-1)!();
+  });
+
+  it("草稿变化触发草稿预览并携带 plan；撤销清空后回落基线且不发新请求", async () => {
+    const hook = await loadedHook();
+    previewGrantPlanMock.mockResolvedValue(
+      previewResp([
+        effElement("one", "VIEW", [effSource()]),
+        effElement("two", "VIEW", [
+          effSource({
+            seed: { permissionId: null, requestItemRef: "creates[0]" },
+            createdAt: null
+          })
+        ])
+      ])
+    );
+    hook.grantStore.applyChanges([addChangeFor("two")]);
+    await flush();
+    expect(previewGrantPlanMock).toHaveBeenCalledTimes(2);
+    // buildGrantPlan 稀疏输出：空列表省略键
+    const plan = previewGrantPlanMock.mock.calls[1][0].request.plan;
+    expect(plan.removes ?? []).toEqual([]);
+    expect(plan.updates ?? []).toEqual([]);
+    expect(plan.creates).toHaveLength(1);
+    // 计划新建来源落入草稿态矩阵并标 add（绿）
+    const draftCell = hook.sourceChain.value.cells.get(
+      instanceRowKey("DATA", "two", "default")
+    );
+    expect(draftCell?.get("VIEW")?.sources[0].mark).toBe("add");
+    // 撤销全部：changes 清空 → live 回落 baseline（本地），不再发预览请求
+    hook.grantStore.revertAll();
+    await flush();
+    expect(previewGrantPlanMock).toHaveBeenCalledTimes(2);
+    expect(
+      hook.sourceChain.value.cells.get(instanceRowKey("DATA", "two", "default"))
+    ).toBeUndefined();
+    unmountCallbacks.at(-1)!();
+  });
+
+  it("乱序守卫：旧草稿预览响应晚归被丢弃，不覆盖新结果（token 代际）", async () => {
+    const hook = await loadedHook();
+    const stale =
+      defer<import("@/api/permission-grant").GrantPlanPreviewResp>();
+    previewGrantPlanMock.mockImplementationOnce(() => stale.promise);
+    hook.grantStore.applyChanges([addChangeFor("stale")]);
+    await flush(); // 旧请求在途
+    previewGrantPlanMock.mockResolvedValueOnce(
+      previewResp([effElement("fresh", "VIEW", [effSource()])])
+    );
+    hook.grantStore.applyChanges([addChangeFor("fresh")]);
+    await flush(); // 新请求已完成
+    expect(
+      hook.sourceChain.value.cells.get(
+        instanceRowKey("DATA", "fresh", "default")
+      )
+    ).toBeDefined();
+    stale.resolve(previewResp([effElement("stale", "VIEW", [effSource()])]));
+    await flush(); // 旧响应晚归 → token 过期被丢弃
+    expect(
+      hook.sourceChain.value.cells.get(
+        instanceRowKey("DATA", "stale", "default")
+      )
+    ).toBeUndefined();
+    unmountCallbacks.at(-1)!();
+  });
+
+  it("20082 冲突重定基后草稿态生效视图显式刷新（原地重定基不触发 watcher，旧实现缺草稿预览必红）", async () => {
+    const api = await import("@/api/permission-grant");
+    const { RequestError } = await import("@/api/_envelope");
+    vi.mocked(api.getRolePermissionList)
+      .mockResolvedValueOnce({ items: [], grantVersion: 1 })
+      .mockResolvedValueOnce({ items: [], grantVersion: 2 });
+    const baseline = previewResp([effElement("one", "VIEW", [effSource()])]);
+    const draft = previewResp([
+      effElement("one", "VIEW", [effSource()]),
+      effElement("two", "VIEW", [
+        effSource({
+          seed: { permissionId: null, requestItemRef: "creates[0]" },
+          createdAt: null
+        })
+      ])
+    ]);
+    // 调用序：1 基线 → 2 草稿 → 3 重定基（空 plan）→ 4 草稿重算（带 plan）
+    previewGrantPlanMock
+      .mockResolvedValueOnce(baseline)
+      .mockResolvedValueOnce(draft)
+      .mockResolvedValueOnce(baseline)
+      .mockResolvedValueOnce(draft);
+    applyGrantPlanMock.mockRejectedValueOnce(
+      new RequestError("角色授权已被他人修改，请刷新后重试", {
+        kind: "business",
+        appCode: 20082
+      })
+    );
+    const hook = usePermissionGrant();
+    hook.typeCandidates.value = [{ typeCode: "DATA", sortOrder: 0 } as any];
+    await hook.handleSelectSubject(context);
+    // 1 基线（空 plan）→ 2 草稿（带 plan）
+    hook.grantStore.applyChanges([addChangeFor("two")]);
+    await flush();
+    expect(previewGrantPlanMock).toHaveBeenCalledTimes(2);
+    await hook.handleSaveAll();
+    expect(previewGrantPlanMock).toHaveBeenCalledTimes(4); // 3 重定基（空 plan）+ 4 草稿重算（带 plan）
+    const calls = previewGrantPlanMock.mock.calls;
+    expect(calls[2][0].request.plan.creates ?? []).toHaveLength(0);
+    expect(calls[3][0].request.plan.creates).toHaveLength(1);
+    // 重定基后的草稿态矩阵仍含计划新建来源（live 已按新基线重算）
+    expect(
+      hook.sourceChain.value.cells.get(instanceRowKey("DATA", "two", "default"))
+    ).toBeDefined();
+    unmountCallbacks.at(-1)!();
+  });
+
+  it("恢复草稿后草稿态生效视图按新基线重算（watcher 先发被共享令牌丢弃，旧实现缺尾部重算必红）", async () => {
+    const entries = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => entries.set(key, value),
+      removeItem: (key: string) => entries.delete(key)
+    });
+    draftOwner = { tenantId: "1", userId: "7" };
+    confirmDiscardMock.mockResolvedValue("confirm");
+    const api = await import("@/api/permission-grant");
+    vi.mocked(api.getRolePermissionList).mockResolvedValue({
+      items: [],
+      grantVersion: 0
+    });
+    const baseline = previewResp([effElement("one", "VIEW", [effSource()])]);
+    const draft = previewResp([
+      effElement("one", "VIEW", [effSource()]),
+      effElement("two", "VIEW", [
+        effSource({
+          seed: { permissionId: null, requestItemRef: "creates[0]" },
+          createdAt: null
+        })
+      ])
+    ]);
+    // 按请求形状应答（与 watcher/reload 先后顺序解耦）：带 creates → 草稿态，否则基线
+    previewGrantPlanMock.mockImplementation(
+      async (req: { request: { plan: { creates?: unknown[] } } }) =>
+        (req.request.plan.creates?.length ?? 0) > 0 ? draft : baseline
+    );
+    // 第一会话：装载并落一条草稿
+    const first = usePermissionGrant();
+    first.typeCandidates.value = [{ typeCode: "DATA", sortOrder: 0 } as any];
+    await first.handleSelectSubject(context);
+    first.grantStore.applyChanges([addChangeFor("two")]);
+    await flush();
+    expect(entries.size).toBe(1);
+    unmountCallbacks.at(-1)!();
+    // 第二会话：恢复草稿 → 草稿态必须按新基线重算（计划新建格标 add）
+    setActivePinia(createPinia());
+    const reopened = usePermissionGrant();
+    reopened.typeCandidates.value = [{ typeCode: "DATA", sortOrder: 0 } as any];
+    await reopened.handleSelectSubject(context);
+    expect(confirmDiscardMock).toHaveBeenCalledWith(
+      expect.stringContaining("恢复"),
+      expect.any(String),
+      expect.any(Object)
+    );
+    const cell = reopened.sourceChain.value.cells.get(
+      instanceRowKey("DATA", "two", "default")
+    );
+    expect(cell?.get("VIEW")?.sources[0].mark).toBe("add");
+    unmountCallbacks.at(-1)!();
+  });
+
+  it("主体切换后基线预览失败：矩阵为空态而非旧主体生效视图（旧实现残留上一角色来源必红）", async () => {
+    const hook = await loadedHook();
+    expect(
+      hook.sourceChain.value.cells.get(instanceRowKey("DATA", "one", "default"))
+    ).toBeDefined();
+    previewGrantPlanMock.mockRejectedValueOnce(axios403());
+    const contextB = { ...context, roleExternalId: "role-8" };
+    await hook.handleSelectSubject(contextB);
+    expect(messageMock).toHaveBeenCalledWith(
+      "Request failed with status code 403",
+      { type: "error" }
+    );
+    expect(hook.sourceChain.value.cells.size).toBe(0);
+    unmountCallbacks.at(-1)!();
+  });
+
+  it("草稿预览失败保留旧视图并提示（降权边界 403 同通道）", async () => {
+    const hook = await loadedHook();
+    previewGrantPlanMock.mockRejectedValueOnce(axios403());
+    hook.grantStore.applyChanges([addChangeFor("two")]);
+    await flush();
+    // previewGrantPlan 直 mock：异常原样穿透（真实链路由 http 拦截器换成 R message）
+    expect(messageMock).toHaveBeenCalledWith(
+      "Request failed with status code 403",
+      { type: "error" }
+    );
+    // 矩阵保留基线视图，未被失败响应清空
+    expect(
+      hook.sourceChain.value.cells.get(instanceRowKey("DATA", "one", "default"))
+    ).toBeDefined();
+    unmountCallbacks.at(-1)!();
+  });
+
+  it("在途草稿预览期间放弃全部：作废在途令牌，迟到响应不得写回幽灵绿格（评审 P1）", async () => {
+    const hook = await loadedHook();
+    const pendingDraft =
+      defer<import("@/api/permission-grant").GrantPlanPreviewResp>();
+    previewGrantPlanMock.mockImplementationOnce(() => pendingDraft.promise);
+    hook.grantStore.applyChanges([addChangeFor("ghost")]);
+    await flush(); // 草稿预览请求已在途
+    hook.grantStore.revertAll();
+    await flush(); // 放弃全部 → 回落基线并递增令牌
+    pendingDraft.resolve(
+      previewResp([
+        effElement("one", "VIEW", [effSource()]),
+        effElement("ghost", "VIEW", [
+          effSource({
+            seed: { permissionId: null, requestItemRef: "creates[0]" },
+            createdAt: null
+          })
+        ])
+      ])
+    );
+    await flush();
+    expect(
+      hook.sourceChain.value.cells.get(
+        instanceRowKey("DATA", "ghost", "default")
+      )
+    ).toBeUndefined();
+    unmountCallbacks.at(-1)!();
+  });
+
+  it("基线截断而草稿态未截断：对外 effectiveTruncated 保持 true，与红标禁用口径一致（评审 P2）", async () => {
+    const api = await import("@/api/permission-grant");
+    vi.mocked(api.getRolePermissionList).mockResolvedValue({
+      items: [],
+      grantVersion: 0
+    });
+    previewGrantPlanMock
+      .mockResolvedValueOnce(
+        previewResp([effElement("one", "VIEW", [effSource()])], {
+          effectiveTruncated: true
+        })
+      )
+      .mockResolvedValueOnce(
+        previewResp([], {
+          effectiveTruncated: false
+        })
+      );
+    const hook = usePermissionGrant();
+    hook.typeCandidates.value = [{ typeCode: "DATA", sortOrder: 0 } as any];
+    await hook.handleSelectSubject(context);
+    expect(hook.effectiveTruncated.value).toBe(true);
+    hook.grantStore.applyChanges([addChangeFor("two")]);
+    await flush();
+    // 即使草稿侧未截断，基线侧曾截断 → 对外告警仍保持 true 且禁止误标红
+    expect(hook.effectiveTruncated.value).toBe(true);
+    expect(
+      hook.sourceChain.value.cells.get(instanceRowKey("DATA", "one", "default"))
+    ).toBeUndefined();
+    unmountCallbacks.at(-1)!();
+  });
+
+  it("主体被删清空（clearSubject）：同步清空生效视图并作废在途预览（评审 P1）", async () => {
+    const hook = await loadedHook();
+    const pendingDraft =
+      defer<import("@/api/permission-grant").GrantPlanPreviewResp>();
+    previewGrantPlanMock.mockImplementationOnce(() => pendingDraft.promise);
+    hook.grantStore.applyChanges([addChangeFor("ghost")]);
+    await flush();
+    hook.subjectTreeRef.value = {
+      loadTree: vi.fn(async () => {}),
+      findNode: vi.fn(() => null),
+      preselect: vi.fn()
+    };
+    await hook.refreshAndPreset();
+    expect(hook.sourceChain.value.cells.size).toBe(0);
+    pendingDraft.resolve(
+      previewResp([effElement("ghost", "VIEW", [effSource()])])
+    );
+    await flush();
+    expect(hook.sourceChain.value.cells.size).toBe(0);
     unmountCallbacks.at(-1)!();
   });
 });

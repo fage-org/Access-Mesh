@@ -19,21 +19,18 @@ import {
   GRANT_SOURCE_READONLY_HINTS
 } from "@/api/permission-grant";
 import { computed } from "vue";
-import type { CellSource } from "../utils/source-chain";
+import type { CellSource } from "../utils/effective-view";
 import {
   aggregatePermissionIcon,
   cellBackgroundMark,
   childPermissionCountOf,
-  splitSourcesByDraft,
-  type SourceDraftMark
+  splitSourcesByDraft
 } from "../utils/cell-visual";
 import ChildPermissionIndicator from "./ChildPermissionIndicator.vue";
 import PermissionGlyph from "./PermissionGlyph.vue";
 
 const props = defineProps<{
   sources: CellSource[];
-  /** 草稿 diff 标记（add/update/remove → changeId）；MatrixCell 自行拆分为有效/被撤销两侧 */
-  markInfo: Map<number, SourceDraftMark>;
   /** 页面能力（view 态本格点击仍 emit select，由页面层 openGrantDialog 派生 capability 兜底拒绝） */
   capability: "edit" | "view";
 }>();
@@ -42,10 +39,8 @@ const emit = defineEmits<{
   (e: "select"): void;
 }>();
 
-/** 有效来源（add/update/未标记）与被撤销来源（remove 标记）拆分 */
-const split = computed(() =>
-  splitSourcesByDraft(props.sources, props.markInfo)
-);
+/** 有效来源（add/update/未标记）与被撤销来源（remove 标记）拆分（标记内置于来源） */
+const split = computed(() => splitSourcesByDraft(props.sources));
 const current = computed(() => split.value.current);
 const updated = computed(() => split.value.updated);
 const removed = computed(() => split.value.removed);
@@ -83,9 +78,7 @@ const childPermissionTitle = computed(() => {
  * 单元格 diff 背景仅表达 add/partial-add；update/remove 由同形异色图标表达。
  * 评审 P2-1：基于有效侧标记独立计算——撤销与新增混合时新增背景不被 remove 吞掉。
  */
-const backgroundMark = computed(() =>
-  cellBackgroundMark(props.sources, props.markInfo)
-);
+const backgroundMark = computed(() => cellBackgroundMark(props.sources));
 
 function groupTitle(
   sources: CellSource[],
@@ -141,12 +134,24 @@ function sourceLabel(s: CellSource): string {
   if (s.opInheritFromCode) {
     parts.push(`操作继承自 ${s.opInheritFromCode}`);
   }
-  if (s.combinationBit) parts.push("组合位");
   return parts.join("；") || "直接授权";
 }
 
 function isDirect(s: CellSource): boolean {
   return s.nodeInheritFromCode == null && s.opInheritFromCode == null;
+}
+
+/** 条件展示：EXISTING=条件编码 / PREVIEW_INLINE=草稿内联（未落库） / NONE=无 */
+function conditionLabel(s: CellSource): string {
+  if (s.conditionRef.kind === "EXISTING") {
+    return (
+      s.conditionRef.conditionCode ?? `条件 #${s.conditionRef.conditionId}`
+    );
+  }
+  if (s.conditionRef.kind === "PREVIEW_INLINE") {
+    return `内联条件（草稿 ${s.conditionRef.requestItemRef ?? ""}）`;
+  }
+  return "无";
 }
 
 function handleClick() {
@@ -215,8 +220,8 @@ function handleClick() {
         <!-- 悬浮详情：完整来源链（条件/范围/canGrant/子权限/创建时间/自动补全/授权根标注） -->
         <div class="cell-detail">
           <div
-            v-for="s in sources"
-            :key="s.recordId"
+            v-for="(s, index) in sources"
+            :key="s.identity + '-' + index"
             class="source-item"
             :class="{
               'auto-dep': !!GRANT_SOURCE_READONLY_HINTS[s.grantSource]
@@ -232,7 +237,7 @@ function handleClick() {
               </el-tag>
               <span>{{ sourceLabel(s) }}</span>
               <el-tag
-                v-if="markInfo.get(s.recordId)?.mark === 'remove'"
+                v-if="s.mark === 'remove'"
                 size="small"
                 type="danger"
                 effect="plain"
@@ -241,18 +246,14 @@ function handleClick() {
               </el-tag>
             </div>
             <div class="source-meta">
-              <span
-                >条件：{{
-                  s.conditionCode ??
-                  (s.inlineCondition != null
-                    ? `内联:${s.inlineCondition.name}`
-                    : "无")
-                }}</span
-              >
+              <span>条件：{{ conditionLabel(s) }}</span>
               <span>范围：{{ s.scopeMode === "ALL" ? "全量" : "实例" }}</span>
               <span>可转授：{{ s.canGrant ? "是" : "否" }}</span>
               <span v-if="s.childCount > 0">子权限：{{ s.childCount }}</span>
               <span v-if="s.createdAt">创建：{{ s.createdAt }}</span>
+              <span v-if="s.requestItemRef"
+                >草稿条目：{{ s.requestItemRef }}</span
+              >
             </div>
             <div
               v-if="!!GRANT_SOURCE_READONLY_HINTS[s.grantSource]"

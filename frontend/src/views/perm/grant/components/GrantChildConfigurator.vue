@@ -24,10 +24,7 @@ import {
   normalizeChildGrantKey,
   type EffectiveRecord
 } from "../utils/grant-plan";
-import {
-  mergeOperationsForType,
-  type OperationDefInput
-} from "../utils/source-chain";
+import type { OperationDef } from "../utils/types";
 
 defineOptions({ name: "GrantChildConfigurator" });
 
@@ -37,7 +34,7 @@ const props = defineProps<{
   /** 目标角色业务键（sub-perm-allowed-types 门禁定位用；domainCode 恒 null） */
   subjectKey: { roleTypeCode: string; roleExternalId: string };
   childrenProvider: (record: EffectiveRecord) => EffectiveRecord[];
-  operations: OperationDefInput[];
+  operations: OperationDef[];
   resourceForest: ResourceTreeNode[];
   resourceTypes: TypeDefResp[];
 }>();
@@ -67,7 +64,7 @@ function parentLabel(parent: EffectiveRecord): string {
     parent.resourceName ??
     parent.resourceCode ??
     `全部资源（${parent.resourceTypeCode}）`;
-  return `${resource} · ${parent.operationCode ?? "组合位"} · ${parent.conditionCode ?? "无条件"}`;
+  return `${resource} · ${parent.operationCode ?? "未知操作"} · ${parent.conditionCode ?? "无条件"}`;
 }
 
 const childList = computed(() => props.childrenProvider(props.parent));
@@ -135,11 +132,14 @@ const selectableTypes = computed(() => {
 const operationOptions = computed<OpOption[]>(() => {
   const typeCode = selectedResourceType.value;
   if (!typeCode) return [];
-  return mergeOperationsForType(props.operations, typeCode).map(operation => ({
-    key: `${typeCode}:${operation.code}`,
-    code: operation.code,
-    name: operation.name
-  }));
+  // 当前类型操作集（类型过滤；列序随 operationDefs 已按 id 升序）
+  return props.operations
+    .filter(operation => operation.resourceTypeCode === typeCode)
+    .map(operation => ({
+      key: `${typeCode}:${operation.code}`,
+      code: operation.code,
+      name: operation.name
+    }));
 });
 
 const selectedOpKey = ref<string | null>(null);

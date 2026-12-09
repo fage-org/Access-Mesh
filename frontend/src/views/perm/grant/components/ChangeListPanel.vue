@@ -50,7 +50,7 @@ const addGroups = computed<AddGroup[]>(() => {
     return {
       key: changeGroupKey(first.summary),
       items,
-      label: `${first.summary.operationCode ?? "组合位"} · ${condition} · ${items.length} 个资源`
+      label: `${first.summary.operationCode ?? "未知操作"} · ${condition} · ${items.length} 个资源`
     };
   });
 });

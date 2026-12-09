@@ -29,7 +29,7 @@ export function encodeKeyTuple(...parts: KeySegment[]): string {
 
 /**
  * 授权直接键（五段）：resourceTypeCode + resourceCode + codeType + operationKey + scopeMode。
- * operationKey = operationCode ?? `bits:${grantedBits}`（组合位记录以位串为键）。
+ * operationKey = operationCode（一行一操作，T-ACCESS-172 起组合位概念退役）。
  */
 export function grantTupleKey(input: {
   resourceTypeCode: string;

@@ -36,10 +36,11 @@ acceptance:
   - "阶段二关键准出行为联检均有实跑通过证据：结构化类型与 `resource_type_relation`/`biz_domain_resource_type`、`ProjectionCleanupDomainService`/`ResourceDeletionDomainService`、`role_grant_version` 乐观锁与全改权递增、操作 DAG 传递覆盖与三执行器引擎、`preview-grant-plan` 有效操作/来源链、Google CEL 公共与内联条件及 Gateway 显式 `conditionKind` 协议。"
   - "确认本机 9100 端口空闲后，根目录执行 `mvn clean install -DskipTests` 与完整回归 `mvn test -T 1C`（不带 `-DskipE2E` 与 `-DskipHeavyIT`，整文件落盘），全模块测试、容器组与 E2E 全部 0 失败 0 跳过；前端执行 `pnpm typecheck`、`pnpm lint:check`、`pnpm test`、`pnpm contracts:check`、`pnpm build` 全通过。"
   - "阶段二受影响的权威设计文档、契约总册、技能双副本（`permission-query-pipeline`、`accessmesh-patterns`）、`.claude/rules/permission-coding-standards.md`、`AGENTS.md` 与 `docs/tasks/README.md` 完成回写与本地双轨核对，无悬空链接与轮次词残留。"
+  - "操作覆盖传播跨服务 E2E 通过（T-ACCESS-174 移交）：仅持覆盖方授权的主体，经 `operation-permission/implication/add` 新增蕴含边后，对被覆盖操作的鉴权由拒绝变为放行；经 `implication/remove` 移除后恢复拒绝。"
 design_writeback:
   required: true
   status: pending
-last_updated: 2026-12-08
+last_updated: 2026-12-09
 ---
 
 ## 背景
@@ -50,6 +51,7 @@ last_updated: 2026-12-08
 
 - **全仓零残留扫描**：覆盖 `common`、`access-service`、`gateway`、`perm-sdk`、`example-service`、`frontend`、`e2e`、`tools` 与 `docs/design/`，核查阶段二全部退役模型、旧列、位掩码、混批引擎壳与旧 JSON 条件解释器零活引用。
 - **阶段二准出联检**：核实里程碑 2A、2B、2C 全部核心行为、并发锁序、乐观锁版本冲突、DAG 传递覆盖与网关 CEL 显式条件身份的端到端实跑证据。
+- **操作覆盖传播跨服务用例（T-ACCESS-174 移交）**：补一条跨服务 E2E——仅持覆盖方授权的主体，经 `operation-permission/implication/add` 新增蕴含边后，对被覆盖操作的鉴权由拒绝变为放行；经 `implication/remove` 移除后恢复拒绝。
 - **全量回归与前端门禁**：执行 `mvn clean install -DskipTests`、`mvn test -T 1C`（整文件落盘，不带 `-DskipE2E` 与 `-DskipHeavyIT`）以及前端 `typecheck`/`lint:check`/`test`/`contracts:check`/`build`。
 - **本地双轨核对与基线回写**：确认 [T-ACCESS-169](T-ACCESS-169.md) ~ [T-ACCESS-176](T-ACCESS-176.md) 的 `design_writeback` 全部 `done`，完成阶段二受影响权威设计、契约、规则、双副本技能与看板/计划状态刷新。
 
@@ -66,6 +68,7 @@ last_updated: 2026-12-08
 - [ ] 阶段二关键准出行为联检均有实跑通过证据：结构化类型与 `resource_type_relation`/`biz_domain_resource_type`、`ProjectionCleanupDomainService`/`ResourceDeletionDomainService`、`role_grant_version` 乐观锁与全改权递增、操作 DAG 传递覆盖与三执行器引擎、`preview-grant-plan` 有效操作/来源链、Google CEL 公共与内联条件及 Gateway 显式 `conditionKind` 协议。
 - [ ] 确认本机 9100 端口空闲后，根目录执行 `mvn clean install -DskipTests` 与完整回归 `mvn test -T 1C`（不带 `-DskipE2E` 与 `-DskipHeavyIT`，整文件落盘），全模块测试、容器组与 E2E 全部 0 失败 0 跳过；前端执行 `pnpm typecheck`、`pnpm lint:check`、`pnpm test`、`pnpm contracts:check`、`pnpm build` 全通过。
 - [ ] 阶段二受影响的权威设计文档、契约总册、技能双副本（`permission-query-pipeline`、`accessmesh-patterns`）、`.claude/rules/permission-coding-standards.md`、`AGENTS.md` 与 `docs/tasks/README.md` 完成回写与本地双轨核对，无悬空链接与轮次词残留。
+- [ ] 操作覆盖传播跨服务 E2E 通过（T-ACCESS-174 移交）：仅持覆盖方授权的主体，经 `operation-permission/implication/add` 新增蕴含边后，对被覆盖操作的鉴权由拒绝变为放行；经 `implication/remove` 移除后恢复拒绝。
 
 ## 非目标 / 遗留
 

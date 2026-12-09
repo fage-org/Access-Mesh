@@ -27,7 +27,7 @@ export function conditionLabel(ref: PreviewConditionRef): string {
 export function previewFactLabel(element: PreviewFactElement): string {
   const r = element.fact.resource;
   const resource = `${r.resourceTypeCode ?? "?"}/${r.resourceCode ?? "?"}`;
-  const op = element.fact.operationCode ?? "组合位";
+  const op = element.fact.operationCode ?? "未知操作";
   return `${resource} · ${op} · ${conditionLabel(element.fact.conditionRef)}`;
 }
 

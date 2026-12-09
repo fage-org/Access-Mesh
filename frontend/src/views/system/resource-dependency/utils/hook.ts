@@ -14,16 +14,14 @@ import {
   type OperationPermissionResp
 } from "@/api/resource-operation";
 import { RESOURCE_DEPENDENCY_PERMS } from "./perms";
-import { hasBit } from "@/utils/bit-ops";
 
 /**
  * 资源依赖页组合式逻辑。
  *
  * 引用数据映射（Resp 已随 T-PERM-031 补静态字段，映射保留为冗余快路径）：
  * - resourceMap：getResourceTree 扁平化 -> id->{name, resourceTypeCode, code, codeType}
- * - operationList：getOperationList 全量操作；bitsToOpNames(bits, typeCode) 按资源类型
- *   过滤，hasBit（BigInt）位与拆解（P1 修复：typeCode 隔离跨类型同 bit 误匹配，
- *   BigInt 避免 32 位截断）
+ * - operationList：getOperationList 全量操作；opNameOf(code, typeCode) 按资源类型
+ *   过滤解析操作码展示名（T-ACCESS-172 去位掩码：位与拆解已随位值列退役）
  *
  * 资源业务键用于只读循环检查；声明发布由所属服务完成。
  */
@@ -68,21 +66,14 @@ export function useResourceDependency() {
     return resourceMap.value.get(id)?.resourceTypeCode ?? null;
   }
 
-  /** 操作位 -> 操作名称展示（null=任意，空=-）。
-   *  P2 修复：直接从经类型过滤的操作对象取 name，避免 find(o => o.code === c)
-   *  跨类型同名 code 误匹配（同一 code 在不同资源类型下名称可能不同）。 */
-  function bitsToOpNames(
-    bits: number | string | null,
-    typeCode: string | null
-  ): string {
-    if (bits == null) return "任意";
-    const names: string[] = [];
-    for (const op of operationList.value) {
-      if (op.binaryBit == null) continue;
-      if (op.resourceTypeCode !== typeCode) continue;
-      if (hasBit(bits, op.binaryBit)) names.push(op.name);
-    }
-    return names.length === 0 ? "-" : names.join("、");
+  /** 操作码 -> 操作名称展示（null=任意；按类型过滤避免跨类型同码误匹配）。
+   *  T-ACCESS-172 操作 ID 化：依赖边随行回填操作码，不再做位串拆解。 */
+  function opNameOf(code: string | null, typeCode: string | null): string {
+    if (code == null) return "任意";
+    const op = operationList.value.find(
+      o => o.resourceTypeCode === typeCode && o.code === code
+    );
+    return op ? `${op.name}（${code}）` : code;
   }
 
   // ========== 列表加载 ==========
@@ -191,6 +182,6 @@ export function useResourceDependency() {
     // 映射辅助
     resolveResourceName,
     resolveResourceTypeCode,
-    bitsToOpNames
+    opNameOf
   };
 }

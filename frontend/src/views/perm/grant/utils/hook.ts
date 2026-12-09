@@ -36,32 +36,34 @@ import {
   type ConditionResp
 } from "@/api/permission-condition";
 import { TYPE_KEY, type TypeDefResp } from "@/api/type-def";
-import { getRolePermissionList } from "@/api/permission-grant";
+import {
+  getRolePermissionList,
+  previewGrantPlan,
+  type GrantPlanPreviewResp,
+  type PreviewEffectiveElement
+} from "@/api/permission-grant";
 import { PERMISSION_GRANT_PERMS } from "./perms";
 import { useGrantStore } from "./grant-store";
 import {
   applyDraftToRecords,
+  buildGrantPlan,
   draftParentKey,
   parentLocateOf,
   persistedParentKey,
   rebaseUpdateChangesOnBaseline,
   type EffectiveRecord
 } from "./grant-plan";
-import {
-  computeSourceChain,
-  coveredSetOf,
-  mergeOperationsForType,
-  sortOperationDefs,
-  type OperationDefInput
-} from "./source-chain";
+import { buildEffectiveMatrix, type EffectiveMatrix } from "./effective-view";
 import { decideRefreshAction, isSamePresetSubject } from "./subject-tree";
 import type {
   DraftChange,
   GrantContext,
+  OperationDef,
   PageCapability,
   SubjectType,
   SubjectTreeNode
 } from "./types";
+import type { GrantPlan } from "@/api/permission-grant";
 
 /** 操作列显示配置 localStorage 前缀（🔧 T-FE-038：按 resourceTypeCode 隔离，§3.2；原按 subjectType 隔离的 "perm-grant:columns" 键不再使用，§13.2 决策 7 修订） */
 const COLUMN_STORAGE_PREFIX = "permission-grant:hidden-columns:";
@@ -109,8 +111,8 @@ export function usePermissionGrant() {
   const typeCandidates = ref<TypeDefResp[]>([]);
   /** 全量资源森林（授权弹窗子权限配置器与详情层使用；子权限可跨类型） */
   const allResourceForest = ref<ResourceTreeNode[]>([]);
-  /** 全量操作定义（子权限按所选资源类型本地合并） */
-  const allOperationDefs = ref<OperationDefInput[]>([]);
+  /** 全量操作定义（子权限按所选资源类型本地过滤） */
+  const allOperationDefs = ref<OperationDef[]>([]);
   /** 当前矩阵类型资源树（§3.6 按类型查询；驱动矩阵行/ALL 虚拟行/授权弹窗资源树） */
   const resourceForest = ref<ResourceTreeNode[]>([]);
   /**
@@ -118,7 +120,7 @@ export function usePermissionGrant() {
    * 全局操作概念已退役，操作定义按类型完全隔离，§3.2）。
    * 切换类型必须重新查询，禁止复用上一类型。
    */
-  const operationDefs = ref<OperationDefInput[]>([]);
+  const operationDefs = ref<OperationDef[]>([]);
   /** 当前矩阵类型（MatrixContext，§2.2：资源树/操作列/主权限记录/ALL 行/继承计算/列配置全部绑定） */
   const currentTypeCode = ref<string | null>(null);
   /** 类型加载中（§3.6 中栏统一骨架屏）；matrixToken 序号守卫：快速连续切换丢弃旧请求响应（S8-8） */
@@ -321,12 +323,12 @@ export function usePermissionGrant() {
       allOperationDefs.value = (opResp.items ?? [])
         .filter(op => op.resourceTypeCode !== "API")
         .map(op => ({
+          id: op.id,
           code: op.code,
           name: op.name,
-          resourceTypeCode: op.resourceTypeCode,
-          binaryBit: op.binaryBit,
-          inheritMask: op.inheritMask
-        }));
+          resourceTypeCode: op.resourceTypeCode
+        }))
+        .sort((a, b) => a.id - b.id);
       depsLoaded = true;
     } catch (error: any) {
       message(error.message || "加载基础数据失败", { type: "error" });
@@ -433,7 +435,7 @@ export function usePermissionGrant() {
   });
 
   /** 操作定义删除/调整后清理当前类型配置中已不存在的操作码（§3.2，按 code 比对） */
-  function pruneHiddenColumns(ops: OperationDefInput[]): void {
+  function pruneHiddenColumns(ops: OperationDef[]): void {
     if (hiddenColumnCodes.value.length === 0) return;
     const valid = new Set(ops.map(op => op.code));
     const pruned = hiddenColumnCodes.value.filter(code => valid.has(code));
@@ -442,23 +444,140 @@ export function usePermissionGrant() {
     }
   }
 
-  // ========== 生效视图 + 来源链（§3.5 前端自算） ==========
+  // ========== 生效视图（后端单一权威，T-ACCESS-174） + 记录级草稿视图 ==========
 
+  /** 记录级草稿视图（弹窗预填/详情层子权限分组/变更定位；不承载闭包展开） */
   const effective = computed(() =>
     applyDraftToRecords({
       baseline: grantStore.baseline,
-      changes: grantStore.changes,
-      operations: operationDefs.value
+      changes: grantStore.changes
     })
   );
 
-  const sourceChain = computed(() =>
-    computeSourceChain({
-      records: effective.value.mains,
-      resources: resourceForest.value,
-      operations: operationDefs.value,
+  /**
+   * 生效操作集合与来源链唯一由后端 preview-grant-plan 计算（计算单一权威）：
+   * baselineElements = 空 plan 纯读结果（当前状态，红色撤销标记基准）；
+   * liveElements = 草稿应用后结果（无草稿时与基线相同，不发请求）。
+   * 草稿三态标记 = before/after 集合差 + 记录级 update 标记（effective-view.ts）。
+   */
+  const EMPTY_PREVIEW_PLAN = { creates: [], updates: [], removes: [] };
+  const baselineEffective = ref<PreviewEffectiveElement[]>([]);
+  const liveEffective = ref<PreviewEffectiveElement[]>([]);
+  /** 基线侧与草稿侧截断标识：对外统一合并（任一侧截断即禁集合差标记并弹顶部告警，口径同源） */
+  const baselineEffectiveTruncated = ref(false);
+  const liveEffectiveTruncated = ref(false);
+  const effectiveTruncated = computed(
+    () => baselineEffectiveTruncated.value || liveEffectiveTruncated.value
+  );
+  let effectiveToken = 0;
+
+  /** 生效视图随主体/矩阵上下文一并失效：递增令牌作废在途响应并清空状态。 */
+  function resetEffectiveState() {
+    ++effectiveToken;
+    baselineEffective.value = [];
+    liveEffective.value = [];
+    baselineEffectiveTruncated.value = false;
+    liveEffectiveTruncated.value = false;
+  }
+
+  async function fetchEffective(
+    plan: GrantPlan
+  ): Promise<GrantPlanPreviewResp | null> {
+    const context = grantStore.context;
+    const typeCode = currentTypeCode.value;
+    if (!context || !typeCode) return null;
+    const token = ++effectiveToken;
+    try {
+      const resp = await previewGrantPlan({
+        request: {
+          domainCode: null,
+          roleTypeCode: context.roleTypeCode,
+          roleExternalId: context.roleExternalId,
+          plan
+        },
+        maxItems: 2000,
+        // 单类型矩阵只投影当前类型并跳过影响段 diff，避免跨类型挤爆 2000 预算（T-ACCESS-174）
+        effectiveResourceTypeCode: typeCode,
+        includeImpact: false,
+        includeEffective: true
+      });
+      if (token !== effectiveToken) return null;
+      return resp;
+    } catch (error) {
+      if (token !== effectiveToken) return null;
+      throw error;
+    }
+  }
+
+  /** 重载基线生效视图（空 plan 纯读；主体/类型切换、保存成功、冲突重定基后调用） */
+  async function reloadBaselineEffective(): Promise<void> {
+    try {
+      const resp = await fetchEffective(EMPTY_PREVIEW_PLAN);
+      if (!resp) return;
+      baselineEffective.value = resp.effective ?? [];
+      baselineEffectiveTruncated.value = resp.effectiveTruncated;
+      liveEffectiveTruncated.value = resp.effectiveTruncated;
+      if (grantStore.changes.length === 0) {
+        liveEffective.value = baselineEffective.value;
+      } else {
+        // 基线重载时草稿仍在（恢复草稿的 watcher 先发请求会被共享令牌丢弃；20082 原地
+        // 重定基不触发 watcher）→ 显式按新基线重算草稿态，否则集合差按旧 live 误标（评审 P2）
+        await refreshDraftEffective();
+      }
+    } catch (error: any) {
+      message(error.message || "加载生效视图失败", { type: "error" });
+    }
+  }
+
+  /** 草稿变化 → 刷新草稿态生效视图（无草稿或计划抵消为空时直接采用基线，不发请求并作废在途） */
+  async function refreshDraftEffective(): Promise<void> {
+    const plan =
+      grantStore.changes.length === 0
+        ? null
+        : buildGrantPlan(grantStore.changes);
+    if (!plan) {
+      // 作废在途旧草稿预览：防止放弃/撤销草稿后迟到响应把已删草稿写回矩阵（评审 P1）
+      ++effectiveToken;
+      liveEffective.value = baselineEffective.value;
+      liveEffectiveTruncated.value = baselineEffectiveTruncated.value;
+      return;
+    }
+    try {
+      const resp = await fetchEffective(plan);
+      if (!resp) return;
+      liveEffective.value = resp.effective ?? [];
+      liveEffectiveTruncated.value = resp.effectiveTruncated;
+    } catch (error: any) {
+      // 矩阵保留旧视图（保存仍按服务端事实校验）；降权边界（T-FE-055）下 403 同口径
+      message(error.message || "刷新生效视图失败", { type: "error" });
+    }
+  }
+
+  watch(
+    () => grantStore.changes,
+    () => {
+      void refreshDraftEffective();
+    }
+  );
+
+  /**
+   * 矩阵生效视图（§3.5 语义由后端计算；本地仅做当前类型过滤、开关过滤与三态标记）。
+   */
+  const sourceChain = computed<EffectiveMatrix>(() =>
+    buildEffectiveMatrix({
+      baselineElements: baselineEffective.value,
+      liveElements: liveEffective.value,
+      recordMarkInfo: effective.value.markInfo,
+      resourceTypeCode: currentTypeCode.value,
+      columns: operationDefs.value.map(op => ({
+        code: op.code,
+        name: op.name
+      })),
+      resourceForest: resourceForest.value,
       includeResourceInherit: includeResourceInherit.value,
-      includeOpInherit: includeOpInherit.value
+      includeOpInherit: includeOpInherit.value,
+      // 集合差推导依赖 before/after 两态完整：与页面顶部告警共用合并后的 effectiveTruncated
+      truncated: effectiveTruncated.value
     })
   );
 
@@ -644,6 +763,9 @@ export function usePermissionGrant() {
     matrixLoading.value = true;
     // 旧类型详情层数据已失效 → 关闭（T-FE-038：详情层记录绑定旧类型）
     drawerVisible.value = false;
+    // 生效视图随矩阵上下文一并失效（评审 P2）：旧主体/旧类型的视图不残留到加载失败态，
+    // 且在途预览响应因令牌过期不得写回新上下文
+    resetEffectiveState();
     // §3.6 步骤 2：清空旧矩阵（资源行 + ALL 虚拟行 + 单元格状态）与旧操作列
     resourceForest.value = [];
     operationDefs.value = [];
@@ -678,15 +800,14 @@ export function usePermissionGrant() {
         resourceForest.value = (treeResp.items ?? [])
           .map(it => it.root)
           .filter(Boolean) as ResourceTreeNode[];
-        operationDefs.value = sortOperationDefs(
-          (opResp.items ?? []).map(op => ({
+        operationDefs.value = (opResp.items ?? [])
+          .map(op => ({
+            id: op.id,
             code: op.code,
             name: op.name,
-            resourceTypeCode: op.resourceTypeCode,
-            binaryBit: op.binaryBit,
-            inheritMask: op.inheritMask
+            resourceTypeCode: op.resourceTypeCode
           }))
-        );
+          .sort((a, b) => a.id - b.id);
         // 操作列配置清理：当前类型操作定义中已不存在的操作码（§3.2）
         pruneHiddenColumns(operationDefs.value);
         const types = new Set<string>();
@@ -695,6 +816,8 @@ export function usePermissionGrant() {
         }
         subjectPermissionTypes.value = [...types].sort();
         await restoreDraft(token);
+        // 生效视图（后端单一权威）：空 plan 基线；恢复出的草稿由 changes watcher 刷新草稿态
+        await reloadBaselineEffective();
         return true;
       }
       // 类型切换：switchMatrixType（立即清空 baseline）与读请求并行（不提交 context，
@@ -711,18 +834,19 @@ export function usePermissionGrant() {
       resourceForest.value = (treeResp.items ?? [])
         .map(it => it.root)
         .filter(Boolean) as ResourceTreeNode[];
-      operationDefs.value = sortOperationDefs(
-        (opResp.items ?? []).map(op => ({
+      operationDefs.value = (opResp.items ?? [])
+        .map(op => ({
+          id: op.id,
           code: op.code,
           name: op.name,
-          resourceTypeCode: op.resourceTypeCode,
-          binaryBit: op.binaryBit,
-          inheritMask: op.inheritMask
+          resourceTypeCode: op.resourceTypeCode
         }))
-      );
+        .sort((a, b) => a.id - b.id);
       // 操作列配置清理：当前类型操作定义中已不存在的操作码（§3.2）
       pruneHiddenColumns(operationDefs.value);
       await restoreDraft(token);
+      // 生效视图（后端单一权威）：空 plan 基线；恢复出的草稿由 changes watcher 刷新草稿态
+      await reloadBaselineEffective();
       return true;
     } catch (error) {
       if (token !== matrixToken) return false;
@@ -865,6 +989,7 @@ export function usePermissionGrant() {
             // 确认后清空旧主体并消费失效预选，作废在途响应防止旧主体复活。
             ++matrixToken;
             matrixLoading.value = false;
+            resetEffectiveState();
             grantStore.cancelPending();
             grantStore.resetAll();
             activeKey.value = null;
@@ -903,6 +1028,7 @@ export function usePermissionGrant() {
           // 文案用中性「当前主体」（跨入口残留 context 被清时按入口称呼会指称不准，评审 P3）
           ++matrixToken;
           matrixLoading.value = false;
+          resetEffectiveState();
           grantStore.cancelPending();
           grantStore.resetAll();
           activeKey.value = null;
@@ -974,19 +1100,9 @@ export function usePermissionGrant() {
       if ((record.resourceCode ?? null) !== target.resourceCode) return false;
       if ((record.codeType ?? null) !== target.codeType) return false;
       if (record.scopeMode !== target.scopeMode) return false;
-      // 操作列命中：operationCode 相等，或组合位记录该列位被覆盖（按位拆解，P1-4）
-      if (record.operationCode === target.operationCode) return true;
-      if (record.operationCode == null) {
-        const merged = mergeOperationsForType(
-          operationDefs.value,
-          record.resourceTypeCode
-        );
-        const col = merged.find(c => c.code === target.operationCode);
-        if (!col) return false;
-        const { coveredSet } = coveredSetOf(record.grantedBits, merged);
-        return (coveredSet & col.binaryBit) !== 0n;
-      }
-      return false;
+      // 一行一操作（T-ACCESS-172）：operationCode 相等即命中；覆盖/继承投影来源
+      // 由后端生效视图（sourceChain 单元格来源链）表达，记录列表只列直接记录
+      return record.operationCode === target.operationCode;
     });
   });
 
@@ -1026,11 +1142,17 @@ export function usePermissionGrant() {
       // T-PERM-048 claude 外评 P2-1：保存产生的内联条件（新建/回收）回流 conditions，
       // 保证本会话内新建内联可回显/编辑/复制
       await refreshConditions();
+      // 保存成功 → 基线生效视图按新事实重载（changes 已清空，watcher 不再触发草稿态刷新）
+      await reloadBaselineEffective();
       message("保存成功", { type: "success" });
     } else if (grantStore.submit.kind === "saveFailed") {
       if (grantStore.submit.reloadedBaseline) {
-        // 20082 版本冲突重定基后同步刷新条件列表，避免他人新增的内联条件仅以原始编码回显
+        // 20082 版本冲突重定基后同步刷新条件列表与基线生效视图；changes 经 store 原地重定基
+        // （rebaseUpdateChangesOnBaseline 不换数组引用，changes watcher 不触发）——草稿态
+        // 由 reloadBaselineEffective 尾部按存留草稿显式重算（评审 C1/P2 修复），
+        // 否则新基线独有来源（他人新增行）被集合差误标红（remove）
         await refreshConditions();
+        await reloadBaselineEffective();
       }
       // 失败条目保留标红、整体重试；文案经错误码映射（DoD-1）
       message(grantStore.submit.message, { type: "error" });
@@ -1091,6 +1213,7 @@ export function usePermissionGrant() {
       persistDraft();
       suppressDraftStorage = true;
       ++matrixToken;
+      resetEffectiveState();
       grantStore.resetAll();
       activeKey.value = null;
       suppressDraftStorage = false;
@@ -1134,6 +1257,7 @@ export function usePermissionGrant() {
     ) {
       suppressDraftStorage = true;
       ++matrixToken;
+      resetEffectiveState();
       grantStore.resetAll();
       activeKey.value = null;
       draftOwner = currentOwner;
@@ -1163,6 +1287,7 @@ export function usePermissionGrant() {
     // 并 commitSubject 向全局 store 提交主体（甚至继续路由后处理）
     ++matrixToken;
     matrixLoading.value = false;
+    resetEffectiveState();
     grantStore.cancelPending();
     grantStore.resetAll();
   });
@@ -1201,6 +1326,7 @@ export function usePermissionGrant() {
     // 派生
     effective,
     sourceChain,
+    effectiveTruncated,
     unionColumns,
     visibleColumns,
     // 主体选择

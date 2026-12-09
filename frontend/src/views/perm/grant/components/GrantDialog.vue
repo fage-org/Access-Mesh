@@ -27,7 +27,7 @@ import {
   validateRulesComplete,
   type ConditionRules
 } from "@/utils/condition-rules";
-import type { OperationDefInput } from "../utils/source-chain";
+import type { OperationDef } from "../utils/types";
 import {
   applyDraftToRecords,
   applyFocusAttributes,
@@ -68,10 +68,10 @@ const props = defineProps<{
     codeType?: string | null;
     scopeMode?: "INSTANCE" | "ALL";
   };
-  operations: OperationDefInput[];
+  operations: OperationDef[];
   resourceForest: ResourceTreeNode[];
   /** 子权限可跨类型，使用依赖加载阶段取得的全量定义。 */
-  allOperations: OperationDefInput[];
+  allOperations: OperationDef[];
   allResourceForest: ResourceTreeNode[];
   resourceTypes: TypeDefResp[];
   conditions: ConditionResp[];
@@ -231,8 +231,7 @@ const allScopeSelected = computed({
         slotDraft.value = resumeSlot(slotDraft.value, {
           slot,
           view: localView.value,
-          baseline: props.baseline,
-          operations: props.allOperations
+          baseline: props.baseline
         });
         localChanges.value = slotDraft.value.changes;
         scopeMode.value = "ALL";
@@ -944,8 +943,7 @@ function handleTreeCheck(
     slotDraft.value = resumeSlot(slotDraft.value, {
       slot,
       view: localView.value,
-      baseline: props.baseline,
-      operations: props.allOperations
+      baseline: props.baseline
     });
     localChanges.value = slotDraft.value.changes;
     // P2-3 修复：S1 首次勾选自动聚焦——循环内每次重新判断焦点是否为空，
@@ -1058,8 +1056,7 @@ const confirmDisabled = computed(() => {
 const localView = computed(() =>
   applyDraftToRecords({
     baseline: props.baseline,
-    changes: localChanges.value,
-    operations: props.allOperations
+    changes: localChanges.value
   })
 );
 

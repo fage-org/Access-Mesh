@@ -134,6 +134,12 @@ public interface PermissionGrantPlanDomainService {
             return new PreparedGrantPlan(tenantId, roleId, creates, updates, removes,
                 delegationKeys, inlineRecycleCandidates);
         }
+
+        /** 空计划（T-ACCESS-174 预览纯读形态）：三个列表全空，无准备产物。 */
+        public static PlannedGrantPlan empty(Long tenantId, Long roleId) {
+            return new PlannedGrantPlan(tenantId, roleId, List.of(), List.of(), List.of(), List.of(),
+                java.util.Set.of(), java.util.Set.of(), List.of(), List.of(), java.util.Map.of(), java.util.Map.of());
+        }
     }
 
     /** create 轨待物化内联定义：permission 行的 conditionId 当前为合成 ID。 */

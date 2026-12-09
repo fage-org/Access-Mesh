@@ -2,6 +2,9 @@ package cn.ac.fage.accessmesh.access.characterization;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
+import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp;
+import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantInsightDomainService;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
@@ -13,8 +16,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -23,29 +24,23 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Golden Fixture 引擎级比对（T-PERM-034「引擎双写消除」收口，2026-08-30 经决策选型）。
+ * Golden Fixture 引擎级比对（T-PERM-034「引擎双写消除」收口，2026-08-30 经决策选型；
+ * T-ACCESS-174 词汇重写：操作蕴含边 + 操作 ID 授权行）。
  * <p>
- * 权威用例源为前端先行定义的 {@code frontend/src/views/perm/grant/utils/source-chain.fixtures.json}
- * （T-FE-036 注记：后端落地时移植同一用例集比对）。本 PgIT 把每个用例的
- * operations/resources/records 种入真实 PostgreSQL，用运行时权限引擎逐（资源 × 操作）
- * 评估，断言与 fixtures {@code expected.cells} 等价：expected 有 cell → 引擎 allowed、
- * 覆盖列内无 cell → 引擎 denied——验证「前端自算来源链语义 == 运行时引擎语义」。
- * </p>
+ * 权威用例源为 {@code src/test/resources/characterization/grant-effective-fixtures.json}
+ * （原前端 source-chain.fixtures.json 随 source-chain.ts 删除迁移重写，本文件为唯一权威用例源）。
+ * 本 PgIT 把每个用例的 operations/resources/records 种入真实 PostgreSQL，用运行时权限引擎逐
+ * （资源 × 操作）评估，断言与 fixtures {@code expected.cells} 等价：expected 有 cell → 引擎
+ * allowed、覆盖列内无 cell → 引擎 denied——验证「生效视图语义 == 运行时引擎语义」。</p>
  * <p>
  * 种子口径：REPORT 未预置、干净种入；DATA 复用预置 type_value=4 并补种 READ/WRITE。
- * </p>
- * <p>
- * T-ACCESS-172 词汇转换（fixtures 仍以位掩码描述，前端授权页随 T-ACCESS-174 迁移）：种入时把
- * operation 的 inheritMask 每个置位转成一条「本操作覆盖独占该位的同类型操作」的蕴含边，把
- * record 的 grantedBits 每个置位转成一条引用对应操作的授权行（组合位按 AUTO_DEP 落多行，
- * 与旧「组合位记录以 AUTO_DEP 落库」口径等价）。期望格不受转换影响。
+ * 操作定义携带同类型蕴含边（impliedOperationCodes）；授权记录一行一个操作（operationCode 必填）。
  * </p>
  */
 class GoldenFixturePgIT extends SharedPgItBase {
 
     private static final Long TENANT = 1L;
-    private static final Path FIXTURES_PATH = Path.of(
-        "..", "frontend", "src", "views", "perm", "grant", "utils", "source-chain.fixtures.json");
+    private static final String FIXTURES_RESOURCE = "/characterization/grant-effective-fixtures.json";
 
     private static final int USER_TYPE_ADMIN = 3;
     private static final int ROLE_TYPE_BASIC = 6;
@@ -60,6 +55,8 @@ class GoldenFixturePgIT extends SharedPgItBase {
     @Autowired
     private QueryGate permQueryEngine;
     @Autowired
+    private AutoGrantInsightDomainService autoGrantInsightDomainService;
+    @Autowired
     private JdbcTemplate jdbc;
 
     private final ObjectMapper objectMapper = JsonMapper.builder().configureForJackson2().build();
@@ -67,24 +64,23 @@ class GoldenFixturePgIT extends SharedPgItBase {
     private long nextSubjectId = SUBJECT_ID_BASE;
     /** 类型编码 → type_value（预种阶段写入） */
     private final Map<String, Integer> typeValuesByCode = new HashMap<>();
-    /** 类型编码 →（fixtures 位值 → 操作码），授权记录拆行时把 grantedBits 映射到操作 */
-    private final Map<String, Map<Long, String>> codeByBit = new HashMap<>();
     /** 已登记的蕴含边（类型值 + 覆盖方 + 被覆盖方）：跨用例共享同一类型/操作时不重复插边 */
     private final java.util.Set<String> impliedEdges = new java.util.HashSet<>();
-    /** 已落库的授权行（角色 + 资源 + 操作 + 范围 + 来源）：组合位记录拆行时去重 */
+    /** 已落库的授权行（角色 + 资源 + 操作 + 范围 + 来源）：同键记录去重 */
     private final java.util.Set<String> insertedGrants = new java.util.HashSet<>();
 
     @Test
-    @DisplayName("Golden fixtures 5 用例：引擎逐（资源×操作）评估与 expected.cells 等价（组合位/ALL/资源继承/操作继承/两段组合来源）")
+    @DisplayName("Golden fixtures 5 用例：引擎逐（资源×操作）评估与 expected.cells 等价（多来源聚合/ALL/资源继承/操作蕴含/两段组合）")
     void engineEvaluationShouldMatchGoldenFixtures() throws Exception {
-        JsonNode fixtures = objectMapper.readTree(Files.readString(FIXTURES_PATH, StandardCharsets.UTF_8));
+        JsonNode fixtures = objectMapper.readTree(new String(
+            getClass().getResourceAsStream(FIXTURES_RESOURCE).readAllBytes(), StandardCharsets.UTF_8));
         JsonNode cases = fixtures.path("cases");
         assertThat(cases.size()).isEqualTo(5);
 
         List<String> caseNames = new ArrayList<>();
         cases.forEach(caseNode -> caseNames.add(caseNode.path("name").asText()));
         assertThat(caseNames).containsExactly(
-            "combination-bits", "all-scope",
+            "multi-source-aggregation", "all-scope",
             "resource-inherit", "operation-inherit", "two-segment-chain");
 
         // 预种全部用例的类型与操作（判定请求内记忆保留首读值——本测试经 jdbc 直插，
@@ -102,23 +98,13 @@ class GoldenFixturePgIT extends SharedPgItBase {
 
     private void seedTypesAndOperations(JsonNode caseNode) {
         for (JsonNode operation : caseNode.path("operations")) {
-            // 全局操作概念已退役：操作定义必属某类型（fixtures 权威用例集已同步收口）
             String typeCode = operation.path("resourceTypeCode").asText();
             Integer typeValue = ensureResourceType(typeCode);
             typeValuesByCode.put(typeCode, typeValue);
-            codeByBit.computeIfAbsent(typeCode, ignored -> new HashMap<>())
-                .put(operation.path("binaryBit").asLong(), operation.path("code").asText());
             ensureOperation(typeValue, operation.path("code").asText());
-        }
-        // inheritMask 词汇 → 蕴含边：掩码中每个置位对应同类型独占该位的操作
-        for (JsonNode operation : caseNode.path("operations")) {
-            String typeCode = operation.path("resourceTypeCode").asText();
-            long inheritMask = operation.path("inheritMask").asLong();
-            for (Map.Entry<Long, String> implied : codeByBit.get(typeCode).entrySet()) {
-                if ((inheritMask & implied.getKey()) != 0) {
-                    ensureImplication(typeValuesByCode.get(typeCode),
-                        operation.path("code").asText(), implied.getValue());
-                }
+            // 蕴含边：parent 覆盖 implied（同类型、两端均为已种有效操作）
+            for (JsonNode impliedCode : operation.path("impliedOperationCodes")) {
+                ensureImplication(typeValue, operation.path("code").asText(), impliedCode.asText());
             }
         }
     }
@@ -165,40 +151,27 @@ class GoldenFixturePgIT extends SharedPgItBase {
                 typeValue, code, codeType, resource.path("name").asText());
         }
 
-        // ---- 主体/角色/绑定 + 权限记录种入 ----
+        // ---- 主体/角色/绑定 + 权限记录种入（一行一个操作，operationCode 必填） ----
         long subjectId = nextSubjectId++;
         long roleId = insertRoleAndBind(subjectId, caseName);
         for (JsonNode record : caseNode.path("records")) {
             boolean scopeAll = "ALL".equals(record.path("scopeMode").asText());
-            long grantedBits = Long.parseLong(record.path("grantedBits").asText());
             Long resourceEntityId = scopeAll || record.path("resourceCode").isNull() ? null
-                : resolveEntityId(caseNode, typeValuesByCode, record, entityIdByFixtureId);
-            // 组合位记录以 AUTO_DEP 落库：ck_manual_single_operation 约束 MANUAL 必须单位，
-            // 组合位属「读取异常/内部来源记录的防御性展示」语义（AUTO_DEP 参与聚合不受限，
-            // 引擎评估不区分 grantSource，语义等价）
-            boolean singleBit = grantedBits > 0 && (grantedBits & (grantedBits - 1)) == 0;
-            // 授权行一行一个操作：grantedBits 每个置位落一条引用该位对应操作的行
+                : resolveEntityId(caseNode, record, entityIdByFixtureId);
             String typeCode = record.path("resourceTypeCode").asText();
-            String grantSource = singleBit ? record.path("grantSource").asText() : "AUTO_DEP";
-            for (Map.Entry<Long, String> granted : codeByBit.get(typeCode).entrySet()) {
-                if ((grantedBits & granted.getKey()) == 0) {
-                    continue;
-                }
-                long operationId = OperationFixtures.operationId(jdbc, TENANT, typeValuesByCode.get(typeCode),
-                    granted.getValue());
-                // 组合位记录拆行后同一操作可由多条记录同时命中（如 6 与 10 共享 READ）：授权行一行一个操作，
-                // 重复命中只落一行（评估结果不依赖重复行）
-                if (!insertedGrants.add(roleId + ":" + resourceEntityId + ":" + operationId + ":" + scopeAll + ":"
-                    + grantSource)) {
-                    continue;
-                }
-                jdbc.update(
-                    "INSERT INTO role_resource_permission "
-                        + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, "
-                        + "scope_all, grant_source) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    TENANT, roleId, resourceEntityId, operationId,
-                    typeValuesByCode.get(typeCode), scopeAll, grantSource);
+            String operationCode = record.path("operationCode").asText();
+            long operationId = OperationFixtures.operationId(jdbc, TENANT, typeValuesByCode.get(typeCode), operationCode);
+            String grantSource = record.path("grantSource").asText();
+            if (!insertedGrants.add(roleId + ":" + resourceEntityId + ":" + operationId + ":" + scopeAll + ":"
+                + grantSource)) {
+                continue;
             }
+            jdbc.update(
+                "INSERT INTO role_resource_permission "
+                    + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, "
+                    + "scope_all, grant_source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                TENANT, roleId, resourceEntityId, operationId,
+                typeValuesByCode.get(typeCode), scopeAll, grantSource);
         }
 
         // ---- 引擎逐（资源×操作）评估，与 expected.cells 等价比对 ----
@@ -228,10 +201,37 @@ class GoldenFixturePgIT extends SharedPgItBase {
                     .isEqualTo(expectedCell);
             }
         }
+
+        // ---- 预览生效集合双锁：previewGrantPlan.effective（限定 expected.columns 覆盖列）与 expected.cells 双向等价 ----
+        // 锁住「预览生效视图 == 运行时引擎判定 == Golden Fixture」（含 ALL 行 target.resourceTypeCode 反解；
+        // DATA 为预置类型自带 DELETE→VIEW 等预置蕴含边，按 expected.columns 过滤列口径与上方引擎评估一致）
+        GrantPlanPreviewResp preview = autoGrantInsightDomainService.previewGrantPlan(
+            TENANT, subjectId, roleId, null, new ApplyGrantPlanReq.GrantPlan(null, null, null), 2000);
+        Map<String, java.util.Set<String>> expectedColumnsByType = new HashMap<>();
+        expected.path("columns").properties().forEach(entry -> {
+            java.util.Set<String> cols = new java.util.HashSet<>();
+            entry.getValue().forEach(col -> cols.add(col.asText()));
+            expectedColumnsByType.put(entry.getKey(), cols);
+        });
+        List<String> expectedCellKeys = expectedCells.stream()
+            .map(cell -> cell[0] + "|" + cell[1])
+            .sorted().toList();
+        List<String> actualCellKeys = preview.effective().stream()
+            .filter(element -> expectedColumnsByType
+                .getOrDefault(element.target().resourceTypeCode(), java.util.Set.of())
+                .contains(element.operationCode()))
+            .map(element -> (element.scopeAll()
+                ? "ALL:" + element.target().resourceTypeCode()
+                : "RES:" + element.target().resourceTypeCode() + ":" + element.target().resourceCode()
+                    + ":" + element.target().codeType())
+                + "|" + element.operationCode())
+            .sorted().toList();
+        assertThat(actualCellKeys)
+            .as("%s: previewGrantPlan.effective 应与 expected.cells 双向等价", caseName)
+            .containsExactlyElementsOf(expectedCellKeys);
     }
 
-    private Long resolveEntityId(JsonNode caseNode, Map<String, Integer> typeValuesByCode,
-                                 JsonNode record, Map<Long, Long> entityIdByFixtureId) {
+    private Long resolveEntityId(JsonNode caseNode, JsonNode record, Map<Long, Long> entityIdByFixtureId) {
         String typeCode = record.path("resourceTypeCode").asText();
         String code = record.path("resourceCode").asText();
         String codeType = record.path("codeType").asText();
@@ -276,7 +276,7 @@ class GoldenFixturePgIT extends SharedPgItBase {
         return allocated;
     }
 
-    /** 操作按（类型, 编码）幂等种入；预置的同码操作直接复用（位值不再是身份，无「同位异码让位」）。 */
+    /** 操作按（类型, 编码）幂等种入；预置的同码操作直接复用。 */
     private void ensureOperation(Integer resourceTypeValue, String code) {
         Long existing = jdbc.query(
             "SELECT id FROM operation_permission WHERE tenant_id = ? AND resource_type = ? AND code = ? AND delete_flag = 0",

@@ -58,7 +58,7 @@ export function explainConditionLabel(fact: ExplainFactKey): string {
 export function explainFactLabel(fact: ExplainFactKey): string {
   const r = fact.resource;
   return `${r.resourceTypeCode ?? "?"}/${r.resourceCode ?? "?"}${r.codeType && r.codeType !== "default" ? ` [${r.codeType}]` : ""} · ${
-    fact.operationCode ?? "组合位"
+    fact.operationCode ?? "未知操作"
   } · ${explainConditionLabel(fact)}`;
 }
 

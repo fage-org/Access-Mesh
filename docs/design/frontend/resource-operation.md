@@ -3,7 +3,7 @@ doc_type: design
 title: 资源与操作定义 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-11-29
+last_reviewed: 2026-12-09（T-ACCESS-174：操作模型去位掩码切透——操作定义无位字段、覆盖关系经 operation_implication 蕴含边配置；§1/§3/§4/§5/§6/§8/§9 同步）
 ---
 
 # 资源与操作定义 前端设计
@@ -15,7 +15,8 @@ last_reviewed: 2026-11-29
 管理两类权限基础元数据：
 
 - **资源实体**（`resource_entity`，树形）：菜单/按钮/接口/数据等受保护对象，支持树形 CRUD + 移动。
-- **操作权限**（`operation_permission`，按资源类型维度）：CREATE/VIEW/UPDATE/DELETE 等动作，位运算（`binaryBit` 独占位 + `inheritMask` 继承掩码，实际权限 = 两者按位或）。
+- **操作权限**（`operation_permission`，按资源类型维度）：CREATE/VIEW/UPDATE/DELETE 等动作，一行一操作（T-ACCESS-172 去位掩码：无位值/掩码字段）。
+- **操作覆盖关系**（`operation_implication`，按资源类型维度）：蕴含边 parent → implied（持有 parent 自动覆盖 implied，沿边传递、同类型内禁环），由本页提供查看与增删交互（T-ACCESS-174 前端接线）。
 
 ## 2. 布局结构
 
@@ -33,9 +34,10 @@ last_reviewed: 2026-11-29
 │ ┌─ el-tree ────────────────────────┐ │  ├──────────────────────────────────┤
 │ │ ● 系统管理        sys-mgmt       │ │  │ 操作权限（该 resourceType）        │
 │ │   ● 组织与用户    user           │ │  │ PureTableBar + pure-table          │
-│ │   ● 角色管理      role           │ │  │ [新增操作]  编码/名称/位/掩码/有效位 │
-│ │   ● 资源与操作    res-op         │ │  │ CREATE  创建  bit=1 mask=0 eff=1    │
-│ └──────────────────────────────────┘ │  │ VIEW    查看  bit=2 mask=0 eff=2    │
+│ │   ● 角色管理      role           │ │  │ [新增操作]  编码/名称/覆盖 │
+│ │   ● 资源与操作    res-op         │ │  │ CREATE  创建  -                │
+│ └──────────────────────────────────┘ │  │ VIEW    查看  被 UPDATE 覆盖    │
+│                                        │  │ 操作覆盖关系（蕴含边增删/列表）     │
 └──────────────────────────────────────┘  └──────────────────────────────────┘
 ```
 
@@ -68,10 +70,8 @@ last_reviewed: 2026-11-29
 |---|---|---|
 | resourceTypeCode | 资源类型编码 | 只读 |
 | code | 操作编码（业务键，大写） | 只读 |
-| name | 操作名称 | 可编辑 |
-| binaryBit | 独占位（2 的幂次） | 可编辑 |
-| inheritMask | 继承掩码（所继承操作 binaryBit 之和） | 可编辑 |
-| effective | 有效位 = binaryBit \| inheritMask | 计算列 |
+| name | 操作名称 | 可编辑（唯一可编辑字段，后端 update 仅收 name） |
+| impliedOperationIds | 直接覆盖的操作 ID 集合（蕴含边出边；传递闭包由引擎计算，响应不展开） | 只读（增删走蕴含边接口） |
 
 ## 4. 交互流程
 
@@ -84,11 +84,18 @@ last_reviewed: 2026-11-29
 - **删除**：右侧「删除」-> 确认框 -> 级联删除子孙。
 - **父选择器**：popover + el-tree，过滤同类型，编辑态排除自身及子孙（防环）。
 
-### 操作权限 CRUD
+### 操作权限 CRUD（T-ACCESS-172 去位掩码后形态）
 
-- **新增操作**：操作权限表「新增操作」先读取当前类型完整操作列表（不使用搜索过滤结果），成功后打开 OperationForm（mode=create），自动填写 `1…2^62` 中最小未占用独占位。位用尽提示并阻止新增；读取失败不开表单。读取期间类型切换或 VIEW 权限失效，丢弃结果；保存时核对表单所属类型与当前类型一致。
-- **编辑/删除**：行内按钮。
-- **binaryBit 校验（T-PERM-098）**：数值/字符串均要求正数单比特且不超过 `2^62`，数值控件限制安全整数；超精度值按十进制字符串精确展示和提交，同类型其他操作已占用的值拒绝（编辑保留自身值不算重复）。编辑不自动重分配，原有高位只读保护保留。后端写入口同样校验单比特；`uk_operation_permission_typed_bit` 只负责同类型唯一性，不负责幂次校验。自动填写不预占，若并发占用导致保存失败，保留表单与错误提示，重新打开表单读取最新目录再生成。
+- **新增操作**：操作权限表「新增操作」打开 OperationForm（mode=create），仅资源类型（只读预填）+ 操作编码 + 名称；无位值分配（一行一操作，位段概念退役）。
+- **编辑**：行内按钮；仅名称可更新（code/type 只读），后端 update 只收 name。
+- **删除**：行内按钮；操作删除受全引用守卫（20069 OPERATION_REFERENCED——授权行/接口映射/蕴含边/互斥规则/依赖声明任一引用即拒绝）。
+
+### 操作覆盖关系（operation_implication，T-ACCESS-174）
+
+- **列表**：操作权限表下方「操作覆盖关系」面板，按当前选中类型查询蕴含边（覆盖方 / 方向 / 被覆盖方 / 语义 / 创建时间 / 移除操作）；操作表新增「覆盖」列展示该操作的直接出边（蕴含边按覆盖方聚合）。
+- **新增**：面板「新增覆盖关系」弹窗——同类型两端操作下拉（互斥排除对方端，禁自环），提示传递语义与禁环；成环 20083 / 重复 20084 / 端点不存在 20005 / 类型不存在 20021 映射专文案。
+- **移除**：行内「移除」确认框（提示自动推导将按剩余边重算）；边不存在静默幂等。
+- **联动**：蕴含边增删不重编译依赖声明、不重写编译边；后端按类型重算受影响角色 AUTO_DEP——前端在成功提示中说明。切换类型时与资源树/操作表一并刷新（latest-wins 代际，迟到响应不回写）。
 
 ## 5. API 依赖
 
@@ -108,9 +115,12 @@ last_reviewed: 2026-11-29
 | `POST /api/access/resource-entity/batch-create` | 批量创建 | ✅（本页不消费） |
 | `POST /api/access/operation-permission/list` | 操作权限列表 | ✅（无分页，前端本地处理） |
 | `POST /api/access/operation-permission/detail` | 操作详情 | ✅ 业务键（resourceTypeCode 必填；全局操作概念已退役，T-PERM-028） |
-| `POST /api/access/operation-permission/create` | 创建操作 | ✅ 位字段十进制字符串（T-PERM-028） |
-| `POST /api/access/operation-permission/update` | 更新操作 | ✅ 业务键；code/type 不可改（T-PERM-028） |
-| `POST /api/access/operation-permission/remove` | 删除操作（批量） | ✅ {items:[业务键]}（T-PERM-028） |
+| `POST /api/access/operation-permission/create` | 创建操作 | ✅ 无位字段（T-ACCESS-172 去位掩码） |
+| `POST /api/access/operation-permission/update` | 更新操作 | ✅ 业务键；仅名称可更新（T-ACCESS-172） |
+| `POST /api/access/operation-permission/remove` | 删除操作（批量） | ✅ {items:[业务键]}；全引用守卫 20069（T-ACCESS-172） |
+| `POST /api/access/operation-permission/implication/list` | 蕴含边列表（类型过滤，缺省全量） | ✅ T-ACCESS-174 前端接线 |
+| `POST /api/access/operation-permission/implication/add` | 新增蕴含边 | ✅ 成环 20083 / 重复 20084（T-ACCESS-172 落地） |
+| `POST /api/access/operation-permission/implication/remove` | 移除蕴含边 | ✅ 幂等（边不存在静默） |
 
 ## 6. 组件结构
 
@@ -123,7 +133,7 @@ views/system/resource-operation/
 │   └── types.ts                  # 表单类型/常量
 └── components/
     ├── ResourceForm.vue          # 资源新增/编辑（含父选择器 popover）
-    ├── OperationForm.vue         # 操作新增/编辑（binaryBit 2的幂次校验）
+    ├── OperationForm.vue         # 操作新增/编辑（无位字段；覆盖关系引导至蕴含边面板）
     └── ResourceMoveForm.vue      # 移动资源（目标父选择器）
 ```
 
@@ -163,7 +173,7 @@ views/system/resource-operation/
 2. ~~**操作权限业务键切换**~~ **已收口（T-PERM-028）**：`detail/update/remove` 已切业务键 `(resourceTypeCode, code)`（原 resourceTypeCode 可空=全局操作轨已随全局操作概念退役删除，2026-08-30，resourceTypeCode 必填）。
 3. ~~**VIEW 门禁种子缺失**~~ **已收口（T-PERM-028）**：核实结论——tree 与 operation list 门禁 T-PERM-042 已补；真正缺的 `resource-entity/list`、`resource-entity/detail`、`operation-permission/detail` 三处已补类型级 VIEW（2026-08-29 用户决策全补）；种子由 DDL CRUD 预置组覆盖（2026-08-28 核实，半句不成立）。
 4. **resource-entity list 分页**：后端 `ResourceListReq` 有分页参数，本页以树为主不消费，保留契约对齐。
-5. ~~**bigint 字段 63 位精度**~~ **已收口（T-PERM-028）**：响应 DTO 加 `@JsonSerialize(ToStringSerializer.class)`（全项目 bigint 序列化策略首例），请求侧 Long 组件由 Jackson 宽容接受十进制字符串；前端线格式全切 string，显示/运算/排序全 BigInt 无损。表单内部保留 el-input-number 数值控件、提交转字符串（2026-08-29 用户决策：安全整数内输入精确，保留增减按钮体验）；高位精度保护（2026-08-30）：编辑态位字段脏检查（未变更不重提交）+ 超精度高位值（超过安全整数上限）只读字符串精确展示，杜绝 Number 往返静默改写存储位值。
+5. ~~**bigint 字段 63 位精度**~~ **已随 T-ACCESS-172 去位掩码退役（原收口 T-PERM-028）**：响应 DTO 加 `@JsonSerialize(ToStringSerializer.class)`（全项目 bigint 序列化策略首例），请求侧 Long 组件由 Jackson 宽容接受十进制字符串；前端线格式全切 string，显示/运算/排序全 BigInt 无损。表单内部保留 el-input-number 数值控件、提交转字符串（2026-08-29 用户决策：安全整数内输入精确，保留增减按钮体验）；高位精度保护（2026-08-30）：编辑态位字段脏检查（未变更不重提交）+ 超精度高位值（超过安全整数上限）只读字符串精确展示，杜绝 Number 往返静默改写存储位值。
 6. ~~**resource_type 创建联动预置 operation_permission**~~ **已收口（T-PERM-028，2026-08-29 用户决策实现）**：`type-definition/create` 在 typeKey=resource_type 时同事务预置 CRUD 四操作位 CREATE(1,0)/VIEW(2,0)/UPDATE(4,2)/DELETE(8,2)（DDL 预置组模板同款，新类型位段空闲无 uk 冲突；跨域写入先例 ServiceConfig 级联）。
 
 ### ✅ 满足
@@ -182,7 +192,8 @@ views/system/resource-operation/
 - [x] 左右网格布局（左资源树 + 右资源信息条 + 操作权限表），对齐用户管理页范式与 CSS 设计系统。
 - [x] 资源类型下拉数据源复用 `getTypeDefList` 过滤 `resource_type`。
 - [x] 资源树 CRUD + 移动（弹窗选目标父节点，防环 + 跨类型拦截）。
-- [x] 操作权限 CRUD，binaryBit 2 的幂次校验 + 同类型内唯一性。
+- [x] 操作权限 CRUD，binaryBit 2 的幂次校验 + 同类型内唯一性。（位字段已随 T-ACCESS-172 退役；现行校验=编码大写规则 + 业务键唯一）
+- [x] 操作覆盖关系面板：蕴含边查看/新增/移除 + 操作表覆盖列出边 + 错误码文案映射（T-ACCESS-174）。
 - [x] hasPerms 门控 `RESOURCE:VIEW/CREATE/MANAGE` + `OPERATION:VIEW/CREATE/MANAGE`，admin/sec 全权、hr/auditor 只读。
 - [x] 资源树与操作权限表绑定选中资源类型上下文（T-FE-059，2026-09-23）：切类型取数发起即清空、失败不回填，权限/类型置空短路同步清空并作废在途请求且重置选中节点；资源编辑/删除/移动与操作权限编辑/删除按 `resourceTypeCode` 与当前选中核对，不一致拒绝且不发货。
 - [x] API 核对清单产出，🔧 项登记 T-PERM-028。

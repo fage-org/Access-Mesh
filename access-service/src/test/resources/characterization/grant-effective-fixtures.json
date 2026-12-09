@@ -1,0 +1,119 @@
+{
+  "version": 2,
+  "description": "引擎生效语义 Golden Fixture（5 用例，T-ACCESS-174 去位掩码词汇重写）：多来源聚合/ALL/资源继承/操作蕴含/两段组合。操作覆盖关系以同类型蕴含边（impliedOperationCodes）表达；授权记录一行一个操作（operationCode 必填）。GoldenFixturePgIT 把用例种入真实 PostgreSQL 后用运行时引擎逐（资源×操作）评估，与 expected.cells 等价比对。用例集源自原前端 source-chain.fixtures.json（source-chain.ts 删除后本文件为唯一权威用例源）。语义：covers=沿蕴含边传递覆盖（持闭包内任一操作即覆盖目标）；nodeClosure=记录资源覆盖其全部子孙（引擎判定面继承：查目标时 {目标}∪同类型祖先链入查询）；ALL 行不展开树。",
+  "cases": [
+    {
+      "name": "multi-source-aggregation",
+      "title": "多来源聚合：同资源多条授权并存按 OR 聚合，DELETE 蕴含 WRITE（覆盖列点亮）",
+      "operations": [
+        { "code": "READ", "name": "读取", "resourceTypeCode": "DATA", "impliedOperationCodes": [] },
+        { "code": "WRITE", "name": "写入", "resourceTypeCode": "DATA", "impliedOperationCodes": [] },
+        { "code": "DELETE", "name": "删除", "resourceTypeCode": "DATA", "impliedOperationCodes": ["WRITE"] }
+      ],
+      "resources": [
+        { "id": 1, "parentId": null, "resourceTypeCode": "DATA", "code": "data:r1", "codeType": "default", "name": "数据一" }
+      ],
+      "records": [
+        { "id": 100, "resourceTypeCode": "DATA", "resourceCode": "data:r1", "codeType": "default", "operationCode": "READ", "canGrant": false, "conditionCode": null, "scopeMode": "INSTANCE", "grantSource": "MANUAL" },
+        { "id": 101, "resourceTypeCode": "DATA", "resourceCode": "data:r1", "codeType": "default", "operationCode": "WRITE", "canGrant": false, "conditionCode": null, "scopeMode": "INSTANCE", "grantSource": "MANUAL" },
+        { "id": 102, "resourceTypeCode": "DATA", "resourceCode": "data:r1", "codeType": "default", "operationCode": "DELETE", "canGrant": true, "conditionCode": null, "scopeMode": "INSTANCE", "grantSource": "MANUAL" }
+      ],
+      "expected": {
+        "columns": { "DATA": ["READ", "WRITE", "DELETE"] },
+        "cells": [
+          { "row": "RES:DATA:data:r1:default", "column": "READ" },
+          { "row": "RES:DATA:data:r1:default", "column": "WRITE" },
+          { "row": "RES:DATA:data:r1:default", "column": "DELETE" }
+        ]
+      }
+    },
+    {
+      "name": "all-scope",
+      "title": "ALL：scopeMode=ALL 记录落 ALL 虚拟行并照常执行操作蕴含展开（节点段为空）",
+      "operations": [
+        { "code": "VIEW", "name": "查看", "resourceTypeCode": "REPORT", "impliedOperationCodes": [] },
+        { "code": "MANAGE", "name": "管理", "resourceTypeCode": "REPORT", "impliedOperationCodes": ["VIEW"] }
+      ],
+      "resources": [
+        { "id": 1, "parentId": null, "resourceTypeCode": "REPORT", "code": "rpt:sales", "codeType": "default", "name": "销售报表" }
+      ],
+      "records": [
+        { "id": 100, "resourceTypeCode": "REPORT", "resourceCode": null, "codeType": null, "operationCode": "MANAGE", "canGrant": false, "conditionCode": null, "scopeMode": "ALL", "grantSource": "MANUAL" }
+      ],
+      "expected": {
+        "columns": { "REPORT": ["VIEW", "MANAGE"] },
+        "cells": [
+          { "row": "ALL:REPORT", "column": "MANAGE" },
+          { "row": "ALL:REPORT", "column": "VIEW" }
+        ]
+      }
+    },
+    {
+      "name": "resource-inherit",
+      "title": "资源继承：父资源授权作用于全部子孙（引擎判定面继承：查目标时祖先链入查询）",
+      "operations": [
+        { "code": "VIEW", "name": "查看", "resourceTypeCode": "REPORT", "impliedOperationCodes": [] },
+        { "code": "MANAGE", "name": "管理", "resourceTypeCode": "REPORT", "impliedOperationCodes": ["VIEW"] }
+      ],
+      "resources": [
+        { "id": 1, "parentId": null, "resourceTypeCode": "REPORT", "code": "rpt:dept", "codeType": "default", "name": "部门报表" },
+        { "id": 2, "parentId": 1, "resourceTypeCode": "REPORT", "code": "rpt:dept:sales", "codeType": "default", "name": "销售报表" }
+      ],
+      "records": [
+        { "id": 100, "resourceTypeCode": "REPORT", "resourceCode": "rpt:dept", "codeType": "default", "operationCode": "VIEW", "canGrant": false, "conditionCode": null, "scopeMode": "INSTANCE", "grantSource": "MANUAL" }
+      ],
+      "expected": {
+        "columns": { "REPORT": ["VIEW", "MANAGE"] },
+        "cells": [
+          { "row": "RES:REPORT:rpt:dept:default", "column": "VIEW" },
+          { "row": "RES:REPORT:rpt:dept:sales:default", "column": "VIEW" }
+        ]
+      }
+    },
+    {
+      "name": "operation-inherit",
+      "title": "操作蕴含：MANAGE（蕴含 VIEW）授权点亮 VIEW 列（沿蕴含边传递覆盖）",
+      "operations": [
+        { "code": "VIEW", "name": "查看", "resourceTypeCode": "REPORT", "impliedOperationCodes": [] },
+        { "code": "MANAGE", "name": "管理", "resourceTypeCode": "REPORT", "impliedOperationCodes": ["VIEW"] }
+      ],
+      "resources": [
+        { "id": 1, "parentId": null, "resourceTypeCode": "REPORT", "code": "rpt:sales", "codeType": "default", "name": "销售报表" }
+      ],
+      "records": [
+        { "id": 100, "resourceTypeCode": "REPORT", "resourceCode": "rpt:sales", "codeType": "default", "operationCode": "MANAGE", "canGrant": true, "conditionCode": null, "scopeMode": "INSTANCE", "grantSource": "MANUAL" }
+      ],
+      "expected": {
+        "columns": { "REPORT": ["VIEW", "MANAGE"] },
+        "cells": [
+          { "row": "RES:REPORT:rpt:sales:default", "column": "MANAGE" },
+          { "row": "RES:REPORT:rpt:sales:default", "column": "VIEW" }
+        ]
+      }
+    },
+    {
+      "name": "two-segment-chain",
+      "title": "两段组合：父资源 MANAGE → 子资源 VIEW（资源继承 + 操作蕴含同时命中）",
+      "operations": [
+        { "code": "VIEW", "name": "查看", "resourceTypeCode": "REPORT", "impliedOperationCodes": [] },
+        { "code": "MANAGE", "name": "管理", "resourceTypeCode": "REPORT", "impliedOperationCodes": ["VIEW"] }
+      ],
+      "resources": [
+        { "id": 1, "parentId": null, "resourceTypeCode": "REPORT", "code": "rpt:dept", "codeType": "default", "name": "部门报表" },
+        { "id": 2, "parentId": 1, "resourceTypeCode": "REPORT", "code": "rpt:dept:sales", "codeType": "default", "name": "销售报表" }
+      ],
+      "records": [
+        { "id": 100, "resourceTypeCode": "REPORT", "resourceCode": "rpt:dept", "codeType": "default", "operationCode": "MANAGE", "canGrant": false, "conditionCode": null, "scopeMode": "INSTANCE", "grantSource": "MANUAL" }
+      ],
+      "expected": {
+        "columns": { "REPORT": ["VIEW", "MANAGE"] },
+        "cells": [
+          { "row": "RES:REPORT:rpt:dept:default", "column": "MANAGE" },
+          { "row": "RES:REPORT:rpt:dept:default", "column": "VIEW" },
+          { "row": "RES:REPORT:rpt:dept:sales:default", "column": "MANAGE" },
+          { "row": "RES:REPORT:rpt:dept:sales:default", "column": "VIEW" }
+        ]
+      }
+    }
+  ]
+}

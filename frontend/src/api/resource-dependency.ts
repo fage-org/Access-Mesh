@@ -6,8 +6,8 @@ import type { ItemsResp } from "./role-manage";
 // ========== 响应类型 ==========
 
 /** 资源依赖响应（对齐后端 ResourceDependencyResp，T-PERM-031 已补全静态字段）。
- *  操作位为 63 位 bigint 位值列，后端按字符串线格式下发（避免 JS Number 丢精度）；
- *  操作码数组不反解——bitsToOpNames(bits, typeCode) 经操作列表 bit 映射拆解（见 hook.ts）。 */
+ *  操作以操作码表达（T-ACCESS-172 去位掩码：sourceOperationCode/requiredOperationCode
+ *  取代位值列；展示名经 hook.ts opNameOf(code, typeCode) 按类型过滤解析）。 */
 export type ResourceDependencyResp = {
   id: number;
   tenantId: number;
@@ -27,10 +27,10 @@ export type ResourceDependencyResp = {
   targetResourceTypeCode: string | null;
   /** 目标资源名称（T-PERM-031 补） */
   targetResourceName: string | null;
-  /** 源操作位（触发条件，字符串线格式；null=任意操作触发） */
-  sourceOperationBits: string | null;
-  /** 要求操作位（目标资源需补全的操作，字符串线格式） */
-  requiredOperationBits: string;
+  /** 源操作码（触发条件；null=任意操作触发；T-ACCESS-172 操作 ID 化后随行回填） */
+  sourceOperationCode: string | null;
+  /** 要求操作码（目标资源需补全的操作；一行一个目标操作） */
+  requiredOperationCode: string;
   /** 依赖描述 */
   description: string | null;
   /** 维护方服务编码，旧数据可能为空 */

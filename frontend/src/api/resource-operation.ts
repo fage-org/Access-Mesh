@@ -8,11 +8,11 @@ import type { BatchDeleteResp } from "@/api/batch-delete";
  * 契约依据：docs/design/access-service-api-contract.md §12.1
  * 后端实现：access-service ResourceController + OperationController
  *
- * T-PERM-028 收口：
+ * T-PERM-028 收口（位字段部分已随 T-ACCESS-172 去位掩码退役）：
  * - detail/update/move/remove 均切业务键定位（resource: resourceTypeCode+code+codeType，
  *   codeType 缺省 default；operation: resourceTypeCode+code），不再接受内部 id。
- * - binaryBit/inheritMask 线格式为十进制字符串（63 位 bigint 防 JSON number >2^53 丢精度，
- *   契约总册 §12.1 定稿）；表单内部可用数值控件，提交时转字符串。
+ * - 操作覆盖关系经 operation_implication 蕴含边表达（implication/{list,add,remove}），
+ *   操作定义响应携带直接出边 impliedOperationIds，传递闭包由引擎计算、响应不展开。
  * - update 支持 extraClear 显式清空 extra（JSON null 无法区分「未传」与「清空」）。
  */
 import { http } from "@/utils/http";
@@ -174,7 +174,8 @@ export type ResourceMoveReq = {
 
 // ========== 操作权限 ==========
 
-/** 操作权限响应（对齐后端 OperationPermissionResp；位字段为十进制字符串） */
+/** 操作权限响应（对齐后端 OperationPermissionResp；T-ACCESS-172 去位掩码——
+ *  覆盖关系经 operation_implication 蕴含边表达，响应携带直接出边操作 ID） */
 export type OperationPermissionResp = {
   id: number;
   tenantId: number;
@@ -183,10 +184,8 @@ export type OperationPermissionResp = {
   resourceTypeName: string | null;
   code: string;
   name: string;
-  /** 本操作独占位（2 的幂次），十进制字符串（63 位 bigint 线格式） */
-  binaryBit: string;
-  /** 继承掩码，实际权限 = binaryBit | inheritMask，十进制字符串 */
-  inheritMask: string;
+  /** 本操作直接覆盖的操作 ID 集合（蕴含边出边，无出边为空数组）；传递覆盖由引擎按闭包计算，响应不展开 */
+  impliedOperationIds: number[];
   createdAt: string;
   updatedAt: string;
 };
@@ -197,22 +196,63 @@ export type OperationListQuery = {
   resourceTypeCode?: string | null;
 };
 
-/** 操作权限创建请求（对齐 OperationCreateReq；位字段十进制字符串） */
+/** 操作权限创建请求（对齐 OperationCreateReq；位字段已随去位掩码退役） */
 export type OperationCreateReq = {
   resourceTypeCode: string;
   code: string;
   name: string;
-  binaryBit: string;
-  inheritMask?: string;
 };
 
-/** 操作权限更新请求（对齐 OperationUpdateReq；业务键定位，code/resourceType 不可改且必填） */
+/** 操作权限更新请求（对齐 OperationUpdateReq；业务键定位，code/resourceType 不可改且必填，仅名称可更新） */
 export type OperationUpdateReq = {
   resourceTypeCode: string;
   code: string;
   name?: string;
-  binaryBit?: string;
-  inheritMask?: string;
+};
+
+// ========== 操作蕴含边（operation_implication，T-ACCESS-172 / T-ACCESS-174 前端接线） ==========
+
+/** 操作蕴含边响应（对齐后端 OperationImplicationResp）：parent 覆盖 implied，同类型有效操作 */
+export type OperationImplicationResp = {
+  id: number;
+  resourceTypeCode: string;
+  parentOperationId: number;
+  parentOperationCode: string;
+  impliedOperationId: number;
+  impliedOperationCode: string;
+  createdAt: string;
+};
+
+/** 蕴含边写入请求（add/remove 同构；两端为同租户同 resourceType 的有效操作编码） */
+export type OperationImplicationReq = {
+  resourceTypeCode: string;
+  parentOperationCode: string;
+  impliedOperationCode: string;
+};
+
+/** 蕴含边链路错误码（契约总册 §12.1） */
+export const OPERATION_IMPLICATION_ERROR_CODE = {
+  /** 类型不存在 */
+  TYPE_CODE_NOT_FOUND: 20021,
+  /** 任一端操作不存在 */
+  OPERATION_NOT_FOUND: 20005,
+  /** 自环、双向互相覆盖或任何会闭合有向环的边 */
+  OPERATION_IMPLICATION_CYCLE: 20083,
+  /** 同向边已存在 */
+  OPERATION_IMPLICATION_DUPLICATE: 20084
+} as const;
+
+export const OPERATION_IMPLICATION_ERROR_MESSAGES: Readonly<
+  Record<number, string>
+> = {
+  [OPERATION_IMPLICATION_ERROR_CODE.TYPE_CODE_NOT_FOUND]:
+    "资源类型不存在，请刷新后重试",
+  [OPERATION_IMPLICATION_ERROR_CODE.OPERATION_NOT_FOUND]:
+    "操作不存在，请刷新后重试",
+  [OPERATION_IMPLICATION_ERROR_CODE.OPERATION_IMPLICATION_CYCLE]:
+    "该蕴含边会形成覆盖环（含自环或双向互相覆盖），禁止添加",
+  [OPERATION_IMPLICATION_ERROR_CODE.OPERATION_IMPLICATION_DUPLICATE]:
+    "该覆盖关系已存在"
 };
 
 // ========== API 函数 ==========
@@ -362,6 +402,48 @@ export const removeOperations = async (keys: OperationKey[]): Promise<void> => {
       "post",
       "/api/access/operation-permission/remove",
       { data: { items: keys } }
+    )
+  );
+};
+
+// ========== 操作蕴含边 API（T-ACCESS-174 前端接线，契约总册 §12.1） ==========
+
+/** 查询操作蕴含边（POST /api/access/operation-permission/implication/list）。
+ *  resourceTypeCode 缺省=租户全量；指定但类型不存在=空列表（fail-closed）。 */
+export const listImplications = async (
+  params: OperationListQuery
+): Promise<ItemsResp<OperationImplicationResp>> => {
+  const res = await http.request<R<ItemsResp<OperationImplicationResp>>>(
+    "post",
+    "/api/access/operation-permission/implication/list",
+    { data: params }
+  );
+  return unwrap(res);
+};
+
+/** 新增操作蕴含边（POST /api/access/operation-permission/implication/add）。
+ *  自环/双向互相覆盖/传递成环 20083，重复边 20084；写入口持 RESOURCE_ENTITY 锁串行。 */
+export const addImplication = async (
+  data: OperationImplicationReq
+): Promise<OperationImplicationResp> => {
+  const res = await http.request<R<OperationImplicationResp>>(
+    "post",
+    "/api/access/operation-permission/implication/add",
+    { data }
+  );
+  return unwrap(res);
+};
+
+/** 移除操作蕴含边（POST /api/access/operation-permission/implication/remove）。
+ *  边不存在时静默返回（幂等）。 */
+export const removeImplication = async (
+  data: OperationImplicationReq
+): Promise<void> => {
+  unwrap(
+    await http.request<R<void>>(
+      "post",
+      "/api/access/operation-permission/implication/remove",
+      { data }
     )
   );
 };

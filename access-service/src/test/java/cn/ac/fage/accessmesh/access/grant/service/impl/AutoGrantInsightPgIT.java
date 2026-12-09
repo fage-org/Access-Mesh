@@ -2,6 +2,7 @@ package cn.ac.fage.accessmesh.access.grant.service.impl;
 
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
 import cn.ac.fage.accessmesh.access.grant.dto.req.ApplyGrantPlanReq;
+import cn.ac.fage.accessmesh.access.grant.dto.req.GrantPlanPreviewRequest;
 import cn.ac.fage.accessmesh.access.grant.dto.req.PreviewGrantPlanReq;
 import cn.ac.fage.accessmesh.access.grant.dto.resp.GrantPlanPreviewResp;
 import cn.ac.fage.accessmesh.access.grant.service.PermissionGrantAppService;
@@ -294,7 +295,7 @@ class AutoGrantInsightPgIT {
         grantTo(f, "a", "VIEW", null);
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()),
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f.roleExternal(),
                 new ApplyGrantPlanReq.GrantPlan(null, null, List.of(manualPermId(f, "a", "VIEW")))), 1));
         // removed 全集 {b:READ, c:VIEW} 超预算 1：分组完整数不受截断影响（removedTotal=2 而非输出数 1）
         assertThat(resp.truncated()).isTrue();
@@ -312,7 +313,7 @@ class AutoGrantInsightPgIT {
         publish(f, dep(f, "db", "d", "b", "VIEW", "READ"));
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()), new ApplyGrantPlanReq.GrantPlan(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f.roleExternal(), new ApplyGrantPlanReq.GrantPlan(
                 List.of(new ApplyGrantPlanReq.CreateItem(new ApplyGrantPlanReq.GrantRecordKey(
                     f.code(), "d", "default", "VIEW", ScopeMode.INSTANCE, null, inline("pv-inline"), null),
                     null, null)), null, null)), null));
@@ -351,7 +352,7 @@ class AutoGrantInsightPgIT {
             f.roleId(), resourceId(f, "d"), f.type(), operationId(f, "READ"));
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()), new ApplyGrantPlanReq.GrantPlan(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f.roleExternal(), new ApplyGrantPlanReq.GrantPlan(
                 List.of(new ApplyGrantPlanReq.CreateItem(new ApplyGrantPlanReq.GrantRecordKey(
                     f.code(), "b", "default", "READ", ScopeMode.INSTANCE, null, null, null), null, null)),
                 null, null)), null));
@@ -390,6 +391,243 @@ class AutoGrantInsightPgIT {
         assertThatThrownBy(() -> previewRemove(f, permissionId))
             .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
             .extracting("errorCode").isEqualTo(20003);
+    }
+
+    // ========== 生效集合段（T-ACCESS-174） ==========
+
+    @Test void shouldPreviewEffectiveSetWithClosureInheritanceAndAutoDep() {
+        Fixture f = fixture();
+        OperationFixtures.insertOperation(jdbc, 1L, f.type(), "MANAGE");
+        OperationFixtures.imply(jdbc, 1L, f.type(), "MANAGE", "VIEW");
+        grantOperatorTypeAll(f, "MANAGE");
+        // 资源树重排：a 为 b 的父（fixture 首次同步为平铺）
+        bind(f);
+        var items = List.of(
+            new ResourceEntitySyncItem("a", null, "a", null, null, null, null, 1, null, null, null, new SyncVersionRef(AT, 2L)),
+            new ResourceEntitySyncItem("b", null, "b", f.code(), "a", null, null, 1, null, null, null, new SyncVersionRef(AT, 2L)));
+        assertThat(resources.fullSync(1L, new ResourceEntityFullSyncReq(new ResourceEntitySyncScope(f.source(), f.code()), items, "2"), null)
+            .detail().appliedCount()).isEqualTo(2);
+        publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        grantTo(f, "a", "MANAGE", null);
+
+        GrantPlanPreviewResp resp = previewEmpty(f);
+        assertThat(resp.effectiveTruncated()).isFalse();
+        assertThat(resp.effectiveTotal()).isEqualTo(5L);
+
+        // (a, MANAGE)：直接授予（两段均为空）
+        GrantPlanPreviewResp.EffectiveElement direct = findEffective(resp, false, "a", "MANAGE");
+        assertThat(direct.sources()).hasSize(1);
+        assertThat(direct.sources().get(0).seed().permissionId()).isEqualTo(manualPermId(f, "a", "MANAGE"));
+        assertThat(direct.sources().get(0).grantSource()).isEqualTo("MANUAL");
+        assertThat(direct.sources().get(0).inheritedFrom()).isNull();
+        assertThat(direct.sources().get(0).viaOperationCode()).isNull();
+        assertThat(direct.sources().get(0).createdAt()).isNotNull();
+
+        // (a, VIEW)：操作覆盖段（MANAGE 蕴含 VIEW）
+        GrantPlanPreviewResp.EffectiveSource opCovered = findEffective(resp, false, "a", "VIEW").sources().get(0);
+        assertThat(opCovered.viaOperationCode()).isEqualTo("MANAGE");
+        assertThat(opCovered.inheritedFrom()).isNull();
+
+        // (b, MANAGE)：资源继承段（父 a 授权作用于子孙，闭包成员自身）
+        GrantPlanPreviewResp.EffectiveSource resInherited = findEffective(resp, false, "b", "MANAGE").sources().get(0);
+        assertThat(resInherited.inheritedFrom()).isNotNull();
+        assertThat(resInherited.inheritedFrom().resourceCode()).isEqualTo("a");
+        assertThat(resInherited.viaOperationCode()).isNull();
+
+        // (b, VIEW)：两段叠加（资源继承自 a + 操作覆盖自 MANAGE）
+        GrantPlanPreviewResp.EffectiveSource twoSegment = findEffective(resp, false, "b", "VIEW").sources().get(0);
+        assertThat(twoSegment.inheritedFrom().resourceCode()).isEqualTo("a");
+        assertThat(twoSegment.viaOperationCode()).isEqualTo("MANAGE");
+
+        // (b, READ)：AUTO_DEP 推导投影（a:MANAGE 覆盖触发操作 VIEW → 派生 b:READ）
+        GrantPlanPreviewResp.EffectiveSource autoDep = findEffective(resp, false, "b", "READ").sources().get(0);
+        assertThat(autoDep.grantSource()).isEqualTo("AUTO_DEP");
+        assertThat(autoDep.seed().permissionId()).isNotNull();
+        assertThat(autoDep.inheritedFrom()).isNull();
+        assertThat(autoDep.viaOperationCode()).isNull();
+    }
+
+    @Test void shouldPreviewEffectiveAllRowWithoutTreeExpansion() {
+        Fixture f = fixture();
+        OperationFixtures.insertOperation(jdbc, 1L, f.type(), "MANAGE");
+        OperationFixtures.imply(jdbc, 1L, f.type(), "MANAGE", "VIEW");
+        grantOperatorTypeAll(f, "MANAGE");
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()),
+            new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
+                new ApplyGrantPlanReq.GrantRecordKey(f.code(), null, null, "MANAGE", ScopeMode.ALL, null, null, null),
+                null, null)), null, null)));
+
+        GrantPlanPreviewResp resp = previewEmpty(f);
+        // ALL 行：MANAGE 直接 + VIEW 操作覆盖；不向实例行展开（节点段为空、resourceCode/codeType 为 null）
+        // 回归锁：无实例行且无依赖边时 target.resourceTypeCode 仍必须正确反解，不得为 null
+        assertThat(resp.effectiveTotal()).isEqualTo(2L);
+        GrantPlanPreviewResp.EffectiveElement allManage = findEffective(resp, true, null, "MANAGE");
+        assertThat(allManage.target().resourceTypeCode()).isEqualTo(f.code());
+        assertThat(allManage.target().resourceCode()).isNull();
+        assertThat(allManage.target().codeType()).isNull();
+        assertThat(allManage.sources()).hasSize(1);
+        assertThat(allManage.sources().get(0).viaOperationCode()).isNull();
+        GrantPlanPreviewResp.EffectiveElement allViewElement = findEffective(resp, true, null, "VIEW");
+        assertThat(allViewElement.target().resourceTypeCode()).isEqualTo(f.code());
+        GrantPlanPreviewResp.EffectiveSource allView = allViewElement.sources().get(0);
+        assertThat(allView.viaOperationCode()).isEqualTo("MANAGE");
+        assertThat(allView.inheritedFrom()).isNull();
+    }
+
+    @Test void shouldResolveResourceTypeCodeForPlannedAllCreateWithoutGraphOrInstances() {
+        Fixture f = fixture();
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f.roleExternal(), new ApplyGrantPlanReq.GrantPlan(
+                List.of(new ApplyGrantPlanReq.CreateItem(new ApplyGrantPlanReq.GrantRecordKey(
+                    f.code(), null, null, "VIEW", ScopeMode.ALL, null, null, null), null, null)),
+                null, null)), null, f.code(), false, true));
+        assertThat(resp.effectiveTotal()).isEqualTo(1L);
+        GrantPlanPreviewResp.EffectiveElement plannedAll = findEffective(resp, true, null, "VIEW");
+        assertThat(plannedAll.target().resourceTypeCode()).isEqualTo(f.code());
+        assertThat(plannedAll.sources().get(0).seed().requestItemRef()).isEqualTo("creates[0]");
+    }
+
+    @Test void shouldFilterEffectiveByResourceTypeAndRespectSectionFlags() {
+        Fixture f1 = fixture();
+        // 第二资源类型（同角色授权）：验证单类型过滤不互相挤爆 maxItems 预算，且分段开关生效
+        int type2 = nextType++;
+        String code2 = "ZZ_TYPE_" + type2;
+        String source2 = "insight-second-" + UUID.randomUUID();
+        jdbc.update("INSERT INTO service_config(tenant_id,service_code,name) VALUES(1,?,'second')", source2);
+        jdbc.update("INSERT INTO type_definition(tenant_id,type_key,type_code,type_value,name,managed_mode,sync_source_service) VALUES(1,'resource_type',?,?,'second','SYNC',?)",
+            code2, type2, source2);
+        OperationFixtures.insertOperation(jdbc, 1L, type2, "VIEW");
+        Long operatorRoleId = jdbc.queryForObject(
+            "SELECT id FROM abstract_role WHERE tenant_id=1 AND role_type=6 AND external_id='bootstrap-admin' AND delete_flag=0", Long.class);
+        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,grant_source) VALUES (1,?,NULL,?,?,true,true,'MANUAL')",
+            operatorRoleId, type2, OperationFixtures.operationId(jdbc, 1L, type2, "VIEW"));
+        AccessRequestContext.bind(RequestContext.service(1L, source2));
+        resources.fullSync(1L, new ResourceEntityFullSyncReq(new ResourceEntitySyncScope(source2, code2),
+            List.of(new ResourceEntitySyncItem("z1", null, "z1", null, null, null, null, 1, null, null, null, new SyncVersionRef(AT, 1L))), "1"), null);
+
+        publish(f1, dep(f1, "ab", "a", "b", "VIEW", "READ"));
+        // f1 产生 4 个单元格（a:VIEW + c:VIEW + d:VIEW + b:READ），f2 产生 1 个单元格（z1:VIEW）
+        grantTo(f1, "a", "VIEW", null);
+        grantTo(f1, "c", "VIEW", null);
+        grantTo(f1, "d", "VIEW", null);
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        grants.applyGrantPlan(1L, new ApplyGrantPlanReq(null, "BASIC_ROLE", f1.roleExternal(), grantVersion("BASIC_ROLE", f1.roleExternal()),
+            new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
+                new ApplyGrantPlanReq.GrantRecordKey(code2, "z1", "default", "VIEW", ScopeMode.INSTANCE, null, null, null),
+                null, null)), null, null)));
+
+        // 全类型 maxItems=2：字母序靠前的 f1 占满预算，ZZ_TYPE 被截断丢出窗口
+        GrantPlanPreviewResp unfiltered = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f1.roleExternal(),
+                new ApplyGrantPlanReq.GrantPlan(null, null, null)), 2, null, true, true));
+        assertThat(unfiltered.effectiveTruncated()).isTrue();
+        assertThat(unfiltered.effective()).noneMatch(e -> code2.equals(e.target().resourceTypeCode()));
+
+        // 单类型过滤 + includeImpact=false：仅返回 ZZ_TYPE 的 1 格且不截断，影响段跳过
+        GrantPlanPreviewResp filtered = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f1.roleExternal(),
+                new ApplyGrantPlanReq.GrantPlan(null, null, List.of(manualPermId(f1, "a", "VIEW")))),
+            2, code2, false, true));
+        assertThat(filtered.effectiveTruncated()).isFalse();
+        assertThat(filtered.effectiveTotal()).isEqualTo(1L);
+        assertThat(filtered.effective().get(0).target().resourceTypeCode()).isEqualTo(code2);
+        assertThat(filtered.effective().get(0).target().resourceCode()).isEqualTo("z1");
+        assertThat(filtered.totalCount()).isZero();
+        assertThat(filtered.removed()).isEmpty();
+
+        // 未知类型 fail-closed：返回空集
+        GrantPlanPreviewResp unknownType = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f1.roleExternal(),
+                new ApplyGrantPlanReq.GrantPlan(null, null, null)), 2000, "UNKNOWN_TYPE_XYZ", false, true));
+        assertThat(unknownType.effective()).isEmpty();
+        assertThat(unknownType.effectiveTotal()).isZero();
+
+        // includeEffective=false：只算影响段（撤 a:VIEW 回收 b:READ），跳过生效集投影
+        GrantPlanPreviewResp impactOnly = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f1.roleExternal(),
+                new ApplyGrantPlanReq.GrantPlan(null, null, List.of(manualPermId(f1, "a", "VIEW")))),
+            500, null, true, false));
+        assertThat(impactOnly.removedTotal()).isEqualTo(1L);
+        assertThat(impactOnly.effective()).isEmpty();
+        assertThat(impactOnly.effectiveTotal()).isZero();
+        assertThat(impactOnly.effectiveTruncated()).isFalse();
+    }
+
+    @Test void shouldPreviewEffectiveSetWithPlannedCreateSources() {
+        Fixture f = fixture();
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f.roleExternal(), new ApplyGrantPlanReq.GrantPlan(
+                List.of(new ApplyGrantPlanReq.CreateItem(new ApplyGrantPlanReq.GrantRecordKey(
+                    f.code(), "d", "default", "VIEW", ScopeMode.INSTANCE, null, inline("pv-eff"), null),
+                    null, null)), null, null)), null));
+        GrantPlanPreviewResp.EffectiveElement planned = findEffective(resp, false, "d", "VIEW");
+        assertThat(planned.sources()).hasSize(1);
+        GrantPlanPreviewResp.EffectiveSource source = planned.sources().get(0);
+        assertThat(source.seed().permissionId()).isNull();
+        assertThat(source.seed().requestItemRef()).isEqualTo("creates[0]");
+        assertThat(source.grantSource()).isEqualTo("MANUAL");
+        assertThat(source.conditionRef().kind()).isEqualTo("PREVIEW_INLINE");
+        assertThat(source.conditionRef().requestItemRef()).isEqualTo("creates[0]");
+        assertThat(source.createdAt()).isNull();
+    }
+
+    @Test void shouldGatePreviewByPlanShape() {
+        Fixture f = fixture();
+        grantTo(f, "a", "VIEW", null);
+        long permissionId = manualPermId(f, "a", "VIEW");
+        doReturn(false).when(engine).hasPermissionByCode(anyLong(), any(), eq("ROLE"), anyString(), eq("MANAGE"));
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        // 空 plan（纯读形态，授权矩阵生效视图）放行 ROLE:VIEW（T-ACCESS-174 分档门禁）
+        assertThat(previewEmpty(f).advisory()).isTrue();
+        // 携带计划变更保持 ROLE:MANAGE 与保存同源
+        assertThatThrownBy(() -> previewRemove(f, permissionId))
+            .isInstanceOf(SecurityException.class);
+    }
+
+    @Test void shouldRenderInheritedCellsForDescendantWithoutOwnRowOrGraphEdge() {
+        // 评审 P1 回归锁：纯子孙资源（无授权行、非依赖图端点）的继承单元格必须渲染业务键——
+        // 旧实现渲染上下文只装行资源∪图端点，子孙目标渲染为全空键、前端整体丢弃该格
+        Fixture f = fixture();
+        OperationFixtures.insertOperation(jdbc, 1L, f.type(), "MANAGE");
+        OperationFixtures.imply(jdbc, 1L, f.type(), "MANAGE", "VIEW");
+        grantOperatorTypeAll(f, "MANAGE");
+        // 资源树重排：a 为 b 的父；不 publish 任何依赖 → b 不是依赖图端点
+        bind(f);
+        var items = List.of(
+            new ResourceEntitySyncItem("a", null, "a", null, null, null, null, 1, null, null, null, new SyncVersionRef(AT, 2L)),
+            new ResourceEntitySyncItem("b", null, "b", f.code(), "a", null, null, 1, null, null, null, new SyncVersionRef(AT, 2L)));
+        assertThat(resources.fullSync(1L, new ResourceEntityFullSyncReq(new ResourceEntitySyncScope(f.source(), f.code()), items, "2"), null)
+            .detail().appliedCount()).isEqualTo(2);
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        grantTo(f, "a", "MANAGE", null);
+
+        GrantPlanPreviewResp resp = previewEmpty(f);
+        // a:MANAGE（直接）+ a:VIEW（操作覆盖）+ b:MANAGE（资源继承）+ b:VIEW（两段叠加）
+        assertThat(resp.effectiveTotal()).isEqualTo(4L);
+        assertThat(resp.effectiveTruncated()).isFalse();
+        GrantPlanPreviewResp.EffectiveSource inherited = findEffective(resp, false, "b", "VIEW").sources().get(0);
+        assertThat(inherited.inheritedFrom()).isNotNull();
+        assertThat(inherited.inheritedFrom().resourceCode()).isEqualTo("a");
+        assertThat(inherited.viaOperationCode()).isEqualTo("MANAGE");
+    }
+
+    @Test void shouldPreviewEffectiveChildCountInPostPlanSemantics() {
+        // 评审 P3 回归锁：既有父的子权限计数取计划后口径——计划删除的子行不计
+        Fixture f = fixture();
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        grantTo(f, "a", "VIEW", null);
+        long parentId = manualPermId(f, "a", "VIEW");
+        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,grant_source,depend_on) VALUES (1,?,?,?,?,false,false,'MANUAL',?)",
+            f.roleId(), resourceId(f, "b"), f.type(), operationId(f, "READ"), parentId);
+        long childId = jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE tenant_id=1 AND abstract_role_id=? AND depend_on=?", Long.class, f.roleId(), parentId);
+        // 基线：父来源 childCount=1
+        assertThat(findEffective(previewEmpty(f), false, "a", "VIEW").sources().get(0).childCount()).isEqualTo(1);
+        // 计划删除子权限 → 父来源计数归零（旧实现仍按计划前 view.rows() 计 1）
+        assertThat(findEffective(previewRemove(f, childId), false, "a", "VIEW").sources().get(0).childCount()).isZero();
     }
 
     // ========== declaration-status：声明诊断 ==========
@@ -468,7 +706,7 @@ class AutoGrantInsightPgIT {
         long permissionId = manualPermId(f, "a", "VIEW");
 
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()), new ApplyGrantPlanReq.GrantPlan(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f.roleExternal(), new ApplyGrantPlanReq.GrantPlan(
                 null, List.of(new ApplyGrantPlanReq.UpdateItem(permissionId, null, newCode, null)), null)), null));
 
         assertThat(resp.driftDetected()).isFalse();
@@ -538,8 +776,33 @@ class AutoGrantInsightPgIT {
     private GrantPlanPreviewResp previewRemove(Fixture f, long permissionId) {
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         return grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
-            new ApplyGrantPlanReq(null, "BASIC_ROLE", f.roleExternal(), grantVersion("BASIC_ROLE", f.roleExternal()),
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f.roleExternal(),
                 new ApplyGrantPlanReq.GrantPlan(null, null, List.of(permissionId))), null));
+    }
+
+    /** fixture 后补操作（如 MANAGE）须同步补操作者类型级 ALL 委托源，否则授权传递校验拒绝。 */
+    private void grantOperatorTypeAll(Fixture f, String operationCode) {
+        Long operatorRoleId = jdbc.queryForObject(
+            "SELECT id FROM abstract_role WHERE tenant_id=1 AND role_type=6 AND external_id='bootstrap-admin' AND delete_flag=0", Long.class);
+        jdbc.update("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_entity_id,resource_type,operation_permission_id,scope_all,can_grant,grant_source) VALUES (1,?,NULL,?,?,true,true,'MANUAL')",
+            operatorRoleId, f.type(), OperationFixtures.operationId(jdbc, 1L, f.type(), operationCode));
+    }
+
+    /** 空 plan 纯读预览（授权矩阵生效视图形态，门禁=ROLE:VIEW）。 */
+    private GrantPlanPreviewResp previewEmpty(Fixture f) {
+        AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        return grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
+            new GrantPlanPreviewRequest(null, "BASIC_ROLE", f.roleExternal(),
+                new ApplyGrantPlanReq.GrantPlan(null, null, null)), null));
+    }
+
+    private GrantPlanPreviewResp.EffectiveElement findEffective(GrantPlanPreviewResp resp, boolean scopeAll,
+                                                                String resourceCode, String operationCode) {
+        return resp.effective().stream()
+            .filter(element -> element.scopeAll() == scopeAll
+                && java.util.Objects.equals(element.target().resourceCode(), resourceCode)
+                && operationCode.equals(element.operationCode()))
+            .findFirst().orElseThrow();
     }
 
     private AutoGrantExplainResp explain(Fixture f, AutoGrantExplainReq.Target target) {

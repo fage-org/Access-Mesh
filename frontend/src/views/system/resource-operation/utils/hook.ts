@@ -17,18 +17,24 @@ import {
   createOperation,
   updateOperation,
   removeOperations,
+  listImplications,
+  addImplication,
+  removeImplication,
+  OPERATION_IMPLICATION_ERROR_MESSAGES,
   type ResourceKey,
   type OperationKey,
   type ResourceTreeNode,
   type ResourceResp,
-  type OperationPermissionResp
+  type OperationPermissionResp,
+  type OperationImplicationResp
 } from "@/api/resource-operation";
 import { TYPE_KEY, type TypeDefResp } from "@/api/type-def";
 import { RESOURCE_OPERATION_PERMS } from "./perms";
 import type {
   ResourceFormData,
   OperationFormData,
-  ResourceMoveFormData
+  ResourceMoveFormData,
+  ImplicationFormData
 } from "./types";
 
 /**
@@ -136,7 +142,7 @@ export function useResourceOperation() {
   async function onResourceTypeChange(typeCode: string) {
     selectedResourceTypeCode.value = typeCode;
     selectedNode.value = null;
-    await Promise.all([loadTree(), loadOperations()]);
+    await Promise.all([loadTree(), loadOperations(), loadImplications()]);
   }
 
   function selectNode(node: ResourceTreeNode | null) {
@@ -157,12 +163,8 @@ export function useResourceOperation() {
       const res = await getOperationList({
         resourceTypeCode: selectedResourceTypeCode.value!
       });
-      // binaryBit 为十进制字符串（63 位 bigint 线格式），BigInt 比较防 >2^53 丢序
-      return res.items.slice().sort((a, b) => {
-        const x = BigInt(a.binaryBit);
-        const y = BigInt(b.binaryBit);
-        return x < y ? -1 : x > y ? 1 : 0;
-      });
+      // 一行一操作无位值（T-ACCESS-172）：按 id 升序稳定列序
+      return res.items.slice().sort((a, b) => a.id - b.id);
     }
   });
   const operationSearch = reactive({ keyword: "" });
@@ -320,9 +322,7 @@ export function useResourceOperation() {
         await createOperation({
           resourceTypeCode: form.resourceTypeCode,
           code: form.code,
-          name: form.name,
-          binaryBit: String(form.binaryBit),
-          inheritMask: String(form.inheritMask ?? 0)
+          name: form.name
         });
         message("操作权限创建成功", { type: "success" });
       } else if (editing) {
@@ -333,17 +333,11 @@ export function useResourceOperation() {
           });
           return false;
         }
-        // 位字段脏检查：与原值一致则不提交（后端 null=不更新）——防止只改名称等场景
-        // 经 Number 往返丢精度静默改写高位位值（T-PERM-028 复评 P1）
-        const bitChanged = String(form.binaryBit) !== editing.binaryBit;
-        const maskChanged =
-          String(form.inheritMask ?? 0) !== editing.inheritMask;
+        // 仅名称可更新（T-ACCESS-172 去位掩码；覆盖关系走蕴含边接口）
         await updateOperation({
           resourceTypeCode: editing.resourceTypeCode,
           code: editing.code,
-          name: form.name,
-          ...(bitChanged ? { binaryBit: String(form.binaryBit) } : {}),
-          ...(maskChanged ? { inheritMask: String(form.inheritMask) } : {})
+          name: form.name
         });
         message("操作权限更新成功", { type: "success" });
       }
@@ -393,17 +387,123 @@ export function useResourceOperation() {
     }
   }
 
+  // ========== 操作蕴含边（operation_implication，T-ACCESS-174 前端接线） ==========
+  const {
+    list: implications,
+    loading: implicationLoading,
+    load: loadImplicationsCore,
+    clear: clearImplications
+  } = useListLoad<OperationImplicationResp>({
+    errorText: "加载操作覆盖关系失败",
+    contextKey: () => selectedResourceTypeCode.value,
+    fetcher: async () => {
+      const res = await listImplications({
+        resourceTypeCode: selectedResourceTypeCode.value!
+      });
+      return res.items;
+    }
+  });
+
+  async function loadImplications() {
+    if (!canViewOperation.value || !selectedResourceTypeCode.value) {
+      clearImplications();
+      return;
+    }
+    return loadImplicationsCore();
+  }
+
+  /** 蕴含边文案（列表行展示用） */
+  function implicationLabel(row: OperationImplicationResp): string {
+    return `持有 ${row.parentOperationCode} 自动覆盖 ${row.impliedOperationCode}`;
+  }
+
+  function implicationErrorMessage(e: unknown): string {
+    const appCode = (e as { appCode?: number | null })?.appCode;
+    if (appCode != null && OPERATION_IMPLICATION_ERROR_MESSAGES[appCode]) {
+      return OPERATION_IMPLICATION_ERROR_MESSAGES[appCode];
+    }
+    return toErrorMessage(e, "覆盖关系操作失败");
+  }
+
+  /** 新增蕴含边（同类型两端；成环 20083 / 重复 20084 映射文案） */
+  async function submitImplication(
+    form: ImplicationFormData
+  ): Promise<boolean> {
+    if (form.resourceTypeCode !== selectedResourceTypeCode.value) {
+      message("该覆盖关系不属于当前选中资源类型，请刷新后重试", {
+        type: "warning"
+      });
+      return false;
+    }
+    if (!form.parentOperationCode || !form.impliedOperationCode) {
+      message("请选择覆盖方与被覆盖操作", { type: "warning" });
+      return false;
+    }
+    if (form.parentOperationCode === form.impliedOperationCode) {
+      message("操作不能覆盖自身", { type: "warning" });
+      return false;
+    }
+    try {
+      await addImplication({
+        resourceTypeCode: form.resourceTypeCode,
+        parentOperationCode: form.parentOperationCode,
+        impliedOperationCode: form.impliedOperationCode
+      });
+      message("覆盖关系已添加", { type: "success" });
+      await loadImplications();
+      return true;
+    } catch (e) {
+      message(implicationErrorMessage(e), { type: "error" });
+      return false;
+    }
+  }
+
+  /** 移除蕴含边（边不存在静默幂等；刷新列表） */
+  async function deleteImplication(
+    row: OperationImplicationResp
+  ): Promise<boolean> {
+    try {
+      await ElMessageBox.confirm(
+        `确认移除覆盖关系「${row.parentOperationCode} → ${row.impliedOperationCode}」吗？` +
+          "依赖该覆盖的授权展示与自动推导将按剩余边重算。",
+        "移除覆盖关系",
+        { type: "warning", confirmButtonText: "移除", cancelButtonText: "取消" }
+      );
+    } catch {
+      return false;
+    }
+    try {
+      if (row.resourceTypeCode !== selectedResourceTypeCode.value) {
+        message("该覆盖关系不属于当前选中资源类型，请刷新后重试", {
+          type: "warning"
+        });
+        return false;
+      }
+      await removeImplication({
+        resourceTypeCode: row.resourceTypeCode,
+        parentOperationCode: row.parentOperationCode,
+        impliedOperationCode: row.impliedOperationCode
+      });
+      message("覆盖关系已移除", { type: "success" });
+      await loadImplications();
+      return true;
+    } catch (e) {
+      message(implicationErrorMessage(e), { type: "error" });
+      return false;
+    }
+  }
+
   // ========== 刷新入口 ==========
-  /** 刷新全部（左侧目录 + 右侧操作表，按权限） */
+  /** 刷新全部（左侧目录 + 右侧操作表 + 蕴含边，按权限） */
   async function refreshAll() {
-    await Promise.all([loadTree(), loadOperations()]);
+    await Promise.all([loadTree(), loadOperations(), loadImplications()]);
   }
 
   onMounted(async () => {
     await loadResourceTypes();
     if (resourceTypes.value.length > 0) {
       selectedResourceTypeCode.value = resourceTypes.value[0].typeCode;
-      await Promise.all([loadTree(), loadOperations()]);
+      await Promise.all([loadTree(), loadOperations(), loadImplications()]);
     }
   });
 
@@ -435,6 +535,13 @@ export function useResourceOperation() {
     loadOperations,
     submitOperation,
     deleteOperation,
+    // 操作蕴含边（覆盖关系）
+    implications,
+    implicationLoading,
+    implicationLabel,
+    loadImplications,
+    submitImplication,
+    deleteImplication,
     // 刷新
     refreshAll
   };

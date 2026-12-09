@@ -47,6 +47,7 @@ const {
   hiddenColumnCodes,
   effective,
   sourceChain,
+  effectiveTruncated,
   unionColumns,
   visibleColumns,
   handleSelectSubject,
@@ -99,10 +100,12 @@ async function handlePreviewImpact() {
         domainCode: null,
         roleTypeCode: context.roleTypeCode,
         roleExternalId: context.roleExternalId,
-        // 请求与保存同构，版本随基线携带；预览只读，不据此拒绝
-        expectedGrantVersion: grantStore.grantVersion,
+        // T-ACCESS-174：预览专用请求无版本字段（预览只读，旧版本由保存时 20082 拦截）
         plan
-      }
+      },
+      // 影响抽屉只消费授撤影响段，跳过生效集合子孙展开
+      includeImpact: true,
+      includeEffective: false
     });
   } catch (error: unknown) {
     const message =
@@ -158,11 +161,20 @@ function onCellDetail(target: NonNullable<typeof drawerTarget.value>) {
         </aside>
 
         <main class="matrix-col">
+          <el-alert
+            v-if="effectiveTruncated"
+            class="matrix-truncation-alert"
+            title="当前资源类型生效视图超出展示预算（前 2000 条），矩阵可能不完整"
+            type="warning"
+            :closable="false"
+            show-icon
+          />
           <GrantMatrixPanel
             v-model:keyword="resourceKeyword"
             v-model:include-resource-inherit="includeResourceInherit"
             v-model:include-op-inherit="includeOpInherit"
             v-model:hidden-column-codes="hiddenColumnCodes"
+            class="matrix-panel-fill"
             :source-chain="sourceChain"
             :resource-forest="resourceForest"
             :type-candidates="typeCandidates"
@@ -172,7 +184,6 @@ function onCellDetail(target: NonNullable<typeof drawerTarget.value>) {
             :permission-type-codes="subjectPermissionTypes"
             :visible-columns="visibleColumns"
             :union-columns="unionColumns"
-            :mark-info="effective.markInfo"
             :capability="capability"
             :matrix-loading="matrixLoading"
             :has-subject="hasSubject"
@@ -279,7 +290,6 @@ function onCellDetail(target: NonNullable<typeof drawerTarget.value>) {
         :records="drawerRecords"
         :children-provider="childrenOf"
         :conditions="conditions"
-        :undefined-bits-by-record="sourceChain.undefinedBitsByRecord"
       />
 
       <!-- 授撤影响预览（T-PERM-073：仅供参考；保存独立、不依赖预览结果） -->
@@ -332,8 +342,22 @@ function onCellDetail(target: NonNullable<typeof drawerTarget.value>) {
     }
 
     .matrix-col {
+      display: flex;
       flex: 1;
+      flex-direction: column;
+      gap: var(--space-2);
       min-width: 0;
+      min-height: 0;
+
+      .matrix-truncation-alert {
+        flex-shrink: 0;
+      }
+
+      .matrix-panel-fill {
+        flex: 1;
+        height: auto;
+        min-height: 0;
+      }
     }
 
     .change-col {
