@@ -33,7 +33,7 @@ last_updated: 2026-12-09
 
 | 位置 | 改动内容 |
 |---|---|
-| `access-service`（`grant`） | 预览请求的内层 `request` 由 `ApplyGrantPlanReq` 改为新增的预览专用请求记录（`domainCode`、`roleTypeCode`、`roleExternalId`、`plan`，不含版本字段；建议类名 `GrantPlanPreviewRequest`——`PreviewGrantPlanReq` 已是外层信封，保留不动），保存请求 `ApplyGrantPlanReq` 及其 DTO 校验不变；增强 `AutoGrantInsightDomainService.previewGrantPlan` 与 `GrantPlanPreviewResp`：返回草稿应用后的有效操作集合（合并操作 DAG 传递闭包、资源树继承与 `AUTO_DEP` 推导）及结构化来源链；保持 `REPEATABLE_READ` 只读事务无写锁语义与 `maxItems`/`truncated` 响应预算保护。 |
+| `access-service`（`grant` / `bootstrap`） | 预览请求的内层 `request` 由 `ApplyGrantPlanReq` 改为新增的预览专用请求记录（`domainCode`、`roleTypeCode`、`roleExternalId`、`plan`，不含版本字段；类名 `GrantPlanPreviewRequest`——`PreviewGrantPlanReq` 已是外层信封，保留不动），保存请求 `ApplyGrantPlanReq` 及其 DTO 校验不变；增强 `AutoGrantInsightDomainService.previewGrantPlan` 与 `GrantPlanPreviewResp`：返回草稿应用后的有效操作集合（合并操作 DAG 传递闭包、资源树继承与 `AUTO_DEP` 推导）及结构化来源链；保持 `REPEATABLE_READ` 只读事务无写锁语义与 `maxItems`/`truncated` 响应预算保护；同步将 `BootstrapGraphDefinition` 中 `role-resource-permission/list`、`sub-perm-allowed-types` 与 `preview-grant-plan` 读/分档端点的网关准入映射由 `ROLE:MANAGE` 对齐为 `ROLE:VIEW`（`apply-grant-plan` 维持 `ROLE:MANAGE`），并补齐真实 PG 引导与网关准入回归（`AccessBootstrapPgIT`、`GrantReadRoutesBootstrapAdmissionPgIT`）。 |
 | `frontend` | 彻底删除 `frontend/src/views/perm/grant/utils/source-chain.ts` 及其 `BigInt` 位运算辅助逻辑；授权页（`grant-plan`/`grant-store`/`GrantMatrixPanel`/`ExplainViewerDrawer` 等）改为消费操作 ID/操作码与后端 `preview-grant-plan` 返回的有效操作/来源链；资源与操作定义页新增操作蕴含覆盖边（`operation_implication`）查看与增删交互；预览请求的 TS 类型随内层请求解耦去掉 `expectedGrantVersion`（`PreviewGrantPlanReq.request` 与授权页预览调用处）；同步改造 Vitest 单测。 |
 | `gateway` / `perm-sdk` / `example-service` / `e2e` / `tools` | 清理跨服务 DTO 与测试夹具中的 `binaryBit`/`grantedBits`/`inheritMask` 残留；更新 `tools/contracts/dto-fields.json`（登记新增的预览请求类型）。端到端授权与操作覆盖传播验收用例不在本卡新增，由 [T-ACCESS-177](T-ACCESS-177.md) 的联合回归承接。 |
 
@@ -42,6 +42,7 @@ last_updated: 2026-12-09
 - **预览请求与保存请求解耦（2026-12-08 拍板）**：现状是外层 `PreviewGrantPlanReq{request, maxItems}` 的内层 `request` 复用保存请求 `ApplyGrantPlanReq`，`expectedGrantVersion` 随 `@Valid` 级联校验必填且非负，预览不读取也不比对。本卡保留外层信封，把内层 `request` 换成预览专用请求记录，预览不再要求调用方传版本；保存请求与其 DTO 校验不动。预览不做版本漂移提示（不返回 `versionStale`）：预览仅供参考，旧版本由保存时的 20082 `GRANT_VERSION_CONFLICT` 拦截。
 - **计算单一权威**：有效操作集合与来源链唯一由后端 `preview-grant-plan` 依据最新事实与 `OperationCatalog` 计算，前端不再复刻任何位掩码或传递覆盖推导逻辑。
 - **预算保护不退化**：预览响应继续保留 `maxItems` 与 `truncated` 截断上限，防止超大授权草稿撑爆单次响应载荷。
+- **网关准入与服务层分档同源**：`BootstrapGraphDefinition` 中 `list`、`sub-perm-allowed-types` 与 `preview-grant-plan` 端点绑定 `ROLE:VIEW`（非空草稿预览仍在服务层强制 `ROLE:MANAGE` 守卫，写入口 `apply-grant-plan` 保持 `ROLE:MANAGE`）；管理员所持 `ROLE:MANAGE` 经 `operation_implication`（`MANAGE → VIEW`）继续通过网关准入。`AccessBootstrapInitializer` 仅检查映射缺失而不覆盖已有映射行的操作列，存量开发库需按[部署基线](../ops/deployment.md)重建数据库（或手工更新上述映射的 `required_operation_id`）。
 - **里程碑 2B 准出门禁**：本卡完成即达成里程碑 2B 端到端准出标准（全仓零位掩码残留、三执行器全量接管、前后端与跨服务测试通过），解锁里程碑 2C（[T-ACCESS-175](T-ACCESS-175.md)）。
 
 ## 验收对照

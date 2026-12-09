@@ -233,6 +233,30 @@ class AccessBootstrapPgIT {
                 + "WHERE ram.tenant_id = ? AND ram.delete_flag = 0 AND re.code = 'POST:/api/access/role/my-info'",
             Long.class, TENANT)).isEqualTo(0L);
 
+        // T-ACCESS-174：角色授权只读/分档端点网关映射绑定 ROLE:VIEW，写入口 apply-grant-plan 维持 ROLE:MANAGE
+        for (String readPath : List.of(
+            "/api/access/role-resource-permission/list",
+            "/api/access/role-resource-permission/sub-perm-allowed-types",
+            "/api/access/role-resource-permission/preview-grant-plan")) {
+            assertThat(jdbc.queryForObject(
+                "SELECT op.code FROM resource_api_mapping ram JOIN operation_permission op "
+                    + "ON ram.required_operation_id = op.id AND op.tenant_id = ram.tenant_id "
+                    + "WHERE ram.tenant_id = ? AND ram.service_code = ? AND ram.http_method = 'POST' "
+                    + "AND ram.path_pattern = ? AND ram.delete_flag = 0 AND ram.enabled = true",
+                String.class, TENANT, BootstrapGraphDefinition.API_SERVICE_CODE, readPath))
+                .as("bootstrap 固定图读/分档端点 %s 必须绑定 ROLE:VIEW", readPath)
+                .isEqualTo("VIEW");
+        }
+        assertThat(jdbc.queryForObject(
+            "SELECT op.code FROM resource_api_mapping ram JOIN operation_permission op "
+                + "ON ram.required_operation_id = op.id AND op.tenant_id = ram.tenant_id "
+                + "WHERE ram.tenant_id = ? AND ram.service_code = ? AND ram.http_method = 'POST' "
+                + "AND ram.path_pattern = '/api/access/role-resource-permission/apply-grant-plan' "
+                + "AND ram.delete_flag = 0 AND ram.enabled = true",
+            String.class, TENANT, BootstrapGraphDefinition.API_SERVICE_CODE))
+            .as("bootstrap 固定图写入口 apply-grant-plan 必须维持 ROLE:MANAGE")
+            .isEqualTo("MANAGE");
+
         // 授权构成（总量以本测试计数断言为准，不在此注释维护）：业务门禁 scopeAll——
         // 各联调页读写门禁档位（ORG/USER/SYSTEM_CONFIG/RESOURCE/OPERATION 等；菜单种子挂类型走派生
         // 同样要求先持有）；含 SERVICE 四操作类型级 VIEW/MANAGE/MANAGE_API_MAPPING/SYNC_INTERFACE

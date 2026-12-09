@@ -130,9 +130,12 @@ public final class BootstrapGraphDefinition {
             ApiRoute.route("POST", "/api/access/resource-entity/association-detail", "bootstrap:资源关系详情", ResourceTypeCode.RESOURCE, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/operation-permission/list", "bootstrap:授权页操作列表", ResourceTypeCode.OPERATION, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/permission-condition/list", "bootstrap:授权页条件列表", ResourceTypeCode.CONDITION, OperationCode.VIEW),
-            ApiRoute.route("POST", "/api/access/role-resource-permission/list", "bootstrap:授权页既有授权查询", ResourceTypeCode.ROLE, OperationCode.MANAGE),
-            ApiRoute.route("POST", "/api/access/role-resource-permission/sub-perm-allowed-types", "bootstrap:授权页子权限类型查询", ResourceTypeCode.ROLE, OperationCode.MANAGE),
-            ApiRoute.route("POST", "/api/access/role-resource-permission/preview-grant-plan", "bootstrap:授撤影响预览", ResourceTypeCode.ROLE, OperationCode.MANAGE),
+            // T-ACCESS-174：角色授权只读/分档端点在服务层均放行 ROLE:VIEW（preview-grant-plan 非空
+            // 草稿由服务层强制 ROLE:MANAGE 守卫），网关准入同步绑定 ROLE:VIEW；管理员所持 ROLE:MANAGE
+            // 经 operation_implication（MANAGE -> VIEW）继续匹配放行，同时解除仅持 ROLE:VIEW 用户在网关层的 403 阻断
+            ApiRoute.route("POST", "/api/access/role-resource-permission/list", "bootstrap:授权页既有授权查询", ResourceTypeCode.ROLE, OperationCode.VIEW),
+            ApiRoute.route("POST", "/api/access/role-resource-permission/sub-perm-allowed-types", "bootstrap:授权页子权限类型查询", ResourceTypeCode.ROLE, OperationCode.VIEW),
+            ApiRoute.route("POST", "/api/access/role-resource-permission/preview-grant-plan", "bootstrap:授撤影响预览", ResourceTypeCode.ROLE, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/user/create", "bootstrap:创建用户", ResourceTypeCode.USER, OperationCode.CREATE),
             ApiRoute.route("POST", "/api/access/abstract-role/create", "bootstrap:创建角色", ResourceTypeCode.ROLE, OperationCode.CREATE),
             ApiRoute.route("POST", "/api/access/resource-api-mapping/create", "bootstrap:创建API映射", ResourceTypeCode.SERVICE, OperationCode.MANAGE_API_MAPPING),

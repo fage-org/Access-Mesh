@@ -1640,7 +1640,7 @@ PERSONAL 的更新/移动/删除、授权与用户详情角色分配入口可用
 <a id="contract-section-11-4-1"></a>
 #### 11.4.1 授撤影响预览与生效集合（073 落地 2026-09-21；T-ACCESS-174 请求解耦 + 生效集合段）
 
-`POST /api/access/role-resource-permission/preview-grant-plan`，管理入口，服务凭证不开放；固定图按现有角色授权族注册。
+`POST /api/access/role-resource-permission/preview-grant-plan`，管理入口，服务凭证不开放；固定图网关准入绑定 `ROLE:VIEW`（与 `list`、`sub-perm-allowed-types` 读/分档入口一致；`apply-grant-plan` 维持 `ROLE:MANAGE`；管理员所持 `ROLE:MANAGE` 经操作蕴含边覆盖放行，非空草稿预览在服务层强制 `ROLE:MANAGE` 守卫）。
 
 **请求（T-ACCESS-174 预览/保存解耦 + 单类型过滤与分段开关）**：`{request: GrantPlanPreviewRequest, maxItems?: int, effectiveResourceTypeCode?: string, includeImpact?: boolean, includeEffective?: boolean}`。内层 `GrantPlanPreviewRequest = {domainCode?, roleTypeCode, roleExternalId, plan}`——与保存请求 `ApplyGrantPlanReq` 同源但**不含 `expectedGrantVersion`**（预览只读、不做版本漂移提示、不返回 `versionStale`；旧版本由保存时的 20082 拦截）；`plan` 结构与校验复用保存请求（三个列表可全空）。外层可选 `maxItems`（1..2000，缺省 500）；可选 `effectiveResourceTypeCode` 将生效集合投影与子孙展开收窄到单个资源类型（避免跨类型共享预算互相截断，缺省/空白=全类型，未知类型 fail-closed 返回空集）；可选 `includeImpact` / `includeEffective`（缺省均 true，分别控制是否计算授撤影响段与生效集合段——矩阵刷新传 `{effectiveResourceTypeCode, includeImpact: false, includeEffective: true}` 跳过影响 diff 两次额外推导，影响抽屉传 `{includeImpact: true, includeEffective: false}` 跳过子孙展开）。**门禁分档（2026-12-09 拍板）**：`plan` 三个列表全空 = 纯读形态（授权矩阵生效视图），放行 **ROLE:VIEW**；任一列表非空保持 **ROLE:MANAGE** 与保存同源（角色启用、授权委托/形状校验经 prepare 纯准备）。预览无数据库写入，不创建 INLINE 条件。
 
