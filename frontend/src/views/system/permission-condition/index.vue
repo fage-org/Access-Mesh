@@ -6,7 +6,8 @@ import { useRenderIcon } from "@/components/ReIcon/src/hooks";
 import ConditionForm from "./components/ConditionForm.vue";
 import { usePermissionCondition } from "./utils/hook";
 import { CONDITION_PERMS } from "./utils/perms";
-import { summarizeRules, type ConditionFormData } from "./utils/types";
+import { type ConditionFormData } from "./utils/types";
+import { summarizeCelExpression } from "@/utils/cel-condition";
 import { type ConditionResp } from "@/api/permission-condition";
 import AddFill from "~icons/ri/add-circle-line";
 import EditPen from "~icons/ep/edit-pen";
@@ -46,7 +47,7 @@ const columns = [
     width: 120,
     slot: "gatewayEvaluable"
   },
-  { label: "规则", prop: "rules", minWidth: 220, slot: "rules" },
+  { label: "表达式", prop: "expression", minWidth: 220, slot: "expression" },
   { label: "描述", prop: "description", minWidth: 160, slot: "description" },
   { label: "创建时间", prop: "createdAt", width: 160, slot: "createdAt" },
   {
@@ -208,27 +209,28 @@ function onDelete(row: ConditionResp) {
               </el-tag>
             </template>
             <template #gatewayEvaluable="{ row }">
+              <!-- T-ACCESS-175：服务端按表达式引用的变量派生，列表只读展示 -->
               <el-tag
                 :type="row.gatewayEvaluable ? 'warning' : 'info'"
                 size="small"
                 effect="plain"
               >
-                {{ row.gatewayEvaluable ? "已下发" : "实时鉴权" }}
+                {{ row.gatewayEvaluable ? "可下发" : "实时鉴权" }}
               </el-tag>
             </template>
-            <template #rules="{ row }">
+            <template #expression="{ row }">
               <el-popover
                 trigger="hover"
                 placement="top"
-                :width="360"
+                :width="420"
                 :show-after="200"
               >
                 <template #reference>
-                  <span class="rules-summary">{{
-                    summarizeRules(row.conditionRules)
+                  <span class="expression-summary">{{
+                    summarizeCelExpression(row.expression)
                   }}</span>
                 </template>
-                <pre class="rules-json">{{ row.conditionRules }}</pre>
+                <pre class="expression-full">{{ row.expression }}</pre>
               </el-popover>
             </template>
             <template #description="{ row }">
@@ -349,13 +351,13 @@ function onDelete(row: ConditionResp) {
   overflow-y: auto;
 }
 
-.rules-summary {
+.expression-summary {
   font-size: 13px;
   color: var(--el-text-color-regular);
   cursor: pointer;
 }
 
-.rules-json {
+.expression-full {
   max-height: 240px;
   margin: 0;
   overflow: auto;

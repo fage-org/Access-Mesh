@@ -6,7 +6,11 @@ import { type ConflictRuleResp, CONFLICT_TYPE } from "@/api/conflict-rule";
 import {
   CONFLICT_TYPE_OPTIONS,
   createEmptyConflictForm,
-  type ConflictFormData
+  operationsForTypeValue,
+  resourceTypeValueOfOperation,
+  staleOperationIdsOf,
+  type ConflictFormData,
+  type ConflictOperationOption
 } from "../utils/types";
 
 defineOptions({ name: "ConflictForm" });
@@ -29,8 +33,12 @@ const props = defineProps<{
     resourceTypeCode: string | null;
     resourceTypeName: string | null;
   }>;
-  /** 资源类型选项（type_definition type_key=resource_type） */
-  resourceTypeOptions: Array<{ typeValue: number; name: string }>;
+  /** 资源类型选项（type_definition type_key=resource_type；typeCode 供操作候选过滤映射） */
+  resourceTypeOptions: Array<{
+    typeValue: number;
+    typeCode: string;
+    name: string;
+  }>;
 }>();
 
 const formData = reactive<ConflictFormData>({ ...createEmptyConflictForm() });
@@ -67,6 +75,71 @@ const notSame = computed(() => {
   );
 });
 
+// T-ACCESS-175：resourceTypeValue 已选时两个操作必须同属该类型（后端 20027 拒绝跨类型对）
+// ——候选随类型过滤，类型切换后清空不再归属的已选操作
+const allowedOperations = computed(() =>
+  operationsForTypeValue(
+    props.operationOptions,
+    props.resourceTypeOptions,
+    formData.resourceTypeValue
+  )
+);
+
+watch(
+  () => formData.resourceTypeValue,
+  () => {
+    // 引用数据未就绪（操作候选为空/类型映射缺失）时不判定失效，避免误清编辑预填
+    if (props.operationOptions.length === 0) return;
+    if (
+      formData.resourceTypeValue != null &&
+      !props.resourceTypeOptions.some(
+        t => t.typeValue === formData.resourceTypeValue
+      )
+    ) {
+      return;
+    }
+    const allowed = allowedOperations.value;
+    const stale = staleOperationIdsOf(
+      [
+        formData.firstOperationPermissionId,
+        formData.secondOperationPermissionId
+      ],
+      allowed
+    );
+    if (stale.includes(formData.firstOperationPermissionId!)) {
+      formData.firstOperationPermissionId = null;
+    }
+    if (stale.includes(formData.secondOperationPermissionId!)) {
+      formData.secondOperationPermissionId = null;
+    }
+  }
+);
+
+// 未先选资源类型时，选定任一操作后自动推导其所属资源类型，避免另一侧误选跨类型操作
+watch(
+  () => [
+    formData.firstOperationPermissionId,
+    formData.secondOperationPermissionId
+  ],
+  ([firstId, secondId]) => {
+    if (isRoleMutex.value || formData.resourceTypeValue != null) return;
+    const derived =
+      resourceTypeValueOfOperation(
+        props.operationOptions,
+        props.resourceTypeOptions,
+        firstId
+      ) ??
+      resourceTypeValueOfOperation(
+        props.operationOptions,
+        props.resourceTypeOptions,
+        secondId
+      );
+    if (derived != null) {
+      formData.resourceTypeValue = derived;
+    }
+  }
+);
+
 /** 切换冲突类型时清空对侧字段（避免提交无关字段） */
 function onTypeChange() {
   if (isRoleMutex.value) {
@@ -79,10 +152,10 @@ function onTypeChange() {
   }
 }
 
-/** 操作权限选项按 resourceTypeCode 分组（el-option-group 展示） */
+/** 合法操作候选按 resourceTypeCode 分组（el-option-group 展示） */
 const operationGroups = computed(() => {
-  const groups = new Map<string, Array<(typeof props.operationOptions)[0]>>();
-  for (const op of props.operationOptions) {
+  const groups = new Map<string, ConflictOperationOption[]>();
+  for (const op of allowedOperations.value) {
     const key = op.resourceTypeCode ?? "全局";
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(op);
@@ -129,6 +202,22 @@ async function validate(): Promise<boolean> {
   if (!notSame.value) {
     message("两个对象不能相同");
     return false;
+  }
+  if (!isRoleMutex.value) {
+    const firstOp = props.operationOptions.find(
+      o => o.id === formData.firstOperationPermissionId
+    );
+    const secondOp = props.operationOptions.find(
+      o => o.id === formData.secondOperationPermissionId
+    );
+    if (
+      firstOp &&
+      secondOp &&
+      firstOp.resourceTypeCode !== secondOp.resourceTypeCode
+    ) {
+      message("操作权限 A 和 B 必须属于同一资源类型");
+      return false;
+    }
   }
   return true;
 }
@@ -247,7 +336,7 @@ defineExpose({ validate, getFormData });
       <el-form-item label="资源类型">
         <el-select
           v-model="formData.resourceTypeValue"
-          placeholder="全部资源类型"
+          placeholder="按所选操作自动推导"
           clearable
           class="w-full!"
         >
@@ -258,7 +347,9 @@ defineExpose({ validate, getFormData });
             :value="t.typeValue"
           />
         </el-select>
-        <span class="form-tip">留空表示适用所有资源类型</span>
+        <span class="form-tip">
+          权限互斥的两端操作必须属于同一资源类型；留空时由所选操作自动推导
+        </span>
       </el-form-item>
     </template>
 

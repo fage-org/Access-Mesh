@@ -29,6 +29,7 @@ function nodeOf(
         kind: "NONE",
         conditionId: null,
         conditionCode: null,
+        inlineConditionHash: null,
         requestItemRef: null
       }
     },
@@ -75,6 +76,7 @@ describe("explain 事实标签", () => {
           kind: "NONE",
           conditionId: null,
           conditionCode: null,
+          inlineConditionHash: null,
           requestItemRef: null
         }
       })
@@ -91,10 +93,29 @@ describe("explain 事实标签", () => {
           kind: "EXISTING",
           conditionId: 5,
           conditionCode: "workday",
+          inlineConditionHash: null,
           requestItemRef: null
         }
       })
     ).toBe("条件 workday");
+    // T-ACCESS-175：INLINE 身份展示（hash 短前缀）
+    expect(
+      explainConditionLabel({
+        operationCode: "VIEW",
+        resource: {
+          resourceTypeCode: "R",
+          resourceCode: "x",
+          codeType: "default"
+        },
+        conditionRef: {
+          kind: "INLINE",
+          conditionId: null,
+          conditionCode: null,
+          inlineConditionHash: "a".repeat(64),
+          requestItemRef: null
+        }
+      })
+    ).toBe("内联条件 aaaaaaaa");
   });
 
   it("事实标签聚合类型/编码/操作/条件", () => {

@@ -242,8 +242,9 @@ public RolePermissionItemsResp applyGrantPlan(Long tenantId, ApplyGrantPlanReq r
 //   subjectDomainService.invalidateRoleCacheBatch(tenantId, userIds);   // userIds
 //   cacheService.evictBatch(CONDITION_RULES, tenantId, conditionIds);   // conditionIds
 //   cacheService.evictBatch(ROLE_PERM_SNAPSHOT, tenantId, roleSnapshotIds); // roleSnapshotIds（角色删除直清）
+//   if (conflictRulesChanged) cacheService.evict(ROLE_MUTEX_RULE, tenantId, "all"); // ROLE_MUTEX 规则变更（T-ACCESS-175）
 //   cacheService.evictAll(ORG_VISIBILITY, tenantId);                  // 可见范围依赖全部权限，操作者不可枚举——租户级无条件清除
-//   publisher.publish(tenantId, roleIds, userIds, serviceCodes);        // 广播 PermInvalidateEvent
+//   publisher.publish(tenantId, roleIds, userIds, serviceCodes, conflictRulesChanged); // 广播 PermInvalidateEvent（ROLE_MUTEX 变更 tenantWide=true）
 // 注：markServiceCodes 仅触发广播（Gateway 侧清本地快照，T-PERM-006），不清权限面缓存。
 
 // ✅ mark API（PermissionChangeContext，ThreadLocal 累积器，同 TenantContextHolder 语义）：
@@ -252,6 +253,7 @@ public RolePermissionItemsResp applyGrantPlan(Long tenantId, ApplyGrantPlanReq r
 //   markConditions(tenantId, conditionIds)       // 条件规则变更 → 失效 CONDITION_RULES
 //   markRoleSnapshots(tenantId, roleIds)         // 角色删除 → 直清 ROLE_PERM_SNAPSHOT
 //   markServiceCodes(tenantId, serviceCodes|serviceCode) // API mapping/资源/sync 变更 → 广播（Gateway 清本地快照）
+//   markConflictRules(tenantId)                  // ROLE_MUTEX 规则变更 → 失效 ROLE_MUTEX_RULE 单键 + tenantWide=true 广播网关（T-ACCESS-175；纯 PERM_MUTEX 仅走 markVisibility）
 //   markVisibility(tenantId)                    // 可见范围配置变更 → 触发 flush（ORG_VISIBILITY 租户级清除由 flush 无条件执行）
 //   markLogoutUsers(tenantId, userIds)          // 停用/删除租户用户 → 事务提交后逐个 StpUtil.logout(userId) 吊销原生会话（单条失败只告警，不阻断其余登出与缓存失效；T-ACCESS-170）
 
@@ -438,12 +440,17 @@ new RolePermEntry(p.getId(), p.getAbstractRoleId(), ...)
 
 ## 14. Condition 条件评估
 
-**MUST** 使用 `ConditionEvalUtils` 静态方法。
+**MUST** 经内核 `PolicyEvaluator` 评估条件（T-ACCESS-175：条件是 CEL 表达式，公共条件模板与授权行内联条件同一语法）。每段行集到手后先预载再求值：`preload` / `preloadAll` / `preloadByIds` 按条件 ID 并集一次装载，随后段内 `evaluate*` 零 IO。条件会话由内核每次执行打开一个；执行器不得自开会话或接触条件存储。
 
 ```java
-// ✅ 正确
-boolean ok = ConditionEvalUtils.evalDateRange("2025-01-01", "2026-12-31");
-boolean ok = ConditionEvalUtils.evalItem(jsonNode, context, ...);
+// ✅ 正确：预载一次，段内求值零 IO
+policy.preload(rawFacts);
+PolicyEvaluator.Verdict verdict = policy.evaluate(rawFacts, accessed);
+
+// ❌ 禁止
+permissionConditionMapper.selectValidByIds(tenantId, ids);   // 判定链路直查条件表
+conditionDomainService.openBatchEvaluator(tenantId);         // 执行器自开会话，破坏请求级读令牌共享
+CelConditionRuntime.create(CelRuntimeOptions.defaults());    // 自建运行时：编译缓存与变量声明集必须全局一份
 ```
 
 ## 15. MyBatis-Flex TableDef 使用（全模块）
@@ -534,6 +541,10 @@ queryGate.hasPermissionByCode(tenantId, subjectId, "ROLE", String.valueOf(roleId
 | `ConfigController` / `ConfigAppService(Impl)` / `ConfigUpdateReq` / `ConfigResp` | 已随 admin `/config` 入口退役删除（T-ACCESS-037，system_config 单入口 `/api/perm/system-config`） |
 | `*ManageService` / `*ManageServiceImpl`（旧命名） | 已重命名为 `*AppService` / `*AppServiceImpl`                 |
 | `*ManageController`（旧命名）                     | 已重命名为 `*Controller`                                     |
+| `ConditionEvalUtils`（旧 JSON 条件解释器）        | 已随 T-ACCESS-175 切 CEL 删除，取代为 `perm-common` `CelConditionRuntime` |
+| `GatewayPushableRules`（旧 JSON 可下发规则容器）  | 已随 T-ACCESS-175 删除                                       |
+| `PermEvalContext`（旧条件评估上下文）             | 已随 T-ACCESS-175 删除，取代为 `engine.kernel.ConditionEnvironment` |
+| `ConditionSource`（旧 MANAGED/INLINE 双轨枚举）   | 已随 T-ACCESS-175 删除（`permission_condition` 单轨公共模板，内联随授权行） |
 
 ## 18. 已删除的实体字段（禁止引用）
 

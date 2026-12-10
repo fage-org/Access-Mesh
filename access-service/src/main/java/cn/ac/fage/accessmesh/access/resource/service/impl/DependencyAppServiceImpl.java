@@ -184,7 +184,7 @@ public class DependencyAppServiceImpl implements DependencyAppService {
                 req.resolvedMaxDepth(), req.resolvedMaxNodes(), req.resolvedMaxEdges()));
     }
 
-    /** explain 目标事实解析：资源业务键 + 操作码（只读目标类型的操作定义，无同码定义 20005）+ 条件身份（20006）。 */
+    /** explain 目标事实解析：资源业务键 + 操作码（只读目标类型的操作定义，无同码定义 20005）+ 条件身份（公共条件 20006 / 内联哈希二选一）。 */
     private AutoGrantInsightDomainService.ExplainTargetFact resolveExplainTarget(
             Long tenantId, AutoGrantExplainReq.Target target) {
         Integer typeValue = typeResolutionService.resolveTypeValue(
@@ -208,7 +208,15 @@ public class DependencyAppServiceImpl implements DependencyAppService {
             .orElseThrow(() -> new BizException(AccessErrorCode.OPERATION_NOT_FOUND.getCode(),
                 "target operationCode does not resolve: " + target.operationCode()));
         Long conditionId = target.conditionId();
+        String inlineConditionHash = target.inlineConditionHash();
+        if (conditionId != null && inlineConditionHash != null) {
+            throw new BizException(AccessErrorCode.VALIDATION_FAILED.getCode(),
+                "target 的 conditionId 与 inlineConditionHash 只能二选一");
+        }
         var conditionRef = GrantPlanPreviewResp.ConditionRef.none();
+        if (inlineConditionHash != null) {
+            conditionRef = GrantPlanPreviewResp.ConditionRef.inline(inlineConditionHash, null);
+        }
         if (conditionId != null) {
             var conditions = conditionDomainService.selectValidConditionsByIds(tenantId, Set.of(conditionId));
             if (conditions.isEmpty()) {
@@ -221,7 +229,7 @@ public class DependencyAppServiceImpl implements DependencyAppService {
             new GrantPlanPreviewResp.ResourceKey(target.resourceTypeCode(), target.resourceCode(), codeType),
             operation.getCode(), conditionRef);
         return new AutoGrantInsightDomainService.ExplainTargetFact(
-            resourceId, operation.getId(), conditionId, factKey);
+            resourceId, operation.getId(), conditionId, inlineConditionHash, factKey);
     }
 
     /**

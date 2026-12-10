@@ -3,7 +3,7 @@ doc_type: ops
 title: 生产部署基线
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
+last_reviewed: 2026-12-10（T-ACCESS-175：§6 条件切 CEL 的升级与回滚顺序、部署级条件时区）；此前 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
 ---
 
 # 生产部署基线（Deployment Baseline）
@@ -68,6 +68,8 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 - 全链路 UTC 墙钟：JVM 时区由 common 启动强制 UTC（代码级，无需部署侧 `-Duser.timezone`/`TZ` 约定）；PG 使用 TIMESTAMPTZ；API 返回 ISO-8601 无偏移字符串（语义=UTC）。详见 [归并后目标架构 §16](../design/access-service-architecture.md)。
 
 ## 6. 数据与升级
+
+条件切 CEL 的升级顺序（T-ACCESS-175）：先升级 gateway，再升级 access-service；回滚顺序相反——先回 access-service，最后回 gateway。本次 `V1__init_schema.sql` 是重写形态（条件列改写、授权行增列与约束），回滚 access-service 须连同升级前的备份一起恢复：旧版对上已迁移的库会因 checksum 不一致启动 fail-fast（见下文备份与重建条目）。新版 access-service 产出的准入快照已将 **`schemaVersion` 提版至 `2`**（`InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION = 2`），新版 gateway 同时兼容接收 `schemaVersion = 1` 与 `2`（对带条件分支一律回源在线判定，不本地求值）；若升级顺序误倒置或误单独回滚 gateway，旧版 gateway（仅认 `schemaVersion = 1`）遇到新版 `schemaVersion = 2` 快照会立即按 `CONFIG_FAULT` 返回 503 fail-closed，彻底阻断旧网关把 `conditionId = null` 内联条件误放行的安全风险。T-ACCESS-176 落地前网关不做本地条件求值。另：`access.condition.timezone` 是部署级条件时区（环境变量 `ACCESS_CONDITION_TIMEZONE`，compose 档经 `.env` 注入；缺省 UTC），条件里的日期、时间、小时、星期变量按它换算，非法时区名启动失败。
 
 浏览器 HttpOnly 切换（T-ACCESS-109）：协调部署 gateway、access-service 和前端，避免新页面访问旧认证入口实现。新版网页清除旧版脚本可读认证存储，租户与平台分别重新登录一次；没有自动会话迁移，也不批量吊销工具的 Bearer 会话。原登录接口保留。尚未加载新版的旧标签页不会仅因发布而在服务器端强制下线，仍受原过期与门禁约束。同一浏览器已建立新 Cookie 后，旧页面的 Bearer 请求会因 T1 混用规则被拒绝，应刷新到新版；这不等于批量吊销旧 Bearer 令牌。
 

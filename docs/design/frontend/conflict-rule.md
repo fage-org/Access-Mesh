@@ -4,7 +4,7 @@
 > 任务：T-FE-010（mock 驱动）
 > 后端契约：api-contract.md §5.6（`conflict-rule/*` 含 detect；T-PERM-030 收口契约要点）
 > 后端任务：T-PERM-030（depends_on 本任务，已收口 2026-08-30）
-> last_reviewed: 2026-09-20   # T-FE-056 收口：「路由可达性」口径清扫为 menus 派生路由门禁（机制与回归锁见 login.md §路由级 UX 门禁）；此前 2026-09-12（T-PERM-063：detect 扩展角色对形态——检测对话框双形态切换 + conflictedUserIds 存量持有展示，§5 el-alert 文案与 §Q2 第 8 行同步）；此前 2026-09-02（T-FE-020 联调收口：前端 API 路径修正 + Gateway +5 端点注册 + mock 退役；§4 🔧 六项全收口 + §5 权限接线四档类型级口径——2026-08-30）
+> last_reviewed: 2026-12-10   # T-ACCESS-175：PERM_MUTEX 已选资源类型时操作候选按类型过滤；此前 2026-09-20   # T-FE-056 收口：「路由可达性」口径清扫为 menus 派生路由门禁（机制与回归锁见 login.md §路由级 UX 门禁）；此前 2026-09-12（T-PERM-063：detect 扩展角色对形态——检测对话框双形态切换 + conflictedUserIds 存量持有展示，§5 el-alert 文案与 §Q2 第 8 行同步）；此前 2026-09-02（T-FE-020 联调收口：前端 API 路径修正 + Gateway +5 端点注册 + mock 退役；§4 🔧 六项全收口 + §5 权限接线四档类型级口径——2026-08-30）
 
 > **联调注记（T-FE-020，2026-09-02）**：本页 6 端点全部经 Gateway 真实链路收口。联调发现前端 `api/conflict-rule.ts` 仍用裸 `/api/perm/conflict-rule/*`（T-FE-041 全局切 Gateway 外部路径时漏改本页；Gateway 仅路由 /admin/**、/perm/**，裸路径必 404）——已统一修正为 `/perm/api/perm/conflict-rule/*`。（路径形态已于 T-ACCESS-042 统一为 `/api/access/**`，本注记保留联调时点原貌）list/create/update/remove/detect +5 端点补注册 bootstrap 清单（detail 本页不消费未注册）；引用数据 abstract-role/list +1 注册（T-FE-016 登记的届时事项），type-definition/list 与 operation-permission/list 先在册。逐 DTO 比对零漂移；CONFLICT_RULE 四档固定图原持（T-PERM-030 预置，零新增）。
 
@@ -55,7 +55,7 @@
 
 - 冲突类型单选（角色互斥 / 权限互斥），切换时清空对侧字段
 - ROLE_MUTEX：两个角色选择器（filterable，显示 `名称（roleTypeCode）`）
-- PERM_MUTEX：两个操作权限选择器（按 resourceTypeCode 分组 el-option-group）+ 资源类型选择器（可空=全部）
+- PERM_MUTEX：两个操作权限选择器（按 resourceTypeCode 分组 el-option-group）+ 资源类型选择器（留空时由所选操作自动推导）。T-ACCESS-175：后端要求两端操作同属一个资源类型（留空时按操作自动推导类型值并落库，否则 20027）；前端已选类型时操作候选只列该类型的操作，未先选类型时选定任一操作后自动推导回填资源类型，切换类型后清空不再归属的已选操作，引用数据未加载完成时不做清空判定，提交前同步校验两端操作同属一个类型。检测对话框同款过滤。
 - 描述文本域（可空，maxlength 512）
 - 校验：对应类型字段必选 + 两个对象不能相同
 
@@ -97,6 +97,8 @@
 - **update 清空字段失效**：`updateConflictRule` 改用 `UpdateChain` 全量覆盖（按 conflictType 写入对应字段集，对侧强制 null）；PERM_MUTEX 下 `resourceTypeValue` 直接用 req 值（null=清空"全部"）。解决原 `if(field!=null)` 语义无法清空字段的问题（类型切换脏数据 / 资源类型清空无效）。
 - **update 全量替换语义**：`ConflictRuleUpdateReq.conflictType` 加 `@NotBlank`，javadoc 明确 PUT 语义（须传完整字段集），rtv 显式传（null=清空）。解决"仅更新描述致 rtv 意外清空"的契约风险。
 - **detect 漏报 NULL 全局规则**：Mapper.xml `selectByTenantAndResourceType` SQL 改为 `AND (resource_type_value = X OR resource_type_value IS NULL)`，对齐 schema「NULL=所有」语义。
+
+> T-ACCESS-175 起 PERM_MUTEX 下 `resourceTypeValue` 不再接受清空：两端操作须同属一个资源类型，留空时由服务端按两端操作推导写入非空值（[契约总册 §15.2](../access-service-api-contract.md#contract-section-15-2)）；上面两条里的「null=清空」是当时的口径。
 - **去重不一致**：schema `uk_conflict_rule_perm` 加 `resource_type_value` 列（允许同操作对不同资源类型）；后端新增 `isDuplicate` 业务去重（create/update 调用，双向匹配 + rtv 区分，`Objects.equals(null,null)` 弥补 PG 唯一索引 `NULL!=NULL` 缺口）；create/update 规范化 `first<second` 顺序（对齐 schema 注释）。
 - 新增错误码 `CONFLICT_RULE_DUPLICATE(20032)`。
 

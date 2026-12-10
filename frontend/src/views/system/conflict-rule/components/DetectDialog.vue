@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, reactive, computed } from "vue";
+import { ref, reactive, computed, watch } from "vue";
 import { message } from "@/utils/message";
 import {
   detectConflictRule,
   type ConflictDetectResp
 } from "@/api/conflict-rule";
+import { operationsForTypeValue, staleOperationIdsOf } from "../utils/types";
 
 defineOptions({ name: "DetectDialog" });
 
@@ -16,8 +17,12 @@ const props = defineProps<{
     code: string;
     resourceTypeCode: string | null;
   }>;
-  /** 资源类型选项 */
-  resourceTypeOptions: Array<{ typeValue: number; name: string }>;
+  /** 资源类型选项（typeCode 供操作候选过滤映射） */
+  resourceTypeOptions: Array<{
+    typeValue: number;
+    typeCode: string;
+    name: string;
+  }>;
   /** 角色选项（角色对模式选择器 + 结果名称映射用，T-PERM-063） */
   roleOptions: Array<{ id: number; name: string; externalId: string | null }>;
 }>();
@@ -35,10 +40,45 @@ const form = reactive({
 const detecting = ref(false);
 const result = ref<ConflictDetectResp | null>(null);
 
-/** 操作权限选项按 resourceTypeCode 分组 */
+// T-ACCESS-175：与立规表单同口径——已选资源类型时操作候选限该类型，切换后清失效已选
+const allowedOperations = computed(() =>
+  operationsForTypeValue(
+    props.operationOptions,
+    props.resourceTypeOptions,
+    form.resourceTypeValue
+  )
+);
+
+watch(
+  () => form.resourceTypeValue,
+  () => {
+    if (props.operationOptions.length === 0) return;
+    if (
+      form.resourceTypeValue != null &&
+      !props.resourceTypeOptions.some(
+        t => t.typeValue === form.resourceTypeValue
+      )
+    ) {
+      return;
+    }
+    const allowed = allowedOperations.value;
+    const stale = staleOperationIdsOf(
+      [form.firstOperationPermissionId, form.secondOperationPermissionId],
+      allowed
+    );
+    if (stale.includes(form.firstOperationPermissionId!)) {
+      form.firstOperationPermissionId = null;
+    }
+    if (stale.includes(form.secondOperationPermissionId!)) {
+      form.secondOperationPermissionId = null;
+    }
+  }
+);
+
+/** 合法操作候选按 resourceTypeCode 分组 */
 const operationGroups = computed(() => {
   const groups = new Map<string, Array<(typeof props.operationOptions)[0]>>();
-  for (const op of props.operationOptions) {
+  for (const op of allowedOperations.value) {
     const key = op.resourceTypeCode ?? "全局";
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(op);

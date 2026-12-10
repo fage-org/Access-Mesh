@@ -402,8 +402,8 @@ COMMENT ON COLUMN resource_type_relation.relation_kind IS '关系种类：ASSOCI
 -- T-PERM-051（2026-09-07）增 TYPE_DEFINITION：类型定义自身实例（code={typeKey}:{typeCode} 复合
 -- 业务键）由 type-definition 写路径同事务投影维护 + bootstrap 自愈补种，人工不得构造（同款 20055）。
 -- T-PERM-048（2026-09-11）增 CONDITION：管理页条件实例（code=条件 code，租户内唯一无需复合键）
--- 由条件写路径同事务投影维护 + bootstrap 自愈补种（仅 source=MANAGED；INLINE 内联条件不投影——
--- 无资源身份消费者，授权树零过滤），人工不得构造（同款 20055）。
+-- 由条件写路径同事务投影维护 + bootstrap 自愈补种（T-ACCESS-175 起条件表只存公共条件模板；
+-- 内联条件随授权行存储、不投影），人工不得构造（同款 20055）。
 -- T-PERM-069（2026-09-18 定案「仅 API 收紧」，Q-008 定案）增 API：API 资源行唯一事实入口=
 -- service-config/sync-v2 接口声明通道（契约 §19.8，SERVICE_SYNC 维护来源）+ bootstrap 固定图种子，
 -- 两条通道均领域直写不经管理面门禁；管理面资源 CRUD 20055 enforcement——堵手工 MANUAL 行
@@ -758,17 +758,17 @@ COMMENT ON COLUMN service_config.extra IS '扩展属性(JSON)：syncTypes 声明
 COMMENT ON COLUMN service_config.status IS '状态：0=停用 1=启用。停用后该服务的接口不参与授权；资源/依赖同步通道（sync/full-sync、manifest）拒绝（SECURITY_DENIED），接口声明同步（service-config/sync-v2）拒绝 20025（T-ACCESS-058；旧 service-config/sync 已随 T-ACCESS-062 删除）';
 
 -- -----------------------------------------------------------------------------
--- 25. permission_condition - 权限条件表（JSONB 规则字段，一行=一个完整条件定义）
+-- 25. permission_condition - 权限条件表（公共条件模板，一行=一条 CEL 表达式；T-ACCESS-175）
+--     授权页内联条件不落本表：随授权行存 role_resource_permission.inline_condition
 -- -----------------------------------------------------------------------------
 CREATE TABLE permission_condition (
     id              BIGSERIAL PRIMARY KEY,
     tenant_id       BIGINT NOT NULL,
     code            VARCHAR(64) NOT NULL,
     name            VARCHAR(128) NOT NULL,
-    condition_rules JSONB NOT NULL DEFAULT '{}',
+    expression      TEXT NOT NULL,
     enabled         BOOLEAN NOT NULL DEFAULT true,
     gateway_evaluable BOOLEAN NOT NULL DEFAULT false,
-    source          VARCHAR(16) NOT NULL DEFAULT 'MANAGED',
     description     VARCHAR(512),
     created_by      BIGINT,
     updated_by      BIGINT,
@@ -776,20 +776,17 @@ CREATE TABLE permission_condition (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     deleted_at      TIMESTAMPTZ,
-    delete_flag     BIGINT NOT NULL DEFAULT 0,
-    -- 条件双轨制来源焊死（T-PERM-048，2026-09-11 定案）：管理页条件 vs 授权页内联条件
-    CONSTRAINT ck_permission_condition_source CHECK (source IN ('MANAGED', 'INLINE'))
+    delete_flag     BIGINT NOT NULL DEFAULT 0
 );
 
 CREATE UNIQUE INDEX uk_permission_condition ON permission_condition (tenant_id, code) WHERE delete_flag = 0;
 
-COMMENT ON TABLE permission_condition IS '权限生效条件；condition_rules 存完整条件定义，一行=一个条件组。多个 role_resource_permission 可引用同一 condition_id 复用计算结果';
+COMMENT ON TABLE permission_condition IS '权限生效条件（公共条件模板）；expression 存规范化后的 CEL 表达式，一行=一个条件。多个 role_resource_permission 可引用同一 condition_id 复用；授权页内联条件存授权行（role_resource_permission.inline_condition），不落本表（T-ACCESS-175）';
 COMMENT ON COLUMN permission_condition.code IS '条件编码';
 COMMENT ON COLUMN permission_condition.name IS '名称';
-COMMENT ON COLUMN permission_condition.condition_rules IS '条件规则(JSON)，如 {"logic":"AND","items":[{"type":"DATE_RANGE","params":{"start":"2025-01-01","end":"2025-12-31"}},{"type":"TIME_RANGE","params":{"start":"09:00","end":"18:00"}},{"type":"IP_WHITELIST","params":{"cidrs":["192.168.1.0/24"]}}]}。预置类型：DATE_RANGE/TIME_RANGE/IP_WHITELIST/IP_BLACKLIST';
+COMMENT ON COLUMN permission_condition.expression IS 'CEL 条件表达式（规范化文本，服务端编译通过后落库）：结果类型 bool；可引用 request.ip/date/time/hour/dayOfWeek、subject.userId/typeCode/externalId/attrs、resource.typeCode/code/attrs；自定义函数 cidrMatch(ip, cidrList) 做字节级网段匹配（畸形地址一律不通过）';
 COMMENT ON COLUMN permission_condition.enabled IS '是否启用';
-COMMENT ON COLUMN permission_condition.gateway_evaluable IS '是否可下发 Gateway 评估（T-PERM-017）。true 时条件规则随接口快照内联到 Gateway，由 Gateway 用请求上下文（clientIp）本地重评。可下发类型：IP_WHITELIST/IP_BLACKLIST/DATE_RANGE/TIME_RANGE（4 类全部）。未来扩展类型（如 ORG_SCOPE）默认不下发，需显式审批加入白名单';
-COMMENT ON COLUMN permission_condition.source IS '条件来源（T-PERM-048 双轨制）：MANAGED=权限条件页管理（有 resource_entity(CONDITION) 实例投影 code=条件 code，可被实例级授权 CONDITION:UPDATE/DELETE@code；存量行默认本值）；INLINE=授权页内联（随 apply-grant-plan 同事务创建/回收，1 MANUAL 属主 + N AUTO_DEP 派生引用（T-PERM-072 条件直传）、用户不可显式共享、code 自动生成 inline- 前缀，管理页查不到也不能管理，不建投影行；回收时序=物化重算后引用真正归零才同事务软删）';
+COMMENT ON COLUMN permission_condition.gateway_evaluable IS '是否仅引用 request.*：由服务端编译期 AST 静态分析自动置位，客户端不可写（T-ACCESS-175）。true 时表达式可随接口快照下发 Gateway 本地重评；引用 subject.* 或 resource.* 的条件恒为 false';
 
 -- -----------------------------------------------------------------------------
 -- 26. user_role - 用户关联表（统一关联角色，target_type 标记角色类型）
@@ -892,6 +889,9 @@ CREATE TABLE role_resource_permission (
     scope_all               BOOLEAN NOT NULL DEFAULT false,
     can_grant              BOOLEAN NOT NULL DEFAULT false,
     condition_id            BIGINT,
+    inline_condition        TEXT,
+    inline_condition_hash   CHAR(64),
+    inline_gateway_evaluable BOOLEAN,
     grant_source            VARCHAR(32) NOT NULL DEFAULT 'MANUAL',
     created_by              BIGINT,
     updated_by              BIGINT,
@@ -905,27 +905,38 @@ CREATE TABLE role_resource_permission (
         OR
         (scope_all = true AND resource_entity_id IS NULL)
     ),
-    -- 主权限条件不可转授（T-PERM-041 评审确认）
+    -- 内联条件随授权行同生共死（T-ACCESS-175）：三列同步——要么全空，要么全有值
+    CONSTRAINT ck_role_resource_permission_inline_condition_sync CHECK (
+        (inline_condition IS NULL AND inline_condition_hash IS NULL AND inline_gateway_evaluable IS NULL)
+        OR
+        (inline_condition IS NOT NULL AND inline_condition_hash IS NOT NULL AND inline_gateway_evaluable IS NOT NULL)
+    ),
+    -- 公共条件（condition_id）与内联条件（inline_condition）二选一互斥
+    CONSTRAINT ck_role_resource_permission_condition_exclusive CHECK (
+        condition_id IS NULL OR inline_condition IS NULL
+    ),
+    -- 带条件（公共或内联）的主权限不可转授（T-PERM-041 评审确认；T-ACCESS-175 扩展到内联条件）
     CONSTRAINT ck_role_resource_permission_condition_can_grant CHECK (
-        condition_id IS NULL OR can_grant = false
+        (condition_id IS NULL AND inline_condition IS NULL) OR can_grant = false
     ),
     -- 子权限属性系统不变量：子权限不承载条件/再授予（20043 同口径，T-PERM-034 产品确认）
     CONSTRAINT ck_role_resource_permission_child_attributes CHECK (
-        depend_on IS NULL OR (condition_id IS NULL AND can_grant = false)
+        depend_on IS NULL OR (condition_id IS NULL AND inline_condition IS NULL AND can_grant = false)
     ),
     -- 授权根种子形状焊死（T-PERM-062）：类型生命周期写路径（createType/createOperation/所有者
     -- 变更迁移）落库的 AUTHORITY_ROOT 行恒为「类型级 scopeAll + 可转授 + 无条件 + 无实例 + 无父权限」
     CONSTRAINT ck_role_resource_permission_authority_root CHECK (
         COALESCE(grant_source, 'MANUAL') <> 'AUTHORITY_ROOT'
-        OR (scope_all = true AND can_grant = true AND condition_id IS NULL
+        OR (scope_all = true AND can_grant = true AND condition_id IS NULL AND inline_condition IS NULL
             AND resource_entity_id IS NULL AND depend_on IS NULL)
     )
 );
 
--- 每行只对应一个操作定义（operation_permission_id）；通用来源记录按来源+条件防止完全重复，
--- 不改变 AUTO_DEP 的既有存储语义。
-CREATE UNIQUE INDEX uk_role_resource_permission ON role_resource_permission (tenant_id, abstract_role_id, COALESCE(resource_entity_id, 0), resource_type, operation_permission_id, COALESCE(depend_on, 0), scope_all, COALESCE(grant_source, 'MANUAL'), COALESCE(condition_id, 0)) WHERE delete_flag = 0;
--- MANUAL 直接授权额外忽略 condition_id/can_grant 做唯一约束：二者是可变属性，
+-- 每行只对应一个操作定义（operation_permission_id）；通用来源记录按来源+条件防止完全重复：
+-- 公共条件按 condition_id 去重，内联条件按规范化哈希去重（同一角色的 AUTO_DEP 派生行直传内联条件，
+-- T-ACCESS-175），不改变 AUTO_DEP 的既有存储语义。
+CREATE UNIQUE INDEX uk_role_resource_permission ON role_resource_permission (tenant_id, abstract_role_id, COALESCE(resource_entity_id, 0), resource_type, operation_permission_id, COALESCE(depend_on, 0), scope_all, COALESCE(grant_source, 'MANUAL'), COALESCE(condition_id, 0), COALESCE(inline_condition_hash, '')) WHERE delete_flag = 0;
+-- MANUAL 直接授权额外忽略 condition_id/inline_condition/can_grant 做唯一约束：条件是可变属性，
 -- 同一角色 + 资源/范围 + 操作 + 父权限最多一条有效 MANUAL 记录；AUTO_DEP 不受此索引限制。
 CREATE UNIQUE INDEX uk_role_resource_permission_manual_direct ON role_resource_permission (tenant_id, abstract_role_id, COALESCE(resource_entity_id, 0), resource_type, operation_permission_id, COALESCE(depend_on, 0), scope_all) WHERE delete_flag = 0 AND COALESCE(grant_source, 'MANUAL') = 'MANUAL';
 CREATE INDEX idx_role_resource_permission_role ON role_resource_permission (abstract_role_id) WHERE delete_flag = 0;
@@ -936,14 +947,17 @@ CREATE INDEX idx_role_resource_permission_type ON role_resource_permission (tena
 -- 类型级（scope_all）候选查询专用部分索引：只索引全量范围行，按角色+类型+操作下推，避免实例授权为主的租户扫全类型行再过滤
 CREATE INDEX idx_role_resource_permission_scope_all ON role_resource_permission (tenant_id, abstract_role_id, resource_type, operation_permission_id) WHERE delete_flag = 0 AND scope_all = true;
 
-COMMENT ON TABLE role_resource_permission IS '角色对某资源某操作的授权；同一角色+资源/范围+操作+父权限仅允许一条 MANUAL 直接授权，condition_id/can_grant 为可变属性；depend_on 实现子权限（单层）；scope_all=true 表示某资源类型全量范围授权；所属 resource_type 删除时该类型下有效授权行（scope_all 为主）同事务级联软删（T-PERM-050）';
+COMMENT ON TABLE role_resource_permission IS '角色对某资源某操作的授权；同一角色+资源/范围+操作+父权限仅允许一条 MANUAL 直接授权，condition_id/inline_condition/can_grant 为可变属性；depend_on 实现子权限（单层）；scope_all=true 表示某资源类型全量范围授权；所属 resource_type 删除时该类型下有效授权行（scope_all 为主）同事务级联软删（T-PERM-050）';
 COMMENT ON COLUMN role_resource_permission.resource_entity_id IS '资源实体ID；scope_all=false 时必填，scope_all=true 时为空';
 COMMENT ON COLUMN role_resource_permission.operation_permission_id IS '授予的操作 ID（operation_permission.id，无物理外键，T-ACCESS-172）；覆盖判定由引擎按 operation_implication 传递闭包展开，行上只存直接授予的操作';
 COMMENT ON COLUMN role_resource_permission.resource_type IS '资源类型；普通授权时从 resource_entity 自动填充，scope_all=true 时用于标识全量范围资源类型';
 COMMENT ON COLUMN role_resource_permission.depend_on IS '父权限ID（本表自引用），NULL=主权限，非NULL=子权限。单层依赖。删除父权限时级联软删子权限';
 COMMENT ON COLUMN role_resource_permission.scope_all IS '是否覆盖该 resource_type 下全部范围资源；true 时 resource_entity_id 必须为空';
 COMMENT ON COLUMN role_resource_permission.can_grant IS '是否可授权(该权限可被当前角色关联的用户授予他人)';
-COMMENT ON COLUMN role_resource_permission.condition_id IS '生效条件ID（引用 permission_condition），NULL 表示始终生效';
+COMMENT ON COLUMN role_resource_permission.condition_id IS '生效的公共条件ID（引用 permission_condition），NULL 表示未引用公共条件；与 inline_condition 二选一';
+COMMENT ON COLUMN role_resource_permission.inline_condition IS '内联生效条件：规范化后的 CEL 表达式（与 permission_condition.expression 同一语法与变量集）；授权页随授权行创建，随行软删，不落 permission_condition（T-ACCESS-175）';
+COMMENT ON COLUMN role_resource_permission.inline_condition_hash IS 'inline_condition 规范化文本的 SHA-256（64 位小写十六进制）；AUTO_DEP 派生行按它去重';
+COMMENT ON COLUMN role_resource_permission.inline_gateway_evaluable IS '内联条件是否仅引用 request.*（服务端编译期 AST 静态分析置位）；与 inline_condition 同生同灭';
 COMMENT ON COLUMN role_resource_permission.grant_source IS '授权来源：MANUAL=手动授权，BOOTSTRAP_SEED=平台初始化固定图（授权 API 只读 20074，旧库备份后重建），AUTO_DEP=resource_dependency 自动补全，AUTHORITY_ROOT=类型授权根种子（T-PERM-062：自定义 resource_type 的首授基座，类型创建/追加操作自动补种、所有者变更同事务迁移（先清后种）、类型删除级联清理（T-PERM-050）；apply-grant-plan 不可改删 20061，形状由 ck_role_resource_permission_authority_root 焊死）';
 
 -- -----------------------------------------------------------------------------

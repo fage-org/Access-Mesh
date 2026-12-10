@@ -171,6 +171,20 @@ public class GatewayProperties {
          * 不使用旧状态放行。超过 5 秒启动失败。
          */
         private Duration tenantGateResolveTimeout = Duration.ofMillis(500);
+
+        /**
+         * 仅要求已登录租户会话、免操作准入快照校验的路径清单（T-ACCESS-175）。
+         * <p>
+         * 与 {@code gateway.whitelist.paths} 的区别：命中本清单的请求仍须经由
+         * {@code AuthTokenFilter}、{@code TenantGateFilter} 与身份头签名链路（未登录 401、
+         * 租户停用被门禁拦截），仅在 {@code PermissionFilter} 跳过操作准入快照校验。
+         * 适用于无状态只读辅助端点（如 CEL 表达式实时预检），既不向匿名流量开放，
+         * 也避免因绑定特定管理操作码导致仅有其他菜单权限（如 ROLE:MANAGE 无 CONDITION:VIEW）的用户 403。
+         * </p>
+         */
+        private List<String> authenticatedOnlyPaths = List.of(
+            "/api/access/permission-condition/check-expression"
+        );
     }
 
     /**

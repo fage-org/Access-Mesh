@@ -3,7 +3,7 @@ doc_type: design
 title: DTO 字段对账覆盖
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-09（T-ACCESS-174：登记 GrantPlanPreviewRequest/GrantPlanPreviewResp（预览请求解耦 + 生效集合段）与 OperationImplicationResp——前端操作覆盖配置消费）；此前 2026-12-08（T-ACCESS-172：RolePermissionItemResp 以 operationPermissionId 取代 grantedBits；OperationPermissionResp 去位字段并登记 impliedOperationIds）；此前 2026-12-07（T-ACCESS-171：登记 RolePermissionItemsResp 与 ApplyGrantPlanReq——授权版本随条目信封返回、提交时回传）；此前 2026-12-06（T-ACCESS-169：TypeDefinition/BizDomain 强类型结构化字段同步，淘汰 DomainConfigResp/DomainConfigReq）；此前 2026-12-06（T-ACCESS-168：SystemConfigResp/SystemConfigReq 随零消费 system_config 移除）；此前 2026-12-05
+last_reviewed: 2026-12-10（T-ACCESS-175：条件切 CEL——ConditionResp 以 expression 取代 conditionRules/source、条件写请求去客户端 gatewayEvaluable；登记表达式实时校验 ConditionCheckReq/ConditionCheckResp；RolePermissionItemResp 登记授权行内联条件 inlineCondition）；此前 2026-12-09（T-ACCESS-174：登记 GrantPlanPreviewRequest/GrantPlanPreviewResp（预览请求解耦 + 生效集合段）与 OperationImplicationResp——前端操作覆盖配置消费）；此前 2026-12-08（T-ACCESS-172：RolePermissionItemResp 以 operationPermissionId 取代 grantedBits；OperationPermissionResp 去位字段并登记 impliedOperationIds）；此前 2026-12-07（T-ACCESS-171：登记 RolePermissionItemsResp 与 ApplyGrantPlanReq——授权版本随条目信封返回、提交时回传）；此前 2026-12-06（T-ACCESS-169：TypeDefinition/BizDomain 强类型结构化字段同步，淘汰 DomainConfigResp/DomainConfigReq）；此前 2026-12-06（T-ACCESS-168：SystemConfigResp/SystemConfigReq 随零消费 system_config 移除）；此前 2026-12-05
 ---
 
 # DTO 字段对账覆盖
@@ -18,7 +18,7 @@ RolePermissionItemResp 与其列表信封 RolePermissionItemsResp（条目 + 授
 
 | DTO | 字段集合 |
 |---|---|
-| `RolePermissionItemResp` | canGrant, childCount, codeType, conditionCode, createdAt, dependOn, grantSource, id, operationCode, operationPermissionId, resourceCode, resourceName, resourceTypeCode, scopeMode |
+| `RolePermissionItemResp` | canGrant, childCount, codeType, conditionCode, createdAt, dependOn, grantSource, id, inlineCondition, operationCode, operationPermissionId, resourceCode, resourceName, resourceTypeCode, scopeMode |
 | `RolePermissionItemsResp` | grantVersion, items |
 | `ApplyGrantPlanReq` | domainCode, expectedGrantVersion, plan, roleExternalId, roleTypeCode |
 | `PreviewGrantPlanReq` | effectiveResourceTypeCode, includeEffective, includeImpact, maxItems, request |
@@ -35,7 +35,7 @@ RolePermissionItemResp 与其列表信封 RolePermissionItemsResp（条目 + 授
 | `ResourceAssociationOwnerResp` | code, codeType, name, resourceTypeCode, status |
 | `ResourceAssociationDetailResp` | associationMode, associationOwner, exclusiveResourceCount, referencedTypeCodes, referencingResourceCount, sourceService |
 | `OperationPermissionResp` | code, createdAt, id, impliedOperationIds, name, resourceTypeCode, resourceTypeName, tenantId, updatedAt |
-| `ConditionResp` | code, conditionRules, createdAt, description, enabled, gatewayEvaluable, id, name, source, tenantId, updatedAt |
+| `ConditionResp` | code, createdAt, description, enabled, expression, gatewayEvaluable, id, name, tenantId, updatedAt |
 | `ConflictRuleResp` | conflictType, createdAt, description, firstAbstractRoleId, firstOperationPermissionId, id, resourceTypeValue, secondAbstractRoleId, secondOperationPermissionId, tenantId, updatedAt |
 | `BizDomainResp` | classificationDeclared, code, createdAt, description, global, id, name, resourceTypeCodes, tenantId |
 | `BizDomainCreateReq` | classificationDeclared, code, description, global, name, resourceTypeCodes |
@@ -47,8 +47,10 @@ RolePermissionItemResp 与其列表信封 RolePermissionItemsResp（条目 + 授
 | `RoleUpdateReq` | extra, extraClear, name, roleId, sortOrder, status |
 | `ResourceCreateReq` | code, codeType, extra, name, parentCodeType, parentDomainCode, parentId, parentResourceCode, parentResourceTypeCode, path, resourceTypeCode, status |
 | `ResourceUpdateReq` | code, codeType, extra, extraClear, name, path, resourceTypeCode, status |
-| `ConditionCreateReq` | code, conditionRules, description, enabled, gatewayEvaluable, name |
-| `ConditionUpdateReq` | code, conditionRules, description, descriptionClear, enabled, gatewayEvaluable, name |
+| `ConditionCreateReq` | code, description, enabled, expression, name |
+| `ConditionUpdateReq` | code, description, descriptionClear, enabled, expression, name |
+| `ConditionCheckReq` | expression |
+| `ConditionCheckResp` | gatewayEvaluable, normalizedExpression, reason, valid |
 | `AuthCheckResp` | allowed, conditionEvaluated, matchedPermissionIds, matchedRoleIds, reason |
 | `BatchAuthCheckResp` | items |
 | `AuthorizeReq` | clientId, codeChallenge, codeChallengeMethod, redirectUri, responseType, scope, state |

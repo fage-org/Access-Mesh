@@ -107,14 +107,13 @@ class ConditionChangeEffectPgIT extends SharedPgItBase {
             "INSERT INTO user_role (tenant_id, abstract_user_id, target_type, target_id) VALUES (?, ?, 'ROLE', ?)",
             TENANT, userId, roleId);
 
-        // —— 阶段 3：条件配置（管理页条件，source=MANAGED；IP 白名单第一段） ——
+        // —— 阶段 3：条件配置（公共条件模板；IP 白名单第一段） ——
         String conditionCode = "cond-combo-" + marker;
         postAsAdmin("/api/access/permission-condition/create", adminUserId,
             JSON.objectNode()
                 .put("code", conditionCode)
                 .put("name", "条件组合-IP白名单")
-                .put("conditionRules",
-                    "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"10.0.0.0/8\"]}}]}")
+                .put("expression", "cidrMatch(request.ip, ['10.0.0.0/8'])")
                 .put("enabled", true));
 
         // —— 阶段 4：产品通道授权挂条件（INSTANCE + conditionCode + canGrant=false——20041 形态） ——
@@ -136,12 +135,11 @@ class ConditionChangeEffectPgIT extends SharedPgItBase {
         assertThat(missFirst.path("allowed").asBoolean())
             .as("白名单外 IP 必须被条件拒绝：%s", missFirst).isFalse();
 
-        // —— 阶段 7：改条件规则（同一 code，白名单换段） ——
+        // —— 阶段 7：改条件表达式（同一 code，白名单换段） ——
         postAsAdmin("/api/access/permission-condition/update", adminUserId,
             JSON.objectNode()
                 .put("code", conditionCode)
-                .put("conditionRules",
-                    "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"192.168.0.0/16\"]}}]}"));
+                .put("expression", "cidrMatch(request.ip, ['192.168.0.0/16'])"));
 
         // —— 阶段 8：判定双向翻转（原拒绝 IP 转命中；原命中 IP 转拒绝） ——
         JsonNode hitSecond = authCheck(userId, resourceCode, IP_IN_SECOND_WHITELIST);

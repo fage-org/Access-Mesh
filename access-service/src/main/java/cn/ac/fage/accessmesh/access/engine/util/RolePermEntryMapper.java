@@ -23,7 +23,8 @@ public class RolePermEntryMapper {
     public RolePermEntry toEntry(GrantFact fact) {
         return new RolePermEntry(fact.permissionId(), fact.roleId(), fact.resourceEntityId(), null,
             fact.resourceType(), fact.operationPermissionId(), null, fact.grantSource(), fact.canGrant(),
-            fact.conditionId(), fact.hasCondition(), fact.dependOn(), fact.scopeAll());
+            fact.conditionId(), fact.hasCondition(), fact.dependOn(), fact.scopeAll(),
+            fact.inlineCondition(), fact.inlineGatewayEvaluable());
     }
 
     /**
@@ -33,21 +34,7 @@ public class RolePermEntryMapper {
      * @return 权限条目记录
      */
     public RolePermEntry toEntry(RoleResourcePermission p) {
-        return new RolePermEntry(
-            p.getId(),
-            p.getAbstractRoleId(),
-            p.getResourceEntityId(),
-            null,
-            p.getResourceType(),
-            p.getOperationPermissionId(),
-            null,
-            p.getGrantSource(),
-            p.getCanGrant(),
-            p.getConditionId(),
-            p.getConditionId() != null,
-            p.getDependOn(),
-            p.getScopeAll()
-        );
+        return toEntry(p, null);
     }
 
     /**
@@ -58,6 +45,14 @@ public class RolePermEntryMapper {
      * @return 权限条目记录（包含操作码）
      */
     public RolePermEntry toEntryWithOpCode(RoleResourcePermission p, String operationCode) {
+        return toEntry(p, operationCode);
+    }
+
+    /**
+     * 将权限实体转换为权限条目；条件二选一（公共 conditionId / 内联 inlineCondition），
+     * hasCondition 取二者任一非空。
+     */
+    private RolePermEntry toEntry(RoleResourcePermission p, String operationCode) {
         return new RolePermEntry(
             p.getId(),
             p.getAbstractRoleId(),
@@ -69,9 +64,11 @@ public class RolePermEntryMapper {
             p.getGrantSource(),
             p.getCanGrant(),
             p.getConditionId(),
-            p.getConditionId() != null,
+            p.getConditionId() != null || p.getInlineCondition() != null,
             p.getDependOn(),
-            p.getScopeAll()
+            p.getScopeAll(),
+            p.getInlineCondition(),
+            p.getInlineGatewayEvaluable()
         );
     }
 
@@ -95,17 +92,8 @@ public class RolePermEntryMapper {
     public List<RolePermEntry> fillOperationInfo(
         List<RolePermEntry> entries,
         Map<Long, OperationPermission> opMap) {
-        return entries.stream().map(e -> {
-            OperationPermission op = e.operationPermissionId() == null ? null : opMap.get(e.operationPermissionId());
-            return new RolePermEntry(
-                e.permissionId(), e.roleId(), e.resourceEntityId(),
-                e.resourceCode(), e.resourceType(),
-                e.operationPermissionId(),
-                op != null ? op.getCode() : null,
-                e.grantSource(), e.canGrant(), e.conditionId(),
-                e.hasCondition(), e.dependOn(), e.scopeAll()
-            );
-        }).toList();
+        return entries.stream().map(e -> fillOperationInfo(e,
+            e.operationPermissionId() == null ? null : opMap.get(e.operationPermissionId()))).toList();
     }
 
     /**
@@ -125,7 +113,8 @@ public class RolePermEntryMapper {
             entry.operationPermissionId(),
             op.getCode(),
             entry.grantSource(), entry.canGrant(), entry.conditionId(),
-            entry.hasCondition(), entry.dependOn(), entry.scopeAll()
+            entry.hasCondition(), entry.dependOn(), entry.scopeAll(),
+            entry.inlineCondition(), entry.inlineGatewayEvaluable()
         );
     }
 }

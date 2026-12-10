@@ -3,7 +3,7 @@ doc_type: design
 title: AccessMesh 通用 IAM 架构重构方案
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-09（新增 §9.3 角色权限只读查看面与「我的权限」自助页设计，承接 Q-101 方案定案：基础角色按 discoverable 开关公开且隐去 CEL 原文、授权页树外独立只读平铺区、我的权限绑定引擎层与三档条件状态；网关 ROLE:VIEW 映射对齐提前并入 T-ACCESS-174）；此前 2026-12-09（§3 落地口径回写：共享内核＋三执行器取代单入口混批执行器、读取来源与评估口径按入口固定、query-scopes 两步同读快照，T-ACCESS-173）；此前 2026-12-08（§6.1 预览请求口径订正：写明外层信封与内层请求的现状，T-ACCESS-174 改内层为预览专用请求记录且不返回 versionStale；同日 §4.1 角色全量缺失校准补集判定与 §4.2 single_assoc 收紧守卫，T-ACCESS-171、T-ACCESS-170；§6.2 预检管线分阶段抽离，T-ACCESS-175）；此前 2026-12-08（§4.1 落地口径：角色同步删除接入统一投影清理与取锁位置、单条 DELETE 有子拒绝，Q-095 角色版；§5.1 波及集取全部树后代与同步通道守卫边界写明，T-ACCESS-171）；此前 2026-12-07（§4.1/§5.1 落地口径：同步删除的取锁位置、授权回收共用授权事实门面方法、被删资源的 API 映射行随行软删、服务删除不清理 sync_metadata，T-ACCESS-171）；此前 2026-12-07（§6.2 落地口径回写：授权计划预检管线拆分与墓碑身份操作维度，T-ACCESS-171）；此前 2026-12-07（§4.1 落地口径回写：同步通道删除外部主体接入统一投影清理，Q-095，T-ACCESS-171）；此前 2026-12-07（§5.1 落地口径回写：统一资源删除入口与调用方、写入顺序、服务删除的依赖足迹清理，T-ACCESS-171）；此前 2026-12-07（§6.1 落地口径回写：授权版本表、list 同快照读取、条件递增先于预校验与全改权入口递增点；§4.1 目标侧授权的版本递增随授权事实门面同事务完成，T-ACCESS-171）；此前 2026-12-07（§4.1 补外部主体删除入口与调用方取锁要求，§4.3 澄清持 RESOURCE_ENTITY 锁后写低序表的前提；§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
+last_reviewed: 2026-12-10（T-ACCESS-175 落地回写：§3/§5 清理步骤去掉内联条件孤儿回收，§6 预检管线正式拆四个内部组件类，§7 增落地状态——运行时、内联搬行、数据库不变量与互斥即时失效已落地，网关快照显式条件身份与前端双模式编辑器归 T-ACCESS-176）；此前 2026-12-09（新增 §9.3 角色权限只读查看面与「我的权限」自助页设计，承接 Q-101 方案定案：基础角色按 discoverable 开关公开且隐去 CEL 原文、授权页树外独立只读平铺区、我的权限绑定引擎层与三档条件状态；网关 ROLE:VIEW 映射对齐提前并入 T-ACCESS-174）；此前 2026-12-09（§3 落地口径回写：共享内核＋三执行器取代单入口混批执行器、读取来源与评估口径按入口固定、query-scopes 两步同读快照，T-ACCESS-173）；此前 2026-12-08（§6.1 预览请求口径订正：写明外层信封与内层请求的现状，T-ACCESS-174 改内层为预览专用请求记录且不返回 versionStale；同日 §4.1 角色全量缺失校准补集判定与 §4.2 single_assoc 收紧守卫，T-ACCESS-171、T-ACCESS-170；§6.2 预检管线分阶段抽离，T-ACCESS-175）；此前 2026-12-08（§4.1 落地口径：角色同步删除接入统一投影清理与取锁位置、单条 DELETE 有子拒绝，Q-095 角色版；§5.1 波及集取全部树后代与同步通道守卫边界写明，T-ACCESS-171）；此前 2026-12-07（§4.1/§5.1 落地口径：同步删除的取锁位置、授权回收共用授权事实门面方法、被删资源的 API 映射行随行软删、服务删除不清理 sync_metadata，T-ACCESS-171）；此前 2026-12-07（§6.2 落地口径回写：授权计划预检管线拆分与墓碑身份操作维度，T-ACCESS-171）；此前 2026-12-07（§4.1 落地口径回写：同步通道删除外部主体接入统一投影清理，Q-095，T-ACCESS-171）；此前 2026-12-07（§5.1 落地口径回写：统一资源删除入口与调用方、写入顺序、服务删除的依赖足迹清理，T-ACCESS-171）；此前 2026-12-07（§6.1 落地口径回写：授权版本表、list 同快照读取、条件递增先于预校验与全改权入口递增点；§4.1 目标侧授权的版本递增随授权事实门面同事务完成，T-ACCESS-171）；此前 2026-12-07（§4.1 补外部主体删除入口与调用方取锁要求，§4.3 澄清持 RESOURCE_ENTITY 锁后写低序表的前提；§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
 ---
 
 # AccessMesh 通用 IAM 架构重构方案
@@ -154,14 +154,14 @@ last_reviewed: 2026-12-09（新增 §9.3 角色权限只读查看面与「我的
 1. **取消 `resource_entity(MENU)` 逐行投影**：菜单管理与访问控制统一走类型级 `MENU:*` 门禁（`menu/create|update|delete` 门禁由实例级改为类型级），不再在 `resource_entity` 表维护菜单树镜像。菜单写接口保留 `SYS_MENU` 树写锁，该锁只保护菜单树自身、不与其他树锁同事务出现，因此退出跨库锁序（[§4.3](#s4-3-lock-order)）。
 2. **统一投影清理领域服务 `ProjectionCleanupDomainService`**：凡软删 `USER`、`ORG`、`ROLE` 本地投影实体，同事务统一执行：
    - 软删对应 `resource_entity` 投影行；
-   - 软删指向该 `resource_entity_id` 的目标侧授权行及其 `depend_on` 子权限，按引用归零回收行上内联条件，递增受影响角色 `role_grant_version`（目标侧授权经授权事实门面软删，递增随门面同事务完成，[§6.1](#s6-1-grant-version)）；
+   - 软删指向该 `resource_entity_id` 的目标侧授权行及其 `depend_on` 子权限（行上内联条件随行消亡），递增受影响角色 `role_grant_version`（目标侧授权经授权事实门面软删，递增随门面同事务完成，[§6.1](#s6-1-grant-version)）；
    - 删角色时同事务软删 `user_role` 绑定行与该角色持有的全部 `role_resource_permission` 行；
    - 登记受影响角色、用户与服务的缓存失效。
 3. **停用/删除租户用户同步吊销原生会话**：`UserWriteAppServiceImpl` 停用与删除事务提交后立即执行 `StpUtil.logout(userId)`，防止已登录会话在 TTL 内继续访问白名单/自服务接口。
 
 落地口径（T-ACCESS-170）：
 
-- 清理入口为 `ProjectionCleanupDomainService` 的 `cleanupUserProjections` / `cleanupSubjectUserProjections` / `cleanupOrgProjection` / `cleanupRoleProjections`，调用方分别为 `UserWriteAppServiceImpl.deleteUser`（本地租户用户）、`UserManageAppServiceImpl.deleteUsers`（外部主体：主体行与 `user_role` 绑定行由调用方软删，本服务回收目标侧授权并软删 USER 投影行）、`OrgWriteAppServiceImpl.deleteOrg`、`RoleManageAppServiceImpl.deleteRoles`（最终级联删除集），以及外部主体与外部角色的同步删除清理（`AbstractUserSyncAppServiceImpl`、`AbstractRoleSyncAppServiceImpl`，见本条末），事务与锁由调用方声明：回收目标侧授权的调用方先取主体事务锁、再取 `RESOURCE_ENTITY` 锁，两把锁都先于入口内首次读取，与授权写入口（`PermissionGrantAppServiceImpl`）互斥。目标侧回收按固定顺序执行：按投影行 id 盘点受影响角色、服务与授权行 → 回收被删角色（组织为容器角色）持有的授权行 → 软删指向投影行的授权行及其 `depend_on` 子权限（子权限只能挂在顶层主权限下，展开一层即完整）→ 按引用归零回收行上内联条件 → 软删投影行 → 删角色时同事务软删指向它的 `user_role` 绑定行；盘点与软删行数不一致抛 `PERMISSION_NOT_FOUND` 整体回滚。指向投影行的授权行回收与资源删除入口共用授权事实门面的 `recycleGrantsOnResources`（T-ACCESS-171）。缓存失效经 `PermissionChangeContext` 登记，由 `@PermissionChange` 切面在提交后执行。外部同步通道（`AbstractUserSyncAppServiceImpl`：`abstract-user/sync` 的 `DELETE` 与 `abstract-user/full-sync` 的缺失差异校准）不产生本地投影行，删除外部主体时同样经 `cleanupSubjectUserProjections`：主体行与 `user_role` 绑定行由调用方软删，本服务回收目标侧授权并软删 USER 投影行，与经管理入口删除得到同一业务结果。角色同步通道（`AbstractRoleSyncAppServiceImpl`：`abstract-role/sync` 的 `DELETE` 与 `abstract-role/full-sync` 的缺失差异校准）删除角色时同样经 `cleanupRoleProjections`：角色行由调用方软删，本服务回收指向它的 `user_role` 绑定行、角色持有的授权行与 ROLE 投影行上的目标侧授权并软删投影行，清理内容与经管理入口删除角色一致；此前只回收角色持有的授权行，绑定行与投影行残留（Q-095 的角色版，T-ACCESS-171）。单条 `DELETE` 在目标角色仍有有效子角色时按 `CHILDREN_EXIST`（`DEPENDENCY_MISSING`）拒绝、不推进版本——父角色被删而子角色留存会让子角色的 ROLE 投影父链断裂；全量缺失差异校准同样执行补集判定（`descendants(softDeleteIds) − softDeleteIds` 非空时整单按 `DEPENDENCY_MISSING` / `CHILDREN_EXIST` 拒绝，父与子同在缺失集中一起删除时放行）。两个通道的入口都带 `@PermissionChange`，失效登记由统一清理完成。主体同步入口在服务身份与白名单校验之后、入口内首次读取主体事实之前取主体事务锁；只有真正删除时（单条 `DELETE`，或全量缺失差异校准的待删集非空）才取 `RESOURCE_ENTITY` 锁（主体同步在主体事务锁之后，角色同步在 `ABSTRACT_ROLE` 树写锁与主体事务锁之后；都先于清理自身的首个读取与写入）——取锁前的读取由入口已持的锁保护，授权写入口不改主体行、角色行与同步元数据，晚取锁不会读到被授权写入口改写的事实；不删除的同步不与授权写入口互斥（[Q-095](../pending-problems.md#q-095)，T-ACCESS-171；原「只软删 `abstract_user` 行、不经该服务」的口径已由统一清理取代）。
+- 清理入口为 `ProjectionCleanupDomainService` 的 `cleanupUserProjections` / `cleanupSubjectUserProjections` / `cleanupOrgProjection` / `cleanupRoleProjections`，调用方分别为 `UserWriteAppServiceImpl.deleteUser`（本地租户用户）、`UserManageAppServiceImpl.deleteUsers`（外部主体：主体行与 `user_role` 绑定行由调用方软删，本服务回收目标侧授权并软删 USER 投影行）、`OrgWriteAppServiceImpl.deleteOrg`、`RoleManageAppServiceImpl.deleteRoles`（最终级联删除集），以及外部主体与外部角色的同步删除清理（`AbstractUserSyncAppServiceImpl`、`AbstractRoleSyncAppServiceImpl`，见本条末），事务与锁由调用方声明：回收目标侧授权的调用方先取主体事务锁、再取 `RESOURCE_ENTITY` 锁，两把锁都先于入口内首次读取，与授权写入口（`PermissionGrantAppServiceImpl`）互斥。目标侧回收按固定顺序执行：按投影行 id 盘点受影响角色、服务与授权行 → 回收被删角色（组织为容器角色）持有的授权行 → 软删指向投影行的授权行及其 `depend_on` 子权限（子权限只能挂在顶层主权限下，展开一层即完整；行上内联条件随行消亡）→ 软删投影行 → 删角色时同事务软删指向它的 `user_role` 绑定行；盘点与软删行数不一致抛 `PERMISSION_NOT_FOUND` 整体回滚。指向投影行的授权行回收与资源删除入口共用授权事实门面的 `recycleGrantsOnResources`（T-ACCESS-171）。缓存失效经 `PermissionChangeContext` 登记，由 `@PermissionChange` 切面在提交后执行。外部同步通道（`AbstractUserSyncAppServiceImpl`：`abstract-user/sync` 的 `DELETE` 与 `abstract-user/full-sync` 的缺失差异校准）不产生本地投影行，删除外部主体时同样经 `cleanupSubjectUserProjections`：主体行与 `user_role` 绑定行由调用方软删，本服务回收目标侧授权并软删 USER 投影行，与经管理入口删除得到同一业务结果。角色同步通道（`AbstractRoleSyncAppServiceImpl`：`abstract-role/sync` 的 `DELETE` 与 `abstract-role/full-sync` 的缺失差异校准）删除角色时同样经 `cleanupRoleProjections`：角色行由调用方软删，本服务回收指向它的 `user_role` 绑定行、角色持有的授权行与 ROLE 投影行上的目标侧授权并软删投影行，清理内容与经管理入口删除角色一致；此前只回收角色持有的授权行，绑定行与投影行残留（Q-095 的角色版，T-ACCESS-171）。单条 `DELETE` 在目标角色仍有有效子角色时按 `CHILDREN_EXIST`（`DEPENDENCY_MISSING`）拒绝、不推进版本——父角色被删而子角色留存会让子角色的 ROLE 投影父链断裂；全量缺失差异校准同样执行补集判定（`descendants(softDeleteIds) − softDeleteIds` 非空时整单按 `DEPENDENCY_MISSING` / `CHILDREN_EXIST` 拒绝，父与子同在缺失集中一起删除时放行）。两个通道的入口都带 `@PermissionChange`，失效登记由统一清理完成。主体同步入口在服务身份与白名单校验之后、入口内首次读取主体事实之前取主体事务锁；只有真正删除时（单条 `DELETE`，或全量缺失差异校准的待删集非空）才取 `RESOURCE_ENTITY` 锁（主体同步在主体事务锁之后，角色同步在 `ABSTRACT_ROLE` 树写锁与主体事务锁之后；都先于清理自身的首个读取与写入）——取锁前的读取由入口已持的锁保护，授权写入口不改主体行、角色行与同步元数据，晚取锁不会读到被授权写入口改写的事实；不删除的同步不与授权写入口互斥（[Q-095](../pending-problems.md#q-095)，T-ACCESS-171；原「只软删 `abstract_user` 行、不经该服务」的口径已由统一清理取代）。
 - 会话吊销经 `PermissionChangeContext.markLogoutUsers` 登记，`@PermissionChange` 切面在事务提交后逐个调用 `StpUtil.logout`；事务回滚不登出，单个用户登出失败只告警、不阻断其余用户登出与缓存失效。经 `updateUser` 资料编辑入口把状态改为停用同样登记。
 
 ### 4.2 组织与角色模型规范化
@@ -219,7 +219,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 
 - 入口为 `ResourceDeletionDomainService`：`expandDeletionScope`（只读展开波及集，供管理面先对全集做 SYNC 类型级联守卫）与 `deleteResources`（执行级联并返回实际软删的资源 ID 全集）。子孙查询是递归 CTE，一次取全后代；迭代只沿 EXCLUSIVE 专属子资源的嵌套链前进，不对大子树逐层追问。树子孙不按类型过滤：跨类型父子边被全部写入口拒绝，只能来自绕过写入口的直写，这类后代随根资源一并软删。SYNC 类型级联守卫（20055）只在管理面 `remove` 上判定；同步通道（全量漂移删除、接口同步与服务删除的孤立资源清理）不做该守卫。
 - 调用方：管理面 `ResourceManageAppServiceImpl.deleteResources`、单条同步 DELETE 与全量漂移删除（`ResourceEntitySyncAppServiceImpl`）、接口同步 FULL 的孤立资源清理与服务删除的孤立 API 资源清理（`ResourceSyncHandlerImpl`）。主体与类型投影行的清理仍走 `ProjectionCleanupDomainService` 与类型删除路径，不经本入口；资源行软删的允许位置由架构测试 `ResourceSoftDeleteBoundaryTest` 双向锁定。
-- 写入顺序：盘点服务路由（失效广播范围）与待软删映射行先于首个写入 -> 软删资源行 -> 软删指向被删资源的 API 映射行（映射事实服务内同事务递增所属服务的准入快照配置代次，T-ACCESS-059；准入快照与在线判定组装路由只看映射行，映射行留着，被删资源的路由就仍是注册状态）-> 经授权事实门面的 `recycleGrantsOnResources` 软删授权行与 `depend_on` 子权限（门面内盘点先于授权行软删，只读授权表、不受资源行软删影响；与投影清理共用这一处实现；行数与盘点不一致抛 `PERMISSION_NOT_FOUND` 整体回滚）-> 回收引用归零的内联条件 -> 软删关系行 -> 收缩依赖声明与编译图 -> 重算 AUTO_DEP。关系行清理排在授权行回收之后，与上图步骤 3/4 的书写顺序相反：两者互不依赖，这样门面的行数守卫才成立，`removeResourceAssociations` 内的关联侧授权回收只兜历史孤儿。
+- 写入顺序：盘点服务路由（失效广播范围）与待软删映射行先于首个写入 -> 软删资源行 -> 软删指向被删资源的 API 映射行（映射事实服务内同事务递增所属服务的准入快照配置代次，T-ACCESS-059；准入快照与在线判定组装路由只看映射行，映射行留着，被删资源的路由就仍是注册状态）-> 经授权事实门面的 `recycleGrantsOnResources` 软删授权行与 `depend_on` 子权限（门面内盘点先于授权行软删，只读授权表、不受资源行软删影响；与投影清理共用这一处实现；行数与盘点不一致抛 `PERMISSION_NOT_FOUND` 整体回滚）-> 软删关系行 -> 收缩依赖声明与编译图 -> 重算 AUTO_DEP。关系行清理排在授权行回收之后，与上图步骤 3/4 的书写顺序相反：两者互不依赖，这样门面的行数守卫才成立，`removeResourceAssociations` 内的关联侧授权回收只兜历史孤儿。
 - AUTO_DEP 重算分两轮：先按受影响实体反查角色，再把删除前盘点到的持有角色集合交物化服务重算一轮（[自动授权设计](dependency-auto-grant.md) §7 完整触发面的口径：不能等种子删除后仅按剩余资源授权反查角色）。
 - 管理面删除的资源只会是 MANAGED 类型，而依赖声明只接受声明方服务独占的 SYNC 类型资源（`CROSS_OWNER`），所以管理面路径的依赖收缩实际为空操作；入口在全部通道上同形，不另设分支。
 - 服务删除经 `deleteServiceDependencies`，在该服务的孤立资源删除之后执行：软删其 `permission_dependency_declaration`、`resource_dependency` 编译边与 `service_manifest_sync` 状态行，并以清理前的编译边端点定位 AUTO_DEP 重算角色。
@@ -287,7 +287,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 
 落地口径（T-ACCESS-171）：
 
-- 阶段划分（2026-12-08 拍板）：[T-ACCESS-171](../tasks/T-ACCESS-171.md) 先在类内完成步骤分组，将 `prepare` 收敛为编排方法，每个预检阶段对应一个类内步骤方法，按结构校验、解析装配、规则守卫、委托校验四组排列（阶段与组件的对应见[引擎实现](engine/implementation.md)「预检阶段顺序」），不改变阶段顺序与错误码优先级；待 [T-ACCESS-172](../tasks/T-ACCESS-172.md) 移除位掩码及 [T-ACCESS-175](../tasks/T-ACCESS-175.md) 移除内联条件假模板行与预览合成 ID 逻辑、消除大量过渡期耦合后，在 [T-ACCESS-175](../tasks/T-ACCESS-175.md) 正式抽离四个职责单一的独立内部组件类，避免跨越两轮大改造成双倍拆建返工。
+- 阶段划分（2026-12-08 拍板）：[T-ACCESS-171](../tasks/T-ACCESS-171.md) 先在类内完成步骤分组，将 `prepare` 收敛为编排方法，每个预检阶段对应一个类内步骤方法，按结构校验、解析装配、规则守卫、委托校验四组排列（阶段与组件的对应见[引擎实现](engine/implementation.md)「预检阶段顺序」），不改变阶段顺序与错误码优先级；待 [T-ACCESS-172](../tasks/T-ACCESS-172.md) 移除位掩码及 [T-ACCESS-175](../tasks/T-ACCESS-175.md) 移除内联条件假模板行与预览合成 ID 逻辑、消除大量过渡期耦合后，在 [T-ACCESS-175](../tasks/T-ACCESS-175.md) 正式抽离四个职责单一的独立内部组件类，避免跨越两轮大改造成双倍拆建返工（已落地：`PlanStructureValidator` / `PlanAssembler` / `PlanRuleGuard` / `DelegationVerifier`，2026-12-10）。
 - `TombstoneIdentity` 的操作维度在操作位掩码存续期以操作位表达：按身份归并软删种子行的操作位，触达的非种子行操作位与之有交集才判为孪生行；操作位掩码去除后改以 `operation_permission_id` 表达（[T-ACCESS-172](../tasks/T-ACCESS-172.md)）。启动检查仍按身份分组判定，放行与拒启结论不变。
 
 ---
@@ -296,13 +296,16 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 
 <a id="module-6-rule"></a>
 
+> **落地状态（2026-12-10，T-ACCESS-175）**：§7.1 的存储改造、`perm-common` 共享 CEL 运行时（`dev.cel:cel`，含 `cidrMatch`、长度/AST 节点数/正则程序大小上限、编译缓存、规范化与 SHA-256、部署级条件时区换算）与编译期静态分析；§7.2 的内联条件收归授权行（三列、五项 CHECK、两张唯一索引）与孤儿回收清除；§7.3 全部——均已落地。**未落地部分归 [T-ACCESS-176](../tasks/T-ACCESS-176.md)**：§7.1「前端双模式编辑」（当前前端为 CEL 文本框 + `permission-condition/check-expression` 实时校验）与 §7.2「网关准入快照显式条件身份」。过渡期快照字段集不变、带条件候选一律 `gatewayEvaluable=false`，网关不做本地条件求值、对带条件分支一律回源（[契约总册 §25.2](access-service-api-contract.md#operation-admission-protocol)）；快照协议已提版至 `schemaVersion = 2`，旧版网关遇到 2 即按配置故障阻断。部署顺序为先网关后 access-service，回滚顺序相反。
+
+
 ### 7.1 Google CEL 条件引擎、存储与静态分层
 
 <a id="s7-1-cel"></a>
 
 - **存储、API 与共享运行时**：
   - `permission_condition` 表将原 JSON 规则列替换为 `expression TEXT NOT NULL`（存规范化后的 CEL 表达式文本，不再保留旧 `{logic, items[]}` JSON）；移除条件写请求（含 `ApplyGrantPlanReq`）中的客户端 `gatewayEvaluable` 入参，该布尔值一律由服务端编译期 AST 静态分析得出。
-  - 引入 Google CEL（`dev.cel:cel`）至 `perm-common`（供 `access-service` 与 `gateway` 共享同一编译/求值引擎与纯字节级 `cidrMatch(ip, cidrList)` 自定义函数，畸形 `clientIp` 严格 fail-closed）；网关与服务端均配置表达式最大长度（如 4,096 字符）、最大 AST 节点数限制及编译结果本地缓存，防止表达式复杂度 DoS。
+  - 引入 Google CEL（`dev.cel:cel`）至 `perm-common`（供 `access-service` 与 `gateway` 共享同一编译/求值引擎与纯字节级 `cidrMatch(ip, cidrList)` 自定义函数，畸形 `clientIp` 严格 fail-closed）；网关与服务端均配置表达式最大长度（如 4,096 字符）、最大 AST 节点数限制、正则程序大小限制及编译结果本地缓存，防止表达式复杂度 DoS。
   - **CEL 规范化规则**：保存前经 CEL 解析器校验语法、限制返回类型为 `bool`，并由统一格式化函数对表达式做规范化（去除首尾与多余空白、统一换行与标准字面量形态）后再落库及计算 SHA-256 哈希，确保前后端与网关语义唯一。
 - **评估上下文变量与部署级单一条件时区**：
   - 请求环境（网关与服务端共有）：`request.ip`（String）、`request.date`（String `YYYY-MM-DD`）、`request.time`（String `HH:mm`）、`request.hour`（int）、`request.dayOfWeek`（int `1..7`）；日期/时间变量按**部署级单一时区配置**（`access.condition.timezone`，不做多租户时区）由 UTC `Instant` 换算得出。
@@ -311,7 +314,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 - **编译期静态变量分析自动判定 `gateway_evaluable`**：
   - 仅引用 `request.*` → 自动置 `gateway_evaluable = true`（可下发 Gateway 本地重评）；
   - 引用任意 `subject.*` 或 `resource.*` → 自动置 `gateway_evaluable = false`（网关标不可本地求值，走回源/业务最终检查）；
-  - 语法错误、未声明变量、超复杂度上限或返回类型非 `bool` → 写入直接拒绝（400）。
+  - 语法错误、未声明变量、超复杂度上限或返回类型非 `bool` → 写入直接拒绝（`CONDITION_RULES_INVALID` 20031）；实时校验接口 `permission-condition/check-expression` 对同一原因返回 `valid=false` 加 `reason`，不落库（[契约总册 §15.1](access-service-api-contract.md#contract-section-15-1)）。
 - **前端双模式编辑**：基础模式保留可视化表单（日期、时间、星期、IP 白/黑名单）自动生成 CEL；高级模式提供带变量提示的表达式输入框与后端实时语法/下推属性校验接口。
 
 ### 7.2 内联条件收归授权行与网关快照显式条件身份
@@ -335,8 +338,8 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 
 ### 7.3 互斥冲突即时失效
 
-- 全部互斥规则写入口接入 `@PermissionChange` 实时失效 `ROLE_MUTEX_RULE` 缓存并通知网关。
-- `PERM_MUTEX` 与 `operation_permission_id` 对齐，按 `resource_type` 作用域精确匹配。
+- 涉及 `ROLE_MUTEX` 的规则写入口经 `@PermissionChange` 即时失效 `ROLE_MUTEX_RULE` 缓存并通知网关：规则按租户单键缓存，提交后清该租户键并按租户级广播（`PermInvalidateEvent.tenantWide`，网关整租户清理快照）；纯 `PERM_MUTEX` 变更判定直读库、准入快照不含权限互斥，只登记可见范围清理，不广播网关。
+- `PERM_MUTEX` 与 `operation_permission_id` 对齐，按 `resource_type` 作用域精确匹配：两端操作必须均存在且同属一个资源类型（否则 20027），资源类型由服务端按两端操作推导落库（请求显式传入时须一致），判定只对该类型资源上的授权生效（[契约总册 §15.2](access-service-api-contract.md#contract-section-15-2)）。
 - `ROLE_MUTEX` 维持强阻断 `BLOCK_BOTH` 行为（可选 `AUDIT_ONLY` 模式待新一代租户审计体系一并设计）。
 
 ---

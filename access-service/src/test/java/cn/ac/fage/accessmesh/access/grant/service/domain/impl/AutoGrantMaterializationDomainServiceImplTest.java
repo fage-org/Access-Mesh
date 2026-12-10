@@ -8,8 +8,8 @@ import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantDerivation;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompiler;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
+import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -44,6 +45,8 @@ import static org.mockito.Mockito.when;
  * 整体回收不递增。
  * 资源启停触发面（T-ACCESS-172）：重算角色集 = 本资源持有者 ∪ 全部上游资源持有者，上游角色反查
  * 同样按 {@code SqlBatches} 分批。
+ * 内联条件随授权行存储（T-ACCESS-175）：带内联条件的种子推导出的 AUTO_DEP 行复制规范化表达式、
+ * 哈希与可下推标记；授权行删除不再有孤儿条件回收。
  */
 @ExtendWith(MockitoExtension.class)
 class AutoGrantMaterializationDomainServiceImplTest {
@@ -56,7 +59,6 @@ class AutoGrantMaterializationDomainServiceImplTest {
     @Mock private SubjectDomainService subjectDomainService;
     @Mock private ResourceEntityDomainService resourceEntities;
     @Mock private OperationPermissionDomainService operations;
-    @Mock private PermissionConditionDomainService conditionDomainService;
     @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
 
     private AutoGrantMaterializationDomainServiceImpl service;
@@ -67,8 +69,7 @@ class AutoGrantMaterializationDomainServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new AutoGrantMaterializationDomainServiceImpl(rolePermissionMapper, derivation,
-            compilation, subjectDomainService, resourceEntities, operations,
-            conditionDomainService, roleGrantVersionDomainService);
+            compilation, subjectDomainService, resourceEntities, operations, roleGrantVersionDomainService);
     }
 
     @Test
@@ -85,7 +86,7 @@ class AutoGrantMaterializationDomainServiceImplTest {
         when(derivation.derive(any(), any(), any()))
             .thenReturn(new AutoGrantDerivation.Result(List.of(), Map.of()));
 
-        assertThat(service.recompute(TENANT, roleIds, null)).isEmpty();
+        assertThat(service.recompute(TENANT, roleIds)).isEmpty();
 
         // 图索引跨全部角色只构建一次（多角色共享 PreparedGraph，不逐角色重建）
         verify(derivation, times(1)).prepareGraph(any(), any(), any());
@@ -119,7 +120,7 @@ class AutoGrantMaterializationDomainServiceImplTest {
         when(derivation.derive(any(), any(), any()))
             .thenReturn(new AutoGrantDerivation.Result(List.of(), Map.of()));
 
-        assertThat(service.recompute(TENANT, Set.of(1L, 2L), Set.of())).containsExactly(2L);
+        assertThat(service.recompute(TENANT, Set.of(1L, 2L))).containsExactly(2L);
 
         verify(roleGrantVersionDomainService).incrementAll(TENANT, Set.of(2L));
     }
@@ -136,7 +137,7 @@ class AutoGrantMaterializationDomainServiceImplTest {
         when(derivation.derive(any(), any(), any()))
             .thenReturn(new AutoGrantDerivation.Result(List.of(), Map.of()));
 
-        assertThat(service.recompute(TENANT, Set.of(1L), Set.of())).isEmpty();
+        assertThat(service.recompute(TENANT, Set.of(1L))).isEmpty();
 
         verifyNoInteractions(roleGrantVersionDomainService);
     }
@@ -151,6 +152,77 @@ class AutoGrantMaterializationDomainServiceImplTest {
         service.recycleRoleGrants(TENANT, Set.of(9L));
 
         verifyNoInteractions(roleGrantVersionDomainService);
+    }
+
+    @Test
+    void derivedRowMustCarrySeedInlineConditionVerbatim() {
+        // 种子行带内联条件：推导出的 AUTO_DEP 行复制规范化表达式/哈希/可下推标记（内联条件随行存储，
+        // 没有可引用的条件行）；公共条件仍按 conditionId 直传
+        String hash = "a".repeat(64);
+        RoleResourcePermission inlineSeed = row(101L, 1L, "MANUAL");
+        inlineSeed.setInlineCondition("request.hour >= 9");
+        inlineSeed.setInlineConditionHash(hash);
+        inlineSeed.setInlineGatewayEvaluable(true);
+        RoleResourcePermission publicSeed = row(102L, 1L, "MANUAL");
+        publicSeed.setConditionId(77L);
+        stubRecomputeWithSeedRows(List.of(inlineSeed, publicSeed));
+        when(derivation.derive(any(), any(), any())).thenReturn(new AutoGrantDerivation.Result(List.of(
+            new AutoGrantDerivation.Fact(200L, 11L, null, hash),
+            new AutoGrantDerivation.Fact(200L, 11L, 77L, null)), Map.of()));
+
+        assertThat(service.recompute(TENANT, Set.of(1L))).containsExactly(1L);
+
+        List<RoleResourcePermission> inserted = insertedRows();
+        assertThat(inserted).hasSize(2);
+        RoleResourcePermission inline = inserted.stream()
+            .filter(row -> row.getInlineConditionHash() != null).findFirst().orElseThrow();
+        assertThat(inline.getInlineCondition()).isEqualTo("request.hour >= 9");
+        assertThat(inline.getInlineConditionHash()).isEqualTo(hash);
+        assertThat(inline.getInlineGatewayEvaluable()).isTrue();
+        assertThat(inline.getConditionId()).isNull();
+        assertThat(inline.getGrantSource()).isEqualTo("AUTO_DEP");
+        RoleResourcePermission publicCondition = inserted.stream()
+            .filter(row -> row.getConditionId() != null).findFirst().orElseThrow();
+        assertThat(publicCondition.getConditionId()).isEqualTo(77L);
+        assertThat(publicCondition.getInlineCondition()).isNull();
+        assertThat(publicCondition.getInlineConditionHash()).isNull();
+        assertThat(publicCondition.getInlineGatewayEvaluable()).isNull();
+    }
+
+    @Test
+    void derivedFactWithUnknownInlineHash_mustNotBePersisted() {
+        // 防御面：推导事实的内联哈希在已装载行里找不到定义 → 写不出满足三列同步 CHECK 的行，跳过不落库
+        String known = "a".repeat(64);
+        RoleResourcePermission seed = row(101L, 1L, "MANUAL");
+        seed.setInlineCondition("request.hour >= 9");
+        seed.setInlineConditionHash(known);
+        seed.setInlineGatewayEvaluable(true);
+        stubRecomputeWithSeedRows(List.of(seed));
+        when(derivation.derive(any(), any(), any())).thenReturn(new AutoGrantDerivation.Result(
+            List.of(new AutoGrantDerivation.Fact(200L, 11L, null, "b".repeat(64))), Map.of()));
+
+        assertThat(service.recompute(TENANT, Set.of(1L))).isEmpty();
+
+        verify(rolePermissionMapper, never()).insertBatch(anyList());
+        verifyNoInteractions(roleGrantVersionDomainService);
+    }
+
+    @Test
+    void recyclingGrantsOfDeletedRoles_mustOnlySoftDeleteRows() {
+        // 角色删除级联：全部有效授权行（含带内联条件的行）一次软删，不再有条件行回收
+        RoleResourcePermission inline = row(101L, 9L, "MANUAL");
+        inline.setInlineCondition("request.hour >= 9");
+        inline.setInlineConditionHash("a".repeat(64));
+        inline.setInlineGatewayEvaluable(true);
+        when(rolePermissionMapper.selectValidByRoleIds(eq(TENANT), anySet()))
+            .thenReturn(List.of(inline, row(202L, 9L, "AUTO_DEP")));
+        when(rolePermissionMapper.softDeleteBatch(eq(TENANT), anyList(), any())).thenReturn(2);
+
+        service.recycleRoleGrants(TENANT, Set.of(9L));
+
+        ArgumentCaptor<List<Long>> captor = ArgumentCaptor.forClass(List.class);
+        verify(rolePermissionMapper).softDeleteBatch(eq(TENANT), captor.capture(), any());
+        assertThat(captor.getValue()).containsExactlyInAnyOrder(101L, 202L);
     }
 
     @Test
@@ -236,6 +308,27 @@ class AutoGrantMaterializationDomainServiceImplTest {
         assertThat(service.recomputeForResourceStatusChange(TENANT, null)).isEmpty();
 
         verifyNoInteractions(compilation, rolePermissionMapper, subjectDomainService, derivation);
+    }
+
+    /** 重算主体：角色 1 有效，授权行为给定行集，目标资源 200 类型 30 且启用。 */
+    private void stubRecomputeWithSeedRows(List<RoleResourcePermission> rows) {
+        when(subjectDomainService.selectValidRolesByIds(eq(TENANT), anySet())).thenReturn(List.of(role(1L)));
+        when(rolePermissionMapper.selectValidByRoleIds(eq(TENANT), anySet())).thenReturn(rows);
+        // 不落任何行的用例（防御面）不会走到插入：共享夹具桩放宽严格度
+        org.mockito.Mockito.lenient().when(rolePermissionMapper.insertBatch(anyList()))
+            .thenAnswer(invocation -> ((List<?>) invocation.getArgument(0)).size());
+        ResourceEntity target = new ResourceEntity();
+        target.setId(200L);
+        target.setResourceType(30);
+        target.setStatus(1);
+        when(resourceEntities.selectValidByIds(eq(TENANT), anySet())).thenReturn(List.of(target));
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<RoleResourcePermission> insertedRows() {
+        ArgumentCaptor<List<RoleResourcePermission>> captor = ArgumentCaptor.forClass(List.class);
+        verify(rolePermissionMapper).insertBatch(captor.capture());
+        return captor.getValue();
     }
 
     private static DependencyCompiler.Edge edge(long sourceId, long targetId) {

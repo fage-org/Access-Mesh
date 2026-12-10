@@ -33,7 +33,7 @@ public record AutoGrantExplainResp(
      * 逻辑事实节点。
      *
      * @param nodeKey            展示 ID（n1 起，按本响应 FactKey 元组排序分配）
-     * @param fact               完整逻辑事实键（explain 不出现 PREVIEW_INLINE）
+     * @param fact               完整逻辑事实键（条件身份为 NONE / EXISTING / INLINE，INLINE 不挂计划条目）
      * @param explicitSeed       显式种子节点（MANUAL 实例主授权）
      * @param seedRefs           显式种子引用（仅 explicitSeed 节点非空）
      * @param desired            完整重算应生成该自动事实

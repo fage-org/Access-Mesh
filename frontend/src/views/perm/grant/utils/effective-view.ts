@@ -53,7 +53,7 @@ export type CellSource = {
   nodeInheritFromName: string | null;
   /** 操作覆盖段：命中的授予操作码（本列直接授予时为 null） */
   opInheritFromCode: string | null;
-  /** 条件身份（NONE / EXISTING / PREVIEW_INLINE） */
+  /** 条件身份（NONE / EXISTING / INLINE） */
   conditionRef: PreviewConditionRef;
   canGrant: boolean;
   scopeMode: GrantScopeMode;
@@ -100,11 +100,13 @@ function rowKeyOf(
   );
 }
 
-/** 未物化 AUTO_DEP 条件身份编码：同格多条不同条件的推导事实时保持身份唯一 */
+/** 未物化 AUTO_DEP 条件身份编码：同格多条不同条件的推导事实时保持身份唯一。
+ *  T-ACCESS-175：INLINE 以 inlineConditionHash 编码——hash 为规范化表达式的 SHA-256
+ *  稳定摘要（保存前后一致），身份不再依赖 requestItemRef。 */
 function conditionIdentityOf(ref: PreviewConditionRef): string {
   if (ref.kind === "EXISTING") return `EXISTING:${ref.conditionId ?? ""}`;
-  if (ref.kind === "PREVIEW_INLINE") {
-    return `PREVIEW_INLINE:${ref.requestItemRef ?? ""}`;
+  if (ref.kind === "INLINE") {
+    return `INLINE:${ref.inlineConditionHash ?? ""}`;
   }
   return "NONE";
 }
@@ -310,7 +312,7 @@ export function buildEffectiveMatrix(input: {
   return { columnsByType, cells };
 }
 
-/** 单元格是否有任一来源带条件（EXISTSING/PREVIEW_INLINE；NONE=无条件） */
+/** 单元格是否有任一来源带条件（EXISTING/INLINE；NONE=无条件） */
 export function isConditionalSource(source: CellSource): boolean {
   return source.conditionRef.kind !== "NONE";
 }

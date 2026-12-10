@@ -69,7 +69,7 @@ import static org.mockito.Mockito.verify;
  * 经生产写入口（{@code deleteUser}/{@code deleteUsers}/{@code deleteOrg}/{@code deleteRoles}，带真实事务代理与
  * {@code @PermissionChange} 切面）删除 USER（本地租户用户与外部主体）/ORG/ROLE 投影实体，断言同一事务内：
  * 投影行（abstract_user / abstract_role / resource_entity）软删；指向投影资源行的目标侧授权行
- * 及其 {@code depend_on} 子权限软删；行上内联条件按引用归零回收；角色持有的授权行回收；
+ * 及其 {@code depend_on} 子权限软删；角色持有的授权行回收；
  * {@code user_role} 绑定行软删；级联删除的子孙角色同样清理；无关授权行不受影响；
  * 提交后广播失效事件携带受影响角色与用户。旧实现（清理散落在各入口且不回收目标侧授权与
  * depend_on 子权限）下目标侧授权残留，本类必红。
@@ -196,8 +196,8 @@ class ProjectionCleanupPgIT {
         Long memberRole = insertBasicRole("t170-member-role");
         insertUserRole(abstractUserId, memberRole);
         Long apiResource = insertApiResource("t170-user-child-api");
-        Long parentCondition = insertInlineCondition("t170-user-cond-parent");
-        Long bystanderCondition = insertInlineCondition("t170-user-cond-bystander");
+        String parentCondition = "t170-user-cond-parent";
+        String bystanderCondition = "t170-user-cond-bystander";
         Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, "VIEW", null, parentCondition);
         Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "VIEW", parentGrant, null);
         Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "CREATE", null, bystanderCondition);
@@ -209,8 +209,8 @@ class ProjectionCleanupPgIT {
         assertThat(deleteFlag("resource_entity", userResourceId)).isNotZero();
         assertThat(validGrantCount(parentGrant, childGrant)).isZero();
         assertThat(validGrantCount(bystanderGrant)).isEqualTo(1);
-        assertThat(deleteFlag("permission_condition", parentCondition)).isNotZero();
-        assertThat(deleteFlag("permission_condition", bystanderCondition)).isZero();
+        // 内联条件随授权行消亡：被清理行连同其内联条件一起失效，无关授权行上的内联条件原样保留
+        assertThat(grantInlineHash(bystanderGrant)).isEqualTo(inlineHashOf(bystanderCondition));
         assertThat(jdbc.queryForObject(
             "SELECT COUNT(*) FROM user_role WHERE tenant_id = ? AND abstract_user_id = ? AND delete_flag = 0",
             Long.class, TENANT, abstractUserId)).isZero();
@@ -244,8 +244,8 @@ class ProjectionCleanupPgIT {
         Long memberRole = insertBasicRole("t170-ext-member-role");
         insertUserRole(target.id(), memberRole);
         Long apiResource = insertApiResource("t170-ext-child-api");
-        Long parentCondition = insertInlineCondition("t170-ext-cond-parent");
-        Long bystanderCondition = insertInlineCondition("t170-ext-cond-bystander");
+        String parentCondition = "t170-ext-cond-parent";
+        String bystanderCondition = "t170-ext-cond-bystander";
         Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, "VIEW", null, parentCondition);
         Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "VIEW", parentGrant, null);
         Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "CREATE", null, bystanderCondition);
@@ -257,8 +257,8 @@ class ProjectionCleanupPgIT {
         // 旧实现（只软删投影行、不回收目标侧授权）下 parentGrant/childGrant 残留，本断言必红
         assertThat(validGrantCount(parentGrant, childGrant)).isZero();
         assertThat(validGrantCount(bystanderGrant)).isEqualTo(1);
-        assertThat(deleteFlag("permission_condition", parentCondition)).isNotZero();
-        assertThat(deleteFlag("permission_condition", bystanderCondition)).isZero();
+        // 内联条件随授权行消亡：被清理行连同其内联条件一起失效，无关授权行上的内联条件原样保留
+        assertThat(grantInlineHash(bystanderGrant)).isEqualTo(inlineHashOf(bystanderCondition));
         assertThat(jdbc.queryForObject(
             "SELECT COUNT(*) FROM user_role WHERE tenant_id = ? AND abstract_user_id = ? AND delete_flag = 0",
             Long.class, TENANT, target.id())).isZero();
@@ -453,7 +453,7 @@ class ProjectionCleanupPgIT {
         Long heldApiResource = insertApiResource("t170-org-held-api");
         Long childApiResource = insertApiResource("t170-org-child-api");
         Long heldGrant = insertGrant(orgRoleId, heldApiResource, RESOURCE_TYPE_API, "VIEW", null, null);
-        Long parentCondition = insertInlineCondition("t170-org-cond-parent");
+        String parentCondition = "t170-org-cond-parent";
         Long targetGrant = insertGrant(holderRole, orgResourceId, RESOURCE_TYPE_ORG, "CREATE_POSITION", null, parentCondition);
         Long childGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, "VIEW", targetGrant, null);
         Long bystanderGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, "CREATE", null, null);
@@ -465,7 +465,6 @@ class ProjectionCleanupPgIT {
         assertThat(deleteFlag("resource_entity", orgResourceId)).isNotZero();
         assertThat(validGrantCount(heldGrant, targetGrant, childGrant)).isZero();
         assertThat(validGrantCount(bystanderGrant)).isEqualTo(1);
-        assertThat(deleteFlag("permission_condition", parentCondition)).isNotZero();
         assertThat(jdbc.queryForObject(
             "SELECT COUNT(*) FROM sys_user_org WHERE tenant_id = ? AND user_id = ?", Long.class, TENANT, memberUserId))
             .isZero();
@@ -506,7 +505,7 @@ class ProjectionCleanupPgIT {
         Long holderRole = insertBasicRole("t170-holder-role");
         Long heldApiResource = insertApiResource("t170-role-held-api");
         Long heldGrant = insertGrant(parent.id(), heldApiResource, RESOURCE_TYPE_API, "VIEW", null, null);
-        Long parentCondition = insertInlineCondition("t170-role-cond-parent");
+        String parentCondition = "t170-role-cond-parent";
         Long targetGrant = insertGrant(holderRole, parentResourceId, RESOURCE_TYPE_ROLE, "MANAGE", null, parentCondition);
         Long childGrant = insertGrant(holderRole, childResourceId, RESOURCE_TYPE_ROLE, "VIEW", targetGrant, null);
         Long bystanderGrant = insertGrant(holderRole, heldApiResource, RESOURCE_TYPE_API, "CREATE", null, null);
@@ -519,7 +518,6 @@ class ProjectionCleanupPgIT {
         assertThat(deleteFlag("resource_entity", childResourceId)).isNotZero();
         assertThat(validGrantCount(heldGrant, targetGrant, childGrant)).isZero();
         assertThat(validGrantCount(bystanderGrant)).isEqualTo(1);
-        assertThat(deleteFlag("permission_condition", parentCondition)).isNotZero();
         assertThat(jdbc.queryForObject(
             "SELECT COUNT(*) FROM user_role WHERE tenant_id = ? AND abstract_user_id = ? AND delete_flag = 0",
             Long.class, TENANT, member)).isZero();
@@ -569,13 +567,17 @@ class ProjectionCleanupPgIT {
             TENANT, roleId, operationId(resourceType, operationCode), resourceType);
     }
 
+    /** 授权行夹具：inlineTag 非空时行上带内联条件（表达式由标签还原，三列同步写入，T-ACCESS-175）。 */
     private Long insertGrant(Long roleId, Long resourceEntityId, int resourceType, String operationCode,
-                             Long dependOn, Long conditionId) {
+                             Long dependOn, String inlineTag) {
+        String expression = inlineTag == null ? null : inlineExpression(inlineTag);
         return jdbc.queryForObject(
             "INSERT INTO role_resource_permission "
-                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, depend_on, condition_id, grant_source) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, 'MANUAL') RETURNING id",
-            Long.class, TENANT, roleId, resourceEntityId, operationId(resourceType, operationCode), resourceType, dependOn, conditionId);
+                + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, depend_on, grant_source, "
+                + "inline_condition, inline_condition_hash, inline_gateway_evaluable) "
+                + "VALUES (?, ?, ?, ?, ?, ?, 'MANUAL', ?, ?, ?) RETURNING id",
+            Long.class, TENANT, roleId, resourceEntityId, operationId(resourceType, operationCode), resourceType, dependOn,
+            expression, expression == null ? null : sha256(expression), expression == null ? null : Boolean.FALSE);
     }
 
     private Long insertApiResource(String code) {
@@ -584,10 +586,29 @@ class ProjectionCleanupPgIT {
             Long.class, TENANT, RESOURCE_TYPE_API, code, code);
     }
 
-    private Long insertInlineCondition(String code) {
-        return jdbc.queryForObject(
-            "INSERT INTO permission_condition (tenant_id, code, name, source) VALUES (?, ?, ?, 'INLINE') RETURNING id",
-            Long.class, TENANT, code, code);
+    /** 内联条件表达式（规范化形态）：标签进表达式，使各夹具内联条件的哈希互不相同。 */
+    private static String inlineExpression(String tag) {
+        return "resource.code != \"" + tag + "\"";
+    }
+
+    /** 内联条件身份：标签对应表达式的 SHA-256。 */
+    private static String inlineHashOf(String tag) {
+        return sha256(inlineExpression(tag));
+    }
+
+    /** 有效授权行上的内联条件哈希；行已软删或无内联条件时为 null。 */
+    private String grantInlineHash(Long grantId) {
+        return jdbc.queryForObject("SELECT inline_condition_hash FROM role_resource_permission WHERE id = ? AND delete_flag = 0",
+            String.class, grantId);
+    }
+
+    private static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void insertOrg(long orgId, Long parentId, String code) {
@@ -621,8 +642,8 @@ class ProjectionCleanupPgIT {
         Long memberRole = insertBasicRole(externalId + "-member");
         insertUserRole(target.id(), memberRole);
         Long apiResource = insertApiResource(externalId + "-child-api");
-        Long parentCondition = insertInlineCondition(externalId + "-cond-parent");
-        Long bystanderCondition = insertInlineCondition(externalId + "-cond-bystander");
+        String parentCondition = externalId + "-cond-parent";
+        String bystanderCondition = externalId + "-cond-bystander";
         Long parentGrant = insertGrant(holderRole, userResourceId, RESOURCE_TYPE_USER, "VIEW", null, parentCondition);
         Long childGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "VIEW", parentGrant, null);
         Long bystanderGrant = insertGrant(holderRole, apiResource, RESOURCE_TYPE_API, "CREATE", null, bystanderCondition);
@@ -643,8 +664,8 @@ class ProjectionCleanupPgIT {
         assertThat(deleteFlag("resource_entity", subject.userResourceId())).isNotZero();
         assertThat(validGrantCount(subject.parentGrant(), subject.childGrant())).isZero();
         assertThat(validGrantCount(subject.bystanderGrant())).isEqualTo(1);
-        assertThat(deleteFlag("permission_condition", subject.parentCondition())).isNotZero();
-        assertThat(deleteFlag("permission_condition", subject.bystanderCondition())).isZero();
+        // 内联条件随授权行消亡：无关授权行上的内联条件原样保留
+        assertThat(grantInlineHash(subject.bystanderGrant())).isEqualTo(inlineHashOf(subject.bystanderCondition()));
         assertThat(validUserRoles(subject.subjectId())).isZero();
         // 目标侧授权行经授权事实门面软删：持有角色的授权版本随之递增
         assertThat(grantVersion(subject.holderRole())).isPositive();
@@ -739,8 +760,8 @@ class ProjectionCleanupPgIT {
         Long heldGrant = insertGrant(roleId, heldApiResource, RESOURCE_TYPE_API, "VIEW", null, null);
         Long holderRole = insertBasicRole(externalId + "-holder");
         Long childApiResource = insertApiResource(externalId + "-child-api");
-        Long parentCondition = insertInlineCondition(externalId + "-cond-parent");
-        Long bystanderCondition = insertInlineCondition(externalId + "-cond-bystander");
+        String parentCondition = externalId + "-cond-parent";
+        String bystanderCondition = externalId + "-cond-bystander";
         Long parentGrant = insertGrant(holderRole, roleResourceId, RESOURCE_TYPE_ROLE, "MANAGE", null, parentCondition);
         Long childGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, "VIEW", parentGrant, null);
         Long bystanderGrant = insertGrant(holderRole, childApiResource, RESOURCE_TYPE_API, "CREATE", null, bystanderCondition);
@@ -764,8 +785,8 @@ class ProjectionCleanupPgIT {
         assertThat(deleteFlag("resource_entity", role.roleResourceId())).isNotZero();
         assertThat(validGrantCount(role.heldGrant(), role.parentGrant(), role.childGrant())).isZero();
         assertThat(validGrantCount(role.bystanderGrant())).isEqualTo(1);
-        assertThat(deleteFlag("permission_condition", role.parentCondition())).isNotZero();
-        assertThat(deleteFlag("permission_condition", role.bystanderCondition())).isZero();
+        // 内联条件随授权行消亡：无关授权行上的内联条件原样保留
+        assertThat(grantInlineHash(role.bystanderGrant())).isEqualTo(inlineHashOf(role.bystanderCondition()));
         assertThat(validUserRoles(role.member())).isZero();
         // 目标侧授权行经授权事实门面软删：持有角色的授权版本随之递增
         assertThat(grantVersion(role.holderRole())).isPositive();
@@ -782,13 +803,13 @@ class ProjectionCleanupPgIT {
     /** 外部主体及其附着事实（USER 投影行、目标侧授权），供同步删除前后比对。 */
     private record SubjectFootprint(Long subjectId, String externalId, Long userResourceId, Long holderRole,
                                     Long parentGrant, Long childGrant, Long bystanderGrant,
-                                    Long parentCondition, Long bystanderCondition) {
+                                    String parentCondition, String bystanderCondition) {
     }
 
     /** 外部角色及其附着事实（ROLE 投影行、成员绑定、持有授权与目标侧授权），供同步删除前后比对。 */
     private record RoleFootprint(Long roleId, String externalId, Long roleResourceId, Long heldGrant,
                                  Long holderRole, Long parentGrant, Long childGrant, Long bystanderGrant,
-                                 Long parentCondition, Long bystanderCondition, Long member) {
+                                 String parentCondition, String bystanderCondition, Long member) {
     }
 
     /** 操作 ID（T-ACCESS-172：授权行引用 operation_permission.id，按业务键解析）。 */

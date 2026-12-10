@@ -54,6 +54,8 @@
         <guava.version>33.1.0-jre</guava.version>
         <commons-lang3.version>3.14.0</commons-lang3.version>
         <jsqlparser.version>4.9</jsqlparser.version>
+        <!-- Google CEL：perm-common 共享条件运行时（编译/求值），由实际求值的 access-service 与 gateway 引入 -->
+        <cel.version>0.15.0</cel.version>
 
         <!-- Cache -->
         <redisson.version>4.8.0</redisson.version>
@@ -186,6 +188,13 @@
                 <groupId>org.projectlombok</groupId>
                 <artifactId>lombok</artifactId>
                 <version>${lombok.version}</version>
+            </dependency>
+
+            <!-- Google CEL 共享条件运行时引擎（perm-common 内为 optional，求值方显式引入） -->
+            <dependency>
+                <groupId>dev.cel</groupId>
+                <artifactId>cel</artifactId>
+                <version>${cel.version}</version>
             </dependency>
 
             <!-- Internal modules -->

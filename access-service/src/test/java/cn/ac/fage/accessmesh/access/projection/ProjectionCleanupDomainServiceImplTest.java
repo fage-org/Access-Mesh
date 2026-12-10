@@ -7,7 +7,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceApiMapping;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService;
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.junit.jupiter.api.AfterEach;
@@ -42,7 +41,6 @@ class ProjectionCleanupDomainServiceImplTest {
     @Mock private AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
     @Mock private RoleResourcePermissionDomainService roleResourcePermissionDomainService;
     @Mock private ResourceApiMappingDomainService apiMappingDomainService;
-    @Mock private PermissionConditionDomainService conditionDomainService;
 
     private ProjectionCleanupDomainServiceImpl service;
 
@@ -50,7 +48,7 @@ class ProjectionCleanupDomainServiceImplTest {
     void setUp() {
         service = new ProjectionCleanupDomainServiceImpl(localProjectionDomainService,
             subjectDomainService, autoGrantMaterializationDomainService,
-            roleResourcePermissionDomainService, apiMappingDomainService, conditionDomainService);
+            roleResourcePermissionDomainService, apiMappingDomainService);
         PermissionChangeContext.bindIfAbsent();
     }
 
@@ -60,20 +58,18 @@ class ProjectionCleanupDomainServiceImplTest {
     }
 
     @Test
-    void shouldRecycleTargetGrantsWithChildrenAndInlineConditions_whenUserProjectionHasInstanceGrants() {
+    void shouldRecycleTargetGrantsWithChildren_whenUserProjectionHasInstanceGrants() {
         when(localProjectionDomainService.findProjectionResourceIds(1L, ResourceTypeCode.USER, Set.of("7")))
             .thenReturn(List.of(900L));
-        // 授权事实门面的回收结果：持有角色 50，被回收行上的内联条件 77
+        // 授权事实门面的回收结果：持有角色 50
         when(roleResourcePermissionDomainService.recycleGrantsOnResources(1L, List.of(900L)))
-            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(50L), Set.of(77L)));
+            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(50L)));
         when(apiMappingDomainService.selectByResourceEntityIds(1L, Set.of(900L))).thenReturn(List.of());
 
         service.cleanupUserProjections(1L, Set.of(7L));
 
-        InOrder inOrder = Mockito.inOrder(roleResourcePermissionDomainService, conditionDomainService,
-            localProjectionDomainService);
+        InOrder inOrder = Mockito.inOrder(roleResourcePermissionDomainService, localProjectionDomainService);
         inOrder.verify(roleResourcePermissionDomainService).recycleGrantsOnResources(1L, List.of(900L));
-        inOrder.verify(conditionDomainService).recycleOrphanInlineConditions(1L, Set.of(77L));
         inOrder.verify(localProjectionDomainService).batchDeleteAdminUsers(1L, Set.of(7L));
         assertThat(PermissionChangeContext.snapshot().roleIds()).containsExactly(50L);
     }
@@ -91,7 +87,6 @@ class ProjectionCleanupDomainServiceImplTest {
             .extracting(ex -> ((BizException) ex).getErrorCode())
             .isEqualTo(AccessErrorCode.PERMISSION_NOT_FOUND.getCode());
 
-        verify(conditionDomainService, never()).recycleOrphanInlineConditions(any(), any());
         verify(localProjectionDomainService, never()).batchDeleteAdminUsers(any(), any());
     }
 
@@ -110,18 +105,16 @@ class ProjectionCleanupDomainServiceImplTest {
     void shouldRecycleTargetGrantsThenSoftDeleteResources_whenSubjectUserProjectionDeleted() {
         when(localProjectionDomainService.findProjectionResourceIds(1L, ResourceTypeCode.USER, Set.of("7")))
             .thenReturn(List.of(900L));
-        // 授权事实门面的回收结果：持有角色 50，被回收行上的内联条件 77
+        // 授权事实门面的回收结果：持有角色 50
         when(roleResourcePermissionDomainService.recycleGrantsOnResources(1L, List.of(900L)))
-            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(50L), Set.of(77L)));
+            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(50L)));
         when(apiMappingDomainService.selectByResourceEntityIds(1L, Set.of(900L))).thenReturn(List.of());
 
         // 外部主体删除（UserManageAppServiceImpl.deleteUsers）：主体行与 user_role 绑定行由调用方软删
         service.cleanupSubjectUserProjections(1L, Set.of(7L));
 
-        InOrder inOrder = Mockito.inOrder(roleResourcePermissionDomainService, conditionDomainService,
-            localProjectionDomainService);
+        InOrder inOrder = Mockito.inOrder(roleResourcePermissionDomainService, localProjectionDomainService);
         inOrder.verify(roleResourcePermissionDomainService).recycleGrantsOnResources(1L, List.of(900L));
-        inOrder.verify(conditionDomainService).recycleOrphanInlineConditions(1L, Set.of(77L));
         inOrder.verify(localProjectionDomainService).softDeleteUserResources(1L, Set.of(7L));
         // 不触发本地投影主体删除（那条路径另删主体行与绑定行）
         verify(localProjectionDomainService, never()).batchDeleteAdminUsers(any(), any());
@@ -146,7 +139,7 @@ class ProjectionCleanupDomainServiceImplTest {
         when(localProjectionDomainService.findProjectionResourceIds(1L, ResourceTypeCode.ORG, Set.of("9")))
             .thenReturn(List.of(900L));
         when(apiMappingDomainService.selectByResourceEntityIds(1L, Set.of(900L))).thenReturn(List.of(mapping));
-        when(roleResourcePermissionDomainService.recycleGrantsOnResources(1L, List.of(900L))).thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(), Set.of()));
+        when(roleResourcePermissionDomainService.recycleGrantsOnResources(1L, List.of(900L))).thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of()));
 
         service.cleanupOrgProjection(1L, 9L, 1);
 
@@ -160,7 +153,7 @@ class ProjectionCleanupDomainServiceImplTest {
         when(localProjectionDomainService.findProjectionResourceIds(1L, ResourceTypeCode.ROLE, Set.of("123")))
             .thenReturn(List.of(900L));
         when(apiMappingDomainService.selectByResourceEntityIds(1L, Set.of(900L))).thenReturn(List.of());
-        when(roleResourcePermissionDomainService.recycleGrantsOnResources(1L, List.of(900L))).thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(), Set.of()));
+        when(roleResourcePermissionDomainService.recycleGrantsOnResources(1L, List.of(900L))).thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of()));
 
         service.cleanupRoleProjections(1L, Set.of(123L));
 

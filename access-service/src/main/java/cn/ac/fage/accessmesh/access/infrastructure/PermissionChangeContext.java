@@ -215,6 +215,20 @@ public final class PermissionChangeContext {
     }
 
     /**
+     * 登记互斥规则变更（冲突规则增删改 → 失效 ROLE_MUTEX_RULE 租户级单键并广播网关租户级清理，
+     * T-ACCESS-175）。受影响的用户/服务集合不可枚举，按租户级处理；本 mark 仅保证 flush 被触发。
+     */
+    public static void markConflictRules(Long tenantId) {
+        Accumulator acc = HOLDER.get();
+        if (acc == null) {
+            log.debug("markConflictRules called without bound context (tenantId={}) — no-op", tenantId);
+            return;
+        }
+        acc.ensureTenant(tenantId);
+        acc.conflictRulesChanged = true;
+    }
+
+    /**
      * 累积快照（不可变视图，供 AOP flush 读取）。
      */
     public static final class Accumulator {
@@ -226,6 +240,7 @@ public final class PermissionChangeContext {
         private final Set<String> serviceCodes = new HashSet<>();
         private final Set<Long> logoutUserIds = new HashSet<>();
         private boolean visibilityChanged;
+        private boolean conflictRulesChanged;
 
         void ensureTenant(Long tenantId) {
             if (this.tenantId == null) {
@@ -262,11 +277,21 @@ public final class PermissionChangeContext {
             return Collections.unmodifiableSet(logoutUserIds);
         }
 
+        /** 可见范围配置是否变更（触发 ORG_VISIBILITY 租户级清除）。 */
+        public boolean visibilityChanged() {
+            return visibilityChanged;
+        }
+
+        /** 互斥规则是否变更（ROLE_MUTEX_RULE 单键失效 + 网关租户级清理）。 */
+        public boolean conflictRulesChanged() {
+            return conflictRulesChanged;
+        }
+
         public boolean isEmpty() {
             return roleIds.isEmpty() && userIds.isEmpty()
                 && conditionIds.isEmpty() && roleSnapshotIds.isEmpty()
                 && serviceCodes.isEmpty() && logoutUserIds.isEmpty()
-                && !visibilityChanged;
+                && !visibilityChanged && !conflictRulesChanged;
         }
     }
 }

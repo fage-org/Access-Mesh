@@ -160,7 +160,6 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
         Set<Long> statusChanged = new java.util.LinkedHashSet<>();
         SyncResultResp result = applySingleSync(tenantId, req, metadata, generation, itemHash, association, statusChanged);
         recomputeAutoGrantsForStatusChange(tenantId, statusChanged);
-        associations.finishPublications(tenantId, List.of(association));
         if (generation != null && result.applied()) publications.acceptSingle(tenantId, req.sourceService(), scope, generation);
         if (generation == null && result.applied()) {
             publications.stampIncremental(tenantId, req.sourceService(), scope, keyHash, req.syncVersion(), itemHash);
@@ -369,7 +368,6 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
         // 元数据目标失效覆盖整个波及集：后代与专属子资源同样不再是同步目标
         syncMetadataDomainService.invalidateResourceTargets(tenantId, deletedIds);
         recomputeAutoGrantsForStatusChange(tenantId, statusChanged);
-        associations.finishPublications(tenantId, associationPlans.values());
         publications.acceptFull(tenantId, req.scope().sourceService(), scopeKey, generation, fullHash, failed > 0);
         return SyncResultBuilder.fullSync(applied, stale, failed, deactivated, itemResults);
     }

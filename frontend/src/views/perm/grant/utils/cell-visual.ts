@@ -73,7 +73,7 @@ export function aggregatePermissionIcon(
   return {
     solid: hasDirect,
     arrow,
-    // 条纹=全部来源带条件（EXISTING 引用或 PREVIEW_INLINE 内联，T-PERM-048 同口径）
+    // 条纹=全部来源带条件（EXISTING 引用或 INLINE 内联表达式，T-ACCESS-175 同口径）
     striped: sources.every(s => s.conditionRef.kind !== "NONE"),
     boldBorder: sources.some(s => s.canGrant)
   };

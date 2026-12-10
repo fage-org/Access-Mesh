@@ -1,6 +1,7 @@
 package cn.ac.fage.accessmesh.access.engine.kernel;
 
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
+import cn.ac.fage.accessmesh.access.engine.core.SubjectProfileSource;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.engine.executor.AdmissionExecutor;
 import cn.ac.fage.accessmesh.access.engine.executor.DecisionExecutor;
@@ -9,7 +10,6 @@ import cn.ac.fage.accessmesh.access.engine.util.RolePermEntryMapper;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import cn.ac.fage.accessmesh.access.grant.entity.RoleResourcePermission;
 import cn.ac.fage.accessmesh.access.grant.mapper.RoleResourcePermissionMapper;
-import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
 import cn.ac.fage.accessmesh.access.resource.mapper.ResourceEntityMapper;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
@@ -24,6 +24,8 @@ import cn.ac.fage.accessmesh.access.support.LogCapture;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
+import cn.ac.fage.accessmesh.perm.common.cel.CelConditionRuntime;
+import cn.ac.fage.accessmesh.perm.common.cel.CelRuntimeOptions;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -128,8 +130,8 @@ public final class EngineTestHarness implements AutoCloseable {
             return listRows.stream().filter(row -> roleIds.contains(row.getAbstractRoleId())).toList();
         });
         ObjectMapper json = JsonMapper.builder().configureForJackson2().build();
-        var conditions = new PermissionConditionDomainServiceImpl(conditionMapper,
-            mock(RoleResourcePermissionDomainService.class), json, cache);
+        var conditions = new PermissionConditionDomainServiceImpl(conditionMapper, cache,
+            CelConditionRuntime.create(CelRuntimeOptions.defaults()), ZoneOffset.UTC, mock(SubjectProfileSource.class));
         var conflicts = new PermissionConflictDomainServiceImpl(rules, cache, json, subjects);
         FactStore factStore = new FactStore(types, operations, resources, roleMapper, grants, resourceMapper, cache,
             new RolePermEntryMapper());
@@ -231,15 +233,18 @@ public final class EngineTestHarness implements AutoCloseable {
         when(rules.selectByConflictType(TENANT, "PERM_MUTEX")).thenReturn(List.of(rule));
     }
 
-    public static PermissionCondition condition(long id, boolean enabled, String rules) {
+    public static PermissionCondition condition(long id, boolean enabled, String expression) {
         PermissionCondition row = new PermissionCondition();
-        row.setId(id); row.setTenantId(TENANT); row.setEnabled(enabled); row.setConditionRules(rules);
+        row.setId(id); row.setTenantId(TENANT); row.setEnabled(enabled); row.setExpression(expression);
+        row.setGatewayEvaluable(true);
         return row;
     }
 
-    /** 一条通过（当前时刻在区间内）的日期范围条件规则。 */
-    public static final String PASSING_DATE_RANGE =
-        "{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":{\"start\":\"2004-01-02\",\"end\":\"2004-01-02\"}}]}";
+    /** 一条通过（评估时刻的日期落在当天）的条件表达式；条件时区 UTC，评估时刻取 {@link #FIXED_CLOCK}。 */
+    public static final String PASSING_CONDITION = "request.date == '2004-01-02'";
+
+    /** 一条不通过（评估时刻 02:00 不在 09:00 之后）的条件表达式。 */
+    public static final String FAILING_CONDITION = "request.hour >= 9";
 
     public static RolePermEntry entry(RoleResourcePermission row) {
         return new RolePermEntryMapper().toEntry(row);

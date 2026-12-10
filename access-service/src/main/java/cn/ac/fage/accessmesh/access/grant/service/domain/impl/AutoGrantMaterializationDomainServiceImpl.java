@@ -15,12 +15,10 @@ import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompiler;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
+import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.ConditionRule;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.grant.util.DatabaseExceptionSupport;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
@@ -50,14 +48,13 @@ import java.util.TreeSet;
  * <p>
  * 停用资源（status = 0）暂停作为传播节点（重构方案 §5.3）：其上的种子不沿出边传播、
  * 也不接收推导事实，启停由入口同事务触发受影响角色重算。不做操作覆盖或条件支配压缩
- * （M2 定案）；条件按推导变体直传保留（含 NULL）。物化行 grant_source=AUTO_DEP、
- * 单操作 ID、can_grant=false、depend_on=NULL、scope_all=false。
+ * （M2 定案）；条件按推导变体直传保留（公共条件按行 ID、内联条件按规范化哈希，含 NULL）。
+ * 物化行 grant_source=AUTO_DEP、单操作 ID、can_grant=false、depend_on=NULL、scope_all=false，
+ * 带内联条件的派生行复制种子的规范化表达式与可下推标记。
  * </p>
  */
 @Service
 public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMaterializationDomainService {
-
-    private static final Logger log = LoggerFactory.getLogger(AutoGrantMaterializationDomainServiceImpl.class);
 
     /** resource_entity.status 停用值（0=停用 1=启用）。 */
     private static final int RESOURCE_STATUS_DISABLED = 0;
@@ -68,13 +65,11 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
     private final SubjectDomainService subjectDomainService;
     private final ResourceEntityDomainService resourceEntities;
     private final OperationPermissionDomainService operations;
-    private final PermissionConditionDomainService conditionDomainService;
     private final cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService;
 
     public AutoGrantMaterializationDomainServiceImpl(RoleResourcePermissionMapper rolePermissionMapper,
             AutoGrantDerivation derivation, DependencyCompilationDomainService compilation, SubjectDomainService subjectDomainService,
             ResourceEntityDomainService resourceEntities, OperationPermissionDomainService operations,
-            PermissionConditionDomainService conditionDomainService,
             cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService roleGrantVersionDomainService) {
         this.rolePermissionMapper = rolePermissionMapper;
         this.derivation = derivation;
@@ -82,21 +77,15 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         this.subjectDomainService = subjectDomainService;
         this.resourceEntities = resourceEntities;
         this.operations = operations;
-        this.conditionDomainService = conditionDomainService;
         this.roleGrantVersionDomainService = roleGrantVersionDomainService;
     }
 
     @Override
-    public Set<Long> recompute(Long tenantId, Collection<Long> roleIds, Set<Long> inlineRecycleCandidates) {
-        LocalDateTime now = LocalDateTime.now();
-        Set<Long> candidates = new HashSet<>();
-        if (inlineRecycleCandidates != null) {
-            candidates.addAll(inlineRecycleCandidates);
-        }
+    public Set<Long> recompute(Long tenantId, Collection<Long> roleIds) {
         if (roleIds == null || roleIds.isEmpty()) {
-            recycleQuietly(tenantId, candidates);
             return Set.of();
         }
+        LocalDateTime now = LocalDateTime.now();
         TreeSet<Long> orderedRoleIds = new TreeSet<>(roleIds);
         // 防御层（T-PERM-072 外评 P2）：已删角色的滞留 MANUAL 行不作物种（不推导、不重建），
         // 其 AUTO_DEP 行按 desired 恒空在 diff 中整体回收——正常流删除通道已同事务回收，
@@ -115,8 +104,15 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         });
         Map<Long, List<RoleResourcePermission>> seedsByRole = new HashMap<>();
         Map<Long, Map<Fact, RoleResourcePermission>> actualAutoByRole = new HashMap<>();
+        // 内联条件定义索引（规范化哈希 → 表达式/可下推标记）：派生行按种子直传，同一哈希恒对应
+        // 同一规范化文本，行集内任取一行即可
+        Map<String, ConditionRule> inlineByHash = new HashMap<>();
         Set<Long> involvedResourceIds = new LinkedHashSet<>();
         for (RoleResourcePermission row : rows) {
+            if (row.getInlineConditionHash() != null && row.getInlineCondition() != null) {
+                inlineByHash.putIfAbsent(row.getInlineConditionHash(), new ConditionRule(
+                    row.getInlineCondition(), Boolean.TRUE.equals(row.getInlineGatewayEvaluable())));
+            }
             if (AutoGrantFacts.isAutoDep(row)) {
                 actualAutoByRole.computeIfAbsent(row.getAbstractRoleId(), key -> new LinkedHashMap<>())
                     .put(AutoGrantFacts.factOf(row), row);
@@ -174,16 +170,17 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
                 Integer resourceType = resourceTypes.get(fact.resourceEntityId());
                 // 实体已软删（防御面：资源删除触发面同事务收缩编译贡献后推导不可达；历史脏数据跳过）
                 if (resourceType == null) continue;
-                toInsert.add(toRow(tenantId, roleId, fact, resourceType, now));
+                // 内联定义缺失（防御面：派生事实的内联条件恒来自已装载的种子行）：缺定义写不出满足
+                // 三列同步 CHECK 的行，跳过不落库
+                ConditionRule inline = fact.inlineConditionHash() == null ? null
+                    : inlineByHash.get(fact.inlineConditionHash());
+                if (fact.inlineConditionHash() != null && inline == null) continue;
+                toInsert.add(toRow(tenantId, roleId, fact, resourceType, inline, now));
             }
             List<Long> toDeleteIds = new ArrayList<>();
-            Set<Long> toDeleteConditions = new HashSet<>();
             for (var entry : actual.entrySet()) {
                 if (!desired.contains(entry.getKey())) {
                     toDeleteIds.add(entry.getValue().getId());
-                    if (entry.getValue().getConditionId() != null) {
-                        toDeleteConditions.add(entry.getValue().getConditionId());
-                    }
                 }
             }
             if (toInsert.isEmpty() && toDeleteIds.isEmpty()) continue;
@@ -191,10 +188,8 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
             changedRoles.add(roleId);
             insertBatch(tenantId, toInsert);
             softDeleteBatch(tenantId, toDeleteIds, now);
-            candidates.addAll(toDeleteConditions);
         }
 
-        recycleQuietly(tenantId, candidates);
         // AUTO_DEP 行真实增删的角色同事务递增授权版本（T-ACCESS-171）：依赖重编译、资源删除收缩等
         // 不经 apply-grant-plan 的改权路径由此携带版本；无 diff 的角色不动
         if (!changedRoles.isEmpty()) {
@@ -213,7 +208,7 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         Set<Long> roleIds = new LinkedHashSet<>();
         SqlBatches.forEach(orderedIds,
                 batch -> roleIds.addAll(rolePermissionMapper.selectRoleIdsByResourceIds(tenantId, batch)));
-        return recompute(tenantId, roleIds, Set.of());
+        return recompute(tenantId, roleIds);
     }
 
     @Override
@@ -256,7 +251,7 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         if (roleIds.isEmpty()) {
             return Set.of();
         }
-        return recompute(tenantId, roleIds, Set.of());
+        return recompute(tenantId, roleIds);
     }
 
     @Override
@@ -272,19 +267,15 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         if (rows.isEmpty()) {
             return;
         }
-        Set<Long> inlineCandidates = new HashSet<>();
         List<Long> rowIds = new ArrayList<>(rows.size());
         for (RoleResourcePermission row : rows) {
             rowIds.add(row.getId());
-            if (row.getConditionId() != null) {
-                inlineCandidates.add(row.getConditionId());
-            }
         }
         softDeleteBatch(tenantId, rowIds, now);
-        recycleQuietly(tenantId, inlineCandidates);
     }
 
-    private RoleResourcePermission toRow(Long tenantId, Long roleId, Fact fact, Integer resourceType, LocalDateTime now) {
+    private RoleResourcePermission toRow(Long tenantId, Long roleId, Fact fact, Integer resourceType,
+                                         ConditionRule inline, LocalDateTime now) {
         RoleResourcePermission row = new RoleResourcePermission();
         row.setTenantId(tenantId);
         row.setAbstractRoleId(roleId);
@@ -295,6 +286,11 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
         row.setScopeAll(false);
         row.setCanGrant(false);
         row.setConditionId(fact.conditionId());
+        if (inline != null) {
+            row.setInlineCondition(inline.expression());
+            row.setInlineConditionHash(fact.inlineConditionHash());
+            row.setInlineGatewayEvaluable(inline.gatewayEvaluable());
+        }
         row.setGrantSource(GrantSource.AUTO_DEP.getValue());
         row.setCreatedAt(now);
         row.setUpdatedAt(now);
@@ -327,13 +323,5 @@ public class AutoGrantMaterializationDomainServiceImpl implements AutoGrantMater
                     "AUTO_DEP remove count does not match the derived plan");
             }
         });
-    }
-
-    private void recycleQuietly(Long tenantId, Set<Long> candidates) {
-        if (candidates.isEmpty()) return;
-        Set<Long> recycled = conditionDomainService.recycleOrphanInlineConditions(tenantId, candidates);
-        if (!recycled.isEmpty()) {
-            log.info("AUTO_DEP recompute recycled {} orphan inline condition(s)", recycled.size());
-        }
     }
 }

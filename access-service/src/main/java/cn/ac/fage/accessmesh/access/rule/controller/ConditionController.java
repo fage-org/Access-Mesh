@@ -1,15 +1,17 @@
 package cn.ac.fage.accessmesh.access.rule.controller;
 
-import cn.ac.fage.accessmesh.common.model.R;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
+import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionCheckReq;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionCreateReq;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionDetailReq;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionListReq;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionRemoveReq;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionUpdateReq;
+import cn.ac.fage.accessmesh.access.rule.dto.resp.ConditionCheckResp;
 import cn.ac.fage.accessmesh.access.rule.dto.resp.ConditionResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.ItemsResp;
 import cn.ac.fage.accessmesh.access.rule.service.ConditionAppService;
+import cn.ac.fage.accessmesh.common.model.R;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.ItemsResp;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -19,9 +21,9 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 权限条件管理控制器
  * <p>
- * 提供权限条件的CRUD操作和查询功能。
- * 权限条件用于定义动态权限规则，如时间范围、地域限制等。
- * 条件权限可以在角色权限配置中关联，实现细粒度的访问控制。
+ * 提供公共条件模板的CRUD、查询与表达式实时校验。权限条件是 CEL 表达式（T-ACCESS-175），
+ * 用于定义权限的生效条件（工作时间、来源网段、主体或资源属性等）；
+ * 授权页内联条件随授权行走 apply-grant-plan，不在本控制器。
  * 所有接口采用POST + JSON Body方式。
  * </p>
  */
@@ -43,11 +45,10 @@ public class ConditionController {
     /**
      * 创建权限条件
      * <p>
-     * 创建新的权限条件定义，用于动态权限规则配置。
-     * 条件类型包括：时间范围、地域限制、组织归属等。
+     * 创建新的公共条件模板。表达式经服务端编译、规范化后落库；未通过返回 20031。
      * </p>
      *
-     * @param req 条件创建请求，包含条件类型、名称、规则配置
+     * @param req 条件创建请求，包含编码、名称、CEL 表达式
      * @return 创建成功的条件详情
      */
     @PostMapping("/create")
@@ -58,9 +59,8 @@ public class ConditionController {
     /**
      * 获取权限条件详情
      * <p>
-     * 根据条件编码（业务键，T-PERM-029 从内部主键切换）查询条件的完整信息，
-     * 包括规则配置和评估逻辑。读取无门禁（条件规则全租户开放、非敏感）。
-     * 条件不存在抛 20006。
+     * 根据条件编码（业务键，T-PERM-029 从内部主键切换）查询条件的完整信息。
+     * 读取无门禁（条件规则全租户开放、非敏感）。条件不存在抛 20006。
      * </p>
      *
      * @param req 详情请求，包含条件编码
@@ -74,26 +74,37 @@ public class ConditionController {
     /**
      * 查询权限条件列表
      * <p>
-     * 返回租户下的权限条件列表（全量不分页，T-PERM-029 定案）。
-     * 双轨制（T-PERM-048）：缺省只返回 MANAGED 管理页条件（权限条件页口径）；
-     * includeInline=true 时含授权页内联条件（授权页回显用）。读取无门禁维持。
+     * 返回租户下的公共条件模板列表（全量不分页，T-PERM-029 定案）。读取无门禁。
      * </p>
      *
-     * @param req 列表请求（includeInline 可选）
+     * @param req 空请求体
      * @return 条件列表
      */
     @PostMapping("/list")
     public R<ItemsResp<ConditionResp>> listConditions(@Valid @RequestBody ConditionListReq req) {
-        return R.ok(new ItemsResp<>(
-            conditionAppService.listConditions(TenantContextHolder.getTenantId(), req.includeInline())
-        ));
+        return R.ok(new ItemsResp<>(conditionAppService.listConditions(TenantContextHolder.getTenantId())));
+    }
+
+    /**
+     * 条件表达式实时校验
+     * <p>
+     * 供编辑器高级模式调用：校验语法、返回类型与变量声明，给出规范化文本与可下发属性；不落库。
+     * 未通过不报错，结论在响应体里。
+     * </p>
+     *
+     * @param req 待校验的表达式
+     * @return 校验结果
+     */
+    @PostMapping("/check-expression")
+    public R<ConditionCheckResp> checkExpression(@RequestBody ConditionCheckReq req) {
+        return R.ok(conditionAppService.checkExpression(req == null ? null : req.expression()));
     }
 
     /**
      * 删除权限条件
      * <p>
-     * 按条件编码集合（业务键，T-PERM-029 从内部主键切换）批量软删除，
-     * 会同时处理条件关联的数据；请求中不存在的编码静默跳过。
+     * 按条件编码集合（业务键，T-PERM-029 从内部主键切换）批量软删除；
+     * 请求中不存在的编码静默跳过。
      * </p>
      *
      * @param req 条件编码集合请求，包含待删除的条件编码列表
@@ -108,7 +119,7 @@ public class ConditionController {
     /**
      * 更新权限条件信息
      * <p>
-     * 更新条件的名称、规则配置等属性。
+     * 更新条件的名称、表达式、启用状态等属性。
      * </p>
      *
      * @param req 条件更新请求，以业务键 code 定位，包含要更新的属性值

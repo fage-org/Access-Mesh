@@ -12,12 +12,13 @@ import {
   type ConditionResp
 } from "@/api/permission-condition";
 import { CONDITION_PERMS } from "./perms";
-import { serializeRules, type ConditionFormData } from "./types";
+import type { ConditionFormData } from "./types";
 
 /**
  * 权限条件页 hook。
  *
- * 布局：单表格（扁平条件模板 CRUD，非树）+ 弹窗表单（含条件规则可视化编辑器）。
+ * 布局：单表格（扁平条件模板 CRUD，非树）+ 弹窗表单（CEL 条件表达式 textarea，
+ * 经 check-expression 实时校验，T-ACCESS-175 最小对齐）。
  *
  * 权限（设计 §权限接线）：
  * - 🔧 T-FE-040 v3.1（S5）：条件查看全租户开放（2026-08-08 产品确认，非敏感信息），
@@ -81,14 +82,12 @@ export function usePermissionCondition() {
     originalDescription?: string | null
   ): Promise<boolean> {
     try {
-      const conditionRules = serializeRules(form.rules);
       if (mode === "create") {
         await createCondition({
           code: form.code,
           name: form.name,
-          conditionRules,
+          expression: form.expression,
           enabled: form.enabled,
-          gatewayEvaluable: form.gatewayEvaluable,
           description: form.description.trim() || null
         });
         message("条件创建成功", { type: "success" });
@@ -96,9 +95,8 @@ export function usePermissionCondition() {
         await updateCondition({
           code: editingCode,
           name: form.name,
-          conditionRules,
+          expression: form.expression,
           enabled: form.enabled,
-          gatewayEvaluable: form.gatewayEvaluable,
           description: form.description.trim() || null,
           descriptionClear:
             originalDescription != null && !form.description.trim()

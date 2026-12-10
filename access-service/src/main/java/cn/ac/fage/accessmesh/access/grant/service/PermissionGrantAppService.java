@@ -29,7 +29,7 @@ public interface PermissionGrantAppService {
     /**
      * 授撤影响预览（T-PERM-073，契约 §11.4.1）——只读，仅供参考。
      * <p>门禁/角色有效性与保存同源（ROLE:MANAGE + 启用角色 + 委托/形状校验经纯准备复用）；
-     * REPEATABLE_READ 只读一致事务，不写任何数据（不创建 INLINE、不产生权限变更标记）。</p>
+     * REPEATABLE_READ 只读一致事务，不写任何数据（不写授权行、不产生权限变更标记）。</p>
      */
     GrantPlanPreviewResp previewGrantPlan(Long tenantId, PreviewGrantPlanReq req);
 

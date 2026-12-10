@@ -39,5 +39,8 @@ class BootstrapGraphGrantRoutesTest {
         assertThat(applyRoute.withMapping()).isTrue();
         assertThat(applyRoute.requiredTypeCode()).isEqualTo(ResourceTypeCode.ROLE);
         assertThat(applyRoute.requiredOperationCode()).isEqualTo(OperationCode.MANAGE);
+
+        // T-ACCESS-175：表达式实时校验已迁至 Gateway authenticated-only-paths，不绑 CONDITION:VIEW
+        assertThat(byPath).doesNotContainKey("/api/access/permission-condition/check-expression");
     }
 }

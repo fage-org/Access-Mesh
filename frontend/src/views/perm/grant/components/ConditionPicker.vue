@@ -1,26 +1,26 @@
 <script setup lang="ts">
 /**
  * 条件选择器（页面私有轻量组件，T-FE-036 内自建，§9）。
- * 只选已有条件，不编辑规则定义（不复用 ReConditionEditor；ReConditionPicker 已随 v1/v2 删除）。
- * 搜索 + 规则摘要 + 启用状态过滤；数据源 permission-condition/list。
+ * 只选已有条件，不编辑表达式定义（不复用 ReConditionEditor；ReConditionPicker 已随 v1/v2 删除）。
+ * 搜索 + 表达式摘要 + 启用状态过滤；数据源 permission-condition/list（T-ACCESS-175：仅公共条件模板）。
  * 🔧 T-FE-040 v3.1（S4）：新选限启用中条件——停用条件灰显不可选；存量停用绑定回显标注
  * 「条件已停用」（对应后端 20042 同口径：主权限 conditionCode 新写入或变更必须 enabled=true）。
  * 🔧 T-FE-040 v3.1（S5）：CONDITION:VIEW 读取门禁已移除（2026-08-08 产品确认），条件列表始终可读。
- * 🔧 T-PERM-048 双轨制：引用轨值域=MANAGED（列表过滤 INLINE——内联条件 1:1 属于创建它的
- * 授权记录不可共享）；固定项「内联条件…」切换内联编辑模式（select-inline 事件，编辑器在
- * GrantDialog 授权设置区展开）；inlineActive 时触发按钮显示内联态。
+ * 🔧 T-PERM-048 双轨制 + T-ACCESS-175：引用轨值域=公共条件模板；固定项「内联条件…」切换内联
+ * 编辑模式（select-inline 事件，CEL 表达式编辑器在 GrantDialog 授权设置区展开）；
+ * inlineActive 时触发按钮显示内联态。
  */
 import { computed, ref } from "vue";
 import { Search } from "@element-plus/icons-vue";
 import type { ConditionResp } from "@/api/permission-condition";
-import { summarizeRules } from "@/utils/condition-rules";
+import { summarizeCelExpression } from "@/utils/cel-condition";
 
 const props = defineProps<{
   modelValue: string | null;
   conditions: ConditionResp[];
   disabled?: boolean;
   placeholder?: string;
-  /** 内联编辑模式激活（T-PERM-048）：触发按钮显示内联态，列表不高亮任何 MANAGED 项 */
+  /** 内联编辑模式激活（T-PERM-048）：触发按钮显示内联态，列表不高亮任何模板项 */
   inlineActive?: boolean;
 }>();
 
@@ -38,13 +38,11 @@ const selected = computed(
 
 const filtered = computed(() => {
   const kw = keyword.value.trim();
-  return props.conditions
-    .filter(c => c.source !== "INLINE")
-    .filter(c => {
-      if (enabledOnly.value && !c.enabled) return false;
-      if (!kw) return true;
-      return c.code.includes(kw) || c.name.includes(kw);
-    });
+  return props.conditions.filter(c => {
+    if (enabledOnly.value && !c.enabled) return false;
+    if (!kw) return true;
+    return c.code.includes(kw) || c.name.includes(kw);
+  });
 });
 
 function handleSelect(code: string | null) {
@@ -124,7 +122,7 @@ const popoverVisible = ref(false);
             >
           </span>
           <span class="item-summary">
-            就地定义规则，随本条授权记录保存/回收（管理页不可见）
+            就地定义 CEL 表达式，随本条授权记录保存/回收（管理页不可见）
           </span>
         </div>
         <div
@@ -148,7 +146,7 @@ const popoverVisible = ref(false);
             </el-tag>
           </span>
           <span class="item-summary">{{
-            summarizeRules(condition.conditionRules)
+            summarizeCelExpression(condition.expression)
           }}</span>
         </div>
         <el-empty

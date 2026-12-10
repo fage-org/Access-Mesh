@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 目标判定核心：判定执行器与范围查询的主资源权限判定共用的阶段算法。
@@ -197,7 +198,7 @@ public final class DecisionCore {
         /**
          * 阶段第一步：登记候选规模、按需取得父判定结论、做子权限的父绑定，返回进入求值的原始候选。
          * <p>
-         * 把一批单元的全部 {@code prepare} 排在全部 {@link #commit} 之前，调用方就能按原始候选的并集
+         * 把一批单元的全部 {@code prepare} 排在全部 {@link #commitScoped} 之前，调用方就能按原始候选的并集
          * 一次预载条件规则（{@link #preload}），候选规模增大不增加规则装载次数。
          * </p>
          *
@@ -229,15 +230,26 @@ public final class DecisionCore {
         }
 
         /**
-         * 阶段第二步：求值（先条件后权限互斥）并记录阶段事实。
-         * 调用方须已对整批候选完成条件规则预载，这里不再触发规则装载以外的 I/O。
+         * 阶段第二步（按被访问资源分组）：各组条件按各自的资源上下文评估，权限互斥在并集上判定；
+         * 阶段事实取各组原始候选的并集（按授权行 ID 去重）。调用方须已对整批候选完成条件规则预载，
+         * 这里不再触发规则装载以外的 I/O。
          *
-         * @param stage 阶段
-         * @param raw   {@link #prepare} 返回的原始候选
+         * @param stage  阶段
+         * @param groups 被访问资源 → 该资源下 {@link #prepare} 返回的原始候选
          */
-        public void commit(Stage stage, List<GrantFact> raw) {
+        public void commitScoped(Stage stage, List<PolicyEvaluator.ScopedFacts> groups) {
             run.budget().checkpoint();
-            PolicyEvaluator.Verdict verdict = policies().evaluate(raw);
+            List<GrantFact> raw = new ArrayList<>();
+            Set<Long> seen = new LinkedHashSet<>();
+            groups.forEach(group -> group.raw().forEach(fact -> {
+                if (seen.add(fact.permissionId())) {
+                    raw.add(fact);
+                }
+            }));
+            finish(stage, raw, policies().evaluateGroups(groups));
+        }
+
+        private void finish(Stage stage, List<GrantFact> raw, PolicyEvaluator.Verdict verdict) {
             run.budget().checkpoint();
             run.recordMutexEvidence(evidence, stage, verdict.triggeredRules());
             StageFacts.Status status = !verdict.retained().isEmpty() ? StageFacts.Status.PRESENT
@@ -247,15 +259,6 @@ public final class DecisionCore {
             if (shortCircuit && stage == Stage.TYPE_GRANT && !verdict.retained().isEmpty()) {
                 shortCircuited = true;
             }
-        }
-
-        /** 单单元便捷入口：{@link #prepare} → 本单元条件预载 → {@link #commit}；返回绑定后的原始候选。 */
-        public List<GrantFact> record(Stage stage, List<GrantFact> selected, List<GrantFact> applicable,
-                                      ParentResolver resolver) {
-            List<GrantFact> raw = prepare(stage, selected, applicable, resolver);
-            policies().preload(raw);
-            commit(stage, raw);
-            return raw;
         }
     }
 
@@ -311,9 +314,12 @@ public final class DecisionCore {
         List<GrantFact> typeRaw = evaluation.prepare(Stage.TYPE_GRANT, typeSelected, typeSelected, ignored -> ParentVerdict.FAILED);
         List<GrantFact> instanceRaw = evaluation.prepare(Stage.INSTANCE, instanceSelected, instanceSelected, ignored -> ParentVerdict.FAILED);
         preload(List.of(typeRaw, instanceRaw));
-        // 父目标自身没有更上层的主资源上下文：子权限行一律不计入
-        evaluation.commit(Stage.TYPE_GRANT, typeRaw);
-        evaluation.commit(Stage.INSTANCE, instanceRaw);
+        // 父目标自身没有更上层的主资源上下文：子权限行一律不计入。
+        // 被访问资源 = 主资源（条件 resource.* 的绑定值）；主资源未定位到实体时只有类型码
+        ResourceContext accessed = new ResourceContext(requirement.resourceTypeCode(),
+            parentEntityCode(parentEntityId, typeRaw, instanceRaw));
+        evaluation.commitScoped(Stage.TYPE_GRANT, List.of(new PolicyEvaluator.ScopedFacts(accessed, typeRaw)));
+        evaluation.commitScoped(Stage.INSTANCE, List.of(new PolicyEvaluator.ScopedFacts(accessed, instanceRaw)));
         if (!evaluation.retained()) {
             return remember(requirement, ParentVerdict.FAILED);
         }
@@ -328,6 +334,19 @@ public final class DecisionCore {
         Set<Long> matchedIds = new LinkedHashSet<>();
         retained.forEach(fact -> matchedIds.add(fact.permissionId()));
         return remember(requirement, new ParentVerdict(true, Set.copyOf(matchedIds), matched));
+    }
+
+    /** 主资源的业务编码：主资源定位到实体、且候选里出现条件（需要绑定 resource.code）时才读描述。 */
+    private String parentEntityCode(Long parentEntityId, List<GrantFact> typeRaw, List<GrantFact> instanceRaw) {
+        if (parentEntityId == null) {
+            return null;
+        }
+        boolean conditioned = Stream.of(typeRaw, instanceRaw).flatMap(List::stream).anyMatch(GrantFact::hasCondition);
+        if (!conditioned) {
+            return null;
+        }
+        ResourceDescription description = facts.resourceDescriptions(run, Set.of(parentEntityId)).get(parentEntityId);
+        return description == null ? null : description.code();
     }
 
     private ParentVerdict remember(ParentRequirement requirement, ParentVerdict verdict) {

@@ -13,7 +13,10 @@ import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
+import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
+import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
+import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
@@ -29,6 +32,7 @@ import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,6 +58,8 @@ import static org.mockito.Mockito.when;
  * CONFLICT_RULE 无实例投影，实例级系 ID 空间错位已废弃）、detail 20020 收紧、
  * create/update 去重与 first&lt;second 规范化、update 全量覆盖（UpdateEntity 强制写列，
  * 类型切换清对侧字段）、remove 幂等跳过 + 类型级全有或全无、detect 双向匹配。
+ * T-ACCESS-175：PERM_MUTEX 选了资源类型时两端操作必须都属于该类型（保存时拦截），
+ * 互斥规则写入口登记 ROLE_MUTEX_RULE 失效（markConflictRules）。
  * </p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -68,6 +74,7 @@ class ConflictRuleAppServiceImplTest {
     @Mock private PermissionConflictDomainService permissionConflictDomainService;
     @Mock private cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService subjectDomainService;
     @Mock private cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService typeResolutionService;
+    @Mock private OperationPermissionDomainService operationPermissionDomainService;
 
     private static ValidatorFactory validatorFactory;
 
@@ -92,7 +99,25 @@ class ConflictRuleAppServiceImplTest {
             .thenAnswer(call -> conflictRuleMapper.selectValidById(call.getArgument(0), call.getArgument(1)));
 
         service = new ConflictRuleAppServiceImpl(conflictRuleMapper, engine, permissionConflictDomainService,
-            subjectDomainService, typeResolutionService);
+            subjectDomainService, typeResolutionService, operationPermissionDomainService);
+    }
+
+    /** 操作定义夹具：成对给出（操作 ID, 所属资源类型值）。 */
+    private void givenOperations(long... idAndTypePairs) {
+        List<OperationPermission> operations = new ArrayList<>();
+        for (int index = 0; index < idAndTypePairs.length; index += 2) {
+            OperationPermission operation = new OperationPermission();
+            operation.setId(idAndTypePairs[index]);
+            operation.setResourceType((int) idAndTypePairs[index + 1]);
+            operations.add(operation);
+        }
+        when(operationPermissionDomainService.selectValidByIds(eq(TENANT_ID), anySet())).thenReturn(operations);
+    }
+
+    private static void assertValidationFailed(Throwable thrown) {
+        assertThat(thrown).isInstanceOf(BizException.class)
+            .satisfies(error -> assertThat(((BizException) error).getErrorCode())
+                .isEqualTo(AccessErrorCode.VALIDATION_FAILED.getCode()));
     }
 
     private PermissionConflictRule newRoleRule(long id, long firstRole, long secondRole) {
@@ -153,6 +178,7 @@ class ConflictRuleAppServiceImplTest {
         void shouldSetResourceTypeValue_whenPermMutexCreated() {
             stubTypeLevelPermission(OperationCode.CREATE, true);
             when(conflictRuleMapper.selectByTenantId(TENANT_ID)).thenReturn(List.of());
+            givenOperations(501L, 3, 504L, 3);
 
             ConflictRuleReq req = new ConflictRuleReq("PERM_MUTEX", 501L, 504L, 3, null, null, null);
 
@@ -205,6 +231,8 @@ class ConflictRuleAppServiceImplTest {
         void shouldRejectDuplicate_whenEquivalentRuleExistsBidirectionally() {
             stubTypeLevelPermission(OperationCode.CREATE, true);
             // 既有 (501,504,rtv=1)，请求 (504,501,rtv=1) 双向等价 → 20032
+            // （作用域校验先于去重：两端操作须属于所选资源类型）
+            givenOperations(504L, 1, 501L, 1);
             when(conflictRuleMapper.selectByTenantId(TENANT_ID))
                 .thenReturn(List.of(newPermRule(8L, 501L, 504L, 1)));
 
@@ -220,6 +248,7 @@ class ConflictRuleAppServiceImplTest {
         @Test
         void shouldTranslateUniqueViolation_toDuplicateCode() {
             stubTypeLevelPermission(OperationCode.CREATE, true);
+            givenOperations(501L, 3, 504L, 3);
             when(conflictRuleMapper.selectByTenantId(TENANT_ID)).thenReturn(List.of());
             when(conflictRuleMapper.insert(any(PermissionConflictRule.class)))
                 .thenThrow(new org.springframework.dao.DataIntegrityViolationException(
@@ -236,6 +265,7 @@ class ConflictRuleAppServiceImplTest {
         @Test
         void shouldRethrow_whenIntegrityViolationIsOtherConstraint() {
             stubTypeLevelPermission(OperationCode.CREATE, true);
+            givenOperations(501L, 3, 504L, 3);
             when(conflictRuleMapper.selectByTenantId(TENANT_ID)).thenReturn(List.of());
             when(conflictRuleMapper.insert(any(PermissionConflictRule.class)))
                 .thenThrow(new org.springframework.dao.DataIntegrityViolationException(
@@ -378,13 +408,14 @@ class ConflictRuleAppServiceImplTest {
         }
 
         @Test
-        void shouldClearResourceTypeValue_whenPermMutexUpdatePassesNull() {
+        void shouldDeriveResourceTypeValueFromOperations_whenPermMutexUpdatePassesNull() {
             stubTypeLevelPermission(OperationCode.UPDATE, true);
             when(conflictRuleMapper.selectValidById(RULE_ID, TENANT_ID))
                 .thenReturn(newPermRule(RULE_ID, 501L, 504L, 1));
             when(conflictRuleMapper.selectByTenantId(TENANT_ID)).thenReturn(List.of());
+            givenOperations(501L, 3, 504L, 3);
 
-            // rtv 显式 null=清空"全部"（PUT 语义，不与原值合并）
+            // rtv 留空时由服务端按两端操作所属类型推导写入非空类型值，不再落 null
             ConflictRuleUpdateReq req = new ConflictRuleUpdateReq(RULE_ID, "PERM_MUTEX",
                 501L, 504L, null, null, null, null);
 
@@ -392,13 +423,11 @@ class ConflictRuleAppServiceImplTest {
 
             ArgumentCaptor<PermissionConflictRule> captor = ArgumentCaptor.forClass(PermissionConflictRule.class);
             verify(conflictRuleMapper).update(captor.capture());
-            assertThat(captor.getValue().getResourceTypeValue()).isNull();
-            // 强制写列锁定：rtv=null 须为显式 set 列（非依赖 BaseMapper 忽略 null 的默认行为）
+            assertThat(captor.getValue().getResourceTypeValue()).isEqualTo(3);
             @SuppressWarnings("unchecked")
             Map<String, Object> updates =
                 ((com.mybatisflex.core.update.UpdateWrapper<PermissionConflictRule>) captor.getValue()).getUpdates();
-            assertThat(updates).containsKey("resourceTypeValue");
-            assertThat(updates.get("resourceTypeValue")).isNull();
+            assertThat(updates).containsEntry("resourceTypeValue", 3);
         }
 
         @Test
@@ -457,6 +486,7 @@ class ConflictRuleAppServiceImplTest {
             // 另一条等价规则（id 不同）→ 20032
             when(conflictRuleMapper.selectByTenantId(TENANT_ID))
                 .thenReturn(List.of(newPermRule(8L, 504L, 501L, 1)));
+            givenOperations(501L, 1, 504L, 1);
 
             ConflictRuleUpdateReq req = new ConflictRuleUpdateReq(RULE_ID, "PERM_MUTEX",
                 501L, 504L, 1, null, null, null);
@@ -466,6 +496,224 @@ class ConflictRuleAppServiceImplTest {
                 .satisfies(e -> assertThat(((BizException) e).getErrorCode())
                     .isEqualTo(AccessErrorCode.CONFLICT_RULE_DUPLICATE.getCode()));
             verify(conflictRuleMapper, never()).update(any(PermissionConflictRule.class));
+        }
+    }
+
+    @Nested
+    class PermMutexScopeGuard {
+
+        @Test
+        void shouldRejectScopedRule_whenOneOperationBelongsToAnotherType() {
+            // 选了类型 3，但操作 504 属于类型 2：保存时拒绝（否则规则在类型 3 的授权上永不命中，
+            // 或被误配到别的类型），零写入
+            stubTypeLevelPermission(OperationCode.CREATE, true);
+            givenOperations(501L, 3, 504L, 2);
+
+            assertThatThrownBy(() -> service.createConflictRule(TENANT_ID,
+                new ConflictRuleReq("PERM_MUTEX", 501L, 504L, 3, null, null, null), OPERATOR_ID))
+                .satisfies(ConflictRuleAppServiceImplTest::assertValidationFailed);
+            verify(conflictRuleMapper, never()).insert(any(PermissionConflictRule.class));
+        }
+
+        @Test
+        void shouldRejectScopedRule_whenOperationIsMissing() {
+            // 操作不存在无法证明归属：拒绝（旧实现不校验归属，本用例在旧实现下必红）
+            stubTypeLevelPermission(OperationCode.CREATE, true);
+            givenOperations(501L, 3);
+
+            assertThatThrownBy(() -> service.createConflictRule(TENANT_ID,
+                new ConflictRuleReq("PERM_MUTEX", 501L, 504L, 3, null, null, null), OPERATOR_ID))
+                .satisfies(ConflictRuleAppServiceImplTest::assertValidationFailed);
+            verify(conflictRuleMapper, never()).insert(any(PermissionConflictRule.class));
+        }
+
+        @Test
+        void shouldAcceptScopedRule_whenBothOperationsBelongToScope() {
+            stubTypeLevelPermission(OperationCode.CREATE, true);
+            when(conflictRuleMapper.selectByTenantId(TENANT_ID)).thenReturn(List.of());
+            givenOperations(501L, 3, 504L, 3);
+
+            service.createConflictRule(TENANT_ID, new ConflictRuleReq("PERM_MUTEX", 501L, 504L, 3, null, null, null),
+                OPERATOR_ID);
+
+            verify(conflictRuleMapper).insert(any(PermissionConflictRule.class));
+        }
+
+        @Test
+        void shouldDeriveResourceTypeValue_andPreventDuplicates_whenRequestOmitsScope() {
+            // 请求省略 resourceTypeValue 时，服务端按两端操作推导类型值并用于落库与去重
+            stubTypeLevelPermission(OperationCode.CREATE, true);
+            givenOperations(501L, 3, 504L, 3);
+            when(conflictRuleMapper.selectByTenantId(TENANT_ID)).thenReturn(List.of());
+
+            service.createConflictRule(TENANT_ID, new ConflictRuleReq("PERM_MUTEX", 501L, 504L, null, null, null, null),
+                OPERATOR_ID);
+
+            ArgumentCaptor<PermissionConflictRule> captor = ArgumentCaptor.forClass(PermissionConflictRule.class);
+            verify(conflictRuleMapper).insert(captor.capture());
+            assertThat(captor.getValue().getResourceTypeValue()).isEqualTo(3);
+
+            // 既有 (501,504,3) 时，再以 resourceTypeValue=null 提交同一操作对必须判重 20032
+            when(conflictRuleMapper.selectByTenantId(TENANT_ID))
+                .thenReturn(List.of(newPermRule(8L, 501L, 504L, 3)));
+            assertThatThrownBy(() -> service.createConflictRule(TENANT_ID,
+                new ConflictRuleReq("PERM_MUTEX", 501L, 504L, null, null, null, null), OPERATOR_ID))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getErrorCode())
+                    .isEqualTo(AccessErrorCode.CONFLICT_RULE_DUPLICATE.getCode()));
+        }
+
+        @Test
+        void shouldRejectCrossTypeOrMissingOperations_evenWhenRequestOmitsScope() {
+            stubTypeLevelPermission(OperationCode.CREATE, true);
+            // 跨类型操作对即使不传 resourceTypeValue 也必须拒绝
+            givenOperations(501L, 3, 504L, 2);
+            assertThatThrownBy(() -> service.createConflictRule(TENANT_ID,
+                new ConflictRuleReq("PERM_MUTEX", 501L, 504L, null, null, null, null), OPERATOR_ID))
+                .satisfies(ConflictRuleAppServiceImplTest::assertValidationFailed);
+            // 缺失操作同样拒绝
+            givenOperations(501L, 3);
+            assertThatThrownBy(() -> service.createConflictRule(TENANT_ID,
+                new ConflictRuleReq("PERM_MUTEX", 501L, 504L, null, null, null, null), OPERATOR_ID))
+                .satisfies(ConflictRuleAppServiceImplTest::assertValidationFailed);
+            verify(conflictRuleMapper, never()).insert(any(PermissionConflictRule.class));
+        }
+
+        @Test
+        void shouldRejectScopedUpdate_whenOperationIsOutsideScope_andNotTouchRow() {
+            stubTypeLevelPermission(OperationCode.UPDATE, true);
+            when(conflictRuleMapper.selectValidById(RULE_ID, TENANT_ID)).thenReturn(newPermRule(RULE_ID, 501L, 504L, null));
+            givenOperations(501L, 3, 504L, 1);
+
+            assertThatThrownBy(() -> service.updateConflictRule(TENANT_ID,
+                new ConflictRuleUpdateReq(RULE_ID, "PERM_MUTEX", 501L, 504L, 3, null, null, null), OPERATOR_ID))
+                .satisfies(ConflictRuleAppServiceImplTest::assertValidationFailed);
+            verify(conflictRuleMapper, never()).update(any(PermissionConflictRule.class));
+        }
+
+        @Test
+        void shouldReadBothOperationsInOneBatch_whenCheckingScope() {
+            // 一次批量读两端操作（不逐个回查）
+            stubTypeLevelPermission(OperationCode.CREATE, true);
+            when(conflictRuleMapper.selectByTenantId(TENANT_ID)).thenReturn(List.of());
+            givenOperations(501L, 3, 504L, 3);
+
+            service.createConflictRule(TENANT_ID, new ConflictRuleReq("PERM_MUTEX", 501L, 504L, 3, null, null, null),
+                OPERATOR_ID);
+
+            verify(operationPermissionDomainService).selectValidByIds(TENANT_ID, Set.of(501L, 504L));
+        }
+    }
+
+    @Nested
+    class WritesRegisterConflictRuleChange {
+
+        @Test
+        void roleMutexWrites_mustMarkConflictRules_whilePurePermMutexMarksVisibilityOnly() {
+            stubTypeLevelPermission(OperationCode.CREATE, true);
+            stubTypeLevelPermission(OperationCode.UPDATE, true);
+            stubTypeLevelPermission(OperationCode.DELETE, true);
+            when(conflictRuleMapper.selectByTenantId(TENANT_ID)).thenReturn(List.of());
+            givenOperations(501L, 3, 504L, 3);
+
+            // 1) ROLE_MUTEX 增/改/删 → 必须登记 markConflictRules（清 ROLE_MUTEX_RULE + 广播网关）
+            PermissionChangeContext.bindIfAbsent();
+            try {
+                service.createConflictRule(TENANT_ID, new ConflictRuleReq("ROLE_MUTEX", null, null, null, 101L, 102L, null),
+                    OPERATOR_ID);
+                assertThat(PermissionChangeContext.snapshot().conflictRulesChanged())
+                    .as("ROLE_MUTEX create 登记互斥规则失效").isTrue();
+            } finally {
+                PermissionChangeContext.clear();
+            }
+
+            PermissionChangeContext.bindIfAbsent();
+            try {
+                when(conflictRuleMapper.selectValidById(RULE_ID, TENANT_ID))
+                    .thenReturn(newRoleRule(RULE_ID, 101L, 102L));
+                service.updateConflictRule(TENANT_ID, new ConflictRuleUpdateReq(RULE_ID, "ROLE_MUTEX",
+                    null, null, null, 101L, 103L, "d"), OPERATOR_ID);
+                assertThat(PermissionChangeContext.snapshot().conflictRulesChanged())
+                    .as("ROLE_MUTEX update 登记互斥规则失效").isTrue();
+            } finally {
+                PermissionChangeContext.clear();
+            }
+
+            PermissionChangeContext.bindIfAbsent();
+            try {
+                // 从 ROLE_MUTEX 切换为 PERM_MUTEX：旧规则属 ROLE_MUTEX，仍须登记 markConflictRules
+                when(conflictRuleMapper.selectValidById(RULE_ID, TENANT_ID))
+                    .thenReturn(newRoleRule(RULE_ID, 101L, 102L))
+                    .thenReturn(newPermRule(RULE_ID, 501L, 504L, 3));
+                service.updateConflictRule(TENANT_ID, new ConflictRuleUpdateReq(RULE_ID, "PERM_MUTEX",
+                    501L, 504L, 3, null, null, "d"), OPERATOR_ID);
+                assertThat(PermissionChangeContext.snapshot().conflictRulesChanged())
+                    .as("ROLE_MUTEX -> PERM_MUTEX 切换须登记互斥规则失效").isTrue();
+            } finally {
+                PermissionChangeContext.clear();
+            }
+
+            PermissionChangeContext.bindIfAbsent();
+            try {
+                when(conflictRuleMapper.selectValidByIds(eq(TENANT_ID), anySet()))
+                    .thenReturn(List.of(newRoleRule(RULE_ID, 101L, 102L)));
+                service.deleteConflictRulesByIds(TENANT_ID, List.of(RULE_ID), OPERATOR_ID);
+                assertThat(PermissionChangeContext.snapshot().conflictRulesChanged())
+                    .as("ROLE_MUTEX remove 登记互斥规则失效").isTrue();
+            } finally {
+                PermissionChangeContext.clear();
+            }
+
+            // 2) 纯 PERM_MUTEX 增/改/删 → 不触发 ROLE_MUTEX_RULE 与网关 tenantWide 广播，仅登记 visibility
+            PermissionChangeContext.bindIfAbsent();
+            try {
+                service.createConflictRule(TENANT_ID, new ConflictRuleReq("PERM_MUTEX", 501L, 504L, 3, null, null, null),
+                    OPERATOR_ID);
+                assertThat(PermissionChangeContext.snapshot().conflictRulesChanged()).isFalse();
+                assertThat(PermissionChangeContext.snapshot().visibilityChanged()).isTrue();
+            } finally {
+                PermissionChangeContext.clear();
+            }
+
+            PermissionChangeContext.bindIfAbsent();
+            try {
+                when(conflictRuleMapper.selectValidById(RULE_ID, TENANT_ID))
+                    .thenReturn(newPermRule(RULE_ID, 501L, 504L, 3));
+                service.updateConflictRule(TENANT_ID, new ConflictRuleUpdateReq(RULE_ID, "PERM_MUTEX",
+                    501L, 504L, 3, null, null, "d"), OPERATOR_ID);
+                assertThat(PermissionChangeContext.snapshot().conflictRulesChanged()).isFalse();
+                assertThat(PermissionChangeContext.snapshot().visibilityChanged()).isTrue();
+            } finally {
+                PermissionChangeContext.clear();
+            }
+
+            PermissionChangeContext.bindIfAbsent();
+            try {
+                when(conflictRuleMapper.selectValidByIds(eq(TENANT_ID), anySet()))
+                    .thenReturn(List.of(newPermRule(RULE_ID, 501L, 504L, 3)));
+                service.deleteConflictRulesByIds(TENANT_ID, List.of(RULE_ID), OPERATOR_ID);
+                assertThat(PermissionChangeContext.snapshot().conflictRulesChanged()).isFalse();
+                assertThat(PermissionChangeContext.snapshot().visibilityChanged()).isTrue();
+            } finally {
+                PermissionChangeContext.clear();
+            }
+        }
+
+        @Test
+        void rejectedWrite_mustNotMarkConflictRules() {
+            // 门禁拒绝/校验失败零写入，也不得登记失效（空登记会让切面按「有互斥规则变更」多发广播）
+            PermissionChangeContext.bindIfAbsent();
+            try {
+                stubTypeLevelPermission(OperationCode.CREATE, false);
+
+                assertThatThrownBy(() -> service.createConflictRule(TENANT_ID,
+                    new ConflictRuleReq("PERM_MUTEX", 501L, 504L, null, null, null, null), OPERATOR_ID))
+                    .isInstanceOf(SecurityException.class);
+
+                assertThat(PermissionChangeContext.snapshot().conflictRulesChanged()).isFalse();
+            } finally {
+                PermissionChangeContext.clear();
+            }
         }
     }
 
@@ -661,6 +909,7 @@ class ConflictRuleAppServiceImplTest {
         void shouldNotCheckHolders_onPermMutexCreate() {
             // PERM_MUTEX 分支不适用存量守卫（守卫只针对角色对）
             stubTypeLevelPermission(OperationCode.CREATE, true);
+            givenOperations(501L, 3, 504L, 3);
             when(conflictRuleMapper.selectByTenantId(TENANT_ID)).thenReturn(List.of());
 
             service.createConflictRule(

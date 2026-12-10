@@ -605,7 +605,6 @@ class LocalProjectionDomainServiceImplTest {
         managed.setCode("cond-a");
         managed.setName("条件A");
         managed.setEnabled(true);
-        managed.setSource("MANAGED");
         org.mockito.Mockito.when(permissionConditionMapper.selectByTenantId(1L))
             .thenReturn(java.util.List.of(managed));
         cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity nonDefaultRow =

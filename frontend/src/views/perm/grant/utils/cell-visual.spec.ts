@@ -28,6 +28,7 @@ function source(
       kind: "NONE",
       conditionId: null,
       conditionCode: null,
+      inlineConditionHash: null,
       requestItemRef: null
     },
     canGrant: false,
@@ -133,6 +134,7 @@ describe("aggregatePermissionIcon（§3.3 颜色无关的多来源聚合）", ()
             kind: "EXISTING",
             conditionId: 1,
             conditionCode: "office-hours",
+            inlineConditionHash: null,
             requestItemRef: null
           }
         }),
@@ -142,6 +144,7 @@ describe("aggregatePermissionIcon（§3.3 颜色无关的多来源聚合）", ()
             kind: "EXISTING",
             conditionId: 1,
             conditionCode: "corp-ip-only",
+            inlineConditionHash: null,
             requestItemRef: null
           }
         })
@@ -159,6 +162,7 @@ describe("aggregatePermissionIcon（§3.3 颜色无关的多来源聚合）", ()
             kind: "EXISTING",
             conditionId: 1,
             conditionCode: "office-hours",
+            inlineConditionHash: null,
             requestItemRef: null
           }
         })
@@ -210,6 +214,7 @@ describe("aggregatePermissionIcon（§3.3 颜色无关的多来源聚合）", ()
             kind: "EXISTING",
             conditionId: 1,
             conditionCode: "office-hours",
+            inlineConditionHash: null,
             requestItemRef: null
           }
         }),
@@ -230,6 +235,7 @@ describe("aggregatePermissionIcon（§3.3 颜色无关的多来源聚合）", ()
             kind: "EXISTING",
             conditionId: 1,
             conditionCode: "office-hours",
+            inlineConditionHash: null,
             requestItemRef: null
           }
         }),
@@ -240,6 +246,7 @@ describe("aggregatePermissionIcon（§3.3 颜色无关的多来源聚合）", ()
             kind: "EXISTING",
             conditionId: 1,
             conditionCode: "corp-ip-only",
+            inlineConditionHash: null,
             requestItemRef: null
           }
         })
@@ -405,6 +412,7 @@ describe("splitSourcesByDraft（三态并列：有效/新增 + 待更新 + 待�
           kind: "EXISTING",
           conditionId: 1,
           conditionCode: "office-hours",
+          inlineConditionHash: null,
           requestItemRef: null
         }
       }),
@@ -416,6 +424,7 @@ describe("splitSourcesByDraft（三态并列：有效/新增 + 待更新 + 待�
           kind: "EXISTING",
           conditionId: 1,
           conditionCode: "corp-ip-only",
+          inlineConditionHash: null,
           requestItemRef: null
         },
         canGrant: true

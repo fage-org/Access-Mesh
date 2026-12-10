@@ -82,6 +82,17 @@ class PermInvalidationSubscriberTest {
                 && event.serviceCodes().contains("example-service")));
         }
 
+        /** T-ACCESS-175：租户级事件经线格式往返后保留 tenantWide；旧线格式（无该字段）按常规形态解析。 */
+        @Test
+        void shouldKeepTenantWideFlagOnWireAndReadLegacyPayloadAsRegularEvent() throws Exception {
+            subscriber.handleMessage(objectMapper.writeValueAsString(
+                new PermInvalidateEvent(1L, Set.of(), Set.of(), Set.of(), true)));
+            verify(invalidator).evict(argThat(PermInvalidateEvent::tenantWide));
+
+            subscriber.handleMessage("{\"tenantId\":2,\"roleIds\":[200],\"userIds\":[10],\"serviceCodes\":[]}");
+            verify(invalidator).evict(argThat(event -> event.tenantId().equals(2L) && !event.tenantWide()));
+        }
+
         @Test
         void shouldSkipMalformedMessage() {
             subscriber.handleMessage("not-json");

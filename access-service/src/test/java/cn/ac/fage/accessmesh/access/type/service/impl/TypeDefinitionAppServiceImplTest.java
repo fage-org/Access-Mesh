@@ -89,7 +89,7 @@ class TypeDefinitionAppServiceImplTest {
             engine, ownershipGuard,
             resourceEntityDomainService, localProjectionDomainService, subjectDomainService,
             typeResolutionService,
-            rolePermMapper, org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.class), apiMappingMapper, treeWriteLockSupport, cacheService,
+            rolePermMapper, apiMappingMapper, treeWriteLockSupport, cacheService,
             grantOriginDomainService, operationImplicationDomainService,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
@@ -1001,8 +1001,7 @@ class TypeDefinitionAppServiceImplTest {
         when(localProjectionDomainService.findTypeDefinitionResourceIds(1L, java.util.Set.of("resource_type:HR_ORG")))
             .thenReturn(java.util.List.of(88L));
         when(rolePermMapper.recycleGrantsOnResources(1L, java.util.List.of(88L)))
-            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.GrantRecycleResult(
-                java.util.Set.of(5L), java.util.Set.of()));
+            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.GrantRecycleResult(java.util.Set.of(5L)));
         when(apiMappingMapper.selectByResourceEntityIds(1L, java.util.Set.of(88L)))
             .thenReturn(java.util.List.of());
 
@@ -1131,8 +1130,7 @@ class TypeDefinitionAppServiceImplTest {
         when(apiMappingMapper.selectByResourceEntityIds(1L, java.util.Set.of(88L)))
             .thenReturn(java.util.List.of());
         when(rolePermMapper.recycleGrantsOnResources(1L, java.util.List.of(88L)))
-            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.GrantRecycleResult(
-                java.util.Set.of(5L), java.util.Set.of()));
+            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.GrantRecycleResult(java.util.Set.of(5L)));
 
         service.deleteTypesByIds(1L, java.util.List.of(9L), 100L);
 

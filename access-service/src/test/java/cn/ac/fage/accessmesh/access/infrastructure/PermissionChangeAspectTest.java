@@ -208,6 +208,63 @@ class PermissionChangeAspectTest {
         verify(roleResourcePermissionDomainService, never())
             .selectServiceCodesByConditionGrantTypes(anyLong(), any());
         verify(publisher).publish(eq(1L), eq(Set.of(200L)), any(), eq(Set.of()));
+        // 纯角色/用户变更不触碰互斥规则缓存
+        verify(cacheService, never()).evict(eq(AccessCacheCatalog.ROLE_MUTEX_RULE), anyLong(), any());
+    }
+
+    /**
+     * T-ACCESS-175：互斥规则写入口登记后，flush 即时失效 ROLE_MUTEX_RULE 租户级单键，
+     * 并按租户级广播（受影响的用户/服务集合不可枚举，网关按租户清理）。
+     */
+    @Test
+    @org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
+    void shouldEvictMutexRuleCacheAndBroadcastTenantWideWhenConflictRulesMarked() throws Throwable {
+        when(joinPoint.proceed()).thenAnswer(inv -> {
+            PermissionChangeContext.markConflictRules(1L);
+            return "ok";
+        });
+
+        try (MockedStatic<TransactionSynchronizationManager> txMock =
+                 org.mockito.Mockito.mockStatic(TransactionSynchronizationManager.class)) {
+            txMock.when(TransactionSynchronizationManager::isSynchronizationActive).thenReturn(false);
+
+            aspect.around(joinPoint, pc);
+        }
+
+        verify(cacheService).evict(eq(AccessCacheCatalog.ROLE_MUTEX_RULE), eq(1L), eq("all"));
+        verify(publisher).publish(eq(1L), eq(Set.of()), eq(Set.of()), eq(Set.of()), eq(true));
+        verify(publisher, never()).publish(anyLong(), any(), any(), any());
+        assertNull(PermissionChangeContext.snapshot());
+    }
+
+    /** T-ACCESS-175：互斥规则写入在事务内时，失效与租户级广播推迟到提交后（回滚的规则变更不得清缓存）。 */
+    @Test
+    @org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
+    void shouldDeferMutexRuleFlushToAfterCommit() throws Throwable {
+        when(joinPoint.proceed()).thenAnswer(inv -> {
+            PermissionChangeContext.markConflictRules(1L);
+            return "ok";
+        });
+        org.mockito.ArgumentCaptor<TransactionSynchronization> syncCaptor =
+            org.mockito.ArgumentCaptor.forClass(TransactionSynchronization.class);
+
+        try (MockedStatic<TransactionSynchronizationManager> txMock =
+                 org.mockito.Mockito.mockStatic(TransactionSynchronizationManager.class)) {
+            txMock.when(TransactionSynchronizationManager::isSynchronizationActive).thenReturn(true);
+
+            aspect.around(joinPoint, pc);
+
+            // 事务提交前：互斥规则缓存与广播都不得执行
+            verify(cacheService, never()).evict(eq(AccessCacheCatalog.ROLE_MUTEX_RULE), anyLong(), any());
+            verify(publisher, never()).publish(anyLong(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+
+            txMock.verify(() -> TransactionSynchronizationManager.registerSynchronization(syncCaptor.capture()));
+        }
+
+        syncCaptor.getValue().afterCommit();
+
+        verify(cacheService).evict(eq(AccessCacheCatalog.ROLE_MUTEX_RULE), eq(1L), eq("all"));
+        verify(publisher).publish(eq(1L), eq(Set.of()), eq(Set.of()), eq(Set.of()), eq(true));
     }
 
     /**

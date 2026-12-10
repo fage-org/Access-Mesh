@@ -61,6 +61,7 @@ function makeRecord(
     operationCode: "VIEW",
     canGrant: false,
     conditionCode: null,
+    inlineCondition: null,
     scopeMode: "INSTANCE",
     dependOn: null,
     grantSource: "MANUAL",
@@ -2019,17 +2020,17 @@ describe("评审修复回归（ALL 勾选 / add 恢复 / update 恢复去重 / �
   });
 });
 
-// ========== T-PERM-048 内联轨（双轨制：apply-grant-plan 同事务创建/编辑/回收） ==========
+// ========== T-ACCESS-175 内联轨（inlineCondition 收敛为 CEL 表达式） ==========
 
-describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
-  const INLINE_DEF = {
-    name: "工作时间",
-    conditionRules: '{"logic":"AND","items":[]}',
-    gatewayEvaluable: false
-  };
+describe("T-ACCESS-175 内联轨（inlineCondition 表达式语义）", () => {
+  const INLINE_DEF = { expression: "request.hour >= 9 && request.hour < 18" };
 
-  it("update 内联编辑：after.inlineCondition 非空 → 只发 inlineCondition（managed 引用不发）", () => {
-    const before = makeRecord({ id: 5000, conditionCode: "inline-abc" });
+  it("update 内联编辑：after.inlineCondition 非空 → 只发 inlineCondition（公共条件引用不发）", () => {
+    const before = makeRecord({
+      id: 5000,
+      conditionCode: null,
+      inlineCondition: INLINE_DEF.expression
+    });
     const change = buildUpdateChange({
       before,
       after: {
@@ -2042,11 +2043,11 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
     const plan = buildGrantPlan([change])!;
     expect(plan.updates).toHaveLength(1);
     expect(plan.updates![0].inlineCondition).toEqual(INLINE_DEF);
-    // 互斥：内联在场不发 conditionCode（后端 20060 拒绝 conditionCode 引用内联）
+    // 互斥：内联在场不发 conditionCode（内联与引用二选一，契约 §11.4）
     expect(plan.updates![0].conditionCode).toBeUndefined();
   });
 
-  it("update 换绑：managed → 内联 → 只发 inlineCondition（后端新建内联行换绑）", () => {
+  it("update 换绑：managed → 内联 → 只发 inlineCondition（后端内联表达式落行换绑）", () => {
     const before = makeRecord({ id: 5001, conditionCode: "work-time" });
     const change = buildUpdateChange({
       before,
@@ -2062,14 +2063,19 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
     expect(plan.updates![0].conditionCode).toBeUndefined();
   });
 
-  it('update 清除内联：before=inline code → after 全空 → conditionCode 映射为 ""', () => {
-    const before = makeRecord({ id: 5002, conditionCode: "inline-abc" });
+  it('update 清除内联：before=内联绑定行 → after 全空 → conditionCode 映射为 ""（显式清条件）', () => {
+    const before = makeRecord({
+      id: 5002,
+      conditionCode: null,
+      inlineCondition: INLINE_DEF.expression
+    });
     const change = buildUpdateChange({
       before,
       after: { canGrant: false, conditionCode: null, inlineCondition: null },
       summary: summaryOf(before)
     });
     const plan = buildGrantPlan([change])!;
+    expect(plan.updates).toHaveLength(1);
     expect(plan.updates![0].conditionCode).toBe("");
     expect(plan.updates![0].inlineCondition).toBeUndefined();
   });
@@ -2121,9 +2127,8 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
     expect(plan.creates![0].key.inlineCondition).toEqual(INLINE_DEF);
   });
 
-  it("validateInlineDefs：半成品内联被拒（空名/空 items）——旧实现无校验，'{}' 创建成功但引擎恒拒绝", () => {
-    const parse = (json: string) => JSON.parse(json) as { items: unknown[] };
-    const addWith = (name: string, rules: string) =>
+  it("validateInlineDefs：空/空白/超长表达式被拒（结构兜底；语法合法性归 check-expression 与后端 20031）", () => {
+    const addWith = (expression: string) =>
       buildAddChange({
         recordKey: {
           resourceTypeCode: "DATA",
@@ -2132,7 +2137,7 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
           operationCode: "VIEW",
           scopeMode: "INSTANCE",
           conditionCode: null,
-          inlineCondition: { name, conditionRules: rules },
+          inlineCondition: { expression },
           canGrant: false
         },
         summary: buildSummary({
@@ -2143,84 +2148,33 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
             operationCode: "VIEW",
             scopeMode: "INSTANCE",
             conditionCode: null,
-            inlineCondition: { name, conditionRules: rules },
+            inlineCondition: { expression },
             canGrant: false
           },
           resourceLabel: "数据一"
         })
       });
-    // 空名拒绝
-    expect(
-      validateInlineDefs([addWith(" ", INLINE_DEF.conditionRules)], parse)
-    ).toContain("名称不能为空");
-    // "{}"（初值未编辑）/ 空 items 拒绝——静默失效面锁（引擎 items 缺失恒拒绝）
-    expect(validateInlineDefs([addWith("内联", "{}")], parse)).toContain(
-      "规则不完整"
-    );
-    expect(
-      validateInlineDefs([addWith("内联", '{"logic":"AND","items":[]}')], parse)
-    ).toContain("规则不完整");
-    // 完整定义通过
-    expect(
-      validateInlineDefs(
-        [
-          addWith(
-            "内联",
-            '{"logic":"AND","items":[{"type":"IP_WHITELIST","params":{"cidrs":["10.0.0.0/8"]}}]}'
-          )
-        ],
-        parse
-      )
-    ).toBeNull();
+    // 空串/纯空白拒绝（未编辑初值即空串）
+    expect(validateInlineDefs([addWith("")])).toContain("表达式不能为空");
+    expect(validateInlineDefs([addWith("   ")])).toContain("表达式不能为空");
+    // 超长拒绝（写入口径最长 4096）
+    expect(validateInlineDefs([addWith("a".repeat(4097))])).toContain("超长");
+    // 合法表达式通过
+    expect(validateInlineDefs([addWith("request.dayOfWeek <= 5")])).toBeNull();
   });
 
-  it("validateInlineDefs：半成品 item（参数不完整）被拒——codex 外评 P2-2（旧实现只查 items 数量，空 DATE_RANGE 落库后引擎恒拒绝）", () => {
-    const parse = (json: string) => JSON.parse(json) as { items: unknown[] };
-    const complete = (parsed: { items?: unknown[] }) =>
-      (parsed.items ?? []).every(item => {
-        const it = item as { type: string; params: Record<string, unknown> };
-        if (it.type === "DATE_RANGE" || it.type === "TIME_RANGE") {
-          return !!it.params.start && !!it.params.end;
-        }
-        return false;
-      });
-    const halfBaked =
-      '{"logic":"AND","items":[{"type":"DATE_RANGE","params":{}}]}';
-    const baseSummary = {
-      operationCode: "VIEW",
-      conditionCode: null,
-      canGrant: false,
-      scopeMode: "INSTANCE",
-      label: "数据一",
-      resourceLabel: "数据一",
-      resourceTypeCode: "DATA",
-      resourceCode: "data:r1",
-      codeType: "default"
-    };
-    const addWith = (rules: string) =>
-      ({
-        kind: "add",
-        changeId: "c1",
-        recordKey: {
-          resourceTypeCode: "DATA",
-          resourceCode: "data:r1",
-          codeType: "default",
-          operationCode: "VIEW",
-          scopeMode: "INSTANCE",
-          conditionCode: null,
-          inlineCondition: { name: "内联", conditionRules: rules },
-          canGrant: false
-        },
-        summary: baseSummary
-      }) as never;
-    // items 数量通过、参数不完整 → 拒绝（旧实现放行）
-    expect(validateInlineDefs([addWith(halfBaked)], parse, complete)).toContain(
-      "参数不完整"
-    );
-    // 完整参数通过
-    const full =
-      '{"logic":"AND","items":[{"type":"DATE_RANGE","params":{"start":"2026-01-01","end":"2026-12-31"}}]}';
-    expect(validateInlineDefs([addWith(full)], parse, complete)).toBeNull();
+  it("validateInlineDefs：update 路径的空表达式同样拦截（非聚焦草稿绕过组件级校验面锁）", () => {
+    const before = makeRecord({ id: 5005, conditionCode: null });
+    const change = buildUpdateChange({
+      before,
+      after: {
+        canGrant: false,
+        conditionCode: null,
+        inlineCondition: { expression: " " }
+      },
+      summary: summaryOf(before)
+    });
+    expect(validateInlineDefs([change])).toContain("表达式不能为空");
   });
 
   it("resumeSlot baseline 路径：内联编辑态恢复恒生成 update——codex 外评 P2-3（旧实现差异判断漏 inlineCondition，编辑静默丢弃）", () => {
@@ -2263,7 +2217,7 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
     );
   });
 
-  it("buildSummary：内联键标签显示 内联:name（清单展示）", () => {
+  it("buildSummary：内联键标签显示 内联:表达式短摘要（清单展示）", () => {
     const summary = buildSummary({
       recordKey: {
         resourceTypeCode: "DATA",
@@ -2277,7 +2231,25 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
       },
       resourceLabel: "数据一"
     });
-    expect(summary.label).toContain("内联:工作时间");
+    expect(summary.label).toContain(`内联:${INLINE_DEF.expression}`);
+    // 摘要字段同源（分组键使用）
+    expect(summary.inlineExpression).toBe(INLINE_DEF.expression);
+    // 超长表达式：label 截断加省略号，分组键字段保留完整文本
+    const long = buildSummary({
+      recordKey: {
+        resourceTypeCode: "DATA",
+        resourceCode: "data:r1",
+        codeType: "default",
+        operationCode: "VIEW",
+        scopeMode: "INSTANCE",
+        conditionCode: null,
+        inlineCondition: { expression: "a".repeat(60) },
+        canGrant: false
+      },
+      resourceLabel: "数据一"
+    });
+    expect(long.inlineExpression).toBe("a".repeat(60));
+    expect(long.label).toContain(`内联:${"a".repeat(40)}…`);
   });
 
   it("applyFocusAttributes：内联属性落 add 草稿 recordKey（canGrant 强制 false）", () => {
@@ -2348,5 +2320,146 @@ describe("T-PERM-048 内联轨（inlineCondition 语义）", () => {
     );
     expect(update.kind === "update" && update.after.conditionCode).toBeNull();
     expect(update.kind === "update" && update.after.canGrant).toBe(false);
+  });
+
+  it("copySlotAttributes：无条件复制到现绑内联目标 → 生成 update 显式清条件（内联离场条件码无 diff）", () => {
+    const target = makeRecord({
+      id: 5006,
+      resourceCode: "data:r3",
+      conditionCode: null,
+      inlineCondition: INLINE_DEF.expression
+    });
+    const source = makeRecord({ id: 5007, resourceCode: "data:r2" });
+    const state = createSlotDraftState([]);
+    const view = applyDraftToRecords({
+      baseline: [source, target],
+      changes: []
+    });
+    const next = copySlotAttributes(state, {
+      sourceSlot: {
+        resourceTypeCode: "DATA",
+        resourceCode: "data:r2",
+        codeType: "default",
+        operationCode: "VIEW",
+        scopeMode: "INSTANCE"
+      },
+      targetSlots: [
+        {
+          resourceTypeCode: "DATA",
+          resourceCode: "data:r3",
+          codeType: "default",
+          operationCode: "VIEW",
+          scopeMode: "INSTANCE"
+        }
+      ],
+      view,
+      sourceInline: null
+    });
+    const update = next.changes.find(c => c.kind === "update")!;
+    expect(update.kind === "update" && update.after.inlineCondition).toBeNull();
+    expect(update.kind === "update" && update.after.conditionCode).toBeNull();
+  });
+
+  it("copySlotAttributes：内联复制到已绑同一表达式的目标 → 属性逐项相同，跳过不产生变更", () => {
+    const target = makeRecord({
+      id: 5008,
+      resourceCode: "data:r3",
+      conditionCode: null,
+      inlineCondition: INLINE_DEF.expression,
+      canGrant: false
+    });
+    const source = makeRecord({ id: 5009, resourceCode: "data:r2" });
+    const state = createSlotDraftState([]);
+    const view = applyDraftToRecords({
+      baseline: [source, target],
+      changes: []
+    });
+    const next = copySlotAttributes(state, {
+      sourceSlot: {
+        resourceTypeCode: "DATA",
+        resourceCode: "data:r2",
+        codeType: "default",
+        operationCode: "VIEW",
+        scopeMode: "INSTANCE"
+      },
+      targetSlots: [
+        {
+          resourceTypeCode: "DATA",
+          resourceCode: "data:r3",
+          codeType: "default",
+          operationCode: "VIEW",
+          scopeMode: "INSTANCE"
+        }
+      ],
+      view,
+      sourceInline: { ...INLINE_DEF }
+    });
+    expect(next.changes).toHaveLength(0);
+  });
+
+  it("applyDraftToRecords：baseline 内联行生效视图携带表达式；update 叠加以 after 表达式覆盖", () => {
+    const baselineRow = makeRecord({
+      id: 5008,
+      inlineCondition: INLINE_DEF.expression
+    });
+    const edited = buildUpdateChange({
+      before: baselineRow,
+      after: {
+        canGrant: false,
+        conditionCode: null,
+        inlineCondition: { expression: "request.dayOfWeek <= 5" }
+      },
+      summary: summaryOf(baselineRow)
+    });
+    const view = applyDraftToRecords({
+      baseline: [baselineRow],
+      changes: [edited]
+    });
+    expect(view.mains[0].inlineCondition).toBe("request.dayOfWeek <= 5");
+  });
+
+  it("applyDialogResultToDraft：内联条件同样强制 canGrant=false（与公共条件同口径）", () => {
+    const existing = makeRecord({ id: 5010, canGrant: true });
+    const result = applyDialogResultToDraft({
+      baseline: [existing],
+      changes: [],
+      dialog: {
+        operation: {
+          code: "VIEW",
+          resourceTypeCode: "DATA"
+        },
+        scopeMode: "INSTANCE",
+        resources: [
+          {
+            resourceTypeCode: "DATA",
+            resourceCode: existing.resourceCode,
+            codeType: existing.codeType,
+            name: existing.resourceName ?? "r"
+          }
+        ],
+        conditionCode: null,
+        canGrant: false,
+        focusSlot: {
+          resourceTypeCode: "DATA",
+          resourceCode: existing.resourceCode,
+          codeType: existing.codeType,
+          operationCode: "VIEW",
+          scopeMode: "INSTANCE"
+        },
+        focusAttributes: {
+          conditionCode: null,
+          inlineCondition: { expression: "request.hour >= 9" },
+          canGrant: true
+        }
+      }
+    });
+    const update = result.changes.find(c => c.kind === "update");
+    expect(update).toBeDefined();
+    if (update?.kind === "update") {
+      expect(update.after.canGrant).toBe(false);
+      expect(update.after.inlineCondition?.expression).toBe(
+        "request.hour >= 9"
+      );
+    }
   });
 });

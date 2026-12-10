@@ -25,7 +25,6 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDo
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.type.dto.req.TypeCreateReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq;
 import cn.ac.fage.accessmesh.access.type.dto.resp.TypeDefinitionResp;
@@ -84,7 +83,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
     private final SubjectDomainService subjectDomainService;
     private final TypeResolutionService typeResolutionService;
     private final RoleResourcePermissionDomainService roleResourcePermissionDomainService;
-    private final PermissionConditionDomainService conditionDomainService;
     private final AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
     private final ResourceApiMappingDomainService apiMappingDomainService;
     private final TreeWriteLockSupport treeWriteLockSupport;
@@ -103,7 +101,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
                                         SubjectDomainService subjectDomainService,
                                         TypeResolutionService typeResolutionService,
                                         RoleResourcePermissionDomainService roleResourcePermissionDomainService,
-                                        PermissionConditionDomainService conditionDomainService,
                                         ResourceApiMappingDomainService apiMappingDomainService,
                                         TreeWriteLockSupport treeWriteLockSupport,
                                         CacheService cacheService,
@@ -125,7 +122,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
         this.subjectDomainService = subjectDomainService;
         this.typeResolutionService = typeResolutionService;
         this.roleResourcePermissionDomainService = roleResourcePermissionDomainService;
-        this.conditionDomainService = conditionDomainService;
         this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
         this.apiMappingDomainService = apiMappingDomainService;
         this.treeWriteLockSupport = treeWriteLockSupport;
@@ -663,7 +659,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             }
         }
 
-        Set<Long> cascadeConditionIds = new LinkedHashSet<>();
         LocalDateTime now = LocalDateTime.now();
         typeDefinitionMapper.softDeleteBatch(tenantId, new ArrayList<>(validIds), now);
         if (!deletableResourceTypeIds.isEmpty()) {
@@ -675,14 +670,11 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
                 apiMappingDomainService.softDeleteWithResources(tenantId, deadProjectionMappings, now);
             }
             resourceEntityDomainService.softDeleteBatch(tenantId, projectionIds, now);
-            // 复用授权事实门面统一回收投影行授权：含 depend_on 子权限展开、受影响角色、内联条件与行数守卫
-            RoleResourcePermissionDomainService.GrantRecycleResult recycled =
-                roleResourcePermissionDomainService.recycleGrantsOnResources(tenantId, projectionIds);
-            if (recycled != null) {
-                if (!recycled.holderRoleIds().isEmpty()) {
-                    PermissionChangeContext.markRoles(tenantId, recycled.holderRoleIds());
-                }
-                cascadeConditionIds.addAll(recycled.conditionIds());
+            // 复用授权事实门面统一回收投影行授权：含 depend_on 子权限展开、受影响角色与行数守卫
+            Set<Long> projectionGrantRoleIds = roleResourcePermissionDomainService
+                .recycleGrantsOnResources(tenantId, projectionIds).holderRoleIds();
+            if (!projectionGrantRoleIds.isEmpty()) {
+                PermissionChangeContext.markRoles(tenantId, projectionGrantRoleIds);
             }
         }
         if (!deletableResourceTypes.isEmpty()) {
@@ -707,10 +699,8 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
                 Set<Long> expandedPermIds = new LinkedHashSet<>(directTypeGrantPermIds);
                 expandedPermIds.addAll(roleResourcePermissionDomainService
                     .selectValidChildPermIdsByDependOnIds(tenantId, directTypeGrantPermIds));
-                List<Long> typeGrantPermIds = new ArrayList<>(expandedPermIds);
-                SqlBatches.forEach(typeGrantPermIds, batch ->
-                    cascadeConditionIds.addAll(roleResourcePermissionDomainService.selectConditionIdsByPermIds(tenantId, batch)));
-                roleResourcePermissionDomainService.softDeleteBatch(tenantId, typeGrantPermIds, now);
+                roleResourcePermissionDomainService.softDeleteBatch(tenantId,
+                    new ArrayList<>(expandedPermIds), now);
             }
         }
         Set<Long> typeDeleteAffectedEntities = compilation.typesChanged(tenantId, entities.stream()
@@ -718,9 +708,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             .map(TypeDefinition::getTypeCode).collect(Collectors.toSet()), true, now);
         Set<Long> autoDepChangedRoles = autoGrantMaterializationDomainService.recomputeByResourceEntities(tenantId, typeDeleteAffectedEntities);
         PermissionChangeContext.markRoles(tenantId, autoDepChangedRoles);
-        if (!cascadeConditionIds.isEmpty()) {
-            conditionDomainService.recycleOrphanInlineConditions(tenantId, cascadeConditionIds);
-        }
         Set<String> valueCacheKeys = new LinkedHashSet<>();
         Set<String> codeCacheKeys = new LinkedHashSet<>();
         for (TypeDefinition deleted : entities) {

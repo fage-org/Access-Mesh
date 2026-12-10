@@ -15,15 +15,20 @@ import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper;
 import cn.ac.fage.accessmesh.access.rule.service.ConflictRuleAppService;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.engine.query.QueryGate;
+import cn.ac.fage.accessmesh.access.infrastructure.PermissionChange;
+import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorUtil;
+import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import com.mybatisflex.core.util.UpdateEntity;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -70,6 +75,7 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
     private final PermissionConflictDomainService permissionConflictDomainService;
     private final cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService subjectDomainService;
     private final cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService typeResolutionService;
+    private final OperationPermissionDomainService operationPermissionDomainService;
 
     /**
      * 构造函数注入依赖
@@ -77,17 +83,58 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
      * @param conflictRuleMapper             权限冲突规则数据访问层
      * @param engine                         权限查询引擎
      * @param permissionConflictDomainService 权限冲突领域服务（T-PERM-063 存量双持守卫）
+     * @param operationPermissionDomainService 操作权限领域服务（PERM_MUTEX 作用域一致性校验）
      */
     public ConflictRuleAppServiceImpl(PermissionConflictRuleMapper conflictRuleMapper,
                                       QueryGate queryGate,
                                       PermissionConflictDomainService permissionConflictDomainService,
                                       cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService subjectDomainService,
-                                      cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService typeResolutionService) {
+                                      cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService typeResolutionService,
+                                      OperationPermissionDomainService operationPermissionDomainService) {
         this.conflictRuleMapper = conflictRuleMapper;
         this.queryGate = queryGate;
         this.permissionConflictDomainService = permissionConflictDomainService;
         this.subjectDomainService = subjectDomainService;
         this.typeResolutionService = typeResolutionService;
+        this.operationPermissionDomainService = operationPermissionDomainService;
+    }
+
+    /**
+     * PERM_MUTEX 资源类型作用域推导与一致性校验（T-ACCESS-175）：
+     * <p>
+     * 操作定义归属唯一的资源类型，同一规则的两端操作必须都存在且同属一个资源类型；
+     * 若请求显式传入 {@code resourceTypeValue}，必须与两端操作所属类型一致，否则拒绝 20027；
+     * 无论请求是否传 {@code resourceTypeValue}，均返回推导出的非空资源类型值，用于去重与落库，
+     * 消除「同一操作对分别以 null 与类型值落两条等价规则」及「留空混选跨类型操作」两类隐性漏洞。
+     * </p>
+     */
+    private Integer resolvePermMutexResourceType(Long tenantId, Long firstOp, Long secondOp,
+                                                 Integer requestedResourceTypeValue) {
+        // 一次批量读两端操作（不逐个回查）
+        Map<Long, Integer> typeByOperation = new HashMap<>();
+        operationPermissionDomainService.selectValidByIds(tenantId, Set.of(firstOp, secondOp))
+            .forEach(operation -> typeByOperation.put(operation.getId(), operation.getResourceType()));
+        Integer firstType = typeByOperation.get(firstOp);
+        Integer secondType = typeByOperation.get(secondOp);
+        if (firstType == null || secondType == null) {
+            List<Long> missing = java.util.stream.Stream.of(firstOp, secondOp)
+                .filter(id -> typeByOperation.get(id) == null)
+                .sorted()
+                .toList();
+            throw new BizException(AccessErrorCode.VALIDATION_FAILED.getCode(),
+                "权限互斥规则引用的操作权限不存在: " + missing);
+        }
+        if (!firstType.equals(secondType)) {
+            throw new BizException(AccessErrorCode.VALIDATION_FAILED.getCode(),
+                "权限互斥规则的两端操作必须属于同一资源类型（"
+                    + firstOp + "→" + firstType + "，" + secondOp + "→" + secondType + "）");
+        }
+        if (requestedResourceTypeValue != null && !requestedResourceTypeValue.equals(firstType)) {
+            throw new BizException(AccessErrorCode.VALIDATION_FAILED.getCode(),
+                "权限互斥规则选了资源类型时，两端操作必须都属于该类型（resourceTypeValue=" + requestedResourceTypeValue
+                    + "，实际操作所属类型=" + firstType + "）");
+        }
+        return firstType;
     }
 
     /**
@@ -251,6 +298,7 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @PermissionChange
     public ConflictRuleResp createConflictRule(Long tenantId, ConflictRuleReq req, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
         if (!queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.CONFLICT_RULE, null, OperationCode.CREATE)) {
@@ -259,10 +307,13 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
 
         validateFields(req.conflictType(), req.firstOperationPermissionId(), req.secondOperationPermissionId(),
             req.firstAbstractRoleId(), req.secondAbstractRoleId());
+        Integer resolvedResourceTypeValue = PERM_MUTEX.equals(req.conflictType())
+            ? resolvePermMutexResourceType(tenantId, req.firstOperationPermissionId(),
+                req.secondOperationPermissionId(), req.resourceTypeValue())
+            : null;
 
         if (isDuplicate(tenantId, req.conflictType(), req.firstOperationPermissionId(), req.secondOperationPermissionId(),
-            req.firstAbstractRoleId(), req.secondAbstractRoleId(),
-            ROLE_MUTEX.equals(req.conflictType()) ? null : req.resourceTypeValue(), null)) {
+            req.firstAbstractRoleId(), req.secondAbstractRoleId(), resolvedResourceTypeValue, null)) {
             throw new BizException(AccessErrorCode.CONFLICT_RULE_DUPLICATE.getCode(), "等价冲突规则已存在");
         }
 
@@ -290,7 +341,7 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
             long[] pair = normalizePair(req.firstOperationPermissionId(), req.secondOperationPermissionId());
             rule.setFirstOperationPermissionId(pair[0]);
             rule.setSecondOperationPermissionId(pair[1]);
-            rule.setResourceTypeValue(req.resourceTypeValue());
+            rule.setResourceTypeValue(resolvedResourceTypeValue);
         }
         try {
             conflictRuleMapper.insert(rule);
@@ -299,6 +350,13 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
                 throw new BizException(AccessErrorCode.CONFLICT_RULE_DUPLICATE.getCode(), "等价冲突规则已存在");
             }
             throw e;
+        }
+        // ROLE_MUTEX 影响 ROLE_MUTEX_RULE 缓存与网关准入快照（需租户级广播）；
+        // PERM_MUTEX 在判定阶段直读 DB 且准入不执行权限互斥，仅清租户 ORG_VISIBILITY 不触发网关全量风暴
+        if (ROLE_MUTEX.equals(req.conflictType())) {
+            PermissionChangeContext.markConflictRules(tenantId);
+        } else {
+            PermissionChangeContext.markVisibility(tenantId);
         }
         return toConflictRuleResp(rule);
     }
@@ -360,8 +418,8 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
      * 先按 id 解析规则（selectValidById 已含租户 + delete_flag=0 过滤，
      * 查不到抛 20020），再做类型级 CONFLICT_RULE:UPDATE 门禁。
      * 按 conflictType 全量覆盖对应字段集（UpdateEntity 显式 set）：
-     * 对侧字段强制 null，resourceTypeValue 在 PERM_MUTEX 下直接覆盖（null=全部，可清空）。
-     * 解决原 if(field!=null) 语义无法清空字段的问题（类型切换脏数据 / 资源类型清空无效）。
+     * 对侧字段强制 null，PERM_MUTEX 下 resourceTypeValue 写服务端按两端操作推导出的非空值。
+     * 解决原 if(field!=null) 语义无法清空字段的问题（类型切换脏数据）。
      * 对象对写入前规范化为 first&lt;second 顺序，updatedBy/updatedAt 随写。
      * </p>
      *
@@ -374,6 +432,7 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @PermissionChange
     public ConflictRuleResp updateConflictRule(Long tenantId, ConflictRuleUpdateReq req, Long operatorId) {
         // 先解析后门禁（T-PERM-029 模式：未知键 20020 优先于权限拒绝，零副作用）
         PermissionConflictRule rule = conflictRuleMapper.selectValidByIdForUpdate(req.id(), tenantId);
@@ -389,18 +448,21 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
         }
 
         // 合并出最终状态（op/role 未传字段保留原值，支持部分更新），校验 + 规范化。
-        // resourceTypeValue 不合并：PERM_MUTEX 下直接用 req 值（null=清空"全部"），
-        // 调用方须传完整字段集（前端 buildPayload 保证）。
-        String conflictType = req.conflictType() != null ? req.conflictType() : rule.getConflictType();
+        // PERM_MUTEX 下 resourceTypeValue 由服务端根据两端操作所属类型推导并强校验，不保留空作用域。
+        String previousConflictType = rule.getConflictType();
+        String conflictType = req.conflictType() != null ? req.conflictType() : previousConflictType;
         Long firstOp = req.firstOperationPermissionId() != null ? req.firstOperationPermissionId() : rule.getFirstOperationPermissionId();
         Long secondOp = req.secondOperationPermissionId() != null ? req.secondOperationPermissionId() : rule.getSecondOperationPermissionId();
         Long firstRole = req.firstAbstractRoleId() != null ? req.firstAbstractRoleId() : rule.getFirstAbstractRoleId();
         Long secondRole = req.secondAbstractRoleId() != null ? req.secondAbstractRoleId() : rule.getSecondAbstractRoleId();
 
         validateFields(conflictType, firstOp, secondOp, firstRole, secondRole);
+        Integer resolvedResourceTypeValue = PERM_MUTEX.equals(conflictType)
+            ? resolvePermMutexResourceType(tenantId, firstOp, secondOp, req.resourceTypeValue())
+            : null;
 
         if (isDuplicate(tenantId, conflictType, firstOp, secondOp, firstRole, secondRole,
-            ROLE_MUTEX.equals(conflictType) ? null : req.resourceTypeValue(), req.id())) {
+            resolvedResourceTypeValue, req.id())) {
             throw new BizException(AccessErrorCode.CONFLICT_RULE_DUPLICATE.getCode(), "等价冲突规则已存在");
         }
 
@@ -414,7 +476,7 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
 
         // UpdateEntity 全量覆盖（T-PERM-030 从 UpdateChain 对齐 T-PERM-028 extraClear 标准方式）：
         // 按 conflictType 写入对应字段集（规范化顺序），对侧强制 null。
-        // PERM_MUTEX 下 resourceTypeValue 直接用 req 值（null=全部，可清空）。
+        // PERM_MUTEX 下写入服务端推导出的非空 resourceTypeValue。
         PermissionConflictRule patch = UpdateEntity.of(PermissionConflictRule.class);
         patch.setId(req.id());
         patch.setConflictType(conflictType);
@@ -431,7 +493,7 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
             long[] pair = normalizePair(firstOp, secondOp);
             patch.setFirstOperationPermissionId(pair[0]);
             patch.setSecondOperationPermissionId(pair[1]);
-            patch.setResourceTypeValue(req.resourceTypeValue());
+            patch.setResourceTypeValue(resolvedResourceTypeValue);
             patch.setFirstAbstractRoleId(null);
             patch.setSecondAbstractRoleId(null);
         }
@@ -453,6 +515,11 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
         if (updated == null) {
             throw new BizException(AccessErrorCode.CONFLICT_RULE_NOT_FOUND.getCode(),
                 "Conflict rule not found: " + req.id());
+        }
+        if (ROLE_MUTEX.equals(previousConflictType) || ROLE_MUTEX.equals(conflictType)) {
+            PermissionChangeContext.markConflictRules(tenantId);
+        } else {
+            PermissionChangeContext.markVisibility(tenantId);
         }
         return toConflictRuleResp(updated);
     }
@@ -544,6 +611,7 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @PermissionChange
     public void deleteConflictRulesByIds(Long tenantId, List<Long> ids, Long operatorId) {
         operatorId = OperatorUtil.resolveOrDefault(operatorId);
 
@@ -572,6 +640,12 @@ public class ConflictRuleAppServiceImpl implements ConflictRuleAppService {
         // 批量软删除（性能优化：使用单条SQL代替循环）
         LocalDateTime now = LocalDateTime.now();
         conflictRuleMapper.softDeleteBatch(tenantId, new java.util.ArrayList<>(validIds), now);
+        boolean touchesRoleMutex = entities.stream().anyMatch(e -> ROLE_MUTEX.equals(e.getConflictType()));
+        if (touchesRoleMutex) {
+            PermissionChangeContext.markConflictRules(tenantId);
+        } else {
+            PermissionChangeContext.markVisibility(tenantId);
+        }
     }
 
     /**

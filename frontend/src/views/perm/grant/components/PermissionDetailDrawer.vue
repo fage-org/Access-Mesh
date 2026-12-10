@@ -10,7 +10,7 @@ import {
 } from "@/api/permission-grant";
 import { computed, ref, watch } from "vue";
 import type { ConditionResp } from "@/api/permission-condition";
-import { summarizeRules } from "@/utils/condition-rules";
+import { summarizeCelExpression } from "@/utils/cel-condition";
 import type { EffectiveRecord } from "../utils/grant-plan";
 
 const props = defineProps<{
@@ -48,22 +48,27 @@ watch(
   }
 );
 
-/** 条件名（T-PERM-048 双轨）：草稿内联绑定显示定义名；引用绑定查 conditions（含 INLINE 实体） */
+/** 条件名（T-ACCESS-175）：内联绑定随授权行表达式回显（截断）；引用绑定查公共条件名称 */
 function conditionName(record: EffectiveRecord): string {
   if (record.inlineCondition != null) {
-    return `内联：${record.inlineCondition.name}`;
+    return `内联：${summarizeCelExpression(record.inlineCondition)}`;
   }
   const code = record.conditionCode;
   if (!code) return "无条件";
   const condition = props.conditions.find(item => item.code === code);
-  if (condition?.source === "INLINE") return `内联：${condition.name}`;
   return condition ? `${condition.name}（${code}）` : code;
 }
 
-function conditionSummary(code: string | null): string {
-  if (!code) return "不附加条件，始终生效";
-  const condition = props.conditions.find(item => item.code === code);
-  return condition ? summarizeRules(condition.conditionRules) : "";
+/** 条件表达式摘要：内联绑定=随行表达式；引用绑定=公共条件表达式（服务端规范化后） */
+function conditionSummary(record: EffectiveRecord): string {
+  if (record.inlineCondition != null) {
+    return `内联表达式：${summarizeCelExpression(record.inlineCondition, 120)}`;
+  }
+  if (!record.conditionCode) return "不附加条件，始终生效";
+  const condition = props.conditions.find(
+    item => item.code === record.conditionCode
+  );
+  return condition ? summarizeCelExpression(condition.expression, 120) : "";
 }
 
 function draftTag(record: EffectiveRecord): {
@@ -163,7 +168,7 @@ function handleClose() {
                 </el-tag>
               </div>
               <div class="condition-summary">
-                {{ conditionSummary(record.conditionCode) }}
+                {{ conditionSummary(record) }}
               </div>
               <div class="record-meta">
                 <span>可转授：{{ record.canGrant ? "是" : "否" }}</span>

@@ -181,6 +181,10 @@ gateway:
     # 上限 5s，超限启动失败（GatewayCacheBoundaryValidator）；原 gateway.permission.fail-mode
     # 已删除——回源失败固定 fail-closed，不可切换。
     snapshot-load-deadline: 5s
+    # T-ACCESS-175：仅要求已登录租户会话（经 AuthTokenFilter + TenantGateFilter + 签名链），
+    # 免操作准入快照校验的无状态辅助端点清单（与 Java 默认值同源，不纳入 whitelist 防匿名暴露）
+    authenticated-only-paths:
+      - /api/access/permission-condition/check-expression
 
   # Header signature configuration
   # Signs user identity headers (X-User-Id, X-Tenant-Id) to prevent tampering

@@ -53,7 +53,7 @@ export type ConflictRuleResp = {
   firstOperationPermissionId: number | null;
   /** 第二个操作权限 ID（PERM_MUTEX 用） */
   secondOperationPermissionId: number | null;
-  /** 资源类型值（type_definition.type_value，PERM_MUTEX 用；null 表示适用所有资源类型） */
+  /** 资源类型值（type_definition.type_value，PERM_MUTEX 用；留空时服务端按两端操作所属类型推导） */
   resourceTypeValue: number | null;
   /** 第一个角色 ID（ROLE_MUTEX 用） */
   firstAbstractRoleId: number | null;
@@ -69,7 +69,9 @@ export type ConflictRuleResp = {
  *  对齐后端全量替换契约（PUT）：conflictType 必填，按类型字段必填。
  *  - ROLE_MUTEX：firstAbstractRoleId + secondAbstractRoleId 必填，操作权限字段 null
  *  - PERM_MUTEX：firstOperationPermissionId + secondOperationPermissionId 必填，
- *    resourceTypeValue 显式传（null=清空"全部"），角色字段 null */
+ *    resourceTypeValue 显式传（null=清空"全部"），角色字段 null；
+ *    T-ACCESS-175：resourceTypeValue 已选时两个操作必须同属该资源类型，
+ *    跨类型操作对后端 20027 VALIDATION_FAILED 拒绝（前端候选已按类型过滤） */
 export type ConflictRulePayload =
   | {
       conflictType: "ROLE_MUTEX";

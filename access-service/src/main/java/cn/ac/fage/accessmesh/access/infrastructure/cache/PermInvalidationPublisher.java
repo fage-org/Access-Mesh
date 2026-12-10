@@ -46,12 +46,23 @@ public class PermInvalidationPublisher {
      * @param serviceCodes 受影响服务编码集合（API mapping/资源/sync 变更触发，Gateway 据此清本地快照）
      */
     public void publish(Long tenantId, Set<Long> roleIds, Set<Long> userIds, Set<String> serviceCodes) {
+        publish(tenantId, roleIds, userIds, serviceCodes, false);
+    }
+
+    /**
+     * 广播失效事件（带租户级标记）。
+     *
+     * @param tenantWide 受影响面不可枚举（互斥规则变更等）：Gateway 无条件做租户级清理
+     */
+    public void publish(Long tenantId, Set<Long> roleIds, Set<Long> userIds, Set<String> serviceCodes,
+                        boolean tenantWide) {
         if (tenantId == null) {
             log.debug("Skip perm invalidation broadcast: tenantId is null");
             return;
         }
         try {
-            String message = objectMapper.writeValueAsString(new PermInvalidateEvent(tenantId, roleIds, userIds, serviceCodes));
+            String message = objectMapper.writeValueAsString(
+                new PermInvalidateEvent(tenantId, roleIds, userIds, serviceCodes, tenantWide));
             redisTemplate.convertAndSend(TOPIC, message);
         } catch (JacksonException e) {
             log.warn("Failed to serialize PermInvalidateEvent (tenantId={}, roleIds={}, userIds={}, serviceCodes={}): {}",

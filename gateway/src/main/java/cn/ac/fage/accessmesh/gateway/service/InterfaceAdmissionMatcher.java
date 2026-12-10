@@ -1,23 +1,16 @@
 package cn.ac.fage.accessmesh.gateway.service;
 
-import tools.jackson.databind.json.JsonMapper;
-
 import cn.ac.fage.accessmesh.perm.common.dto.resp.AdmissionRequirement;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.OperationCandidateEntry;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.RouteEntry;
-import cn.ac.fage.accessmesh.perm.common.util.ConditionEvalUtils;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.AntPathMatcher;
 
 import java.time.LocalDateTime;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -25,9 +18,9 @@ import java.util.Set;
  * 操作准入快照本地匹配器（T-ACCESS-059，契约总册 §25.2 网关本地判定序）。
  * <p>
  * 固定判定序：校验模式/版本/时效 → 完整路由匹配与歧义检测 → 取得唯一要求 → 评该要求的
- * 条件分支。存在无条件（非 CONTEXT_DEFERRED）或条件通过分支即 MAY_ENTER（ALLOW）；
- * 无通过分支但有需远端求值候选则回源在线判定（FALLBACK）；其余拒绝（DENY）。
- * 坏条件显式不可用（内联缺失/解析失败＝不可用分支，不转为无条件）。
+ * 条件分支。存在无条件（非 CONTEXT_DEFERRED）分支即 MAY_ENTER（ALLOW）；无通过分支但有
+ * 需远端求值候选则回源在线判定（FALLBACK）；其余拒绝（DENY）。坏条件显式不可用
+ * （内联缺失/解析失败＝不可用分支，不转为无条件）。
  * </p>
  * <p>
  * 路由匹配从该服务完整启用路由集取全部命中（完整配置优先，N14/N15）：
@@ -36,25 +29,23 @@ import java.util.Set;
  * 模式/版本/时效校验失败同样按配置故障/不可用处理（N22：新链失败不回落旧 API:ACCESS）。
  * </p>
  * <p>
- * 条件评估与 access-service 在线判定使用同一规则算法（{@link ConditionEvalUtils#evalItem}，
- * clientIp＋本进程时钟——跨进程一致性由部署统一时区保证）；本地投影与在线一致性=N12 验收面。
+ * 条件分支（T-ACCESS-175 过渡口径）：无条件分支的识别是「conditionId 为空 且
+ * gatewayEvaluable=true 且非 CONTEXT_DEFERRED」——内联条件的 conditionId 同样为空，
+ * 不得再以 conditionId 判定无条件放行。带条件分支（公共条件/内联条件/CONTEXT_DEFERRED）
+ * 一律回源在线判定，由 access-service 用共享 CEL 运行时求值；网关本地 CEL 求值器与显式
+ * conditionKind 协议随 T-ACCESS-176 落地。
  * </p>
  */
 public final class InterfaceAdmissionMatcher {
 
     private static final Logger log = LoggerFactory.getLogger(InterfaceAdmissionMatcher.class);
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
-    private static final ObjectMapper SHARED_MAPPER = JsonMapper.builder().configureForJackson2().build();
 
-    private static final String LOGIC_AND = "AND";
-    private static final String TYPE_DATE_RANGE = "DATE_RANGE";
-    private static final String TYPE_TIME_RANGE = "TIME_RANGE";
-    private static final String TYPE_IP_WHITELIST = "IP_WHITELIST";
-    private static final String TYPE_IP_BLACKLIST = "IP_BLACKLIST";
+    private static final String KIND_CONTEXT_DEFERRED = "CONTEXT_DEFERRED";
 
     /** 本地判定结果。 */
     public enum Decision {
-        /** 存在无条件或条件通过分支（MAY_ENTER）→ 放行业务层做最终检查。 */
+        /** 存在无条件分支（MAY_ENTER）→ 放行业务层做最终检查。 */
         ALLOW,
         /** 无通过分支但有需远端求值候选 → 回源 interface-admission 在线判定。 */
         FALLBACK,
@@ -73,8 +64,8 @@ public final class InterfaceAdmissionMatcher {
      * @param serviceCode 路由服务编码（快照主体回显校验用）
      * @param httpMethod  请求 HTTP 方法
      * @param path        请求路径
-     * @param clientIp    客户端 IP（条件评估用）
-     * @param now         判定时钟（时效校验与时间条件评估同源）
+     * @param clientIp    客户端 IP（保留给 T-ACCESS-176 网关 CEL 求值；当前带条件分支一律回源）
+     * @param now         判定时钟（时效校验与将来的时间条件评估同源）
      * @return ALLOW / FALLBACK / DENY / CONFIG_FAULT
      */
     public static Decision match(InterfaceAdmissionSnapshotResp snapshot, String serviceCode,
@@ -83,7 +74,10 @@ public final class InterfaceAdmissionMatcher {
             return Decision.CONFIG_FAULT;
         }
         // —— 判定序①：校验模式/版本/时效 ——
-        if (snapshot.schemaVersion() != InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION) {
+        // 接受 CURRENT_SCHEMA_VERSION(2) 与 LEGACY_SCHEMA_VERSION(1)（保证「先网关后 access-service」
+        // 平滑升级；旧网关仅认 1，遇到新版 2 立刻 CONFIG_FAULT 503 防止内联条件被误放行）
+        if (snapshot.schemaVersion() != InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION
+            && snapshot.schemaVersion() != InterfaceAdmissionSnapshotResp.LEGACY_SCHEMA_VERSION) {
             log.warn("Admission snapshot schema version unknown: {} (service={})",
                 snapshot.schemaVersion(), serviceCode);
             return Decision.CONFIG_FAULT;
@@ -125,44 +119,34 @@ public final class InterfaceAdmissionMatcher {
         AdmissionRequirement requirement = matchedRequirements.iterator().next();
         List<OperationCandidateEntry> candidates = snapshot.operationCandidates() == null
             ? List.of() : snapshot.operationCandidates();
-        Map<String, Object> evalContext = new HashMap<>();
-        if (clientIp != null) {
-            evalContext.put("clientIp", clientIp);
-        }
 
         boolean needFallback = false;
         for (OperationCandidateEntry candidate : candidates) {
             if (!requirementMatches(candidate, requirement)) {
                 continue;
             }
-            if (candidate.conditionId() == null
-                && !"CONTEXT_DEFERRED".equals(candidate.candidateKind())) {
+            if (isUnconditional(candidate)) {
                 // 无条件主授权候选 → MAY_ENTER（业务层做最终检查）
                 return Decision.ALLOW;
             }
-            if (candidate.conditionId() == null) {
-                // CONTEXT_DEFERRED 无条件分支：恒不可本地评估（父运行时判定归业务/在线）
-                needFallback = true;
-                continue;
-            }
-            String rulesJson = candidate.conditionRules();
-            if (rulesJson == null || rulesJson.isBlank()) {
-                // gatewayEvaluable=false 或内联缺失 → 不可用分支，回源（不转为无条件）
-                needFallback = true;
-                continue;
-            }
-            Boolean evaluated = evaluateInlineRules(rulesJson, evalContext, candidate.conditionId());
-            if (evaluated == null) {
-                // 解析失败＝不可用分支（契约 §25.2：内联缺失或解析失败不转为无条件，回源在线判定）
-                needFallback = true;
-                continue;
-            }
-            if (evaluated) {
-                return Decision.ALLOW;
-            }
-            // 评估不通过：不立即拒绝，继续看其他分支（OR 语义，另一分支失败不能覆盖已成立来源）
+            // 带条件分支（公共条件/内联条件）或 CONTEXT_DEFERRED：网关不本地求值，回源在线判定
+            // （契约 §25.2：内联缺失或不可本地评估不转为无条件）
+            needFallback = true;
         }
         return needFallback ? Decision.FALLBACK : Decision.DENY;
+    }
+
+    /**
+     * 无条件分支判定：conditionId 为空、gatewayEvaluable=true 且非 CONTEXT_DEFERRED。
+     * <p>
+     * 三者缺一不可：内联条件的 conditionId 为空但 gatewayEvaluable=false；CONTEXT_DEFERRED 分支
+     * 恒不可本地评估（父运行时判定归业务/在线）。只看 conditionId 会把内联条件误判为无条件。
+     * </p>
+     */
+    private static boolean isUnconditional(OperationCandidateEntry candidate) {
+        return candidate.conditionId() == null
+            && candidate.gatewayEvaluable()
+            && !KIND_CONTEXT_DEFERRED.equals(candidate.candidateKind());
     }
 
     private static boolean routeMatches(RouteEntry route, String httpMethod, String path) {
@@ -178,38 +162,5 @@ public final class InterfaceAdmissionMatcher {
         return candidate != null && requirement != null
             && Objects.equals(candidate.resourceTypeCode(), requirement.resourceTypeCode())
             && Objects.equals(candidate.operationCode(), requirement.operationCode());
-    }
-
-    /**
-     * 本地重评内联条件规则（fail-close，与 access-service 在线判定同规则算法）。
-     *
-     * @return true/false＝评估结果（false 不立即拒绝，由 OR 合并的其他分支兜底）；
-     *         null＝规则不可用（解析失败）——调用方按不可用分支回源，不转为无条件
-     */
-    private static Boolean evaluateInlineRules(String rulesJson, Map<String, Object> context, Long conditionId) {
-        try {
-            JsonNode rules = SHARED_MAPPER.readTree(rulesJson);
-            String logic = rules.has("logic") ? rules.get("logic").asText() : LOGIC_AND;
-            if (!ConditionEvalUtils.VALID_LOGIC.contains(logic)) {
-                log.warn("Admission conditionRules.logic invalid '{}' (allowed: {}), unavailable branch, conditionId={}",
-                    logic, ConditionEvalUtils.VALID_LOGIC, conditionId);
-                return null;
-            }
-            JsonNode items = rules.get("items");
-            if (items == null || !items.isArray()) return null;
-
-            boolean isAnd = LOGIC_AND.equals(logic);
-            for (JsonNode item : items) {
-                boolean matched = ConditionEvalUtils.evalItem(item, context,
-                    TYPE_DATE_RANGE, TYPE_TIME_RANGE, TYPE_IP_WHITELIST, TYPE_IP_BLACKLIST);
-                if (isAnd && !matched) return false;
-                if (!isAnd && matched) return true;
-            }
-            return isAnd;
-        } catch (Exception e) {
-            log.warn("Gateway local admission rule evaluation failed conditionId={}: {}",
-                conditionId, e.getMessage());
-            return null;
-        }
     }
 }

@@ -81,7 +81,8 @@ class ErrorCodeContractTest {
         Map.entry("JOB_CRON_INVALID", 10602),
         Map.entry("CONFIG_KEY_NAMESPACE_INVALID", 20047),
         Map.entry("CONFIG_KEY_SYSTEM_IMMUTABLE", 20064),
-        Map.entry("DOMAIN_CONFIG_CONCURRENT_CONFLICT", 20058));
+        Map.entry("DOMAIN_CONFIG_CONCURRENT_CONFLICT", 20058),
+        Map.entry("CONDITION_INLINE_NOT_MANAGEABLE", 20060));
 
     /**
      * 归并前基线（git 5f1e65dd5^，管理段 + 权限段全量条目）。T-ACCESS-038 合一后键 =

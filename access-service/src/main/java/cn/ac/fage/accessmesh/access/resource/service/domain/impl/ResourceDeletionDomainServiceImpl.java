@@ -12,7 +12,6 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDo
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.stereotype.Service;
 
@@ -39,7 +38,6 @@ public class ResourceDeletionDomainServiceImpl implements ResourceDeletionDomain
     private final ResourceEntityDomainService resourceEntities;
     private final ResourceAssociationDomainService associations;
     private final RoleResourcePermissionDomainService grants;
-    private final PermissionConditionDomainService conditions;
     private final DependencyCompilationDomainService compilation;
     private final AutoGrantMaterializationDomainService autoGrants;
     private final ResourceApiMappingDomainService apiMappings;
@@ -48,7 +46,6 @@ public class ResourceDeletionDomainServiceImpl implements ResourceDeletionDomain
     public ResourceDeletionDomainServiceImpl(ResourceEntityDomainService resourceEntities,
                                              ResourceAssociationDomainService associations,
                                              RoleResourcePermissionDomainService grants,
-                                             PermissionConditionDomainService conditions,
                                              DependencyCompilationDomainService compilation,
                                              AutoGrantMaterializationDomainService autoGrants,
                                              ResourceApiMappingDomainService apiMappings,
@@ -56,7 +53,6 @@ public class ResourceDeletionDomainServiceImpl implements ResourceDeletionDomain
         this.resourceEntities = resourceEntities;
         this.associations = associations;
         this.grants = grants;
-        this.conditions = conditions;
         this.compilation = compilation;
         this.autoGrants = autoGrants;
         this.apiMappings = apiMappings;
@@ -110,7 +106,7 @@ public class ResourceDeletionDomainServiceImpl implements ResourceDeletionDomain
             }
         }
 
-        // ---- 写入：资源行 → 映射行 → 授权行与子权限 → 内联条件 → 关系行 → 依赖收缩 → AUTO_DEP 重算 ----
+        // ---- 写入：资源行 → 映射行 → 授权行与子权限 → 关系行 → 依赖收缩 → AUTO_DEP 重算 ----
         SqlBatches.forEach(resourceIds, batch -> resourceEntities.softDeleteBatch(tenantId, batch, now));
         // 指向被删资源的映射行是已注销的路由，随资源行软删；所属服务的准入快照配置代次在映射事实服务内
         // 同事务递增
@@ -122,11 +118,8 @@ public class ResourceDeletionDomainServiceImpl implements ResourceDeletionDomain
         RoleResourcePermissionDomainService.GrantRecycleResult recycled =
             grants.recycleGrantsOnResources(tenantId, resourceIds);
         Set<Long> affectedRoleIds = recycled.holderRoleIds();
-        if (!recycled.conditionIds().isEmpty()) {
-            conditions.recycleOrphanInlineConditions(tenantId, recycled.conditionIds());
-        }
         // 关系行在其关联侧授权回收之后清理：上方已按被删资源整集回收授权行，这里的关联授权
-        // 回收只兜住历史孤儿（父授权行早已软删的子权限），其条件回收与角色重算随行生效
+        // 回收只兜住历史孤儿（父授权行早已软删的子权限），其角色重算随行生效
         associations.removeResourceAssociations(tenantId, scope, actorId);
         Set<Long> affectedEntities = compilation.resourcesDeleted(tenantId, resourceIds, now);
         Set<Long> changedRoles = new LinkedHashSet<>(autoGrants.recomputeByResourceEntities(tenantId, affectedEntities));
@@ -135,7 +128,7 @@ public class ResourceDeletionDomainServiceImpl implements ResourceDeletionDomain
         Set<Long> holders = new LinkedHashSet<>(affectedRoleIds);
         holders.removeAll(changedRoles);
         if (!holders.isEmpty()) {
-            changedRoles.addAll(autoGrants.recompute(tenantId, holders, Set.of()));
+            changedRoles.addAll(autoGrants.recompute(tenantId, holders));
         }
 
         // ---- 登记失效：由调用方的 @PermissionChange 切面在提交后执行 ----

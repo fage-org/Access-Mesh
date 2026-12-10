@@ -15,7 +15,6 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationP
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationPublication.Plan;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationRuntime;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ServiceConfigDomainService;
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.sync.guard.LocalProjectionOwner;
 import cn.ac.fage.accessmesh.access.type.entity.ResourceTypeRelation;
 import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
@@ -51,14 +50,12 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
     private final ResourceTypeOwnershipGuard ownership;
     private final TreeWriteLockSupport locks;
     private final RoleResourcePermissionDomainService grants;
-    private final PermissionConditionDomainService conditions;
     private final AutoGrantMaterializationDomainService autoGrants;
 
     public ResourceAssociationDomainServiceImpl(ResourceAssociationMapper relations, ResourceEntityMapper resources,
             TypeDefinitionDomainService types, ResourceTypeRelationDomainService typeRelations,
             ServiceConfigDomainService services, ResourceTypeOwnershipGuard ownership,
             TreeWriteLockSupport locks, RoleResourcePermissionDomainService grants,
-            PermissionConditionDomainService conditions,
             AutoGrantMaterializationDomainService autoGrants) {
         this.relations = relations;
         this.resources = resources;
@@ -68,7 +65,6 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         this.ownership = ownership;
         this.locks = locks;
         this.grants = grants;
-        this.conditions = conditions;
         this.autoGrants = autoGrants;
     }
 
@@ -170,8 +166,7 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
         var removed = grants.selectAssociationGrants(tenantId, associationIds, true);
         removeGrants(tenantId, removed, now);
         if (!removed.isEmpty()) PermissionChangeContext.markRoles(tenantId,
-            autoGrants.recompute(tenantId, removed.stream().map(RoleResourcePermissionDomainService.AssociationGrant::roleId).collect(Collectors.toSet()), Set.of()));
-        recycleConditions(tenantId, removed);
+            autoGrants.recompute(tenantId, removed.stream().map(RoleResourcePermissionDomainService.AssociationGrant::roleId).collect(Collectors.toSet())));
     }
 
     @Override
@@ -380,16 +375,6 @@ public class ResourceAssociationDomainServiceImpl implements ResourceAssociation
             rows.stream().map(RoleResourcePermissionDomainService.AssociationGrant::roleId).collect(Collectors.toSet()));
         SqlBatches.forEach(rows.stream().map(RoleResourcePermissionDomainService.AssociationGrant::id).toList(),
             ids -> grants.softDeleteBatch(tenantId, ids, now));
-    }
-
-    private void recycleConditions(Long tenantId, List<RoleResourcePermissionDomainService.AssociationGrant> rows) {
-        Set<Long> ids = rows.stream().map(RoleResourcePermissionDomainService.AssociationGrant::conditionId).filter(Objects::nonNull).collect(Collectors.toSet());
-        SqlBatches.forEach(new ArrayList<>(ids), batch -> conditions.recycleOrphanInlineConditions(tenantId, Set.copyOf(batch)));
-    }
-
-    @Override
-    public void finishPublications(Long tenantId, Collection<Plan> plans) {
-        recycleConditions(tenantId, plans.stream().flatMap(plan -> plan.removedGrants().stream()).toList());
     }
 
     private static EntityKey entityKey(ResourceEntity row) { return new EntityKey(row.getResourceType(), row.getCode(), row.getCodeType()); }

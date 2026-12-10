@@ -16,6 +16,11 @@ import type {
   InlineConditionDef,
   RolePermissionItem
 } from "@/api/permission-grant";
+import {
+  CEL_EXPRESSION_MAX_LENGTH,
+  collapseCelWhitespace,
+  summarizeCelExpression
+} from "@/utils/cel-condition";
 import type {
   AddChange,
   ChangeSummary,
@@ -83,9 +88,9 @@ export function normalizeChildGrantKey(key: GrantRecordKey): GrantRecordKey {
 export type EffectiveRecord = RolePermissionItem & {
   draftMark: "add" | "update" | "remove" | null;
   changeId?: string;
-  /** 内联条件定义（T-PERM-048）：草稿 add/applyFocusEdit 后的内联绑定展示用；
-   *  baseline 记录绑定内联时为 null（展示回退 conditions 按 code 查找——code 为 inline- 前缀） */
-  inlineCondition?: InlineConditionDef | null;
+  /** 内联条件表达式（T-ACCESS-175 随行存储）：baseline 行取 record.inlineCondition，
+   *  草稿 add/update 叠加时取对应内联定义的表达式；null=未绑定内联条件 */
+  inlineCondition?: string | null;
 };
 
 export type DraftAppliedView = {
@@ -176,7 +181,7 @@ export function applyDraftToRecords(input: {
       childCount: dependOn == null ? childAdds.length : 0,
       draftMark: "add",
       changeId: change.changeId,
-      inlineCondition: recordKey.inlineCondition ?? null
+      inlineCondition: recordKey.inlineCondition?.expression ?? null
     };
   };
 
@@ -199,7 +204,9 @@ export function applyDraftToRecords(input: {
       conditionCode: update ? update.after.conditionCode : record.conditionCode,
       draftMark: mark?.mark ?? null,
       changeId: mark?.changeId,
-      inlineCondition: update ? (update.after.inlineCondition ?? null) : null
+      inlineCondition: update
+        ? (update.after.inlineCondition?.expression ?? null)
+        : record.inlineCondition
     };
     if (record.dependOn == null) {
       mains.push(effective);
@@ -332,11 +339,15 @@ export function buildGrantPlan(changes: DraftChange[]): GrantPlan | null {
         item.canGrant = change.after.canGrant;
       }
       if (change.after.inlineCondition != null) {
-        // T-PERM-048 内联轨：最终条件为该内联定义（后端语义——现绑 INLINE 就地编辑 /
-        // 现绑 null/MANAGED 新建换绑）；与 conditionCode 互斥不并发
+        // T-ACCESS-175 内联轨：最终条件为授权行自身内联表达式（覆盖原无条件/公共条件/旧内联）；
+        // 与 conditionCode 互斥不并发
         item.inlineCondition = change.after.inlineCondition;
-      } else if (change.before.conditionCode !== change.after.conditionCode) {
-        // 三态：null → 清除映射为 ""；非空 → 覆盖（值域=MANAGED）
+      } else if (
+        change.before.conditionCode !== change.after.conditionCode ||
+        // 现绑内联改绑非内联（清除/换引用轨）：条件码两侧均 null 无 diff 也必须显式清条件
+        change.before.inlineCondition != null
+      ) {
+        // 三态：null → 清除映射为 ""；非空 → 覆盖（值域=公共条件模板）
         item.conditionCode = change.after.conditionCode ?? "";
       }
       if (
@@ -371,13 +382,16 @@ export function buildSummary(input: {
   const conditionLabel =
     recordKey.conditionCode ??
     (recordKey.inlineCondition != null
-      ? `内联:${recordKey.inlineCondition.name}`
+      ? `内联:${summarizeCelExpression(recordKey.inlineCondition.expression)}`
       : "无条件");
   return {
     operationCode: recordKey.operationCode,
     conditionCode: recordKey.conditionCode,
-    inlineName:
-      recordKey.inlineCondition != null ? recordKey.inlineCondition.name : null,
+    // 分组键载体：完整表达式（空白折叠），展示层按需截断
+    inlineExpression:
+      recordKey.inlineCondition != null
+        ? collapseCelWhitespace(recordKey.inlineCondition.expression)
+        : null,
     canGrant: recordKey.canGrant ?? false,
     scopeMode: recordKey.scopeMode,
     label: `${input.resourceLabel} · ${recordKey.operationCode ?? "未知操作"} · ${conditionLabel}`,
@@ -613,9 +627,10 @@ export function applyDialogResultToDraft(input: {
   // ---- 记录级属性编辑（v3.1）：仅聚焦记录生效（update / add 就地改 / 归一化） ----
   if (dialog.focusSlot && dialog.focusAttributes != null) {
     const rawAttributes = dialog.focusAttributes;
-    // 条件不可转授兜底（与 reducer 一致）
+    // 条件不可转授兜底（公共条件与内联条件同口径，与 reducer 一致）
     const attributes: SlotAttributes =
-      rawAttributes.conditionCode != null
+      rawAttributes.conditionCode != null ||
+      rawAttributes.inlineCondition != null
         ? { ...rawAttributes, canGrant: false }
         : rawAttributes;
     const focusView = applyDraftToRecords({ baseline, changes });
@@ -679,7 +694,9 @@ export function applyDialogResultToDraft(input: {
       } else if (
         focusRecord.canGrant !== attributes.canGrant ||
         focusRecord.conditionCode !== attributes.conditionCode ||
-        attributes.inlineCondition != null
+        attributes.inlineCondition != null ||
+        // 现绑内联改绑非内联（清除/引用轨）：条件码两侧均 null 仍须生成 update 清条件
+        focusRecord.inlineCondition != null
       ) {
         changes.push(
           buildUpdateChange({
@@ -1084,14 +1101,17 @@ export function uncheckSlot(
   const slotKey = slotKeyOf(input.slot);
   if (state.suspended.has(slotKey)) return state;
   const record = findSlotRecord(input.view, input.slot);
-  // 快照含内联绑定（T-PERM-048 双轨评审 P3-1）：草稿 add 的内联定义随快照恢复；
-  // baseline 内联绑定的定义不在记录上（conditions 按 code 回显），恢复走 conditionCode
-  // round-trip（快照与 baseline 同值不产生 update，编辑内联重新进内联态）
+  // 快照含内联绑定（T-PERM-048 双轨评审 P3-1）：草稿 add 与 baseline 行的内联表达式
+  // 均随行回显（T-ACCESS-175），快照包成定义对象恢复（快照与 baseline 同值不产生 update，
+  // 编辑内联重新进内联态）
   const attributes: SlotAttributes = record
     ? {
         conditionCode: record.conditionCode,
         canGrant: record.canGrant,
-        inlineCondition: record.inlineCondition ?? null
+        inlineCondition:
+          record.inlineCondition != null
+            ? { expression: record.inlineCondition }
+            : null
       }
     : { conditionCode: null, canGrant: false };
 
@@ -1229,9 +1249,8 @@ export function resumeSlot(
         baselineRecord &&
         (baselineRecord.canGrant !== after.canGrant ||
           baselineRecord.conditionCode !== after.conditionCode ||
-          // codex 外评 P2-3：内联编辑态恒有差异——原绑定无论 null/MANAGED/INLINE，
-          // after.inlineCondition 非空即表达「最终条件为内联定义」，不比对内容
-          //（后端 editInlineCondition 同 id 幂等重写，误发 update 无数据副作用）
+          // T-ACCESS-175：内联编辑态恒按差异生成 update——无论原行为无条件、公共条件还是内联条件，
+          // after.inlineCondition 非空即表达「最终条件为该内联表达式」（后端幂等写回三列）
           after.inlineCondition != null)
       ) {
         changes.push(
@@ -1387,7 +1406,9 @@ export function applyFocusAttributes(
   } else if (
     record.canGrant !== attributes.canGrant ||
     record.conditionCode !== attributes.conditionCode ||
-    attributes.inlineCondition != null
+    attributes.inlineCondition != null ||
+    // 现绑内联改绑非内联（清除/引用轨）：条件码两侧均 null 仍须生成 update 清条件
+    record.inlineCondition != null
   ) {
     changes.push(
       buildUpdateChange({
@@ -1435,8 +1456,8 @@ export function copySlotAttributes(
     sourceSlot: FocusSlot;
     targetSlots: FocusSlot[];
     view: DraftAppliedView;
-    /** 源内联条件定义（T-PERM-048）：源绑定为内联时由调用方从 conditions（INLINE 实体）
-     *  或草稿 add 的 recordKey 解析深拷贝传入——内联 1:1 不复制引用，逐目标独立定义 */
+    /** 源内联条件定义（T-ACCESS-175）：源绑定内联时由调用方把聚焦记录随行回显的表达式包成定义传入
+     *  （草稿 add 取 recordKey 的定义）——内联 1:1 属于授权行，复制是把同一表达式写到各目标行 */
     sourceInline?: InlineConditionDef | null;
   }
 ): SlotDraftState {
@@ -1464,12 +1485,15 @@ export function copySlotAttributes(
       inlineCondition: attributes.inlineCondition ?? null,
       canGrant: attributes.canGrant
     };
+    // 属性逐项相同（内联按表达式逐字比较）即无变更：内联条件是授权行上的表达式（T-ACCESS-175），
+    // 同一表达式复制到已绑该表达式的目标不产生变更
+    const afterInlineExpression = after.inlineCondition?.expression ?? null;
     if (
       record.canGrant === after.canGrant &&
       record.conditionCode === after.conditionCode &&
-      after.inlineCondition == null
+      afterInlineExpression === record.inlineCondition
     ) {
-      continue; // 属性相同：无变更（内联复制恒产生逐目标独立定义，不做相同跳过）
+      continue;
     }
     // 禁止同 id 多条：目标已有 update 变更时保留其 before/changeId，仅合并 after
     // （复制值回到 baseline 时 noop 归一化剔除伪变更；before 恒为基线值）
@@ -1561,57 +1585,47 @@ export function copySlotAttributes(
 }
 
 /**
- * 全草稿内联定义校验（T-PERM-048 claude 外评 P2-2）：确认前扫描草稿中全部内联定义——
+ * 全草稿内联定义校验（T-ACCESS-175 CEL 化）：确认前扫描草稿中全部内联定义——
  * add 的 recordKey 与 update 的 after。聚焦切走后组件级 focusInline 为 null 只覆盖当前焦点，
- * 残留半成品（空名 / 未编辑规则 "{}" 或空 items）会绕过校验提交：空名后端 400 整批失败、
- * 空 items 创建成功但引擎 items 缺失恒拒绝（静默失效）。返回首个错误文案或 null。
+ * 残留空表达式/超长表达式会绕过组件级校验提交（服务端 20031 整批失败）；语法合法性
+ * 由 check-expression 实时校验与后端权威校验承担，此处只做提交前结构兜底。
+ * 返回首个错误文案或 null。
  */
-export function validateInlineDefs(
-  changes: DraftChange[],
-  parse: (json: string) => { items?: unknown[] },
-  /** item 参数完整性校验（codex 外评 P2-2：items 非空≠参数完整——空 DATE_RANGE 的
-   *  start/end 缺失经非聚焦草稿提交后引擎恒拒绝静默失效；传 validateRulesComplete） */
-  rulesComplete?: (parsed: { items?: unknown[] }) => boolean
-): string | null {
+export function validateInlineDefs(changes: DraftChange[]): string | null {
   for (const change of changes) {
+    let def: InlineConditionDef | null = null;
+    let label: string;
     if (change.kind === "add" && change.recordKey.inlineCondition != null) {
-      const def = change.recordKey.inlineCondition;
-      const label = change.summary.resourceLabel ?? "新增授权";
-      if (!def.name.trim()) return `「${label}」的内联条件名称不能为空`;
-      const parsed = parse(def.conditionRules);
-      if ((parsed.items?.length ?? 0) === 0) {
-        return `「${label}」的内联条件规则不完整（至少一项）`;
-      }
-      if (rulesComplete && !rulesComplete(parsed)) {
-        return `「${label}」的内联条件规则参数不完整（存在未填写的条件项）`;
-      }
+      def = change.recordKey.inlineCondition;
+      label = change.summary.resourceLabel ?? "新增授权";
+    } else if (
+      change.kind === "update" &&
+      change.after.inlineCondition != null
+    ) {
+      def = change.after.inlineCondition;
+      label = change.summary.resourceLabel ?? "授权记录";
     }
-    if (change.kind === "update" && change.after.inlineCondition != null) {
-      const def = change.after.inlineCondition;
-      const label = change.summary.resourceLabel ?? "授权记录";
-      if (!def.name.trim()) return `「${label}」的内联条件名称不能为空`;
-      const parsed = parse(def.conditionRules);
-      if ((parsed.items?.length ?? 0) === 0) {
-        return `「${label}」的内联条件规则不完整（至少一项）`;
-      }
-      if (rulesComplete && !rulesComplete(parsed)) {
-        return `「${label}」的内联条件规则参数不完整（存在未填写的条件项）`;
-      }
+    if (def == null) continue;
+    const expression = def.expression;
+    if (!expression.trim()) return `「${label}」的内联条件表达式不能为空`;
+    if (expression.length > CEL_EXPRESSION_MAX_LENGTH) {
+      return `「${label}」的内联条件表达式超长（最长 ${CEL_EXPRESSION_MAX_LENGTH} 字符）`;
     }
   }
   return null;
 }
 
 /** 归一化：剔除 after==before 的 update 变更（无差异幽灵条目清理，设计 §4 复制合并规则⑥）。
- *  内联轨（T-PERM-048）：after.inlineCondition 非空恒保留——baseline 无条件记录加内联时
- *  conditionCode 两侧均为 null 无 diff，仅 inline 在场即为有效变更。 */
+ *  内联轨（T-ACCESS-175）：after.inlineCondition 非空或现绑内联被清除时恒保留——
+ *  内联绑定在条件码上无 diff（两侧均 null），仅 inline 在场/离场即为有效变更。 */
 export function normalizeNoopUpdates(changes: DraftChange[]): DraftChange[] {
   return changes.filter(c => {
     if (c.kind !== "update") return true;
     return (
       c.before.canGrant !== c.after.canGrant ||
       c.before.conditionCode !== c.after.conditionCode ||
-      c.after.inlineCondition != null
+      c.after.inlineCondition != null ||
+      (c.before.inlineCondition != null && c.after.inlineCondition == null)
     );
   });
 }

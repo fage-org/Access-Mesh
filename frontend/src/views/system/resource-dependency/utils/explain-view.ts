@@ -14,6 +14,7 @@ import type {
   ExplainSeedRef,
   ExplainDeclarationRef
 } from "@/api/resource-dependency";
+import { shortConditionHash } from "@/utils/cel-condition";
 
 export type ExplainResourceOption = {
   id: number;
@@ -45,10 +46,13 @@ export function explainTarget(
   };
 }
 
-/** 条件身份展示（explain 无 PREVIEW_INLINE） */
+/** 条件身份展示（T-ACCESS-175：explain 侧 INLINE=内联条件 hash 短前缀，无新建条目形态） */
 export function explainConditionLabel(fact: ExplainFactKey): string {
   const ref = fact.conditionRef;
   if (ref.kind === "NONE") return "无条件";
+  if (ref.kind === "INLINE") {
+    return `内联条件 ${shortConditionHash(ref.inlineConditionHash)}`;
+  }
   return ref.conditionCode
     ? `条件 ${ref.conditionCode}`
     : `条件 #${ref.conditionId}`;

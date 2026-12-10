@@ -78,9 +78,25 @@ public class RoleResourcePermission {
     private Boolean canGrant;
 
     /**
-     * 权限条件ID，用于动态权限判断
+     * 公共条件ID（引用 permission_condition），用于动态权限判断；与内联条件二选一
      */
     private Long conditionId;
+
+    /**
+     * 内联条件表达式（规范化 CEL 文本，T-ACCESS-175）：授权页随授权行创建、随行软删，
+     * 不落 permission_condition；与 conditionId 二选一，三列同生同灭
+     */
+    private String inlineCondition;
+
+    /**
+     * inlineCondition 规范化文本的 SHA-256（64 位小写十六进制）；AUTO_DEP 派生行按它去重
+     */
+    private String inlineConditionHash;
+
+    /**
+     * 内联条件是否仅引用 request.*（服务端编译期 AST 静态分析置位）
+     */
+    private Boolean inlineGatewayEvaluable;
 
     /**
      * 授权来源，标识权限授予方式

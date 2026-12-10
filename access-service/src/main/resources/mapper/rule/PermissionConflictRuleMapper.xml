@@ -3,9 +3,10 @@
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.ac.fage.accessmesh.access.rule.mapper.PermissionConflictRuleMapper">
 
+    <!-- resource_type_value 必须选出：PERM_MUTEX 判定按规则所选资源类型作用域匹配（T-ACCESS-175） -->
     <select id="selectByConflictType" resultType="cn.ac.fage.accessmesh.access.rule.entity.PermissionConflictRule">
         SELECT id, tenant_id, conflict_type, first_abstract_role_id, second_abstract_role_id,
-               first_operation_permission_id, second_operation_permission_id,
+               first_operation_permission_id, second_operation_permission_id, resource_type_value, description,
                created_by, updated_by, deleted_by, created_at, updated_at, deleted_at, delete_flag
         FROM permission_conflict_rule
         WHERE tenant_id = #{tenantId} AND conflict_type = #{conflictType} AND delete_flag = 0

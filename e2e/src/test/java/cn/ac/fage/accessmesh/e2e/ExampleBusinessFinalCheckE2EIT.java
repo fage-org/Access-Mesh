@@ -951,8 +951,8 @@ class ExampleBusinessFinalCheckE2EIT {
         removeDataGrant(dataGrantId("DEMO_DATA_SCOPE","region-r1","DATA_READ",readParent));
         var conditional=dataKey("DEMO_DATA_SCOPE","team-t1","DATA_READ","INSTANCE");
         String future=java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusYears(5).toString();
-        String rules="{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":{\"start\":\""+future+"\",\"end\":\""+future+"\"}}]}";
-        conditional.set("inlineCondition",JSON.createObjectNode().put("name","future only").put("conditionRules",rules));
+
+        conditional.set("inlineCondition",JSON.createObjectNode().put("expression","request.date == '"+future+"'"));
         createDataGrant(conditional,null);
         awaitBusinessResult("/api/example/demo-data/page","{\"reportCode\":\"sales-report\"}",r -> r.path("code").asInt()==200 && r.path("data").path("state").asText().equals("EMPTY_ROWS"),"condition-filtered scope must be EMPTY rather than DENIED or all rows");
         removeDataGrant(dataGrantId("DEMO_DATA_SCOPE","team-t1","DATA_READ",null));
@@ -1050,8 +1050,8 @@ class ExampleBusinessFinalCheckE2EIT {
         createDataGrant(dataKey("DEMO_DATA_SCOPE","department-d1","DATA_READ","INSTANCE"),parent); assertDataCodes(List.of("A","B","C"));
         removeDataGrant(dataGrantId("DEMO_DATA_SCOPE","department-d1","DATA_READ",parent));
         var conditional=dataKey("DEMO_DATA_SCOPE","team-t1","DATA_READ","INSTANCE");
-        String rules="{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"127.0.0.1\",\"::1\"]}}]}";
-        conditional.set("inlineCondition",JSON.createObjectNode().put("name","online loopback only").put("conditionRules",rules));
+
+        conditional.set("inlineCondition",JSON.createObjectNode().put("expression","cidrMatch(request.ip, ['127.0.0.1','::1'])"));
         createDataGrant(conditional,null); assertDataCodes(List.of("A","B"));
         var noIp=targetDemo("/demo-task/trigger",JSON.createObjectNode().put("taskId",taskId).put("triggerKey",java.util.UUID.randomUUID().toString()));
         awaitExecution(noIp.path("executionKey").asText(),"EMPTY");
@@ -1184,8 +1184,8 @@ class ExampleBusinessFinalCheckE2EIT {
         assertThat(demoAdminPost("/demo-data/get",JSON.createObjectNode().put("reportCode","sales-report").put("recordCode","B")).path("data").path("record").path("remark").asText()).isEqualTo("joint-B");
         removeDataGrant(dataGrantId("DEMO_DATA_SCOPE","self","DATA_READ",readParent));
         var emptyKey=dataKey("DEMO_DATA_SCOPE","self","DATA_READ","INSTANCE"); String future=java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusYears(5).toString();
-        String rules="{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":{\"start\":\""+future+"\",\"end\":\""+future+"\"}}]}";
-        emptyKey.set("inlineCondition",JSON.createObjectNode().put("name","joint future").put("conditionRules",rules)); createDataGrant(emptyKey,null);
+
+        emptyKey.set("inlineCondition",JSON.createObjectNode().put("expression","request.date == '"+future+"'")); createDataGrant(emptyKey,null);
         awaitBusinessResult("/api/example/demo-data/page",defaults.toString(),r->r.path("code").asInt()==200 && r.path("data").path("state").asText().equals("EMPTY_ROWS"),"joint empty scope");
         var empty=triggerAndAwait(id,"EMPTY"); assertNoSnapshot(empty.path("executionKey").asText()); trace.add(JSON.createObjectNode().put("step","condition-empty").set("execution",empty));
         removeDataGrant(dataGrantId("DEMO_DATA_SCOPE","self","DATA_READ",null)); createDataGrant(dataKey("DEMO_DATA_SCOPE","self","DATA_READ","INSTANCE"),readParent); assertDataCodes(List.of("A"));

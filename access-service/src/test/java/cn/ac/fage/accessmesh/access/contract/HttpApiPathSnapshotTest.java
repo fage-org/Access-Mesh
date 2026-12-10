@@ -45,6 +45,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * T-ACCESS-165 再删字典、公告、文件、定时任务四族（非 IAM 平台杂项剥离，system-config 保留）。
  * T-ACCESS-172 增操作蕴含边三端点（operation-permission/implication/add、remove、list：
  * 操作覆盖关系改由蕴含边表达，写时禁环，重构方案 §2.1）。
+ * T-ACCESS-175 增条件表达式实时校验端点（permission-condition/check-expression：CEL 表达式
+ * 写入口校验，供前端表达式编辑器实时反馈语法与可下发属性，重构方案 §7.1）。
  * 计数不写注释（去计数化）。
  * </p>
  * <p>
@@ -122,6 +124,7 @@ class HttpApiPathSnapshotTest {
 /api/access/operation-permission/list
 /api/access/operation-permission/remove
 /api/access/operation-permission/update
+/api/access/permission-condition/check-expression
 /api/access/permission-condition/create
 /api/access/permission-condition/detail
 /api/access/permission-condition/list
@@ -292,6 +295,7 @@ class HttpApiPathSnapshotTest {
 /api/access/operation-permission/list|perm.common.dto.req.OperationListReq|common.model.R<perm.common.dto.resp.ItemsResp<access.type.dto.resp.OperationPermissionResp>>
 /api/access/operation-permission/remove|access.type.dto.req.OperationKeysReq|common.model.R<Void>
 /api/access/operation-permission/update|access.type.dto.req.OperationUpdateReq|common.model.R<access.type.dto.resp.OperationPermissionResp>
+/api/access/permission-condition/check-expression|access.rule.dto.req.ConditionCheckReq|common.model.R<access.rule.dto.resp.ConditionCheckResp>
 /api/access/permission-condition/create|access.rule.dto.req.ConditionCreateReq|common.model.R<access.rule.dto.resp.ConditionResp>
 /api/access/permission-condition/detail|access.rule.dto.req.ConditionDetailReq|common.model.R<access.rule.dto.resp.ConditionResp>
 /api/access/permission-condition/list|access.rule.dto.req.ConditionListReq|common.model.R<perm.common.dto.resp.ItemsResp<access.rule.dto.resp.ConditionResp>>

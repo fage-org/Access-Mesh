@@ -10,7 +10,6 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilatio
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,7 +46,6 @@ class ResourceDeletionDomainServiceImplTest {
     @Mock private ResourceEntityDomainService resourceEntities;
     @Mock private ResourceAssociationDomainService associations;
     @Mock private RoleResourcePermissionDomainService grants;
-    @Mock private PermissionConditionDomainService conditions;
     @Mock private DependencyCompilationDomainService compilation;
     @Mock private AutoGrantMaterializationDomainService autoGrants;
     @Mock private ResourceApiMappingDomainService apiMappings;
@@ -57,7 +55,7 @@ class ResourceDeletionDomainServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new ResourceDeletionDomainServiceImpl(resourceEntities, associations, grants, conditions,
+        service = new ResourceDeletionDomainServiceImpl(resourceEntities, associations, grants,
             compilation, autoGrants, apiMappings, locks);
         PermissionChangeContext.bindIfAbsent();
     }
@@ -103,17 +101,17 @@ class ResourceDeletionDomainServiceImplTest {
         assertThat(service.expandDeletionScope(1L, Set.of())).isEmpty();
         assertThat(service.deleteResources(1L, null, 99L)).isEmpty();
         assertThat(service.deleteServiceDependencies(1L, Set.of())).isEmpty();
-        verifyNoInteractions(locks, resourceEntities, associations, grants, conditions, compilation, autoGrants);
+        verifyNoInteractions(locks, resourceEntities, associations, grants, compilation, autoGrants);
     }
 
     @Test
-    @DisplayName("完整级联：失效范围先盘点，再依次软删资源 → 映射行 → 授权行与子权限（门面内盘点先于软删）→ 回收内联条件 → 关系行 → 收缩依赖 → 重算 AUTO_DEP")
+    @DisplayName("完整级联：失效范围先盘点，再依次软删资源 → 映射行 → 授权行与子权限（门面内盘点先于软删）→ 关系行 → 收缩依赖 → 重算 AUTO_DEP")
     void deletesResourcesGrantsAndDependenciesInOrder() {
         when(resourceEntities.batchGetDescendantIds(1L, Set.of(1L))).thenReturn(Map.of(1L, List.of(2L)));
         when(associations.expandResourceDeletion(1L, Set.of(1L, 2L))).thenReturn(Set.of(1L, 2L));
-        // 授权事实门面的回收结果：持有角色 20，被回收行上的内联条件 77
+        // 授权事实门面的回收结果：持有角色 20
         when(grants.recycleGrantsOnResources(1L, List.of(1L, 2L)))
-            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(20L), Set.of(77L)));
+            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(20L)));
         ResourceApiMapping mapping = new ResourceApiMapping();
         mapping.setId(500L);
         mapping.setServiceCode("svc-a");
@@ -121,26 +119,25 @@ class ResourceDeletionDomainServiceImplTest {
         when(compilation.resourcesDeleted(eq(1L), eq(List.of(1L, 2L)), any())).thenReturn(Set.of(5L));
         when(autoGrants.recomputeByResourceEntities(1L, Set.of(5L))).thenReturn(Set.of(30L));
         // 持有角色 20 不在受影响实体的反查结果里：仍按删除前盘点的集合重算一次
-        when(autoGrants.recompute(1L, Set.of(20L), Set.of())).thenReturn(Set.of(20L));
+        when(autoGrants.recompute(1L, Set.of(20L))).thenReturn(Set.of(20L));
 
         Set<Long> deleted = service.deleteResources(1L, Set.of(1L), 99L);
 
         assertThat(deleted).containsExactlyInAnyOrder(1L, 2L);
-        InOrder inOrder = inOrder(locks, apiMappings, grants, resourceEntities, associations, conditions, compilation,
+        InOrder inOrder = inOrder(locks, apiMappings, grants, resourceEntities, associations, compilation,
             autoGrants);
         inOrder.verify(locks).lockTreeWrites(1L, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         // 失效范围与随资源失效的映射行先于首个写入盘点；映射行软删紧随资源行，
-        // 授权行的盘点与回收经授权事实门面一次完成，内联条件回收紧随其后
+        // 授权行的盘点与回收经授权事实门面一次完成
         inOrder.verify(apiMappings).selectByResourceEntityIds(1L, Set.of(1L, 2L));
         inOrder.verify(resourceEntities).softDeleteBatch(eq(1L), eq(List.of(1L, 2L)), any());
         inOrder.verify(apiMappings).softDeleteWithResources(eq(1L), eq(List.of(mapping)), any());
         inOrder.verify(grants).recycleGrantsOnResources(1L, List.of(1L, 2L));
-        inOrder.verify(conditions).recycleOrphanInlineConditions(1L, Set.of(77L));
         inOrder.verify(associations).removeResourceAssociations(1L, Set.of(1L, 2L), 99L);
         inOrder.verify(compilation).resourcesDeleted(eq(1L), eq(List.of(1L, 2L)), any());
         inOrder.verify(autoGrants).recomputeByResourceEntities(1L, Set.of(5L));
         // 种子行已删，持有角色不能只靠剩余授权行反查：依赖收缩后按删除前的角色集合再重算一轮
-        inOrder.verify(autoGrants).recompute(1L, Set.of(20L), Set.of());
+        inOrder.verify(autoGrants).recompute(1L, Set.of(20L));
         // 受影响角色 = 被删授权行的持有角色 ∪ AUTO_DEP 真实增删的角色；服务路由按资源 → API 映射反查
         PermissionChangeContext.Accumulator acc = PermissionChangeContext.snapshot();
         assertThat(acc.roleIds()).containsExactlyInAnyOrder(20L, 30L);
@@ -159,17 +156,16 @@ class ResourceDeletionDomainServiceImplTest {
             .isInstanceOf(BizException.class)
             .extracting(e -> ((BizException) e).getErrorCode())
             .isEqualTo(AccessErrorCode.PERMISSION_NOT_FOUND.getCode());
-        // 行数守卫失败后不得回收条件、清关系行、收缩依赖与重算
-        verify(conditions, never()).recycleOrphanInlineConditions(any(), any());
+        // 行数守卫失败后不得清关系行、收缩依赖与重算
         verify(associations, never()).removeResourceAssociations(any(), any(), any());
         verify(compilation, never()).resourcesDeleted(any(), anyList(), any());
     }
 
     @Test
-    @DisplayName("被删资源上没有授权行：不回收内联条件，仍收缩依赖并重算 AUTO_DEP")
+    @DisplayName("被删资源上没有授权行：仍收缩依赖并重算 AUTO_DEP")
     void skipsGrantCascadeWhenNoGrantRows() {
         stubLeafScope(1L);
-        when(grants.recycleGrantsOnResources(1L, List.of(1L))).thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(), Set.of()));
+        when(grants.recycleGrantsOnResources(1L, List.of(1L))).thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of()));
         when(apiMappings.selectByResourceEntityIds(1L, Set.of(1L))).thenReturn(List.of());
         when(compilation.resourcesDeleted(eq(1L), eq(List.of(1L)), any())).thenReturn(Set.of(5L));
         when(autoGrants.recomputeByResourceEntities(1L, Set.of(5L))).thenReturn(Set.of(30L));
@@ -181,9 +177,8 @@ class ResourceDeletionDomainServiceImplTest {
         // 被删资源上没有映射行：不触发映射软删
         verify(apiMappings, never()).softDeleteWithResources(any(), any(), any());
         verify(grants, never()).softDeleteBatch(any(), anyList(), any());
-        verify(conditions, never()).recycleOrphanInlineConditions(any(), any());
         // 没有被删授权行的持有角色：不触发按角色集合的那一轮重算
-        verify(autoGrants, never()).recompute(any(), any(), any());
+        verify(autoGrants, never()).recompute(any(), any());
         PermissionChangeContext.Accumulator acc = PermissionChangeContext.snapshot();
         assertThat(acc.roleIds()).containsExactly(30L);
         assertThat(acc.serviceCodes()).isEmpty();
@@ -209,7 +204,7 @@ class ResourceDeletionDomainServiceImplTest {
         when(resourceEntities.batchGetDescendantIds(eq(1L), any())).thenReturn(Map.of());
         when(associations.expandResourceDeletion(eq(1L), any())).thenAnswer(invocation -> invocation.getArgument(1));
         when(grants.recycleGrantsOnResources(eq(1L), any()))
-            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(), Set.of()));
+            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of()));
         // 每个资源一条映射行：行 id = 资源 id × 10，服务编码按批内奇偶交替
         when(apiMappings.selectByResourceEntityIds(eq(1L), any())).thenAnswer(invocation -> {
             Set<Long> batch = invocation.getArgument(1);

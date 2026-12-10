@@ -1,43 +1,22 @@
 /**
  * 权限条件页表单类型。
  *
- * 规则模型（ConditionRules / ConditionItem / 序列化 / 摘要 / 常量）已抽取到
- * `@/utils/condition-rules`（页面无关共享模块），此处 re-export 保持向后兼容；
- * 本文件仅保留条件表单元信息类型 ConditionFormData。
- *
- * 字段对齐后端 DTO（api-contract.md §5.6）：
- * - ConditionCreateReq / ConditionUpdateReq
- * - conditionRules 结构对齐 ConditionEvalUtils（perm-common）：
- *   {logic: "AND"|"OR", items: [{type, params}]}
- * - 预置类型：DATE_RANGE / TIME_RANGE / IP_WHITELIST / IP_BLACKLIST
- *   （对齐 PermConstants.ConditionType + ConditionEvalUtils.GATEWAY_PUSHABLE_TYPES）
+ * 字段对齐后端 DTO（api-contract.md §15.1，T-ACCESS-175 CEL 化）：
+ * - ConditionCreateReq / ConditionUpdateReq：expression 为 Google CEL 表达式
+ *   （结果须为 bool，最长 4096；服务端 check-expression / 20031 权威校验）；
+ * - gatewayEvaluable 由服务端 AST 静态分析派生（仅引用 request.* → true），表单不再提供客户端开关；
+ * - 旧 JSON 规则模型（ConditionRules / 序列化 / 摘要）见 @/utils/condition-rules
+ *   （保留待 T-ACCESS-176 将其改造为 CEL 生成器后移除，本页已不再引用）。
  */
-
-// 规则模型 re-export（向后兼容，实际定义见 @/utils/condition-rules）
-export {
-  CONDITION_LOGIC_OPTIONS,
-  CONDITION_TYPE_OPTIONS,
-  CONDITION_TYPE_LABEL,
-  createEmptyRules,
-  createEmptyItem,
-  serializeRules,
-  parseRules,
-  summarizeRules,
-  type ConditionItem,
-  type ConditionRules
-} from "@/utils/condition-rules";
-
-import { createEmptyRules, type ConditionRules } from "@/utils/condition-rules";
 
 /** 条件新增/编辑表单数据 */
 export type ConditionFormData = {
   code: string;
   name: string;
   enabled: boolean;
-  gatewayEvaluable: boolean;
   description: string;
-  /** 结构化规则（提交时序列化为 JSON 字符串） */
-  rules: ConditionRules;
+  /** CEL 条件表达式（提交前经 check-expression 实时校验；长度上限 CEL_EXPRESSION_MAX_LENGTH） */
+  expression: string;
 };
 
 /** 条件表单空值工厂（新建用） */
@@ -46,8 +25,7 @@ export function createEmptyConditionForm(): ConditionFormData {
     code: "",
     name: "",
     enabled: true,
-    gatewayEvaluable: false,
     description: "",
-    rules: createEmptyRules()
+    expression: ""
   };
 }

@@ -43,6 +43,7 @@ function makeRecord(id: number): RolePermissionItem {
     operationCode: "VIEW",
     canGrant: false,
     conditionCode: null,
+    inlineCondition: null,
     scopeMode: "INSTANCE",
     dependOn: null,
     grantSource: "MANUAL",
@@ -59,6 +60,7 @@ function makeAddChange() {
     operationCode: "VIEW",
     scopeMode: "INSTANCE" as const,
     conditionCode: null,
+    inlineCondition: null,
     canGrant: false
   };
   return buildAddChange({

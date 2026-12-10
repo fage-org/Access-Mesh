@@ -26,6 +26,9 @@ import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomai
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
 import cn.ac.fage.accessmesh.access.type.service.domain.OperationPermissionDomainService;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
+import cn.ac.fage.accessmesh.perm.common.cel.CelConditionRuntime;
+import cn.ac.fage.accessmesh.perm.common.cel.CelConditionVariables;
+import cn.ac.fage.accessmesh.perm.common.cel.CelRuntimeOptions;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,19 +37,35 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.time.Clock;
+import java.time.ZoneId;
 
 /**
  * 权限查询引擎装配：共享内核一个 Bean，三个执行器各自一个 Bean。
  * <p>
  * Clock 沿进程本地时钟语义（EPP 强制 UTC 后即 UTC）。上下文存在 {@link MeterRegistry}
  * （actuator 引入后常态）即接 {@link MicrometerQueryEngineMetrics}；无 registry 的裁剪上下文回退 no-op。
- * 条件求值当前对接既有 JSON 条件存储接口（{@link DomainConditionEvaluator}）；里程碑 2C 接入 CEL 时
- * 只替换 {@link ConditionEvaluator} 的实现 Bean。
+ * 条件求值对接共享 CEL 运行时（T-ACCESS-175）：{@link CelConditionRuntime} 与 gateway 同源，
+ * 编译/规范化/求值只有这一份实现；{@code request.date/time/hour/dayOfWeek} 按部署级条件时区换算。
  * </p>
  */
 @Configuration
 @EnableConfigurationProperties(EngineLimits.class)
 public class EngineConfiguration {
+
+    /**
+     * 部署级单一条件时区（{@code access.condition.timezone}）：条件里日期/时间/星期变量的换算时区，
+     * 不做多租户时区；未配置取 UTC，非法时区名启动失败。
+     */
+    @Bean
+    public ZoneId conditionTimeZone(@Value("${access.condition.timezone:UTC}") String configured) {
+        return CelConditionVariables.resolveZone(configured);
+    }
+
+    /** 共享 CEL 条件运行时：表达式长度/AST 节点数上限与编译缓存取默认值（4096 码点 / 1000 节点 / 4096 条）。 */
+    @Bean
+    public CelConditionRuntime celConditionRuntime() {
+        return CelConditionRuntime.create(CelRuntimeOptions.defaults());
+    }
 
     @Bean
     public ConditionEvaluator conditionEvaluator(PermissionConditionDomainService conditions) {

@@ -277,7 +277,8 @@ public class PermissionQueryAppServiceImpl implements PermissionQueryAppService 
             } else {
                 rows.add(new GrantFact(fact.permissionId(), fact.roleId(), fact.resourceType(),
                     entry.displayedEntityId(), fact.operationPermissionId(), fact.scopeAll(), fact.canGrant(),
-                    fact.conditionId(), fact.hasCondition(), fact.dependOn(), GRANT_SOURCE_INHERITED));
+                    fact.conditionId(), fact.hasCondition(), fact.dependOn(), GRANT_SOURCE_INHERITED,
+                    fact.inlineCondition(), fact.inlineGatewayEvaluable()));
             }
         }
         return rows;

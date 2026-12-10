@@ -130,6 +130,8 @@ public final class BootstrapGraphDefinition {
             ApiRoute.route("POST", "/api/access/resource-entity/association-detail", "bootstrap:资源关系详情", ResourceTypeCode.RESOURCE, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/operation-permission/list", "bootstrap:授权页操作列表", ResourceTypeCode.OPERATION, OperationCode.VIEW),
             ApiRoute.route("POST", "/api/access/permission-condition/list", "bootstrap:授权页条件列表", ResourceTypeCode.CONDITION, OperationCode.VIEW),
+            // T-ACCESS-175：/api/access/permission-condition/check-expression 为无状态只读预检端点，
+            // 在 Gateway 配置为 authenticated-only-paths（须已登录并过租户门禁，免操作准入快照），不占固定图路由
             // T-ACCESS-174：角色授权只读/分档端点在服务层均放行 ROLE:VIEW（preview-grant-plan 非空
             // 草稿由服务层强制 ROLE:MANAGE 守卫），网关准入同步绑定 ROLE:VIEW；管理员所持 ROLE:MANAGE
             // 经 operation_implication（MANAGE -> VIEW）继续匹配放行，同时解除仅持 ROLE:VIEW 用户在网关层的 403 阻断

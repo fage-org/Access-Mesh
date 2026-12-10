@@ -12,15 +12,14 @@ import java.util.Set;
  * 聚合授权计划的唯一预检与执行入口。
  * <p>主体参数（{@code subjectId}）为权限域投影主体（{@code abstract_user.id}），
  * T-ORG-001 统一后操作者 ID 即主体 ID（{@code abstract_user.id}），无运行时转换层。</p>
- * <p>T-PERM-073 起校验拆为纯准备（{@link #prepare}，无数据库写入）+ 保存阶段 INLINE 物化：
- * 预览（preview-grant-plan）与保存（{@link #prevalidate}）共用同一校验，禁止另写宽松预览算法。
- * 预览临时条件身份=负数合成 ID（{@code PlannedGrantPlan.syntheticConditionRefs} 反查请求条目引用），
- * 保存阶段物化为真实 conditionId，合成 ID 不落库。</p>
+ * <p>预览（preview-grant-plan）与保存（apply-grant-plan）共用同一份校验（{@link #prepare}，无数据库写入）：
+ * 禁止另写宽松预览算法。内联条件是授权行自己的 CEL 表达式（T-ACCESS-175），随计划行一起构建，
+ * 预览与保存看到的是同一份行；保存入口 {@link #prevalidate} 只是 {@link #prepare} 的执行形态。</p>
  */
 public interface PermissionGrantPlanDomainService {
 
     /**
-     * 预检授权计划（含 canGrant 委托验证与 INLINE 条件同事务物化——保存专用入口）。
+     * 预检授权计划（含 canGrant 委托验证）——保存专用入口，与 {@link #prepare} 同源校验。
      *
      * @param tenantId   租户ID
      * @param subjectId  权限域投影主体ID（abstract_user.id）
@@ -33,9 +32,8 @@ public interface PermissionGrantPlanDomainService {
                                   ApplyGrantPlanReq.GrantPlan plan);
 
     /**
-     * 纯计划准备（T-PERM-073）：执行与 prevalidate 完全同源的形状/存在性/不变量/委托校验，
-     * 但不写任何数据——INLINE 条件以负数合成 ID 挂在计划行上（保存阶段物化，预览阶段仅作身份）。
-     * <p>预览入口在只读事务内调用本方法；保存入口经 {@link #prevalidate} = prepare + INLINE 物化。</p>
+     * 纯计划准备：形状/存在性/不变量/委托校验并构建计划行，不写任何数据。
+     * <p>预览入口在只读事务内调用本方法；保存入口经 {@link #prevalidate} 取同一结果。</p>
      */
     PlannedGrantPlan prepare(Long tenantId, Long subjectId, Long roleId, String domainCode,
                              ApplyGrantPlanReq.GrantPlan plan);
@@ -92,27 +90,21 @@ public interface PermissionGrantPlanDomainService {
         List<RoleResourcePermission> children
     ) {}
 
+    /** 可执行计划：内联条件已在 creates/updates 行上（规范化表达式 + 哈希 + 可下发位）。 */
     record PreparedGrantPlan(
         Long tenantId,
         Long roleId,
         List<PreparedCreate> creates,
         List<RoleResourcePermission> updates,
         List<Long> removes,
-        Set<PermissionGrantDomainService.GrantCheckKey> delegationKeys,
-        /** 内联回收候选（T-PERM-048）：随换绑/清除/删行失去引用的原条件 id，apply 末段判定归零回收 */
-        Set<Long> inlineRecycleCandidates
+        Set<PermissionGrantDomainService.GrantCheckKey> delegationKeys
     ) {}
 
     /**
-     * 纯准备结果（T-PERM-073）：与 {@link PreparedGrantPlan} 同源校验产物 + INLINE 写入暂缓面。
-     * <p>creates/updates 行中 INLINE 绑定暂以负数合成 ID 表示（真实条件 ID 恒为正），
-     * 保存阶段由实现物化替换；预览阶段仅作条件身份（同表达式不同条目不合并）。</p>
+     * 纯准备结果：与 {@link PreparedGrantPlan} 同源校验产物 + 预览渲染所需的定位信息。
      *
      * @param createItemRefs 与 creates 同长：请求条目引用（如 creates[0]），预览来源定位用
-     * @param inlineCreates  create 轨待物化内联定义（合成 ID → 真实 ID 在保存阶段完成）
-     * @param inlineUpdates  update 轨待物化内联定义（就地编辑保持原 id；换绑新建合成 ID）
-     * @param syntheticConditionRefs 合成 ID → 请求条目引用（预览 PREVIEW_INLINE 身份渲染）
-     * @param resolvedConditions     本计划解析到的全部真实条件（引用轨 + 现绑定轨），预览 EXISTING 渲染用
+     * @param resolvedConditions 本计划解析到的公共条件（引用轨 + 被更新行的现绑定），预览 EXISTING 渲染用
      */
     record PlannedGrantPlan(
         Long tenantId,
@@ -122,41 +114,18 @@ public interface PermissionGrantPlanDomainService {
         List<RoleResourcePermission> updates,
         List<Long> removes,
         Set<PermissionGrantDomainService.GrantCheckKey> delegationKeys,
-        Set<Long> inlineRecycleCandidates,
-        List<PendingInlineCreate> inlineCreates,
-        List<PendingInlineUpdate> inlineUpdates,
-        Map<Long, String> syntheticConditionRefs,
         Map<Long, PermissionCondition> resolvedConditions
     ) {
 
-        /** 抽出INLINE物化后的保存形态（合成 ID 已全部替换为真实 ID）。 */
+        /** 保存形态。 */
         public PreparedGrantPlan toPrepared() {
-            return new PreparedGrantPlan(tenantId, roleId, creates, updates, removes,
-                delegationKeys, inlineRecycleCandidates);
+            return new PreparedGrantPlan(tenantId, roleId, creates, updates, removes, delegationKeys);
         }
 
         /** 空计划（T-ACCESS-174 预览纯读形态）：三个列表全空，无准备产物。 */
         public static PlannedGrantPlan empty(Long tenantId, Long roleId) {
             return new PlannedGrantPlan(tenantId, roleId, List.of(), List.of(), List.of(), List.of(),
-                java.util.Set.of(), java.util.Set.of(), List.of(), List.of(), java.util.Map.of(), java.util.Map.of());
+                Set.of(), Map.of());
         }
     }
-
-    /** create 轨待物化内联定义：permission 行的 conditionId 当前为合成 ID。 */
-    record PendingInlineCreate(
-        RoleResourcePermission permission,
-        ApplyGrantPlanReq.InlineConditionDef definition,
-        String requestItemRef
-    ) {}
-
-    /**
-     * update 轨待物化内联定义：就地编辑（现绑定 INLINE，1:1 保持同 id）或换绑新建（合成 ID）。
-     */
-    record PendingInlineUpdate(
-        RoleResourcePermission permission,
-        ApplyGrantPlanReq.InlineConditionDef definition,
-        String requestItemRef,
-        boolean inPlaceEdit,
-        PermissionCondition currentCondition
-    ) {}
 }

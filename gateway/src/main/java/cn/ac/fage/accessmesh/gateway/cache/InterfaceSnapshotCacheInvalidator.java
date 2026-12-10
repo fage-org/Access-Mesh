@@ -100,6 +100,7 @@ public class InterfaceSnapshotCacheInvalidator {
     /**
      * 清理本地快照缓存。
      * <ul>
+     *   <li>{@code tenantWide}：受影响面不可枚举（互斥规则变更），直接租户级安全清理</li>
      *   <li>仅 userIds 非空：按用户精确清理该用户全部服务快照（跟踪索引 + 在途注册表枚举）</li>
      *   <li>serviceCodes 非空或仅 roleIds 非空：租户级安全清理（代际递增 + evictAll）</li>
      * </ul>
@@ -110,6 +111,9 @@ public class InterfaceSnapshotCacheInvalidator {
     public long evict(PermInvalidateEvent event) {
         if (event == null || event.tenantId() == null) {
             return 0L;
+        }
+        if (event.tenantWide()) {
+            return evictTenantWide(event.tenantId());
         }
         Set<String> serviceCodes = normalizeStrings(event.serviceCodes());
         Set<Long> userIds = normalizeLongs(event.userIds());

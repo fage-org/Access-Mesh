@@ -91,10 +91,10 @@ class ExplicitClearFieldsPgIT {
 
     @Test
     void shouldPersistConditionDescriptionClear() {
-        jdbc.update("INSERT INTO permission_condition(tenant_id,code,name,condition_rules,description) "
-            + "VALUES (?, 'clear-condition', 'clear', '{\"logic\":\"AND\",\"items\":[]}', 'before')", TENANT);
+        jdbc.update("INSERT INTO permission_condition(tenant_id,code,name,expression,description) "
+            + "VALUES (?, 'clear-condition', 'clear', 'true', 'before')", TENANT);
         var result = conditions.updateCondition(TENANT,
-            new cn.ac.fage.accessmesh.access.rule.dto.req.ConditionUpdateReq("clear-condition", null, null, null, null, null, true),
+            new cn.ac.fage.accessmesh.access.rule.dto.req.ConditionUpdateReq("clear-condition", null, null, null, null, true),
             AccessRequestContext.getOperatorId());
         assertThat(result.description()).isNull();
         assertThat(jdbc.queryForObject("SELECT description FROM permission_condition WHERE tenant_id=? AND code=?",

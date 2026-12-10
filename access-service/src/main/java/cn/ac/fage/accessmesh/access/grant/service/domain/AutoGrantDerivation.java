@@ -24,25 +24,39 @@ import java.util.TreeMap;
  * 复用同一推导与精确去重核心；不读取缓存/数据库，不枚举完整路径，不持久化推导图。
  * </p>
  * <p>
- * 事实键 = (资源实体, 操作 ID, 条件身份)；条件身份是条件行 ID（null 表示无条件变体），
- * 不同 ID 相同表达式视为不同身份。触发判定用源操作的传递覆盖集合（蕴含边闭包，
- * T-ACCESS-172），目标操作沿用源事实条件直传；NULL 与带条件变体并存、不同操作不因覆盖压缩
- * （M2 定案）。编译图每条目标操作一行边，一条边只推导一个目标事实。
+ * 事实键 = (资源实体, 操作 ID, 条件身份)；条件身份二选一——公共条件行 ID，或授权行内联条件的
+ * 规范化哈希（T-ACCESS-175，与 {@code uk_role_resource_permission} 的 AUTO_DEP 去重口径一致），
+ * 两者皆空即无条件变体。触发判定用源操作的传递覆盖集合（蕴含边闭包，T-ACCESS-172），目标操作
+ * 沿用源事实条件直传；NULL 与带条件变体并存、不同操作不因覆盖压缩（M2 定案）。编译图每条目标
+ * 操作一行边，一条边只推导一个目标事实。
  * </p>
  */
 @Component
 public class AutoGrantDerivation {
 
-    /** 逻辑事实键（资源实体 + 操作 ID + 条件身份）；conditionId=null 表示无条件变体。 */
-    public record Fact(long resourceEntityId, long operationPermissionId, Long conditionId)
+    /**
+     * 逻辑事实键（资源实体 + 操作 ID + 条件身份）。conditionId 引用公共条件模板，
+     * inlineConditionHash 是授权行内联条件规范化文本的 SHA-256；两者互斥，皆空表示无条件变体。
+     */
+    public record Fact(long resourceEntityId, long operationPermissionId, Long conditionId, String inlineConditionHash)
         implements Comparable<Fact> {
+
+        /** 无内联条件的便捷形态（公共条件或无条件变体）。 */
+        public Fact(long resourceEntityId, long operationPermissionId, Long conditionId) {
+            this(resourceEntityId, operationPermissionId, conditionId, null);
+        }
+
         @Override
         public int compareTo(Fact other) {
             int byResource = Long.compare(resourceEntityId, other.resourceEntityId);
             if (byResource != 0) return byResource;
             int byOperation = Long.compare(operationPermissionId, other.operationPermissionId);
             if (byOperation != 0) return byOperation;
-            return Objects.compare(conditionId, other.conditionId, Comparator.nullsFirst(Comparator.naturalOrder()));
+            int byCondition = Objects.compare(conditionId, other.conditionId,
+                Comparator.nullsFirst(Comparator.naturalOrder()));
+            if (byCondition != 0) return byCondition;
+            return Objects.compare(inlineConditionHash, other.inlineConditionHash,
+                Comparator.nullsFirst(Comparator.naturalOrder()));
         }
     }
 
@@ -113,7 +127,8 @@ public class AutoGrantDerivation {
             for (DependencyEdge edge : graph.edgesBySource.getOrDefault(current.resourceEntityId(), List.of())) {
                 if (graph.pausedResourceIds.contains(edge.targetId())) continue;
                 if (!triggers(current, edge, resourceTypes, graph.catalogs)) continue;
-                Fact next = new Fact(edge.targetId(), edge.requiredOperationId(), current.conditionId());
+                Fact next = new Fact(edge.targetId(), edge.requiredOperationId(),
+                    current.conditionId(), current.inlineConditionHash());
                 predecessors.computeIfAbsent(next, key -> new LinkedHashSet<>()).add(current);
                 if (visited.add(next)) pending.offer(next);
             }

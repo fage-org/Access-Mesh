@@ -1,8 +1,8 @@
 ---
 doc_type: problems
 title: 待解决问题清单
-counter: Q-101           # 已分配最大问题号；分配后冻结，不复用不重排
-last_updated: 2026-12-09
+counter: Q-102           # 已分配最大问题号；分配后冻结，不复用不重排
+last_updated: 2026-12-10
 ---
 
 # 待解决问题清单（pending problems）
@@ -69,9 +69,9 @@ last_updated: 2026-12-09
 - **状态**：open
 - **登记**：2026-10-06
 - **来源**：[T-ACCESS-089](archive/2026-10-06/tasks/T-ACCESS-089.md) 已定范围：本次只评估，实际拆分进入路线图
-- **关联**：[工程基线](ops/engineering-baseline.md)；同类结论的任务：[T-PERM-119](archive/2026-12-04/tasks/T-PERM-119.md)（授权计划预检）、[T-PERM-120](archive/2026-12-04/tasks/T-PERM-120.md)（资源归属与引用的领域服务）、[T-ACCESS-171](tasks/T-ACCESS-171.md)（授权计划 `prepare` 拆为编排方法）
+- **关联**：[工程基线](ops/engineering-baseline.md)；同类结论的任务：[T-PERM-119](archive/2026-12-04/tasks/T-PERM-119.md)（授权计划预检）、[T-PERM-120](archive/2026-12-04/tasks/T-PERM-120.md)（资源归属与引用的领域服务）、[T-ACCESS-171](tasks/T-ACCESS-171.md)（授权计划 `prepare` 拆为编排方法）、[T-ACCESS-175](tasks/T-ACCESS-175.md)（授权计划 `prepare` 正式拆为四个内部组件类）
 
-**现象与证据**：资源管理、授权计划、用户管理和 OAuth2 服务聚合多个相关入口和校验步骤，改动定位与测试准备成本较高。职责盘点见[工程基线](ops/engineering-baseline.md)，不以文件行数直接推导拆分必要性。资源归属与引用的领域服务、授权计划的预检方法按同一口径评估（T-PERM-119、T-PERM-120）。
+**现象与证据**：资源管理、授权计划、用户管理和 OAuth2 服务聚合多个相关入口和校验步骤，改动定位与测试准备成本较高。职责盘点见[工程基线](ops/engineering-baseline.md)，不以文件行数直接推导拆分必要性。资源归属与引用的领域服务、授权计划的预检方法按同一口径评估（T-PERM-119、T-PERM-120）。授权计划服务的预检管线已随 T-ACCESS-175 拆为四个内部组件类，不再是待评估对象。
 
 **影响与边界**：现有功能有回归覆盖；尚无证据表明仅按行数拆分能改善事务边界或复用。不能为缩短文件把同一事务拆成分散编排。
 
@@ -185,6 +185,20 @@ last_updated: 2026-12-09
 **影响与边界**：① 审批人按页面判断角色范围会低估——上例中把「审计员」分配给新员工，以为只放开 service-a，实际连带 service-b；接口响应与页面显示不一致。② 用户申请角色前只能问管理员或按角色名称猜。
 
 **处理入口**：定案方案见[重构方案 §9.3](design/iam-architecture-refactoring-design.md#s9-3-role-and-self-perm-view)，实施编排纳入[重构分阶段计划](plans/iam-architecture-refactoring-plan.md)阶段四（授权页树外权限独立只读平铺区 + 按角色 `discoverable` 开关控制的独立基础角色只读目录且隐去 CEL 原文；同期阶段四另设独立任务落地「我的权限」自助查看页）。
+
+<a id="q-102"></a>
+## Q-102 内联条件随自动授权派生行逐行复制，角色授权快照与授权列表体积随行数线性增长
+
+- **状态**：open（2026-12-10 用户拍板：登记，上线前测一次；超阈值再做去重改造）
+- **登记**：2026-12-10
+- **来源**：T-ACCESS-175 外部评审（claude，2026-12-10）；[T-ACCESS-175](tasks/T-ACCESS-175.md)「非目标 / 遗留」
+- **关联**：[T-ACCESS-175](tasks/T-ACCESS-175.md)（内联条件收归授权行）；[自动授权设计 §6.4](design/dependency-auto-grant.md#64-diff撤销与条件回收)（派生行复制种子的内联表达式）
+
+**现象与证据**：内联条件是授权行上的表达式文本，自动授权派生时每条派生行各存一份。`AutoGrantFacts.isSeed`（`AutoGrantFacts.java:30`）判定种子时不看条件，带内联条件的 `MANUAL` 实例主授权同样是种子；`AutoGrantMaterializationDomainServiceImpl.toRow`（`:289`）把种子的表达式原文写进每一条派生行。读路径逐行带出：`RolePermEntry.inlineCondition`（`RolePermEntry.java:48`）进 `ROLE_PERM_SNAPSHOT` 缓存（`AccessCacheCatalog.java:81`，L2、TTL 10s，没有载荷大小上限），`role-resource-permission/list` 每个条目带 `inlineCondition`（`PermissionGrantAppServiceImpl.java:345`）。`EngineLimits.maxSnapshotBytes`（默认 245760）只约束准入快照，不约束这两个面。下列体积按代码推导，未实测。
+
+**影响与边界**：表达式短时增量有限。例：种子条件 `cidrMatch(request.ip, ["10.0.0.0/8"])` 规范化后 37 个字符，连同字段名每行约 60 字节；某角色有 1000 条带该条件的派生行时，快照与列表各多出约 60 KB，而公共条件引用每行只带约 20 字节的条件 ID。上限场景是接近 4096 字符上限的表达式配大量派生行（5000 行 × 4 KB ≈ 20 MB），会放大 Redis 往返、反序列化与列表响应体积。鉴权结果不受影响：同一表达式只编译一次（编译缓存按表达式文本复用）。产品尚未上线，没有实测数据，所以当前不构成缺陷。
+
+**设想方向（未定案）**：上线前在最大的依赖图上实测单角色 `ROLE_PERM_SNAPSHOT` 载荷字节数与 `role-resource-permission/list` 响应体积，定一个阈值。超过阈值时把载荷改成「条目只带 `inlineConditionHash`，表达式按哈希存一份映射」，派生行多的角色受益最大；不超阈值则维持现状。
 
 ## 已收敛（含合并索引；详情在关联问题/任务或历史来源）
 

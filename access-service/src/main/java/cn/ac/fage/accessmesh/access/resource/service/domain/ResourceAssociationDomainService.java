@@ -23,7 +23,6 @@ public interface ResourceAssociationDomainService {
     Map<ResourceKeyReq, ResourceAssociationPublication.Plan> preparePublications(Long tenantId, String sourceService,
         List<ResourceAssociationPublication.Input> inputs);
     void applyPublication(Long tenantId, Long resourceId, ResourceAssociationPublication.Plan plan, Long actorId);
-    void finishPublications(Long tenantId, Collection<ResourceAssociationPublication.Plan> plans);
     record CandidateScope(Long primaryId, TypeDefinition type, Mode mode) {}
     record OwnerView(Mode mode, ResourceEntity owner, String ownerTypeCode) {
         public static final OwnerView NONE = new OwnerView(Mode.NONE, null, null);

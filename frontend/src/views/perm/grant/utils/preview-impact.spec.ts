@@ -42,6 +42,7 @@ const noneFact = {
     kind: "NONE",
     conditionId: null,
     conditionCode: null,
+    inlineConditionHash: null,
     requestItemRef: null
   }
 } as const;
@@ -53,6 +54,7 @@ describe("conditionLabel（条件身份展示）", () => {
         kind: "NONE",
         conditionId: null,
         conditionCode: null,
+        inlineConditionHash: null,
         requestItemRef: null
       })
     ).toBe("无条件");
@@ -64,20 +66,31 @@ describe("conditionLabel（条件身份展示）", () => {
         kind: "EXISTING",
         conditionId: 42,
         conditionCode: "workday",
+        inlineConditionHash: null,
         requestItemRef: null
       })
     ).toBe("条件 workday");
   });
 
-  it("PREVIEW_INLINE → 新内联（请求条目位置，不合并同表达式）", () => {
+  it("INLINE → 新内联（请求条目位置）/ 已持久化内联（hash 短前缀，T-ACCESS-175）", () => {
     expect(
       conditionLabel({
-        kind: "PREVIEW_INLINE",
+        kind: "INLINE",
         conditionId: null,
         conditionCode: null,
+        inlineConditionHash: "a".repeat(64),
         requestItemRef: "creates[0]"
       })
     ).toBe("新内联条件（creates[0]）");
+    expect(
+      conditionLabel({
+        kind: "INLINE",
+        conditionId: null,
+        conditionCode: null,
+        inlineConditionHash: "b".repeat(64),
+        requestItemRef: null
+      })
+    ).toBe("内联条件 bbbbbbbb");
   });
 });
 

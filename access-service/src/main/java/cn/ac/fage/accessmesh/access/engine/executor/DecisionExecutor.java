@@ -13,8 +13,10 @@ import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
 import cn.ac.fage.accessmesh.access.engine.kernel.OperationCatalog;
 import cn.ac.fage.accessmesh.access.engine.kernel.OperationDefinition;
 import cn.ac.fage.accessmesh.access.engine.kernel.ParentRequirement;
+import cn.ac.fage.accessmesh.access.engine.kernel.PolicyEvaluator;
 import cn.ac.fage.accessmesh.access.engine.kernel.QueryEngineMetrics.SelectionKind;
 import cn.ac.fage.accessmesh.access.engine.kernel.QueryEngineMetrics.StageOutcome;
+import cn.ac.fage.accessmesh.access.engine.kernel.ResourceContext;
 import cn.ac.fage.accessmesh.access.engine.kernel.RunContext;
 import cn.ac.fage.accessmesh.access.engine.kernel.RunContext.AuthorizationStage;
 import cn.ac.fage.accessmesh.access.engine.kernel.Stage;
@@ -26,6 +28,7 @@ import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveRequest;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationRuntime.Context;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -153,10 +156,39 @@ public final class DecisionExecutor {
 
     // ===== 操作解析与关联核验 =====
 
-    /** 已解析的目标操作：资源类型 + 能命中它的授权操作 ID 集合（含自身，按蕴含边闭包展开）。 */
-    private record ResolvedOperation(int type, Set<Long> operationIds) {
+    /** 已解析的目标操作：资源类型、类型码 + 能命中它的授权操作 ID 集合（含自身，按蕴含边闭包展开）。 */
+    private record ResolvedOperation(int type, String typeCode, Set<Long> operationIds) {
         ResolvedOperation { operationIds = Set.copyOf(operationIds); }
     }
+
+    /**
+     * 候选配对子句及其被访问资源（条件 {@code resource.*} 的绑定来源，T-ACCESS-175）。
+     *
+     * @param clause   候选配对
+     * @param typeCode 被访问资源的类型码（子句操作所属类型）
+     * @param code     业务编码定位的子句直接给出；实体 ID 定位的子句由 {@code entityId} 延后解析
+     * @param entityId 实体 ID 定位的子句的被访问实体；其余为 null
+     */
+    private record ScopedClause(Clause clause, String typeCode, String code, Long entityId) {
+        AccessedResource accessed() {
+            return new AccessedResource(typeCode, code, entityId);
+        }
+    }
+
+    /** 一个被访问资源：同一目标内同资源的子句归为一组，共用一个条件求值上下文。 */
+    private record AccessedResource(String typeCode, String code, Long entityId) {
+        /** 类型级目标没有具体资源（编码与实体皆空）：只绑定类型码，{@code resource.code} 留空。 */
+        ResourceContext resource(Map<Long, String> codesByEntity) {
+            if (code != null) {
+                return new ResourceContext(typeCode, code);
+            }
+            String resolved = entityId == null ? null : codesByEntity.get(entityId);
+            return new ResourceContext(typeCode, resolved);
+        }
+    }
+
+    /** 一个被访问资源分组完成父绑定后的原始候选。 */
+    private record GroupRaw(AccessedResource accessed, List<GrantFact> raw) {}
 
     /** 覆盖关系与准入口径一致：复用请求内新鲜操作目录，覆盖目标操作的操作 ID 集合按蕴含边闭包展开。 */
     private Map<TypeOperation, ResolvedOperation> prepareOperations(RunContext run, List<DecisionTarget> targets) {
@@ -171,7 +203,7 @@ public final class DecisionExecutor {
             OperationCatalog catalog = catalogs.get(target.resourceType());
             Set<Long> operationIds = catalog == null ? Set.of() : catalog.covering(target.id());
             if (!operationIds.isEmpty()) {
-                resolved.put(key, new ResolvedOperation(target.resourceType(), operationIds));
+                resolved.put(key, new ResolvedOperation(target.resourceType(), key.resourceTypeCode(), operationIds));
             }
         });
         return Collections.unmodifiableMap(resolved);
@@ -244,11 +276,21 @@ public final class DecisionExecutor {
     private void processTypeGrantStage(RunContext run, DecisionCore core, List<DecisionTarget> targets,
                                        Map<TypeOperation, ResolvedOperation> operations,
                                        AssociationTargets association, Map<DecisionTarget, Evaluation> evaluations) {
-        Map<DecisionTarget, List<Clause>> clauses = new LinkedHashMap<>();
+        // 类型级阶段：整类授权作用于被访问目标；若目标已携带具体实例（ByCode / ByEntityId），
+        // 同步带入 ScopedClause，使整类授权上的 resource.code 条件可正确求值；
+        // 无条件整类授权在 codesByEntity() 中不触发资源表读取，保持零 DB 开销。
+        Map<DecisionTarget, List<ScopedClause>> clauses = new LinkedHashMap<>();
         targets.forEach(target -> clauses.put(target, target.clauses().stream()
             .filter(clause -> !association.excluded(target).contains(clause))
-            .map(TargetClause::operation).map(operations::get).filter(Objects::nonNull)
-            .map(op -> new Clause(op.type(), op.operationIds(), Set.of())).toList()));
+            .map(clause -> {
+                ResolvedOperation op = operations.get(clause.operation());
+                if (op == null) return null;
+                String code = clause.resource() instanceof ByCode byCode ? byCode.code() : null;
+                Long entityId = clause.resource() instanceof ByEntityId byEntity ? byEntity.entityId() : null;
+                return new ScopedClause(new Clause(op.type(), op.operationIds(), Set.of()),
+                    op.typeCode(), code, entityId);
+            })
+            .filter(Objects::nonNull).toList()));
         evaluateStage(run, core, Stage.TYPE_GRANT, clauses,
             facts.scopeGrants(run, operationIds(clauses)), evaluations);
     }
@@ -286,10 +328,10 @@ public final class DecisionExecutor {
         Map<ParentRequirement, Map<Long, Set<Long>>> relatedClosures = new LinkedHashMap<>();
         relatedTargets.forEach((parent, ids) -> relatedClosures.put(parent,
             associations.ancestorClosures(run, association.contexts().get(parent), ids)));
-        Map<DecisionTarget, List<Clause>> clauses = new LinkedHashMap<>();
+        Map<DecisionTarget, List<ScopedClause>> clauses = new LinkedHashMap<>();
         Set<Long> allEntities = new LinkedHashSet<>();
         items.forEach(target -> {
-            List<Clause> resolved = new ArrayList<>();
+            List<ScopedClause> resolved = new ArrayList<>();
             for (TargetClause clause : target.clauses()) {
                 if (association.excluded(target).contains(clause)) continue;
                 Long id = resolvedTargets.get(clause);
@@ -300,7 +342,10 @@ public final class DecisionExecutor {
                     ? relatedClosures.getOrDefault(target.parentContext(), Map.of()) : closures;
                 Set<Long> closure = target.inheritAncestors()
                     ? applicableClosures.getOrDefault(id, Set.of()) : Set.of(id);
-                resolved.add(new Clause(op.type(), op.operationIds(), closure));
+                // 被访问资源 = 子句自己定位的资源（祖先链只提供授权来源，不改变被访问资源）
+                resolved.add(new ScopedClause(new Clause(op.type(), op.operationIds(), closure), op.typeCode(),
+                    clause.resource() instanceof ByCode code ? code.code() : null,
+                    clause.resource() instanceof ByEntityId ? id : null));
                 allEntities.addAll(closure);
             }
             clauses.put(target, List.copyOf(resolved));
@@ -312,32 +357,75 @@ public final class DecisionExecutor {
     /**
      * 一个阶段：从同一次装载的超集里按配对还原各目标的候选，关系适用性过滤与父绑定后，
      * 全部目标共用一次条件规则装载，再逐目标求值。
+     * <p>
+     * 目标内按被访问资源分组（条件里的 {@code resource.*} 取该组的被访问资源）：
+     * 分组候选的并集与整目标候选一致，整类授权行可同时落在多个组里，任一组通过即保留。
+     * </p>
      */
     private void evaluateStage(RunContext run, DecisionCore core, Stage stage,
-                               Map<DecisionTarget, List<Clause>> clauses, List<GrantFact> loaded,
+                               Map<DecisionTarget, List<ScopedClause>> scoped, List<GrantFact> loaded,
                                Map<DecisionTarget, Evaluation> evaluations) {
+        Map<DecisionTarget, List<Clause>> clauses = new LinkedHashMap<>();
+        scoped.forEach((target, values) ->
+            clauses.put(target, values.stream().map(ScopedClause::clause).toList()));
         DecisionCore.StageCandidates candidates = new DecisionCore.StageCandidates(stage, loaded,
             kernel.candidateIndexEnabled(), clauses.values());
-        Map<DecisionTarget, List<GrantFact>> selectedByTarget = new LinkedHashMap<>();
+        Map<DecisionTarget, Map<AccessedResource, List<ScopedClause>>> groupsByTarget = new LinkedHashMap<>();
         Map<ParentRequirement, List<GrantFact>> preloadByParent = new LinkedHashMap<>();
-        clauses.forEach((target, paired) -> {
-            List<GrantFact> selected = candidates.select(paired);
-            selectedByTarget.put(target, selected);
-            if (target.parentContext() != null && !selected.isEmpty()) {
-                preloadByParent.computeIfAbsent(target.parentContext(), ignored -> new ArrayList<>()).addAll(selected);
+        scoped.forEach((target, values) -> {
+            Map<AccessedResource, List<ScopedClause>> groups = new LinkedHashMap<>();
+            values.forEach(value -> groups.computeIfAbsent(value.accessed(), ignored -> new ArrayList<>()).add(value));
+            groupsByTarget.put(target, groups);
+            if (target.parentContext() != null) {
+                List<GrantFact> selected = candidates.select(clauses.get(target));
+                if (!selected.isEmpty()) {
+                    preloadByParent.computeIfAbsent(target.parentContext(), ignored -> new ArrayList<>()).addAll(selected);
+                }
             }
         });
         // 按主资源上下文一次合批预热关联资源，后续逐目标 filter 全部命中请求内记忆（零 N+1）
         preloadByParent.forEach((parent, factsList) -> associations.preload(run, parent, factsList));
-        Map<DecisionTarget, List<GrantFact>> rawByTarget = new LinkedHashMap<>();
-        selectedByTarget.forEach((target, selected) -> {
-            List<GrantFact> applicable = target.parentContext() == null ? selected
-                : associations.filter(run, target.parentContext(), selected);
-            rawByTarget.put(target, evaluations.get(target).prepare(stage, selected, applicable,
-                requirement -> core.parent(requirement, decisionPools(run))));
+        Map<DecisionTarget, List<GroupRaw>> prepared = new LinkedHashMap<>();
+        scoped.forEach((target, values) -> {
+            Evaluation evaluation = evaluations.get(target);
+            List<GroupRaw> preparedGroups = new ArrayList<>();
+            groupsByTarget.get(target).forEach((accessed, groupClauses) -> {
+                List<GrantFact> groupSelected = candidates.select(
+                    groupClauses.stream().map(ScopedClause::clause).toList());
+                List<GrantFact> groupApplicable = target.parentContext() == null ? groupSelected
+                    : associations.filter(run, target.parentContext(), groupSelected);
+                preparedGroups.add(new GroupRaw(accessed, evaluation.prepare(stage, groupSelected, groupApplicable,
+                    requirement -> core.parent(requirement, decisionPools(run)))));
+            });
+            prepared.put(target, preparedGroups);
         });
-        core.preload(rawByTarget.values());
-        rawByTarget.forEach((target, raw) -> evaluations.get(target).commit(stage, raw));
+        Map<Long, String> codesByEntity = codesByEntity(run, prepared.values());
+        Map<DecisionTarget, List<PolicyEvaluator.ScopedFacts>> rawByTarget = new LinkedHashMap<>();
+        prepared.forEach((target, preparedGroups) -> rawByTarget.put(target, preparedGroups.stream()
+            .map(group -> new PolicyEvaluator.ScopedFacts(group.accessed().resource(codesByEntity), group.raw()))
+            .toList()));
+        core.preload(rawByTarget.values().stream().flatMap(List::stream)
+            .map(PolicyEvaluator.ScopedFacts::raw).toList());
+        rawByTarget.forEach((target, groups) -> evaluations.get(target).commitScoped(stage, groups));
+    }
+
+    /**
+     * 实体 ID 定位的主资源业务编码：仅当该资源的候选里出现条件（需要绑定 {@code resource.code}）时
+     * 才批量读取，一次读全；没有需要绑定的候选时零读取。
+     */
+    private Map<Long, String> codesByEntity(RunContext run, Collection<List<GroupRaw>> preparedTargets) {
+        Set<Long> needed = new LinkedHashSet<>();
+        preparedTargets.forEach(groups -> groups.forEach(group -> {
+            if (group.accessed().entityId() != null && group.raw().stream().anyMatch(GrantFact::hasCondition)) {
+                needed.add(group.accessed().entityId());
+            }
+        }));
+        if (needed.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> codes = new LinkedHashMap<>();
+        facts.resourceDescriptions(run, needed).forEach((id, description) -> codes.put(id, description.code()));
+        return codes;
     }
 
     /** 点查的主授权来源：按「角色 × 操作 ID × 资源实体」精确查库，不读整份授权清单。 */
@@ -348,10 +436,11 @@ public final class DecisionExecutor {
     }
 
     /** 同请求各子句按资源类型合并覆盖操作 ID 集合（一次装载全部类型的候选行）。 */
-    private static Map<Integer, Set<Long>> operationIds(Map<DecisionTarget, List<Clause>> clauses) {
+    private static Map<Integer, Set<Long>> operationIds(Map<DecisionTarget, List<ScopedClause>> clauses) {
         Map<Integer, Set<Long>> operationIds = new LinkedHashMap<>();
-        clauses.values().forEach(values -> values.forEach(clause ->
-            operationIds.computeIfAbsent(clause.type(), ignored -> new LinkedHashSet<>()).addAll(clause.operationIds())));
+        clauses.values().forEach(values -> values.forEach(scoped ->
+            operationIds.computeIfAbsent(scoped.clause().type(), ignored -> new LinkedHashSet<>())
+                .addAll(scoped.clause().operationIds())));
         return operationIds;
     }
 

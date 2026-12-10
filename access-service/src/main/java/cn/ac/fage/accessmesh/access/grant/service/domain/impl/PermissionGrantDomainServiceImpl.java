@@ -121,7 +121,7 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
      * 授权事实一次经范围与资源执行器按原始行读取（配置面口径：不评估条件与条目互斥——
      * 转授资格看原始授权行；读取来源固定直查数据库），本方法内存完成
      * canGrant 领域判定：批量解析资源实体ID → 逐键匹配授权条目（位覆盖 covers）→
-     * canGrant=true 且 conditionId=null（20041 同源：条件权限不可转授）。
+     * canGrant=true 且不带条件（公共或内联；20041 同源：条件权限不可转授）。
      * 主体必须是权限域投影主体（{@code abstract_user.id}），禁止直接传 admin 域
      * （T-ORG-001 统一后操作者 ID 即主体 ID，无转换层）。
      * </p>
@@ -312,10 +312,21 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
 
     @Override
     public void validateGrantAttributes(RoleResourcePermission permission) {
-        if (permission != null && permission.getConditionId() != null
+        if (permission == null) {
+            return;
+        }
+        // 带条件（公共或内联，T-ACCESS-175）的主权限不可转授（20041，与库表 CHECK 同口径）
+        if ((permission.getConditionId() != null || permission.getInlineCondition() != null)
             && Boolean.TRUE.equals(permission.getCanGrant())) {
             throw new BizException(AccessErrorCode.CONDITIONAL_PERMISSION_CANNOT_DELEGATE.getCode(),
                 AccessErrorCode.CONDITIONAL_PERMISSION_CANNOT_DELEGATE.getMessage());
+        }
+        // 内联条件三列同生同灭（与库表 CHECK 同口径）：只给了表达式而缺哈希/可下发位属装配缺陷
+        if ((permission.getConditionId() != null && permission.getInlineCondition() != null)
+            || (permission.getInlineCondition() != null
+                && (permission.getInlineConditionHash() == null || permission.getInlineGatewayEvaluable() == null))) {
+            throw new BizException(AccessErrorCode.VALIDATION_FAILED.getCode(),
+                "授权行的条件绑定不自洽：公共条件与内联条件二选一，内联条件须同时带规范化哈希与可下发位");
         }
     }
 
@@ -375,7 +386,7 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
         }
 
         for (GrantFact perm : matchingPerms) {
-            if (Boolean.TRUE.equals(perm.canGrant()) && perm.conditionId() == null) {
+            if (Boolean.TRUE.equals(perm.canGrant()) && !perm.hasCondition()) {
                 if (key.scopeAll() && !Boolean.TRUE.equals(perm.scopeAll())) {
                     continue;
                 }

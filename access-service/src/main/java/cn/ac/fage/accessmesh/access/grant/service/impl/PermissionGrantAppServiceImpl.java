@@ -133,7 +133,7 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
         }
         // 授权版本乐观并发控制（T-ACCESS-171）：条件递增在 RESOURCE_ENTITY 锁内、角色有效性复核之后、
         // 读取任何授权事实之前执行——期望版本与当前版本不一致即他人已提交变更，整批拒绝并回滚；
-        // 先于 prevalidate，陈旧授权页不触发任何校验副作用（如内联条件物化）
+        // 先于 prevalidate，陈旧授权页不触发后续校验与行装载
         roleGrantVersionDomainService.incrementIfCurrent(tenantId, roleId, req.expectedGrantVersion());
         PermissionGrantPlanDomainService.PreparedGrantPlan prepared =
             permissionGrantPlanDomainService.prevalidate(
@@ -141,9 +141,8 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
 
         permissionGrantPlanDomainService.apply(prepared);
         // 显式授权授/撤/改条件触发面（§7）：同事务完整重算该角色 AUTO_DEP 并 diff 落库。
-        // INLINE 候选传入物化统一回收：apply 内 T-PERM-048 既有回收先行（AUTO_DEP 派生引用
-        // 仍在时被引用计数挡住，安全），物化重算释放派生引用后此处按引用归零补回收（幂等）
-        autoGrantMaterializationDomainService.recompute(tenantId, Set.of(roleId), prepared.inlineRecycleCandidates());
+        // 内联条件随授权行存储：被删/换绑行的内联条件随行消亡，不做孤儿条件回收（T-ACCESS-175）
+        autoGrantMaterializationDomainService.recompute(tenantId, Set.of(roleId));
         PermissionChangeContext.markRoles(tenantId, roleId);
 
         List<RoleResourcePermission> allPermissions = rolePermMapper
@@ -307,7 +306,7 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
             .filter(java.util.Objects::nonNull)
             .collect(java.util.stream.Collectors.toSet());
         Map<Long, PermissionCondition> conditionMap = conditionIds.isEmpty() ? Map.of() :
-            conditionDomainService.selectValidConditionsByIdsNoTenant(conditionIds).stream()
+            conditionDomainService.selectValidConditionsByIds(tenantId, conditionIds).stream()
                 .collect(java.util.stream.Collectors.toMap(PermissionCondition::getId, Function.identity()));
 
         // 批量解析资源类型编码（避免N+1）
@@ -342,7 +341,8 @@ public class PermissionGrantAppServiceImpl implements PermissionGrantAppService 
                 perm.getDependOn(),
                 perm.getGrantSource() == null ? GrantSource.MANUAL.getValue() : perm.getGrantSource(),
                 perm.getCreatedAt(),
-                childCountByParentId.getOrDefault(perm.getId(), 0L)
+                childCountByParentId.getOrDefault(perm.getId(), 0L),
+                perm.getInlineCondition()
             );
         }).toList();
     }

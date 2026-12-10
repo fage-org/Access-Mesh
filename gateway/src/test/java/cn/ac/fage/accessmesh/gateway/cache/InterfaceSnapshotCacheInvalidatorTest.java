@@ -107,6 +107,35 @@ class InterfaceSnapshotCacheInvalidatorTest {
         assertThat(cacheService.get(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID, identifier(20L, "example-service"))).isNull();
     }
 
+    /** T-ACCESS-175：互斥规则变更的租户级事件三个集合皆空，仍须整租户清理（不得按空载荷 no-op）。 */
+    @Test
+    void evictTenantWide_shouldEvictWholeTenantEvenWhenPayloadSetsAreEmpty() {
+        putSnapshot(TENANT_ID, 10L, "example-service");
+        putSnapshot(TENANT_ID, 20L, "order-service");
+        putSnapshot(OTHER_TENANT_ID, 10L, "example-service");
+
+        long evicted = invalidator.evict(new PermInvalidateEvent(TENANT_ID, Set.of(), Set.of(), Set.of(), true));
+
+        assertThat(evicted).isEqualTo(-1L);
+        assertThat(cacheService.get(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID, identifier(10L, "example-service"))).isNull();
+        assertThat(cacheService.get(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID, identifier(20L, "order-service"))).isNull();
+        // 其他租户不受影响
+        assertThat(cacheService.get(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, OTHER_TENANT_ID, identifier(10L, "example-service"))).isNotNull();
+    }
+
+    /** T-ACCESS-175：tenantWide 优先于集合载荷——即便带了 userIds 也整租户清理，不退化为用户级精确清理。 */
+    @Test
+    void evictTenantWide_shouldTakePrecedenceOverUserLevelPayload() {
+        putSnapshot(TENANT_ID, 10L, "example-service");
+        putSnapshot(TENANT_ID, 20L, "example-service");
+
+        long evicted = invalidator.evict(new PermInvalidateEvent(TENANT_ID, Set.of(), Set.of(10L), Set.of(), true));
+
+        assertThat(evicted).isEqualTo(-1L);
+        assertThat(cacheService.get(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID, identifier(10L, "example-service"))).isNull();
+        assertThat(cacheService.get(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID, identifier(20L, "example-service"))).isNull();
+    }
+
     @Test
     void evictWithEmptyPayload_shouldNoop() {
         putSnapshot(TENANT_ID, 10L, "example-service");

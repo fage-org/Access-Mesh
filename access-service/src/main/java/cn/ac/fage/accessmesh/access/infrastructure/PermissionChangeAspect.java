@@ -42,6 +42,9 @@ public class PermissionChangeAspect {
 
     private static final Logger log = LoggerFactory.getLogger(PermissionChangeAspect.class);
 
+    /** ROLE_MUTEX_RULE 的租户级单键（整租户规则集一个条目）。 */
+    private static final String ROLE_MUTEX_RULE_KEY = "all";
+
     private final SubjectDomainService subjectDomainService;
     private final CacheService cacheService;
     private final PermInvalidationPublisher publisher;
@@ -158,10 +161,9 @@ public class PermissionChangeAspect {
             // 租户级目录清除保证权限回收/组织树变更后旧范围不继续暴露。
             // 旧命名空间 evict-only 别名已删除（Q-006 过渡窗口关闭，T-ACCESS-054）
             cacheService.evictAll(AccessCacheCatalog.ORG_VISIBILITY, tenantId);
-            // 4.6 markConditions 通道统一反查（T-ACCESS-060，N19）：条件规则/启停/删除改变准入快照
-            // 内联 conditionRules 与候选分支内容——按「引用条件的授权类型→该类型所需操作→映射服务」
-            // 安全超集反查并并入 serviceCodes 广播（不沿旧授权资源=API 资源联接，管理页/内联/回收
-            // 全部经 markConditions 自动覆盖）。afterCommit 反查读已提交数据；反查失败仅损失
+            // 4.6 markConditions 通道统一反查（T-ACCESS-060，N19）：公共条件的表达式/启停/删除改变
+            // 准入候选的在线判定结论——按「引用条件的授权类型→该类型所需操作→映射服务」安全超集
+            // 反查并并入 serviceCodes 广播（不沿旧授权资源=API 资源联接）。afterCommit 反查读已提交数据；反查失败仅损失
             // 条件服务并入（网关快照 TTL 兜底），不得阻断本 flush 其余失效与广播
             if (!conditionIds.isEmpty()) {
                 try {
@@ -176,8 +178,17 @@ public class PermissionChangeAspect {
                         + "(tenantId={}, conditionIds={}): {}", tenantId, conditionIds, e.getMessage());
                 }
             }
+            // 4.7 互斥规则变更（T-ACCESS-175）：ROLE_MUTEX_RULE 是租户级单键（"all"），即时失效；
+            //     受影响的用户/服务集合不可枚举，网关按租户级清理（见下方 tenantWide 广播）
+            if (acc.conflictRulesChanged()) {
+                cacheService.evict(AccessCacheCatalog.ROLE_MUTEX_RULE, tenantId, ROLE_MUTEX_RULE_KEY);
+            }
             // 5. 广播失效事件（含 serviceCodes：API mapping/资源/sync 变更触发 Gateway 清本地快照，T-PERM-006 实现）
-            publisher.publish(tenantId, roleIds, userIds, serviceCodes);
+            if (acc.conflictRulesChanged()) {
+                publisher.publish(tenantId, roleIds, userIds, serviceCodes, true);
+            } else {
+                publisher.publish(tenantId, roleIds, userIds, serviceCodes);
+            }
         } catch (Exception e) {
             // flush 失败不抛异常（事务已提交）；靠 TTL 兜底最终一致
             log.error("PermissionChange flush failed (tenantId={}): {}", tenantId, e.getMessage(), e);

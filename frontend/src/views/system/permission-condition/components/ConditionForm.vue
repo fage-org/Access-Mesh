@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { ref, reactive, computed, watch } from "vue";
+import { ref, reactive, computed, watch, onBeforeUnmount } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
 import { type ConditionResp } from "@/api/permission-condition";
-import { ReConditionEditor } from "@/components/ReConditionEditor";
+import {
+  CEL_EXPRESSION_MAX_LENGTH,
+  CEL_VARIABLE_HINT
+} from "@/utils/cel-condition";
+import { useExpressionCheck } from "@/utils/cel-condition-check";
 import {
   createEmptyConditionForm,
-  parseRules,
   type ConditionFormData
 } from "../utils/types";
 
@@ -19,9 +22,11 @@ const props = defineProps<{
 
 const formData = reactive<ConditionFormData>({ ...createEmptyConditionForm() });
 const formRef = ref<FormInstance>();
-const editorRef = ref<InstanceType<typeof ReConditionEditor>>();
 
 const isEdit = computed(() => props.mode === "edit");
+
+// T-ACCESS-175：CEL 表达式经 check-expression 防抖校验（服务端权威；20031 仅保存时兜底）
+const expressionCheck = useExpressionCheck();
 
 const rules = computed<FormRules>(() => ({
   code: [
@@ -36,34 +41,34 @@ const rules = computed<FormRules>(() => ({
   name: [
     { required: true, message: "请输入条件名称", trigger: "blur" },
     { max: 128, message: "最长 128 字符", trigger: "blur" }
+  ],
+  expression: [
+    { required: true, message: "请输入条件表达式", trigger: "blur" },
+    {
+      max: CEL_EXPRESSION_MAX_LENGTH,
+      message: "最长 4096 字符",
+      trigger: "blur"
+    }
   ]
 }));
 
 function initFormData() {
   if (props.mode === "edit" && props.initialData) {
-    const parsed = parseRules(props.initialData.conditionRules);
     Object.assign(formData, {
       code: props.initialData.code,
       name: props.initialData.name,
       enabled: props.initialData.enabled,
-      gatewayEvaluable: props.initialData.gatewayEvaluable,
       description: props.initialData.description ?? "",
-      rules: parsed
+      expression: props.initialData.expression
     });
   } else {
     Object.assign(formData, createEmptyConditionForm());
   }
+  expressionCheck.reset();
 }
 
 function getFormData(): ConditionFormData {
-  return {
-    code: formData.code,
-    name: formData.name,
-    enabled: formData.enabled,
-    gatewayEvaluable: formData.gatewayEvaluable,
-    description: formData.description,
-    rules: JSON.parse(JSON.stringify(formData.rules))
-  };
+  return { ...formData };
 }
 
 async function validate(): Promise<boolean> {
@@ -73,11 +78,13 @@ async function validate(): Promise<boolean> {
   } catch {
     return false;
   }
-  // 规则完整性 + gateway 可下发预校验委托给 ReConditionEditor
-  if (!editorRef.value || !editorRef.value.validate()) {
-    return false;
-  }
-  return true;
+  // CEL 表达式合法性以服务端 check-expression 为准（T-ACCESS-175）：
+  // 空串由必填规则拦截；非空但最近一次校验未通过/未落地时同步补校验，失败阻断提交
+  if (!formData.expression.trim()) return false;
+  const ok = await expressionCheck.ensureChecked(formData.expression);
+  // 校验端点不可用（网络异常）：不以前端校验阻断，
+  // 合法性由后端保存校验（20031）兜底
+  return ok || expressionCheck.unavailable.value;
 }
 
 watch(
@@ -85,6 +92,10 @@ watch(
   () => initFormData(),
   { immediate: true }
 );
+
+onBeforeUnmount(() => {
+  expressionCheck.reset();
+});
 
 defineExpose({ validate, getFormData });
 </script>
@@ -129,9 +140,18 @@ defineExpose({ validate, getFormData });
     </el-form-item>
 
     <el-form-item label="Gateway 评估">
-      <el-switch v-model="formData.gatewayEvaluable" />
+      <!-- T-ACCESS-175：gatewayEvaluable 由服务端按表达式引用的变量派生，表单只读展示 -->
+      <el-tag
+        v-if="isEdit && initialData"
+        :type="initialData.gatewayEvaluable ? 'warning' : 'info'"
+        size="small"
+        effect="plain"
+      >
+        {{ initialData.gatewayEvaluable ? "可下发" : "实时鉴权" }}
+      </el-tag>
       <span class="form-tip">
-        开启后规则随接口快照下发 Gateway 本地重评（T-PERM-017）
+        由服务端按表达式引用的变量自动判定（仅引用 request.* 可下发 Gateway
+        评估），保存后更新
       </span>
     </el-form-item>
 
@@ -145,12 +165,30 @@ defineExpose({ validate, getFormData });
       />
     </el-form-item>
 
-    <el-form-item label="条件规则" required>
-      <ReConditionEditor
-        ref="editorRef"
-        v-model="formData.rules"
-        :gateway-evaluable="formData.gatewayEvaluable"
-      />
+    <el-form-item label="条件表达式" prop="expression" required>
+      <div class="expression-editor">
+        <el-input
+          v-model="formData.expression"
+          type="textarea"
+          :rows="4"
+          :maxlength="CEL_EXPRESSION_MAX_LENGTH"
+          show-word-limit
+          placeholder="CEL 表达式，如 request.hour >= 9 && request.hour < 18"
+          class="expression-input"
+          @update:model-value="expressionCheck.scheduleCheck"
+        />
+        <div
+          v-if="expressionCheck.error.value"
+          class="expression-error"
+          role="alert"
+        >
+          {{ expressionCheck.error.value }}
+        </div>
+        <div v-else-if="expressionCheck.checking.value" class="expression-tip">
+          表达式校验中…
+        </div>
+        <pre class="cel-hint">{{ CEL_VARIABLE_HINT }}</pre>
+      </div>
     </el-form-item>
   </el-form>
 </template>
@@ -170,5 +208,34 @@ defineExpose({ validate, getFormData });
   margin-left: var(--space-2);
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+.expression-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+}
+
+.expression-error {
+  font-size: 12px;
+  color: var(--el-color-danger);
+}
+
+.expression-tip {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.cel-hint {
+  padding: var(--space-2);
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  white-space: pre-wrap;
+  background: var(--el-fill-color-lighter);
+  border-radius: var(--radius-md);
 }
 </style>

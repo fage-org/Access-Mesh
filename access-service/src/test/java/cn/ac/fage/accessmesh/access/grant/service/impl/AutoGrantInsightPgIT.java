@@ -57,7 +57,7 @@ import static org.mockito.Mockito.doReturn;
  * T-PERM-073 按需来源解释、授撤影响预览与声明诊断验收（真实 PG/Redis + 真实链路）。
  * <p>
  * 覆盖契约 §12.3.1（explain 共享 DAG/截断/漂移/声明引用/门禁/目标解析）、§11.4.1
- * （preview added/removed/retained + PREVIEW_INLINE 临时身份 + 只读零残留 + 漂移标识 +
+ * （preview added/removed/retained + INLINE 内联条件哈希身份 + 只读零残留 + 漂移标识 +
  * 保存同源门禁）、§12.3（declaration-status 拒绝原因与发布状态）与设计 §13（对账只读
  * 发现：desired/actual 漂移与声明↔编译边一致）。物化事实行由 072 PgIT 锁定，此处断言
  * 解释/预览/对账输出。
@@ -250,6 +250,10 @@ class AutoGrantInsightPgIT {
         assertThatThrownBy(() -> explain(f, target(f, "a", "VIEW", 999999999L)))
             .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
             .extracting("errorCode").isEqualTo(20006);
+        // 公共条件 ID 与内联条件哈希只能二选一 → 20027
+        assertThatThrownBy(() -> explain(f, new AutoGrantExplainReq.Target(f.code(), "a", "default", "VIEW", 1L, "a".repeat(64))))
+            .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
+            .extracting("errorCode").isEqualTo(20027);
     }
 
     // ========== preview：授撤影响 ==========
@@ -308,8 +312,10 @@ class AutoGrantInsightPgIT {
         assertThat(resp.retained()).isEmpty();
     }
 
-    @Test void shouldPreviewAddedFactWithPreviewInlineIdentity() {
+    @Test void shouldPreviewAddedFactWithInlineHashIdentity() {
         Fixture f = fixture();
+        long conditionsBefore = conditionRows();
+        long grantsBefore = grantRows(f);
         publish(f, dep(f, "db", "d", "b", "VIEW", "READ"));
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
         GrantPlanPreviewResp resp = grants.previewGrantPlan(1L, new PreviewGrantPlanReq(
@@ -319,14 +325,32 @@ class AutoGrantInsightPgIT {
                     null, null)), null, null)), null));
         assertThat(factsOf(resp.added())).containsExactly("b:READ#creates[0]");
         GrantPlanPreviewResp.FactElement added = resp.added().get(0);
-        assertThat(added.fact().conditionRef().kind()).isEqualTo("PREVIEW_INLINE");
+        // 内联条件身份 = 规范化表达式的 SHA-256（预览与保存后一致，不再有合成临时 ID）；
+        // requestItemRef 指向首次引入该表达式的计划条目
+        assertThat(added.fact().conditionRef().kind()).isEqualTo("INLINE");
         assertThat(added.fact().conditionRef().requestItemRef()).isEqualTo("creates[0]");
         assertThat(added.fact().conditionRef().conditionId()).isNull();
+        assertThat(added.fact().conditionRef().inlineConditionHash())
+            .isEqualTo(sha256("resource.code != \"pv-inline\"")).hasSize(64);
         assertThat(added.seeds()).hasSize(1);
         assertThat(added.seeds().get(0).permissionId()).isNull();
         assertThat(added.seeds().get(0).requestItemRef()).isEqualTo("creates[0]");
-        // 预览零残留：INLINE 不落库、无权限行变更
-        assertThat(conditionCount(f, "pv-inline")).isZero();
+        // 预览零残留：授权行与条件表都无写入
+        assertThat(grantRows(f)).isEqualTo(grantsBefore);
+        assertThat(conditionRows()).isEqualTo(conditionsBefore);
+    }
+
+    @Test void shouldRenderPersistedInlineIdentityWithoutPlanItemRef() {
+        // 已落库的内联条件：身份仍是哈希，但不挂计划条目；保存前后同一表达式身份不变
+        Fixture f = fixture();
+        publish(f, dep(f, "db", "d", "b", "VIEW", "READ"));
+        grantTo(f, "d", "VIEW", inline("pv-saved"));
+        GrantPlanPreviewResp.EffectiveSource source = findEffective(previewEmpty(f), false, "d", "VIEW").sources().get(0);
+        assertThat(source.conditionRef().kind()).isEqualTo("INLINE");
+        assertThat(source.conditionRef().inlineConditionHash())
+            .isEqualTo(sha256("resource.code != \"pv-saved\""));
+        assertThat(source.conditionRef().requestItemRef()).isNull();
+        assertThat(source.seed().permissionId()).isNotNull();
     }
 
     @Test void shouldPreviewWithoutAnyDatabaseWrites() {
@@ -570,8 +594,10 @@ class AutoGrantInsightPgIT {
         assertThat(source.seed().permissionId()).isNull();
         assertThat(source.seed().requestItemRef()).isEqualTo("creates[0]");
         assertThat(source.grantSource()).isEqualTo("MANUAL");
-        assertThat(source.conditionRef().kind()).isEqualTo("PREVIEW_INLINE");
+        assertThat(source.conditionRef().kind()).isEqualTo("INLINE");
         assertThat(source.conditionRef().requestItemRef()).isEqualTo("creates[0]");
+        assertThat(source.conditionRef().inlineConditionHash())
+            .isEqualTo(sha256("resource.code != \"pv-eff\""));
         assertThat(source.createdAt()).isNull();
     }
 
@@ -691,10 +717,10 @@ class AutoGrantInsightPgIT {
         String oldCode = "cond-old-" + tag;
         String newCode = "cond-new-" + tag;
         long condOld = jdbc.queryForObject(
-            "INSERT INTO permission_condition(tenant_id,code,name,source,enabled) VALUES(1,?,?,'MANAGED',true) RETURNING id",
+            "INSERT INTO permission_condition(tenant_id,code,name,expression,enabled) VALUES(1,?,?,'true',true) RETURNING id",
             Long.class, oldCode, oldCode);
         long condNew = jdbc.queryForObject(
-            "INSERT INTO permission_condition(tenant_id,code,name,source,enabled) VALUES(1,?,?,'MANAGED',true) RETURNING id",
+            "INSERT INTO permission_condition(tenant_id,code,name,expression,enabled) VALUES(1,?,?,'request.hour >= 9',true) RETURNING id",
             Long.class, newCode, newCode);
         // 种子 a:VIEW 绑定条件 C1 → AUTO b:READ/C1（同一预览事务内 view 装载与 prepare 再装载
         // 同语句命中 SESSION 一级缓存返回同一批实例——before 快照不可被计划构建污染）
@@ -761,8 +787,9 @@ class AutoGrantInsightPgIT {
             .detail().failedCount()).isZero();
     }
 
+    /** 内联条件定义：表达式带 tag，使不同用例的内联条件规范化哈希互不相同。 */
     private ApplyGrantPlanReq.InlineConditionDef inline(String tag) {
-        return new ApplyGrantPlanReq.InlineConditionDef(tag, "{\"logic\":\"AND\",\"items\":[]}", null);
+        return new ApplyGrantPlanReq.InlineConditionDef("resource.code != '" + tag + "'");
     }
 
     private void grantTo(Fixture f, String resourceCode, String operationCode, ApplyGrantPlanReq.InlineConditionDef inlineCondition) {
@@ -812,7 +839,7 @@ class AutoGrantInsightPgIT {
     }
 
     private AutoGrantExplainReq.Target target(Fixture f, String resourceCode, String operationCode, Long conditionId) {
-        return new AutoGrantExplainReq.Target(f.code(), resourceCode, "default", operationCode, conditionId);
+        return new AutoGrantExplainReq.Target(f.code(), resourceCode, "default", operationCode, conditionId, null);
     }
 
     private AutoGrantExplainResp.Node findNode(AutoGrantExplainResp resp, String resourceCode, String operationCode) {
@@ -830,7 +857,8 @@ class AutoGrantInsightPgIT {
     private List<String> factsOf(List<GrantPlanPreviewResp.FactElement> elements) {
         return elements.stream()
             .map(element -> element.fact().resource().resourceCode() + ":" + element.fact().operationCode()
-                + ("PREVIEW_INLINE".equals(element.fact().conditionRef().kind())
+                + (("INLINE".equals(element.fact().conditionRef().kind())
+                    && element.fact().conditionRef().requestItemRef() != null)
                     ? "#" + element.fact().conditionRef().requestItemRef() : ""))
             .toList();
     }
@@ -848,8 +876,22 @@ class AutoGrantInsightPgIT {
         return OperationFixtures.operationId(jdbc, 1L, f.type(), operationCode);
     }
 
-    private long conditionCount(Fixture f, String name) {
-        return jdbc.queryForObject("SELECT count(*) FROM permission_condition WHERE tenant_id=1 AND name=? AND delete_flag=0", Long.class, name);
+    private long conditionRows() {
+        return jdbc.queryForObject("SELECT count(*) FROM permission_condition WHERE tenant_id=1 AND delete_flag=0", Long.class);
+    }
+
+    private long grantRows(Fixture f) {
+        return jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE tenant_id=1 AND abstract_role_id=? AND delete_flag=0",
+            Long.class, f.roleId());
+    }
+
+    private static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** 目标角色的当前授权版本：提交授权计划时作为期望版本携带（T-ACCESS-171）。 */

@@ -15,14 +15,14 @@ import jakarta.validation.constraints.Size;
  *   <li>conflictType 必填，决定字段集</li>
  *   <li>ROLE_MUTEX：firstAbstractRoleId + secondAbstractRoleId 必填</li>
  *   <li>PERM_MUTEX：firstOperationPermissionId + secondOperationPermissionId 必填，
- *       resourceTypeValue 显式传（null=清空"全部"）</li>
+ *       resourceTypeValue 可省略（两端操作须同属一个资源类型，省略时服务端按两端操作推导）</li>
  * </ul>
  *
  * @param id                        规则ID，必填
  * @param conflictType              冲突类型编码，必填（ROLE_MUTEX/PERM_MUTEX）
  * @param firstOperationPermissionId 第一个操作权限ID（PERM_MUTEX 必填）
  * @param secondOperationPermissionId 第二个操作权限ID（PERM_MUTEX 必填）
- * @param resourceTypeValue         资源类型值，PERM_MUTEX 显式传（null=全部资源类型）
+ * @param resourceTypeValue         资源类型值，PERM_MUTEX 可选（省略时服务端按两端操作所属类型推导写入非空值）
  * @param firstAbstractRoleId       第一个角色ID（ROLE_MUTEX 必填）
  * @param secondAbstractRoleId      第二个角色ID（ROLE_MUTEX 必填）
  * @param description               规则描述，可选，≤512

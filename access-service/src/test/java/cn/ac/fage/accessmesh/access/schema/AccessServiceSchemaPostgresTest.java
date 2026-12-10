@@ -776,6 +776,74 @@ class AccessServiceSchemaPostgresTest {
     }
 
     @Test
+    @DisplayName("permission_condition 仅存公共条件模板（T-ACCESS-175）：expression 必填，旧 JSON 规则列与来源列已移除")
+    void shouldKeepPermissionConditionAsExpressionOnly() throws SQLException {
+        assertTrue(columnExists("permission_condition", "expression"), "permission_condition.expression 应存在");
+        assertFalse(columnExists("permission_condition", "condition_rules"), "旧 JSON 规则列不得再出现在最终 DDL");
+        assertFalse(columnExists("permission_condition", "source"), "条件来源列不得再出现在最终 DDL（INLINE 模板行已退役）");
+        assertNotNullViolation("expression",
+            "INSERT INTO permission_condition (tenant_id, code, name) VALUES (1, 'schema-cond', '缺表达式')");
+    }
+
+    @Test
+    @DisplayName("内联条件随授权行同生共死（T-ACCESS-175）：三列同步、与公共条件二选一、不可转授、不落子权限与授权根")
+    void shouldEnforceInlineConditionInvariantsOnGrantRow() throws SQLException {
+        for (String column : new String[]{"inline_condition", "inline_condition_hash", "inline_gateway_evaluable"}) {
+            assertTrue(columnExists("role_resource_permission", column), "role_resource_permission." + column + " 应存在");
+        }
+        String insert = "INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type%s) "
+            + "VALUES (1, %d, 102, (SELECT id FROM operation_permission WHERE tenant_id = 1 AND resource_type = 1 AND code = 'VIEW' AND delete_flag = 0), 1%s)";
+        String inlineColumns = ", inline_condition, inline_condition_hash, inline_gateway_evaluable";
+        // SQL 字面量：下方模板直接拼接取值，须自带引号
+        String hashA = "'" + "a".repeat(64) + "'";
+        // 三列同步：缺哈希、缺可下发位、只有哈希均拒绝；三列齐全落库
+        assertConstraintViolation("23514", "ck_role_resource_permission_inline_condition_sync",
+            insert.formatted(", inline_condition", 1, ", 'request.hour >= 9'"));
+        assertConstraintViolation("23514", "ck_role_resource_permission_inline_condition_sync",
+            insert.formatted(", inline_condition, inline_condition_hash", 1, ", 'request.hour >= 9', " + hashA));
+        assertConstraintViolation("23514", "ck_role_resource_permission_inline_condition_sync",
+            insert.formatted(", inline_condition_hash", 1, ", " + hashA));
+        try (Statement s = conn.createStatement()) {
+            s.execute(insert.formatted(inlineColumns, 1, ", 'request.hour >= 9', " + hashA + ", TRUE"));
+        }
+        // 二选一：公共条件与内联条件同时出现拒绝
+        assertConstraintViolation("23514", "ck_role_resource_permission_condition_exclusive",
+            insert.formatted(", condition_id" + inlineColumns, 2, ", 30, 'request.hour >= 9', " + hashA + ", FALSE"));
+        // 有条件的主权限不可转授
+        assertConstraintViolation("23514", "ck_role_resource_permission_condition_can_grant",
+            insert.formatted(inlineColumns + ", can_grant", 3, ", 'request.hour >= 9', " + hashA + ", TRUE, TRUE"));
+        // 子权限不可带内联条件
+        try (Statement s = conn.createStatement()) {
+            s.execute(insert.formatted(", id", 4, ", 980011"));
+        }
+        assertConstraintViolation("23514", "ck_role_resource_permission_child_attributes",
+            insert.formatted(", depend_on" + inlineColumns, 4, ", 980011, 'request.hour >= 9', " + hashA + ", FALSE"));
+        // 授权根种子不可带内联条件
+        assertConstraintViolation("23514", "ck_role_resource_permission_authority_root",
+            "INSERT INTO role_resource_permission (tenant_id, abstract_role_id, operation_permission_id, resource_type, scope_all, can_grant, grant_source"
+                + inlineColumns + ") VALUES (1, 5, (SELECT id FROM operation_permission WHERE tenant_id = 1 AND resource_type = 1 AND code = 'VIEW' "
+                + "AND delete_flag = 0), 1, TRUE, TRUE, 'AUTHORITY_ROOT', 'request.hour >= 9', " + hashA + ", TRUE)");
+    }
+
+    @Test
+    @DisplayName("授权行唯一索引（T-ACCESS-175）：AUTO_DEP 按内联条件规范化哈希去重，MANUAL 直接授权忽略条件列")
+    void shouldKeepGrantRowUniqueIndexesByConditionIdentity() throws SQLException {
+        String insert = "INSERT INTO role_resource_permission (tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, "
+            + "grant_source, inline_condition, inline_condition_hash, inline_gateway_evaluable) "
+            + "VALUES (1, %d, 103, (SELECT id FROM operation_permission WHERE tenant_id = 1 AND resource_type = 1 AND code = 'VIEW' AND delete_flag = 0), "
+            + "1, '%s', 'request.hour >= 9', '%s', TRUE)";
+        String hashB = "b".repeat(64);
+        String hashC = "c".repeat(64);
+        try (Statement s = conn.createStatement()) {
+            s.execute(insert.formatted(1, "AUTO_DEP", hashB));
+            s.execute(insert.formatted(1, "AUTO_DEP", hashC));
+            s.execute(insert.formatted(2, "MANUAL", hashB));
+        }
+        assertConstraintViolation("23505", "uk_role_resource_permission", insert.formatted(1, "AUTO_DEP", hashB));
+        assertConstraintViolation("23505", "uk_role_resource_permission_manual_direct", insert.formatted(2, "MANUAL", hashC));
+    }
+
+    @Test
     void shouldEnforceExclusiveOwnershipAndAllowRebindingAfterSoftDelete() throws SQLException {
         assertTrue(tableExists("resource_association"), "资源关系必须有持久化约束");
         associationFixtures();

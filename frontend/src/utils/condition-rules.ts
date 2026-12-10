@@ -1,10 +1,10 @@
 /**
  * 权限条件规则模型（页面无关共享模块）。
  *
- * 字段对齐后端 DTO（api-contract.md §5.6）与 ConditionEvalUtils（perm-common）：
+ * 旧 JSON 规则模型：曾对齐后端 DTO（当时契约 §5.6）与 ConditionEvalUtils（均已随 T-ACCESS-175 退役）：
  * - conditionRules 结构：{logic: "AND"|"OR", items: [{type, params}]}
  * - 预置类型：DATE_RANGE / TIME_RANGE / IP_WHITELIST / IP_BLACKLIST
- *   （对齐 PermConstants.ConditionType + ConditionEvalUtils.GATEWAY_PUSHABLE_TYPES）
+ *   （旧 JSON 规则模型；后端 ConditionEvalUtils 与 PermConstants.ConditionType 已随 T-ACCESS-175 退役）
  *
  * 从原 `views/system/permission-condition/utils/types.ts` 抽取，供：
  * - ReConditionEditor（共享组件）
@@ -12,13 +12,13 @@
  * 统一引用，消除 API 层反向依赖页面工具的问题。
  */
 
-/** 条件逻辑（对齐 PermConstants.ConditionLogic + ConditionEvalUtils.VALID_LOGIC） */
+/** 条件逻辑（旧 JSON 规则模型；后端对应常量已随 T-ACCESS-175 退役） */
 export const CONDITION_LOGIC_OPTIONS = [
   { label: "全部满足 (AND)", value: "AND" },
   { label: "任一满足 (OR)", value: "OR" }
 ] as const;
 
-/** 条件类型（对齐 PermConstants.ConditionType + ConditionEvalUtils.GATEWAY_PUSHABLE_TYPES） */
+/** 条件类型（旧 JSON 规则模型；后端对应常量已随 T-ACCESS-175 退役） */
 export const CONDITION_TYPE_OPTIONS = [
   { label: "日期范围", value: "DATE_RANGE" },
   { label: "时间范围", value: "TIME_RANGE" },
@@ -59,7 +59,7 @@ let _itemId = 1;
 // ========== CIDR 输入基础校验（T-PERM-109） ==========
 
 /**
- * CIDR 输入合法性（基础形态校验，语义对齐 perm-common ConditionEvalUtils.isValidCidr）：
+ * CIDR 输入合法性（基础形态校验，语义沿用已退役的 perm-common ConditionEvalUtils.isValidCidr）：
  * 合法 = IPv4/IPv6 字面量（无 /），或 字面量/前缀（1-3 位纯数字且 ≤ 地址族位数，IPv4=32、IPv6=128）。
  * 负数/带符号/超界/全角数字前缀与主机名样串、结构非法 IPv6（如 :::）均非法
  * （外评 P2-2：字符集校验升级为结构校验）。后端写入口为权威校验，前端仅提前拦截明显非法输入。

@@ -3,7 +3,7 @@ doc_type: design
 title: Gateway 服务设计
 status: adopted
 domain: gateway
-last_reviewed: 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需回源，会话校验凭据代次）；此前 2026-12-06（T-ACCESS-165：公告自服务两端点随通知能力移出匿名白名单）；此前 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
+last_reviewed: 2026-12-10（T-ACCESS-175：本地判定序过渡期——带条件候选一律回源、无条件分支判据须同时看 gatewayEvaluable，部署与回滚顺序（不得单独回滚 gateway）；删除 JSON 规则本地求值与 `ConditionEvalUtils`/`GatewayPushableRules`；主动失效补互斥规则变更的 tenantWide 形态）；此前 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需回源，会话校验凭据代次）；此前 2026-12-06（T-ACCESS-165：公告自服务两端点随通知能力移出匿名白名单）；此前 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
 ---
 
 # Gateway 服务设计
@@ -39,17 +39,18 @@ last_reviewed: 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需�
 | OAuth2 委托 | 命中 `gateway.oauth2.passthrough-paths` 且 Authorization 为三段式 Bearer JWT（形态识别，不验签） | OAuth2PassthroughFilter（-79）置 skipAuth，Authorization 原样透传 | uuid 会话令牌、无 Authorization、非 Bearer 形态不透传（回会话链）；不注入身份头与签名 | access-service：验签 + 撤销黑名单 + 客户端启用 + clientIds/scope/audience 路径门禁 |
 | M2M 服务凭证 | 完整 `X-Credential-Id`+`X-Credential-Secret` + 精确 M2M 路径清单（单源 `M2mCredentialEndpoints`） | M2mCredentialFilter（-75）置 skipAuth 透传，网关不验密 | 半头/缺头回落会话链 401；完整凭证打管理端点同回落 401（管理端点不被凭证旁路） | access-service 仲裁器验密 + M2M 白名单强制 |
 | 平台端点 | `PlatformEndpoints` 精确 POST 清单 | WhitelistFilter（-80）识别并置 skipAuth 透传 | 平台身份不进入租户维护链路（见下文平台边界）；独立于租户会话域 | access-service 平台认证域（platform-operator 独立会话） |
+| 登录即可辅助端点 | Bearer 会话链上路径命中 `gateway.permission.authenticated-only-paths` 精确清单（T-ACCESS-175：`/api/access/permission-condition/check-expression`） | AuthTokenFilter（-70）与 TenantGateFilter（-65）照常校验，PermissionFilter（-60）跳过操作准入快照直接转发 | 未登录 401、租户停用 403 不变；不进匿名白名单、不占固定图；清单外路径仍走快照准入 | access-service 服务层（该端点为纯无状态校验，无额外门禁） |
 
 > 通道互斥由过滤器序与 skipAuth 约定承载：头清洗（-90）先于全部通道过滤器；白名单（-80）先于透传类过滤器（-79/-75）；透传类只认自身凭证形态，未命中者回落会话校验链（-70）。Cookie 适配完成后即 Bearer 会话链，不存在双通道并存判定。
 
 ## 请求头清洗与客户端 IP 重建（T-GW-008，2026-09-10）
 
-**信任面背景**：外部传入的 `X-Forwarded-For` / `X-Real-IP` 是客户端可伪造的 IP 声明。T-PERM-057 条件评估拉平后，IP 条件（IP_WHITELIST / IP_BLACKLIST）消费面扩大到管理面写门禁，「持合法凭证 + 伪造 XFF」成为现实绕过面。收口定案（2026-09-10，[历史定案原文](../../archive/2026-09-26/decision-registry-before.md)）：**Gateway 清洗 + 重建**，弃可信代理链配置（trusted-proxies，成本与单层 Gateway 主拓扑定位不匹配）。
+**信任面背景**：外部传入的 `X-Forwarded-For` / `X-Real-IP` 是客户端可伪造的 IP 声明。T-PERM-057 条件评估拉平后，IP 条件（当时为 JSON 规则的 IP 白/黑名单；T-ACCESS-175 起为 CEL 条件里的 `request.ip`）消费面扩大到管理面写门禁，「持合法凭证 + 伪造 XFF」成为现实绕过面。收口定案（2026-09-10，[历史定案原文](../../archive/2026-09-26/decision-registry-before.md)）：**Gateway 清洗 + 重建**，弃可信代理链配置（trusted-proxies，成本与单层 Gateway 主拓扑定位不匹配）。
 
 - **清洗（`HeaderCleanFilter`，order -90）**：`gateway.header.clean` 列表加入 `X-Forwarded-For` / `X-Real-IP`，外部传入一律删除；另扩列 `X-Forwarded-Host/Port/Proto/Prefix` 与 `Forwarded`（RFC 7239）——同属外部可伪造转发声明，当前三服务零消费，配合下条启动护栏防未来任一服务消费转发声明时伪造面复活（注意：清洗对 `forward-headers-strategy=framework` 场景**不生效**——Spring 的 ForwardedHeaderTransformer 在全部过滤器之前消费转发头，须靠护栏拒绝）。匹配按 HTTP 头名大小写不敏感（RFC 7230），小写变体（`x-forwarded-for`）一并清除——变体缝隙曾对整个清洗列表有效（含 clean 列表既有全部内部头）。
 - **forward-headers-strategy 启动护栏（`ForwardHeadersStrategyGuard`，codex 外评 P1 处置 2026-09-10）**：`server.forward-headers-strategy=framework` 时 Spring Boot（ReactiveWebServerFactoryAutoConfiguration 条件注册）会启用 ForwardedHeaderTransformer，其在 `HttpWebHandlerAdapter.handle` 首指令（全部 WebFilter 之前）把外部 `X-Forwarded-For` 解析进 `request.getRemoteAddress()` 并删除转发头——清洗来不及参与，`resolveClientIp` 直用 remoteAddr 与 XFF 重建消费的都是伪造 IP（spring-web 6.1.5 + spring-boot 3.2.4 字节码实证）。护栏启动校验：`framework`/`native` 一律拒绝启动（native 在 WebFlux 下无 transformer 不污染，同拒防语义混淆），允许缺省/`none`（Spring Boot 默认）；回归锁钉五分支（缺省/none/NONE 放行，framework/FRAMEWORK/native 拒启）。
-- **重建（单一可信来源）**：HeaderCleanFilter 清洗后以 Gateway 自身观测的 `remoteAddr` 重建 `X-Forwarded-For: <remoteAddr>`。Gateway 5 在未启用 trusted-proxies 时还会在出站阶段删除转发头，因此 `ClientIpHeadersFilter` 在框架头过滤链末位再次仅按 socket 对端重建单值 XFF；不读取客户端转发声明，也不启用代理信任。access-service 门禁条件评估（PermEvalContext clientIp）、失败留痕日志（HttpRequestUtils）消费该值，网关快照条件重评直接使用 remoteAddr。remoteAddr 不可得时移除 XFF（下游按自身 remoteAddr 兜底）；其他转发声明保持清除。`GatewayApplicationConfigTest` 驱动实际装配的完整出站头过滤链，覆盖伪造多值头及无对端地址两种形态。
-- **网关自身条件重评直用 remoteAddr**（`PermissionFilter.resolveClientIp`）：不读任何请求头——即使清洗配置被误删，网关侧评估也不采信可伪造头；下游消费重建 XFF（值同为该观测值）。
+- **重建（单一可信来源）**：HeaderCleanFilter 清洗后以 Gateway 自身观测的 `remoteAddr` 重建 `X-Forwarded-For: <remoteAddr>`。Gateway 5 在未启用 trusted-proxies 时还会在出站阶段删除转发头，因此 `ClientIpHeadersFilter` 在框架头过滤链末位再次仅按 socket 对端重建单值 XFF；不读取客户端转发声明，也不启用代理信任。access-service 门禁条件评估（`ConditionEnvironment` 的 `clientIp`，T-ACCESS-175 取代旧 `PermEvalContext`）、失败留痕日志（HttpRequestUtils）消费该值，网关回源在线准入判定（及 T-ACCESS-176 后的本地 CEL 求值）直接使用 remoteAddr。remoteAddr 不可得时移除 XFF（下游按自身 remoteAddr 兜底）；其他转发声明保持清除。`GatewayApplicationConfigTest` 驱动实际装配的完整出站头过滤链，覆盖伪造多值头及无对端地址两种形态。
+- **网关自身提取客户端 IP 直用 remoteAddr**（`PermissionFilter.resolveClientIp`）：不读任何请求头——即使清洗配置被误删，网关侧传给在线准入（及后续本地 CEL 求值）的 `clientIp` 也不采信可伪造头；下游消费重建 XFF（值同为该观测值）。
 - **实现约束（存量缺陷修复）**：清洗必须走 `headers(h -> h.remove(...))` 显式删除，**禁止**「构建干净头副本再 `putAll`」——`ServerHttpRequest.Builder#headers` 的 consumer 收到的是原请求头的可写视图，`putAll` 为叠加语义，清洗项不会被移除（归并起旧实现即因此从未真正删除过头，仅靠下游注入 filter 的 set 覆盖兜底；T-GW-008 实测修正并以回归锁钉住）。重建用 `set`（替换）——清洗配置误删时外部任意 XFF 值/多值也被覆盖为单值观测值。
 - **部署前提（多层 LB / nginx / CDN 拓扑）**：Gateway 观测到的是**代理出口 IP**，按真实客户端 IP 的黑白名单在此类拓扑下不工作（所有客户端同呈一个代理 IP）。要么接受白名单只配到代理出口段（粒度变粗），要么把 IP 过滤上移到能看见真实客户端 IP 的最外层可信设施（nginx/WAF）；如需 Gateway 层精确采信真实客户端 IP，须重新评估已弃的 trusted-proxies 方向（另立项）。详见 `.claude/rules/security-standards.md` §7 与 `access-service-rebuild-runbook.md`。
 
@@ -96,24 +97,25 @@ last_reviewed: 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需�
 
 1. 校验：`schemaVersion` 已知、`authorizationStage=OPERATION_ADMISSION`、`expiresAt` 未过期、服务编码匹配——任一失败 `CONFIG_FAULT`（终端 503，不 stale-allow、不回落旧链）。
 2. 路由：从 `routes[]` 取全部 `httpMethod`＋Ant 路径匹配命中——无命中 `DENY`（未注册拒绝，ALL 不放行未注册，N15）；命中要求去重后多于一个 → `CONFIG_FAULT`（20070 等价本地检测，N14）。
-3. 候选分支（该要求的 `operationCandidates[]`，OR 语义）：
-   - 无条件主授权候选（`conditionId=null` 且非 `CONTEXT_DEFERRED`）→ `ALLOW`（MAY_ENTER，业务层做最终检查）。
-   - 条件候选内联规则本地评估（`clientIp` + 本进程时钟）通过 → `ALLOW`；不通过继续看其他分支。
-   - 条件不可下发（`gatewayEvaluable=false` / 内联缺失 / **规则解析失败＝不可用分支**）或 `CONTEXT_DEFERRED`（恒不可本地评估）→ 标记回源，继续遍历。
+3. 候选分支（该要求的 `operationCandidates[]`，OR 语义；**T-ACCESS-175 过渡期形态**）：
+   - 无条件主授权候选（`conditionId=null` **且 `gatewayEvaluable=true`** 且非 `CONTEXT_DEFERRED`）→ `ALLOW`（MAY_ENTER，业务层做最终检查）。
+   - 带条件的候选（公共条件 `conditionId` 非 null；或授权行内联条件——其 `conditionId` 同样为 null，但服务端置 `gatewayEvaluable=false`）
+     与 `CONTEXT_DEFERRED`（恒不可本地评估）→ 标记回源，继续遍历。**网关不在本地求值任何条件**。
 4. 遍历结束：无通过分支但有回源标记 → `FALLBACK`（调 `/api/access/auth/interface-admission` 在线判定，context 仅承载 `clientIp`，MAY_ENTER 放行 / DENY 403 / 错误信封 503）；否则 `DENY`（403 正常准入拒绝）。
 
-> **条件内联判据（沿 T-PERM-017，双装配器共享 `GatewayPushableRules`）**：可下发条件（`IP_WHITELIST` / `IP_BLACKLIST` / `DATE_RANGE` / `TIME_RANGE` 四类）由服务端在 `gateway_evaluable=true` 且白名单内时内联 `conditionRules` JSON；缺失/解析失败＝不可用分支回源，不转为无条件。Gateway 用 `ConditionEvalUtils`（perm-common）本地重评；跨进程时钟一致性由部署统一时区保证。`PermissionFilter` 提取 `clientIp`：直用 Gateway 自身观测的 `remoteAddr`（单一可信来源，T-GW-008——外部 XFF/X-Real-IP 已清洗且不作为评估输入；下游消费 Gateway 重建的 XFF）。
+> **过渡期说明（T-ACCESS-175）**：服务端已把条件切到 CEL，快照协议提版至 **`schemaVersion = 2`**（`CURRENT_SCHEMA_VERSION = 2`，新版网关同时接受 1 与 2 以兼容「先网关后 access-service」的平滑升级）；`conditionRules` 恒 null、带条件候选一律 `gatewayEvaluable=false`，网关不再本地求值条件（原 JSON 规则求值与 `ConditionEvalUtils`/`GatewayPushableRules` 已删除）。无条件分支判据必须同时看 `gatewayEvaluable`：内联条件候选的 `conditionId` 同样为 null，只看 `conditionId` 会把带内联条件的授权当无条件放行（回归锁 `InterfaceAdmissionMatcherTest`）。显式条件身份（`conditionKind`/`inlineConditionHash`/`conditionExpression`）与网关共享 CEL 求值器归 T-ACCESS-176。**版本偏斜运行时兜底**：仍保持「先网关后 access-service，回滚顺序相反」的部署顺序；即使顺序错配或误单独回滚网关，旧版网关（仅认 `schemaVersion = 1`）遇到新版 `schemaVersion = 2` 快照也会立即按 `CONFIG_FAULT` 返回 503，不再静默放行内联条件（见[部署手册](../../ops/deployment.md) §6）。`PermissionFilter` 提取 `clientIp` 的口径不变（直用 Gateway 自身观测的 `remoteAddr`，单一可信来源，T-GW-008）。
 
 > **候选独立保留（沿 P1-② 语义）**：服务端投影按「type-operation＋条件身份＋候选类别」归并，无条件与各条件分支独立成条——一条分支评估失败不覆盖另一条已成立来源，配合 Matcher OR 语义保证"任一通过分支即 MAY_ENTER"。
 
 ### 主动失效（T-PERM-006 / T-ACCESS-008）
 
-Gateway 启动后订阅 Redis topic `perm:invalidate`。access-service 写路径在事务提交后发布 `PermInvalidateEvent(tenantId, roleIds, userIds, serviceCodes)` JSON，Gateway 收到后经统一 `CacheService` 清理本地快照（T-ACCESS-008 设计定案：用户级精确 + 租户级兜底）：
+Gateway 启动后订阅 Redis topic `perm:invalidate`。access-service 写路径在事务提交后发布 `PermInvalidateEvent(tenantId, roleIds, userIds, serviceCodes, tenantWide)` JSON，Gateway 收到后经统一 `CacheService` 清理本地快照（T-ACCESS-008 设计定案：用户级精确 + 租户级兜底）：
 
 - `userIds` 非空且 `serviceCodes`/`roleIds` 为空：按 `tenantId + userId` 精确清理该用户全部服务快照（本地跟踪索引枚举 identifier，覆盖用户角色关系变化）。
 - `serviceCodes` 非空或仅 `roleIds` 非空：按 `tenantId` 租户级 `evictAll` 安全清理——Gateway 无本地反查服务/角色影响用户集合的能力，过度失效方向安全；回源惊群由 per-key in-flight 去重缓解。
+- `tenantWide=true`（`ROLE_MUTEX` 角色互斥规则变更，T-ACCESS-175）：不看集合载荷，无条件整租户清理——受影响的用户/服务集合不可枚举；纯 `PERM_MUTEX` 规则变更不影响准入快照，不触发 `tenantWide` 广播。
 - 广播丢失或订阅断线时由快照 TTL（≤15s）兜底（T-ACCESS-060 边界推导裁定：接收侧不实现单独的代次匹配检查，由失效代际 epoch＋TTL 承载；广播丢失时旧代次快照最长存活快照 TTL，属文档化接受面）。
-- `serviceCodes` 的上游来源（T-ACCESS-060 收口）：映射增删改/FULL、服务配置保存与模式/启停切换、操作定义/覆盖变更（类型→所需操作→映射服务超集），以及**条件规则/启停/删除**——`PermissionChangeAspect` flush 对 `markConditions` 通道统一按「引用条件的授权类型→该类型所需操作→映射服务」安全超集反查并入广播（N19，管理页/内联/回收全覆盖，不沿旧授权资源=API 资源联接）。
+- `serviceCodes` 的上游来源（T-ACCESS-060 收口）：映射增删改/FULL、服务配置保存与模式/启停切换、操作定义/覆盖变更（类型→所需操作→映射服务超集），以及**条件规则/启停/删除**——`PermissionChangeAspect` flush 对 `markConditions` 通道统一按「引用条件的授权类型→该类型所需操作→映射服务」安全超集反查并入广播（N19，管理页条件全覆盖；授权行内联条件随授权变更走 `markRoles`，T-ACCESS-175；不沿旧授权资源=API 资源联接）。
 
 广播契约定义在 `perm-common` 的 `PermInvalidateEvent`，由 access-service 发布端与 Gateway 订阅端共享，避免跨模块事件结构漂移。
 
@@ -138,6 +140,7 @@ Gateway 启动后订阅 Redis topic `perm:invalidate`。access-service 写路径
 | `gateway.permission.interface-admission-path` | `/api/access/auth/interface-admission` | 在线准入判定（回退实时鉴权用，T-ACCESS-059） |
 | `gateway.permission.interface-admission-snapshot-path` | `/api/access/auth/interface-admission-snapshot` | 准入快照拉取（本地判定主路径，T-ACCESS-059） |
 | `gateway.permission.tenant-gate-resolve-timeout` | `500ms` | 租户门禁回源总时限（T-ACCESS-167）；超时按 503/11113 拒绝，上限 5 秒，非正值或超限启动失败。回源端点固定为 `/internal/tenant-gate/resolve`（与 access-service 同源常量，不可配置），不在网关路由表内 |
+| `gateway.permission.authenticated-only-paths` | `[/api/access/permission-condition/check-expression]` | 仅要求已登录租户会话、免操作准入快照校验的无状态辅助端点清单（T-ACCESS-175）；仍须经 `AuthTokenFilter`、`TenantGateFilter` 与签名链（未登录 401、租户停用拦截），不纳入匿名白名单 |
 | `accessmesh.cache.catalogs."[gw:interface-admission-snapshot]".l1-ttl` | `15s`（catalog 声明） | 准入快照 TTL 兜底；有效值 >15s 启动失败（`GatewayCacheBoundaryValidator`；T-ACCESS-060 边界推导收口：与上游 L2≤10s、回源截止 5s、快照有效期 15s 构成最坏陈旧 30s 压线达标，双侧方程锁） |
 | `accessmesh.cache.catalogs."[gw:interface-admission-snapshot]".l1-maximum-size` | `50000`（catalog 声明） | 本地准入快照最大条目 |
 

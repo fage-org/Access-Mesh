@@ -72,8 +72,9 @@ export type ChangeSummary = {
   scopeMode: GrantScopeMode;
   /** 展示文本（如 "销售报表 · VIEW · 无条件"） */
   label: string;
-  /** 内联条件名（T-PERM-048）：草稿绑定内联定义时非空——展示/分组与 conditionCode 轨区分 */
-  inlineName?: string | null;
+  /** 内联条件表达式（空白折叠后的完整文本，T-ACCESS-175）：草稿绑定内联定义时非空——
+   *  分组键按完整文本（截断摘要会把仅尾部不同的条件并组），展示层另行截断 */
+  inlineExpression?: string | null;
   /** 资源维度展示（资源名或 "全部资源"；定位用） */
   resourceLabel: string;
   resourceTypeCode: string;
@@ -177,13 +178,13 @@ export type ReadonlyReason = "AUTO_DEP" | null;
 
 // ========== 变更清单分组（§6.3 + §4 多选聚合） ==========
 
-/** 清单分组键（操作+条件+内联名+canGrant+scopeMode 聚合多选新增，避免 N 行刷屏；
- *  grant-keys 元组编码——inlineName 为用户自由文本可含 `|`，旧拼接可致两变更误并一组，T-FE-060 类推） */
+/** 清单分组键（操作+条件+内联表达式摘要+canGrant+scopeMode 聚合多选新增，避免 N 行刷屏；
+ *  grant-keys 元组编码——表达式可含 `|`，旧拼接可致两变更误并一组，T-FE-060 类推） */
 export function changeGroupKey(summary: ChangeSummary): string {
   return encodeKeyTuple(
     summary.operationCode,
     summary.conditionCode,
-    summary.inlineName,
+    summary.inlineExpression,
     summary.canGrant,
     summary.scopeMode
   );

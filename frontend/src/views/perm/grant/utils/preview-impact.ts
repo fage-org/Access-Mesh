@@ -11,12 +11,17 @@ import type {
   PreviewConditionRef,
   PreviewSeedRef
 } from "@/api/permission-grant";
+import { shortConditionHash } from "@/utils/cel-condition";
 
-/** 条件身份展示：NONE=无条件；EXISTING=条件 code；PREVIEW_INLINE=新内联（条目位置） */
+/** 条件身份展示：NONE=无条件；EXISTING=条件 code；INLINE=内联表达式（hash 短前缀；
+ *  当前请求首次引入该 hash 的计划条目附条目位置，T-ACCESS-175） */
 export function conditionLabel(ref: PreviewConditionRef): string {
   if (ref.kind === "NONE") return "无条件";
-  if (ref.kind === "PREVIEW_INLINE") {
-    return `新内联条件（${ref.requestItemRef ?? "?"}）`;
+  if (ref.kind === "INLINE") {
+    if (ref.requestItemRef != null) {
+      return `新内联条件（${ref.requestItemRef}）`;
+    }
+    return `内联条件 ${shortConditionHash(ref.inlineConditionHash)}`;
   }
   return ref.conditionCode
     ? `条件 ${ref.conditionCode}`

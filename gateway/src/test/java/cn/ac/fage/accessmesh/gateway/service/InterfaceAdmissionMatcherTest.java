@@ -19,6 +19,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 覆盖 N11（条件不可下发且无其他通过分支→回源）、N12（判定序与分支语义）、
  * N14（多匹配异要求阻断）、N15（同要求去重/无注册拒绝且 ALL 不放行未注册）、
  * N22（schema/模式/时效校验失败→配置故障）。
+ * <p>
+ * 条件分支按 T-ACCESS-175 过渡口径：网关不做本地条件求值，带条件候选（公共条件/内联条件）
+ * 一律回源在线判定；无条件分支的识别要求 conditionId 为空、gatewayEvaluable=true 且非
+ * CONTEXT_DEFERRED——只看 conditionId 会把内联条件（conditionId 同样为空）误放行。
+ * </p>
  * </p>
  */
 class InterfaceAdmissionMatcherTest {
@@ -31,7 +36,7 @@ class InterfaceAdmissionMatcherTest {
 
     private InterfaceAdmissionSnapshotResp snapshot(List<RouteEntry> routes,
                                                     List<OperationCandidateEntry> candidates) {
-        return new InterfaceAdmissionSnapshotResp(1, 1L,
+        return new InterfaceAdmissionSnapshotResp(InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION, 1L,
             new InterfaceAdmissionSnapshotResp.Subject("USER", "10"), SERVICE,
             now.minusSeconds(1), now.plusSeconds(60), 7L, routes, candidates,
             "OPERATION_ADMISSION", true);
@@ -60,14 +65,34 @@ class InterfaceAdmissionMatcherTest {
         }
 
         @Test
+        void legacySchemaVersion1AndCurrentVersion2_bothAccepted() {
+            for (int version : new int[] {
+                InterfaceAdmissionSnapshotResp.LEGACY_SCHEMA_VERSION,
+                InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION
+            }) {
+                InterfaceAdmissionSnapshotResp snapshot = new InterfaceAdmissionSnapshotResp(version, 1L, null, SERVICE,
+                    now.minusSeconds(1), now.plusSeconds(60), 0L,
+                    List.of(route("GET", "/api/test", REPORT_VIEW)),
+                    List.of(unconditional("REPORT", "VIEW", "ALL")),
+                    "OPERATION_ADMISSION", true);
+                assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", null, now))
+                    .as("schemaVersion=%d", version)
+                    .isEqualTo(Decision.ALLOW);
+            }
+        }
+
+        @Test
         void unknownSchemaVersion_isConfigFault_n22() {
-            InterfaceAdmissionSnapshotResp snapshot = new InterfaceAdmissionSnapshotResp(99, 1L, null, SERVICE,
-                now, now.plusSeconds(60), 0L,
-                List.of(route("GET", "/api/test", REPORT_VIEW)),
-                List.of(unconditional("REPORT", "VIEW", "ALL")),
-                "OPERATION_ADMISSION", true);
-            assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", null, now))
-                .isEqualTo(Decision.CONFIG_FAULT);
+            for (int version : new int[] {0, 3, 99}) {
+                InterfaceAdmissionSnapshotResp snapshot = new InterfaceAdmissionSnapshotResp(version, 1L, null, SERVICE,
+                    now, now.plusSeconds(60), 0L,
+                    List.of(route("GET", "/api/test", REPORT_VIEW)),
+                    List.of(unconditional("REPORT", "VIEW", "ALL")),
+                    "OPERATION_ADMISSION", true);
+                assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", null, now))
+                    .as("schemaVersion=%d", version)
+                    .isEqualTo(Decision.CONFIG_FAULT);
+            }
         }
 
         @Test
@@ -181,23 +206,47 @@ class InterfaceAdmissionMatcherTest {
         }
 
         @Test
-        void passingConditionalBranch_allows_ipWhitelist() {
+        void conditionedCandidate_fallsBack_gatewayDoesNotEvaluateConditions() {
+            // 客户端 IP 落在规则网段内也不本地放行：网关不再求值条件，由在线判定给结论
             InterfaceAdmissionSnapshotResp snapshot =
                 snapshot(List.of(route("GET", "/api/test", REPORT_VIEW)),
                     List.of(conditional("REPORT", "VIEW", 5L, true,
                         "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"10.0.0.0/8\"]}}]}")));
             assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", "10.1.2.3", now))
-                .isEqualTo(Decision.ALLOW);
+                .isEqualTo(Decision.FALLBACK);
         }
 
         @Test
-        void failingConditionalBranch_alone_denies() {
+        void conditionedCandidate_alone_neverDeniesLocally() {
+            // 单条带条件候选：条件成立与否归在线判定，网关不得本地拒绝
             InterfaceAdmissionSnapshotResp snapshot =
                 snapshot(List.of(route("GET", "/api/test", REPORT_VIEW)),
                     List.of(conditional("REPORT", "VIEW", 5L, true,
                         "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"10.0.0.0/8\"]}}]}")));
             assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", "192.168.1.1", now))
-                .isEqualTo(Decision.DENY);
+                .isEqualTo(Decision.FALLBACK);
+        }
+
+        @Test
+        void inlineConditionCandidate_nullConditionId_fallsBack() {
+            // 内联条件：conditionId 为空、gatewayEvaluable=false——不得因 conditionId 为空被当成无条件放行
+            InterfaceAdmissionSnapshotResp snapshot =
+                snapshot(List.of(route("GET", "/api/test", REPORT_VIEW)),
+                    List.of(new OperationCandidateEntry("REPORT", "VIEW", null, false, "INSTANCE", null)));
+            assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", "10.1.2.3", now))
+                .isEqualTo(Decision.FALLBACK);
+        }
+
+        @Test
+        void nullConditionIdWithoutEvaluableFlag_allKinds_fallBack() {
+            for (String kind : List.of("ALL", "INSTANCE", "CONTEXT_DEFERRED")) {
+                InterfaceAdmissionSnapshotResp snapshot =
+                    snapshot(List.of(route("GET", "/api/test", REPORT_VIEW)),
+                        List.of(new OperationCandidateEntry("REPORT", "VIEW", null, false, kind, null)));
+                assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", "10.1.2.3", now))
+                    .as("kind=%s", kind)
+                    .isEqualTo(Decision.FALLBACK);
+            }
         }
 
         @Test
@@ -211,24 +260,23 @@ class InterfaceAdmissionMatcherTest {
         }
 
         @Test
-        void inlinedRulesMissing_whenEvaluable_fallsBack() {
+        void conditionedCandidate_evaluableWithoutRules_fallsBack() {
             InterfaceAdmissionSnapshotResp snapshot =
                 snapshot(List.of(route("GET", "/api/test", REPORT_VIEW)),
                     List.of(new OperationCandidateEntry("REPORT", "VIEW", 5L, true, "INSTANCE", null)));
-            // gatewayEvaluable=true 但 conditionRules 缺失＝不可用分支（N11 同形态）
+            // 可下发的公共条件候选过渡期同样回源：网关不本地求值条件（T-ACCESS-175，T-ACCESS-176 改协议）
             assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", "10.1.2.3", now))
                 .isEqualTo(Decision.FALLBACK);
         }
 
         @Test
-        void unconditionalPlusFailingConditional_orSemanticsAllows() {
+        void unconditionalPlusConditional_allows() {
             InterfaceAdmissionSnapshotResp snapshot =
                 snapshot(List.of(route("GET", "/api/test", REPORT_VIEW)),
                     List.of(
-                        conditional("REPORT", "VIEW", 5L, true,
-                            "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"10.0.0.0/8\"]}}]}"),
+                        conditional("REPORT", "VIEW", 5L, false, null),
                         unconditional("REPORT", "VIEW", "INSTANCE")));
-            // 一条失败条件不能覆盖另一条无条件来源（OR 分支独立保留）
+            // 带条件分支需回源不改变另一条无条件来源的结论（OR 分支独立保留）
             assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", "192.168.1.1", now))
                 .isEqualTo(Decision.ALLOW);
         }
@@ -238,7 +286,7 @@ class InterfaceAdmissionMatcherTest {
             InterfaceAdmissionSnapshotResp snapshot =
                 snapshot(List.of(route("GET", "/api/test", REPORT_VIEW)),
                     List.of(unconditional("REPORT", "VIEW", "CONTEXT_DEFERRED")));
-            // 仅上下文子行候选：不伪装成主授权（父运行时判定归在线/业务）
+            // 仅上下文子行候选：即使误标 gatewayEvaluable=true 也不伪装成主授权（父运行时判定归在线/业务）
             assertThat(InterfaceAdmissionMatcher.match(snapshot, SERVICE, "GET", "/api/test", null, now))
                 .isEqualTo(Decision.FALLBACK);
         }
@@ -252,11 +300,11 @@ class InterfaceAdmissionMatcherTest {
         }
 
         @Test
-        void malformedRules_failClose_toFallbackOrDeny() {
+        void malformedLegacyRules_failClose_toFallback() {
             InterfaceAdmissionSnapshotResp malformed =
                 snapshot(List.of(route("GET", "/api/test", REPORT_VIEW)),
                     List.of(conditional("REPORT", "VIEW", 5L, true, "not-json")));
-            // 解析失败＝不可用分支：无其他通过分支 → 回源（不转为无条件）
+            // 带条件候选不因规则文本损坏变成无条件：无其他通过分支 → 回源
             assertThat(InterfaceAdmissionMatcher.match(malformed, SERVICE, "GET", "/api/test", null, now))
                 .isEqualTo(Decision.FALLBACK);
         }

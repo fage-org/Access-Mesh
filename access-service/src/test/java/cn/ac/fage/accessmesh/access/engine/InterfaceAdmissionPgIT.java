@@ -213,11 +213,15 @@ class InterfaceAdmissionPgIT {
         return captor.getValue();
     }
 
+    /** 公共条件（仅引用 request.*，可下发）：存规范化 CEL 表达式。 */
     private Long insertIpWhitelistCondition(String cidr) {
-        return jdbc.queryForObject("INSERT INTO permission_condition (tenant_id, code, name, condition_rules, enabled, gateway_evaluable, source) "
-            + "VALUES (1, ?, 'admit-it 条件', ?::jsonb, true, true, 'MANAGED') RETURNING id", Long.class,
-            "admit-it:cond-" + System.nanoTime(),
-            "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"" + cidr + "\"]}}]}");
+        return insertCondition("admit-it 条件", "cidrMatch(request.ip, [\"" + cidr + "\"])");
+    }
+
+    private Long insertCondition(String name, String expression) {
+        return jdbc.queryForObject("INSERT INTO permission_condition (tenant_id, code, name, expression, enabled, gateway_evaluable) "
+            + "VALUES (1, ?, ?, ?, true, true) RETURNING id", Long.class,
+            "admit-it:cond-" + System.nanoTime(), name, expression);
     }
 
     private cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq snapshotReq() {
@@ -334,7 +338,7 @@ class InterfaceAdmissionPgIT {
 
         var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
 
-        assertThat(snapshot.schemaVersion()).isEqualTo(1);
+        assertThat(snapshot.schemaVersion()).isEqualTo(2);
         assertThat(snapshot.authorizationStage()).isEqualTo("OPERATION_ADMISSION");
         assertThat(snapshot.finalCheckRequired()).isTrue();
         assertThat(snapshot.serviceCode()).isEqualTo(SERVICE);
@@ -345,7 +349,8 @@ class InterfaceAdmissionPgIT {
             .containsExactlyInAnyOrder(
                 org.assertj.core.groups.Tuple.tuple("POST", "/api/demo/view"),
                 org.assertj.core.groups.Tuple.tuple("POST", "/api/demo/**"));
-        // 候选投影：VIEW 类型级无条件 ALL 分支 + EXPORT 条件实例分支（规则内联）
+        // 候选投影：VIEW 类型级无条件 ALL 分支（可本地评估）+ EXPORT 公共条件实例分支
+        // （T-ACCESS-175 过渡口径：网关暂不本地求值条件，带条件分支恒不可本地评估、不下发规则文本）
         assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
             assertThat(candidate.resourceTypeCode()).isEqualTo(TYPE);
             assertThat(candidate.operationCode()).isEqualTo("VIEW");
@@ -356,8 +361,8 @@ class InterfaceAdmissionPgIT {
         assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
             assertThat(candidate.operationCode()).isEqualTo("EXPORT");
             assertThat(candidate.conditionId()).isEqualTo(conditionId);
-            assertThat(candidate.gatewayEvaluable()).isTrue();
-            assertThat(candidate.conditionRules()).contains("IP_WHITELIST");
+            assertThat(candidate.gatewayEvaluable()).isFalse();
+            assertThat(candidate.conditionRules()).isNull();
         });
     }
 
@@ -374,7 +379,7 @@ class InterfaceAdmissionPgIT {
         grant(childEntity, "VIEW", false, null, parent);             // 结构合法上下文子行
 
         var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
-        // 主授权条件分支（可评估，内联）与 CONTEXT_DEFERRED 分支（恒不可本地评估）各自独立
+        // 主授权条件分支与 CONTEXT_DEFERRED 分支（恒不可本地评估）各自独立
         assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
             assertThat(candidate.candidateKind()).isEqualTo("CONTEXT_DEFERRED");
             assertThat(candidate.gatewayEvaluable()).isFalse();
@@ -656,18 +661,17 @@ class InterfaceAdmissionPgIT {
         insertMapping(SERVICE_OTHER, registerApi("n19-b"), "POST", "/api/n19/b", otherTypeViewOp());
 
         String condCode = "admit-it:n19-" + SEQ.incrementAndGet();
+        String condCodeExpr = "cidrMatch(request.ip, [\"10.0.0.0/8\"])";
         Long cond = jdbc.queryForObject(
-            "INSERT INTO permission_condition (tenant_id, code, name, condition_rules, enabled, gateway_evaluable, source) "
-                + "VALUES (1, ?, 'n19 条件', ?::jsonb, true, true, 'MANAGED') RETURNING id", Long.class, condCode,
-            "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"10.0.0.0/8\"]}}]}");
+            "INSERT INTO permission_condition (tenant_id, code, name, expression, enabled, gateway_evaluable) "
+                + "VALUES (1, ?, 'n19 条件', ?, true, true) RETURNING id", Long.class, condCode, condCodeExpr);
         grant(null, "VIEW", true, cond, null);                        // ADMIT2 类型级 VIEW 带条件
 
         clearInvocations(invalidationPublisher);
-        // 真实改规则（外评 P3 处置：仅改名锁不住「规则变化必须失效」——未来把 mark 收窄为
-        // 仅名称变化不登记时本用例须转红），载荷换成不同 CIDR 的合法可下发规则
+        // 真实改表达式（外评 P3 处置：仅改名锁不住「规则变化必须失效」——未来把 mark 收窄为
+        // 仅名称变化不登记时本用例须转红），载荷换成不同 CIDR 的合法可下发表达式
         conditions.updateCondition(TENANT, new ConditionUpdateReq(condCode, "n19 改规则",
-            "{\"logic\":\"AND\",\"items\":[{\"type\":\"IP_WHITELIST\",\"params\":{\"cidrs\":[\"192.168.0.0/16\"]}}]}",
-            null, null, null, null), 100L);
+            "cidrMatch(request.ip, [\"192.168.0.0/16\"])", null, null, null), 100L);
 
         // 广播恰含映射 ADMIT2 操作的正向服务；负向服务不在集合中
         assertThat(captureBroadcastServiceCodes()).containsExactly(SERVICE);

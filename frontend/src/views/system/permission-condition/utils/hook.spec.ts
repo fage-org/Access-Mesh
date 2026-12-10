@@ -53,3 +53,25 @@ it("新建空描述发送 null 而非空串（拍板 A：create 面空白拒绝�
     })
   );
 });
+
+it("T-ACCESS-175：提交携带 CEL expression，不再发送 conditionRules/gatewayEvaluable", async () => {
+  const { submitCondition } = usePermissionCondition();
+  const expression = "request.hour >= 9 && request.hour < 18";
+  const form = {
+    ...createEmptyConditionForm(),
+    code: "work-hours",
+    name: "工作时间",
+    expression
+  };
+  expect(await submitCondition(form, "create")).toBe(true);
+  const created = vi.mocked(createCondition).mock.calls[0][0];
+  expect(created.expression).toBe(expression);
+  expect(created).not.toHaveProperty("conditionRules");
+  expect(created).not.toHaveProperty("gatewayEvaluable");
+
+  expect(await submitCondition(form, "edit", "work-hours")).toBe(true);
+  const updated = vi.mocked(updateCondition).mock.calls[0][0];
+  expect(updated.expression).toBe(expression);
+  expect(updated).not.toHaveProperty("conditionRules");
+  expect(updated).not.toHaveProperty("gatewayEvaluable");
+});

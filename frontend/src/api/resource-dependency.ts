@@ -115,11 +115,14 @@ export const checkDependencyCycle = async (
 
 // ========== 来源解释（T-PERM-073，契约 §12.3.1） ==========
 
-/** 条件身份（对齐后端 GrantPlanPreviewResp.ConditionRef；explain 不出现 PREVIEW_INLINE）。 */
+/** 条件身份（对齐后端 GrantPlanPreviewResp.ConditionRef；explain 不出现请求新建条目，
+ *  T-ACCESS-175：INLINE 携带 inlineConditionHash 取代旧 PREVIEW_INLINE）。 */
 export type ExplainConditionRef = {
-  kind: "NONE" | "EXISTING" | "PREVIEW_INLINE";
+  kind: "NONE" | "EXISTING" | "INLINE";
   conditionId: number | null;
   conditionCode: string | null;
+  /** 内联条件规范化表达式哈希（kind=INLINE 时非空；其余 null） */
+  inlineConditionHash: string | null;
   requestItemRef: string | null;
 };
 
@@ -179,13 +182,16 @@ export type AutoGrantExplainResp = {
   driftDetected: boolean;
 };
 
-/** 解释目标事实（conditionId 传 null=无条件变体；缺省 target=全集视图） */
+/** 解释目标事实（conditionId 传 null=无条件变体；缺省 target=全集视图。
+ *  T-ACCESS-175：inlineConditionHash 可选——内联条件变体定位（64 位小写 hex，
+ *  与 conditionId 互斥），本页条件选择器未接入，字段仅保持契约同步） */
 export type ExplainTargetReq = {
   resourceTypeCode: string;
   resourceCode: string;
   codeType?: string | null;
   operationCode: string;
   conditionId?: number | null;
+  inlineConditionHash?: string | null;
 };
 
 /** 来源解释请求（角色业务键 + 可选目标 + 输出限额） */

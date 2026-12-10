@@ -1,9 +1,9 @@
 package cn.ac.fage.accessmesh.access.infrastructure.cache;
 
+import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.common.cache.CacheCatalogEntry;
 import cn.ac.fage.accessmesh.common.cache.CacheMode;
 import cn.ac.fage.accessmesh.common.cache.TypeRef;
-import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
 import java.util.List;
@@ -117,18 +117,19 @@ public final class AccessCacheCatalog {
             .build();
 
     /**
-     * 条件规则缓存（快照链路——可下发条件内联进接口快照）
+     * 条件规则缓存（条件求值链路——公共条件表达式；T-ACCESS-175 过渡期带条件候选回源在线判定，不下发规则文本）
      * <p>
      * Key: conditionId
-     * Value: JsonNode 规则 JSON
+     * Value: {@link PermissionConditionDomainService.ConditionRule} 启用中的公共条件表达式及其可下发属性
+     * （T-ACCESS-175：CEL 表达式；授权行内联条件随 ROLE_PERM_SNAPSHOT 的条目走，不占本目录）
      * </p>
      */
-    public static final CacheCatalogEntry<JsonNode> CONDITION_RULES =
-        CacheCatalogEntry.<JsonNode>builder()
+    public static final CacheCatalogEntry<PermissionConditionDomainService.ConditionRule> CONDITION_RULES =
+        CacheCatalogEntry.<PermissionConditionDomainService.ConditionRule>builder()
             .code("perm:condition-rules")
             .mode(CacheMode.L2_ONLY)
             .l2Ttl(Duration.ofSeconds(10))
-            .valueType(new TypeRef<JsonNode>() {})
+            .valueType(new TypeRef<PermissionConditionDomainService.ConditionRule>() {})
             .build();
 
     /**

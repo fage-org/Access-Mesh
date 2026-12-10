@@ -242,8 +242,7 @@ class PermissionGrantAppServiceImplTest {
         when(typeResolutionService.resolveRoleId(TENANT, "BASIC_ROLE", "role_editor", null)).thenReturn(ROLE_ID);
         when(subjectDomainService.selectValidRoleById(TENANT, ROLE_ID)).thenReturn(enabledRole());
         when(permissionGrantPlanDomainService.prevalidate(TENANT, OPERATOR, ROLE_ID, null, plan))
-            .thenReturn(new PermissionGrantPlanDomainService.PreparedGrantPlan(
-                TENANT, ROLE_ID, List.of(), List.of(), List.of(), Set.of(), Set.of()));
+            .thenReturn(new PermissionGrantPlanDomainService.PreparedGrantPlan(TENANT, ROLE_ID, List.of(), List.of(), List.of(), Set.of()));
         when(roleGrantVersionDomainService.currentVersion(TENANT, ROLE_ID)).thenReturn(3L);
 
         try (MockedStatic<OperatorContext> opCtx = mockStatic(OperatorContext.class)) {

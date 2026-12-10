@@ -7,8 +7,6 @@ import cn.ac.fage.accessmesh.access.engine.kernel.QueryBudgetExceededException;
 import cn.ac.fage.accessmesh.access.engine.kernel.QueryExecutionException;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceApiMapping;
-import cn.ac.fage.accessmesh.access.rule.entity.PermissionCondition;
-import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConditionMapper;
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;
@@ -38,26 +36,24 @@ import java.util.stream.Collectors;
  * 操作准入快照装配器（T-ACCESS-059，契约总册 §25.2 / 设计 §8.4）。
  * <p>
  * 路由要求解析（操作行批量装载 + 类型值反查，一次批量）、候选投影（原始 GrantFact
- * 不去重合并，按 type-operation＋条件身份＋候选类别归并）与最终组装。条件候选内联
- * 判据与旧接口快照共用 {@link GatewayPushableRules}（gateway_evaluable=true 且四类型
- * 白名单内才内联；缺失/解析失败＝不可用分支回源，不转为无条件）。
+ * 不去重合并，按 type-operation＋条件身份＋候选类别归并）与最终组装。条件身份三态：
+ * 无条件、公共条件（conditionId）、内联条件（授权行自带 CEL 表达式）。网关本地 CEL
+ * 求值器随 T-ACCESS-176 落地，此前带条件候选一律标不可本地评估、不下发规则文本，
+ * 由网关回源在线判定（不转为无条件）。
  * </p>
  */
 @Component
 public class InterfaceAdmissionSnapshotAssembler {
 
     private final OperationPermissionMapper operationPermissionMapper;
-    private final PermissionConditionMapper conditionMapper;
     private final TypeResolutionService typeResolutionService;
     private final ObjectMapper objectMapper;
     private final EngineLimits limits;
 
     public InterfaceAdmissionSnapshotAssembler(OperationPermissionMapper operationPermissionMapper,
-                                               PermissionConditionMapper conditionMapper,
                                                TypeResolutionService typeResolutionService,
                                                ObjectMapper objectMapper, EngineLimits limits) {
         this.operationPermissionMapper = operationPermissionMapper;
-        this.conditionMapper = conditionMapper;
         this.typeResolutionService = typeResolutionService;
         this.objectMapper = objectMapper;
         this.limits = limits;
@@ -109,48 +105,41 @@ public class InterfaceAdmissionSnapshotAssembler {
     }
 
     /**
-     * 候选投影：每个去重要求消费准入执行器收集的候选授权，按
-     * （条件身份｜无条件）× 候选类别归并；条件可本地评估性与规则内联共用
-     * {@link GatewayPushableRules}。CONTEXT_DEFERRED 分支恒 gatewayEvaluable=false
-     * （网关不做父运行时判定，业务必须传真实父上下文）。
+     * 候选投影：每个去重要求消费准入执行器收集的候选授权，按（条件身份｜无条件）× 候选类别归并。
+     * <p>
+     * 只有无条件主授权候选 gatewayEvaluable=true；公共条件、内联条件与 CONTEXT_DEFERRED 分支
+     * 恒 false、不下发规则文本——网关按「conditionId 为空且 gatewayEvaluable」识别无条件分支，
+     * 其余一律回源在线判定（内联条件的 conditionId 同样为空，网关不得再以 conditionId 判定
+     * 无条件放行）。CONTEXT_DEFERRED 分支网关不做父运行时判定，业务必须传真实父上下文。
+     * </p>
      */
     public List<OperationCandidateEntry> projectCandidates(Long tenantId,
                                                            Map<TypeOperation, List<GrantFact>> candidatesByRequirement) {
-        List<GrantFact> facts = candidatesByRequirement.values().stream().flatMap(List::stream).toList();
-        if (facts.isEmpty()) {
-            return List.of();
-        }
-
-        Set<Long> conditionIds = facts.stream()
-            .map(GrantFact::conditionId).filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<Long, PermissionCondition> conditionById = conditionIds.isEmpty() ? Map.of()
-            : conditionMapper.selectValidByIds(tenantId, conditionIds).stream()
-                .collect(Collectors.toMap(PermissionCondition::getId, c -> c));
-        Map<Long, String> pushableRules = GatewayPushableRules.loadPushableRules(
-            conditionMapper, objectMapper, tenantId, conditionIds);
-
-        // 归并键：type-operation + 条件身份（null 占位）+ 候选类别（设计 §8.4 归并口径）
+        // 归并键：type-operation + 条件身份 + 候选类别（设计 §8.4 归并口径）；过渡期 DTO 不携带内联表达式文本，
+        // 同要求+同候选类别的内联条件统一按 "I" 归并，避免快照响应输出多条完全相同的 JSON 条目
         Map<String, OperationCandidateEntry> merged = new LinkedHashMap<>();
         candidatesByRequirement.forEach((requirement, candidates) -> {
             for (GrantFact fact : candidates) {
                 GrantFact.AdmissionCandidateKind kind = fact.admissionCandidateKind();
-                boolean hasCondition = fact.hasCondition() && fact.conditionId() != null;
-                boolean gatewayEvaluable = kind != GrantFact.AdmissionCandidateKind.CONTEXT_DEFERRED
-                    && (!hasCondition || GatewayPushableRules.isGatewayEvaluable(conditionById.get(fact.conditionId())));
-                String rules = hasCondition && gatewayEvaluable
-                    ? pushableRules.get(fact.conditionId()) : null;
-                String key = requirement.resourceTypeCode() + ":" + requirement.operationCode()
-                    + "|" + (hasCondition ? fact.conditionId() : "-") + "|" + kind;
-                merged.putIfAbsent(key, new OperationCandidateEntry(
-                    requirement.resourceTypeCode(),
-                    requirement.operationCode(),
-                    hasCondition ? fact.conditionId() : null,
-                    gatewayEvaluable,
-                    kind.name(),
-                    rules));
+                boolean hasCondition = fact.hasCondition();
+                merged.putIfAbsent(requirement.resourceTypeCode() + ":" + requirement.operationCode()
+                        + "|" + conditionIdentity(fact) + "|" + kind,
+                    new OperationCandidateEntry(
+                        requirement.resourceTypeCode(),
+                        requirement.operationCode(),
+                        fact.conditionId(),
+                        !hasCondition && kind != GrantFact.AdmissionCandidateKind.CONTEXT_DEFERRED,
+                        kind.name(),
+                        null));
             }
         });
         return List.copyOf(merged.values());
+    }
+
+    /** 条件归并身份："-"=无条件；"C:id"=公共条件；"I"=内联条件（T-ACCESS-175 过渡期不携表达式，T-ACCESS-176 再细分）。 */
+    private static String conditionIdentity(GrantFact fact) {
+        if (fact.conditionId() != null) return "C:" + fact.conditionId();
+        return fact.inlineCondition() == null ? "-" : "I";
     }
 
     /** 组装最终快照（模式/代次/时效字段由调用方给定；恒 OPERATION_ADMISSION＋finalCheckRequired）。 */

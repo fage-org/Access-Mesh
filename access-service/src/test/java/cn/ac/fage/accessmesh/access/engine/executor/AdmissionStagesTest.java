@@ -138,9 +138,9 @@ class AdmissionStagesTest {
         verifyNoInteractions(harness.conditionMapper, harness.resources);
     }
 
-    /** 父行缺失、异角色、自身也是子行、子行可转授或子行挂条件：子授权结构无效，只告警剔除。 */
+    /** 父行缺失、异角色、自身也是子行、子行可转授或子行挂条件（公共或内联）：子授权结构无效，只告警剔除。 */
     @ParameterizedTest
-    @ValueSource(strings = {"missing", "otherRole", "nested", "childCanGrant", "childCondition"})
+    @ValueSource(strings = {"missing", "otherRole", "nested", "childCanGrant", "childCondition", "childInlineCondition"})
     void should_excludeInvalidChild_whenParentStructureIsNotLegal(String invalid) {
         RoleResourcePermission child = row(101, 100L, 11L);
         child.setDependOn(200L); child.setCanGrant(false);
@@ -149,6 +149,7 @@ class AdmissionStagesTest {
         if (invalid.equals("nested")) parent.setDependOn(300L);
         if (invalid.equals("childCanGrant")) child.setCanGrant(true);
         if (invalid.equals("childCondition")) child.setConditionId(900L);
+        if (invalid.equals("childInlineCondition")) child.setInlineCondition("true");
         harness.admissionCandidates.add(child);
         if (!invalid.equals("missing")) harness.admissionParents.add(parent);
         assertThat(admission(VIEW).reason()).isEqualTo(Reason.NO_CANDIDATE);
@@ -180,29 +181,91 @@ class AdmissionStagesTest {
     void should_preserveFailingAndUnconditionalBranchesInFacts_whenCurrentTimeRejectsOneBranch() {
         RoleResourcePermission conditional = row(101, 100L, 11L); conditional.setConditionId(900L);
         harness.admissionCandidates.addAll(List.of(conditional, row(102, 100L, 11L)));
-        when(harness.conditionMapper.selectValidByIds(1L, Set.of(900L))).thenReturn(List.of(EngineTestHarness.condition(900, true,
-            "{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":{\"start\":\"2099-01-01\",\"end\":\"2099-12-31\"}}]}")));
+        when(harness.conditionMapper.selectValidByIds(1L, Set.of(900L)))
+            .thenReturn(List.of(EngineTestHarness.condition(900, true, EngineTestHarness.FAILING_CONDITION)));
         assertThat(kept(VIEW)).extracting(GrantFact::permissionId).containsExactly(101L, 102L);
-        // 在线准入按当前环境评估：带条件行不通过，只剩无条件行
+        // 在线准入按当前环境评估（固定时钟 02:00，hour >= 9 不成立）：带条件行不通过，只剩无条件行
         assertThat(admission(VIEW).mayEnter()).isTrue();
         harness.admissionCandidates.removeLast();
         assertThat(admission(VIEW).reason()).isEqualTo(Reason.CONDITION_NOT_MET);
     }
 
-    /** 条件规则缺失、禁用或损坏时带条件行直接剔除，不降级成无条件分支。 */
+    /** 父行挂内联条件：与公共条件同样不评估，子授权照常按上下文延后保留，全程不读条件表。 */
+    @Test
+    void should_retainContextDeferredWithoutEvaluatingParentInlineCondition() {
+        RoleResourcePermission child = row(101, 100L, 11L);
+        child.setDependOn(200L); child.setCanGrant(false);
+        RoleResourcePermission parent = row(200, 300L, 12L);
+        parent.setInlineCondition(EngineTestHarness.FAILING_CONDITION);
+        harness.admissionCandidates.add(child);
+        harness.admissionParents.add(parent);
+
+        assertThat(admission(VIEW).mayEnter()).isTrue();
+        assertThat(kept(VIEW)).singleElement()
+            .extracting(GrantFact::admissionCandidateKind).isEqualTo(AdmissionCandidateKind.CONTEXT_DEFERRED);
+        verifyNoInteractions(harness.conditionMapper, harness.resources);
+    }
+
+    /**
+     * 内联条件随授权行参与准入（T-ACCESS-175）：快照候选收集保留行上的内联条件身份（conditionId 为空），
+     * 在线准入按当前环境逐条评估；全程不读公共条件表。
+     */
+    @Test
+    void should_keepInlineConditionIdentityOnFacts_andEvaluateItOnline() {
+        RoleResourcePermission failing = row(101, 100L, 11L); failing.setInlineCondition(EngineTestHarness.FAILING_CONDITION);
+        RoleResourcePermission passing = row(102, 100L, 11L); passing.setInlineCondition(EngineTestHarness.PASSING_CONDITION);
+        harness.admissionCandidates.addAll(List.of(failing, passing));
+
+        assertThat(kept(VIEW)).allSatisfy(fact -> {
+            assertThat(fact.conditionId()).isNull();
+            assertThat(fact.hasCondition()).isTrue();
+        });
+        assertThat(kept(VIEW)).extracting(GrantFact::inlineCondition)
+            .containsExactly(EngineTestHarness.FAILING_CONDITION, EngineTestHarness.PASSING_CONDITION);
+        verifyNoInteractions(harness.conditionMapper);
+
+        // 在线准入（固定时钟 02:00）：不通过的行被摘掉，通过的行放行；只剩不通过的行则 CONDITION_NOT_MET
+        assertThat(admission(VIEW).mayEnter()).isTrue();
+        harness.admissionCandidates.removeLast();
+        assertThat(admission(VIEW).reason()).isEqualTo(Reason.CONDITION_NOT_MET);
+        verifyNoInteractions(harness.conditionMapper);
+    }
+
+    /** 条件缺失、禁用或存储的表达式编译失败时带条件行直接剔除，不降级成无条件分支。 */
     @ParameterizedTest
-    @ValueSource(strings = {"missing", "disabled", "brokenJson", "brokenShape", "nullLogic"})
+    @ValueSource(strings = {"missing", "disabled", "syntaxError", "notBool", "undeclared"})
     void should_excludeBadConditionWithoutTurningItUnconditional_whenConditionIsUnavailable(String invalid) {
         RoleResourcePermission conditional = row(101, 100L, 11L); conditional.setConditionId(900L);
         harness.admissionCandidates.add(conditional);
         if (!invalid.equals("missing")) {
-            String json = invalid.equals("brokenJson") ? "{" : invalid.equals("brokenShape") ? "{}"
-                : invalid.equals("nullLogic") ? "{\"logic\":null,\"items\":[]}" : "{\"items\":[]}";
+            String expression = switch (invalid) {
+                case "syntaxError" -> "request.hour ==";
+                case "notBool" -> "request.hour";
+                default -> "request.noSuchVariable == 1";
+            };
             when(harness.conditionMapper.selectValidByIds(1L, Set.of(900L)))
-                .thenReturn(List.of(EngineTestHarness.condition(900, !invalid.equals("disabled"), json)));
+                .thenReturn(List.of(EngineTestHarness.condition(900, !invalid.equals("disabled"), expression)));
         }
         assertThat(admission(VIEW).reason()).isEqualTo(Reason.CONDITION_NOT_MET);
         assertThat(kept(VIEW)).isEmpty();
+    }
+
+    /** 损坏的内联条件（语法错误/非 bool/未声明变量）在快照候选收集时同样被剔除，不进入网关快照。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"syntaxError", "notBool", "undeclared"})
+    void should_excludeCorruptedInlineCondition_inBothOnlineAndSnapshotFacts(String invalid) {
+        RoleResourcePermission inline = row(101, 100L, 11L);
+        String expression = switch (invalid) {
+            case "syntaxError" -> "request.hour ==";
+            case "notBool" -> "request.hour";
+            default -> "request.noSuchVariable == 1";
+        };
+        inline.setInlineCondition(expression);
+        harness.admissionCandidates.add(inline);
+
+        assertThat(admission(VIEW).reason()).isEqualTo(Reason.CONDITION_NOT_MET);
+        assertThat(kept(VIEW)).isEmpty();
+        verifyNoInteractions(harness.conditionMapper);
     }
 
     @Test
@@ -273,10 +336,10 @@ class AdmissionStagesTest {
         RoleResourcePermission second = row(102, 100L, 11L); second.setConditionId(901L);
         harness.admissionCandidates.addAll(List.of(first, second));
         when(harness.conditionMapper.selectValidByIds(1L, Set.of(900L, 901L))).thenReturn(List.of(
-            EngineTestHarness.condition(900, true, "{\"logic\":\"OR\",\"items\":[]}"),
-            EngineTestHarness.condition(901, true, "{\"logic\":\"AND\",\"items\":[]}")));
+            EngineTestHarness.condition(900, true, "false"),
+            EngineTestHarness.condition(901, true, "true")));
         assertThat(kept(VIEW)).extracting(GrantFact::conditionId).containsExactly(900L, 901L);
-        // 在线准入逐条评估到第一条通过为止：空 OR 不通过、空 AND 通过
+        // 在线准入逐条评估到第一条通过为止：恒假不通过、恒真通过
         assertThat(admission(VIEW).mayEnter()).isTrue();
     }
 
@@ -338,7 +401,7 @@ class AdmissionStagesTest {
         harness.admissionCandidates.addAll(List.of(r1, r2, r3));
         when(harness.conditionMapper.selectValidByIds(eq(1L), anySet())).thenAnswer(inv -> {
             Set<Long> ids = inv.getArgument(1);
-            return ids.stream().map(id -> EngineTestHarness.condition(id, true, EngineTestHarness.PASSING_DATE_RANGE)).toList();
+            return ids.stream().map(id -> EngineTestHarness.condition(id, true, EngineTestHarness.PASSING_CONDITION)).toList();
         });
 
         TypeOperation export = new TypeOperation("REPORT", "EXPORT");

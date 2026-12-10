@@ -171,11 +171,11 @@ class BatchAuthCheckPgIT {
             Long.class, TENANT, roleId, entityId, operationId(typeValue, operationCode), typeValue, scopeAll, conditionId, dependOn);
     }
 
-    private long insertCondition(boolean enabled, String rules) {
+    private long insertCondition(boolean enabled, String expression) {
         return jdbc.queryForObject(
-            "INSERT INTO permission_condition (tenant_id, code, name, condition_rules, enabled, gateway_evaluable, source, created_at, updated_at) "
-            + "VALUES (?, ?, ?, ?, ?, false, 'MANAGED', now(), now()) RETURNING id",
-            Long.class, TENANT, "b61-c" + System.nanoTime(), "b61-cond", rules, enabled);
+            "INSERT INTO permission_condition (tenant_id, code, name, expression, enabled, gateway_evaluable, created_at, updated_at) "
+            + "VALUES (?, ?, ?, ?, ?, true, now(), now()) RETURNING id",
+            Long.class, TENANT, "b61-c" + System.nanoTime(), "b61-cond", expression, enabled);
     }
 
     private long insertMutexRule(long firstOpId, long secondOpId) {
@@ -185,12 +185,15 @@ class BatchAuthCheckPgIT {
             Long.class, TENANT, firstOpId, secondOpId);
     }
 
-    private static String dateRangeRules(String start, String end) {
-        return "{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":{\"start\":\"" + start
-            + "\",\"end\":\"" + end + "\"}}]}";
+    /** 闭区间日期条件：评估时刻（条件时区换算后的日期）落在 [start, end]。 */
+    private static String dateRangeExpression(String start, String end) {
+        return "request.date >= '" + start + "' && request.date <= '" + end + "'";
     }
 
-    private static final String ALWAYS_TRUE_RULES = "{\"logic\":\"AND\",\"items\":[]}";
+    private static final String ALWAYS_TRUE = "true";
+
+    /** 恒不满足：评估时刻不可能落在 2000-06-15。 */
+    private static final String ALWAYS_FALSE = "request.date == '2000-06-15'";
 
     // ===== 驱动面（T-PERM-092 起＝batchCheck 服务面生产消费者）=====
 
@@ -241,7 +244,7 @@ class BatchAuthCheckPgIT {
 
         int t2 = newType(); // 实例命中 + 实例条件拒绝 + 幽灵 code
         ensureOperation(t2, "VIEW");
-        long condFalseId = insertCondition(true, dateRangeRules("2000-01-01", "2001-01-01")); // 恒不满足
+        long condFalseId = insertCondition(true, ALWAYS_FALSE); // 恒不满足
         long hitEntity = insertResource(t2, "b61-eq-hit", null);
         long condEntity = insertResource(t2, "b61-eq-cond", null);
         insertPerm(roleId, t2, hitEntity, "VIEW", false, null, null);
@@ -479,8 +482,8 @@ class BatchAuthCheckPgIT {
         int type = newType();
         ensureOperation(type, "VIEW");
         long subjectId = newSubject("time");
-        // DATE_RANGE 按天粒度（LocalDate.parse）：窗口 [过去, 今天] —— t1=今天 满足、t2=明天 越界
-        long condId = insertCondition(true, dateRangeRules("2000-01-01", LocalDate.now().toString()));
+        // request.date 按天粒度：窗口 [过去, 今天] —— t1=今天 满足、t2=明天 越界
+        long condId = insertCondition(true, dateRangeExpression("2000-01-01", LocalDate.now().toString()));
         long entity = insertResource(type, "b61-time-res", null);
         insertPerm(roleIdOf(subjectId), type, entity, "VIEW", false, condId, null);
 
@@ -548,7 +551,7 @@ class BatchAuthCheckPgIT {
     @Test
     @DisplayName("⑨ 禁用条件 fail-close 两轨：scopeAll 轨与实例轨，enabled=false 且规则体可评估为真 → 必须 deny")
     void disabledConditionMustFailCloseInBothSegments() {
-        long condId = insertCondition(false, ALWAYS_TRUE_RULES); // 禁用 + 规则体恒真
+        long condId = insertCondition(false, ALWAYS_TRUE); // 禁用 + 表达式恒真
 
         // scopeAll 轨
         int t1 = newType();
@@ -586,7 +589,7 @@ class BatchAuthCheckPgIT {
         long updateOp = ensureOperation(type, "UPDATE", "VIEW");
         insertMutexRule(viewOp, updateOp);
         long subjectId = newSubject("order");
-        long condFalseId = insertCondition(true, dateRangeRules("2000-01-01", "2001-01-01")); // 恒不满足
+        long condFalseId = insertCondition(true, ALWAYS_FALSE); // 恒不满足
         long entity = insertResource(type, "b61-ord-res", null);
         insertPerm(roleIdOf(subjectId), type, entity, "VIEW", false, condFalseId, null); // VIEW 挂不满足条件
         insertPerm(roleIdOf(subjectId), type, entity, "UPDATE", false, null, null);      // UPDATE 无条件
@@ -611,7 +614,7 @@ class BatchAuthCheckPgIT {
         ensureOperation(type, "VIEW");
         long subjectId = newSubject("snap");
         long roleId = roleIdOf(subjectId);
-        long condId = insertCondition(true, dateRangeRules("2000-01-01", "2001-01-01")); // 恒不满足
+        long condId = insertCondition(true, ALWAYS_FALSE); // 恒不满足
 
         // scopeAll 主行挂条件（评估清空不走短路）+ 实例行挂同一条件：
         // 请求级条件装载回源 1 次，跨段命中请求级快照零回源

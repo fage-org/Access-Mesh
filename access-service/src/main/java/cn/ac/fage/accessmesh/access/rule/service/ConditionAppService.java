@@ -2,6 +2,7 @@ package cn.ac.fage.accessmesh.access.rule.service;
 
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionCreateReq;
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionUpdateReq;
+import cn.ac.fage.accessmesh.access.rule.dto.resp.ConditionCheckResp;
 import cn.ac.fage.accessmesh.access.rule.dto.resp.ConditionResp;
 
 import java.util.List;
@@ -9,10 +10,10 @@ import java.util.List;
 /**
  * 权限条件管理服务接口
  * <p>
- * 提供权限条件的CRUD操作。
- * 权限条件用于限定权限的生效范围，如时间范围、数据属性等。
- * 管理端点定位一律使用业务键 code（uk tenant+code，T-PERM-029 从内部主键切换）；
- * 内部主键 id 仅在授权链路（role_resource_permission.condition_id）中引用。
+ * 提供公共条件模板的CRUD操作与表达式实时校验。权限条件是 CEL 表达式，用于限定权限的生效条件
+ * （工作时间、来源网段、主体或资源属性等）。管理端点定位一律使用业务键 code（uk tenant+code，
+ * T-PERM-029 从内部主键切换）；内部主键 id 仅在授权链路（role_resource_permission.condition_id）中引用。
+ * 授权页内联条件随授权行走（apply-grant-plan），不在本入口管理（T-ACCESS-175）。
  * </p>
  */
 public interface ConditionAppService {
@@ -20,7 +21,7 @@ public interface ConditionAppService {
     /**
      * 创建权限条件
      * <p>
-     * 创建新的权限条件实体，设置条件类型、规则等属性。
+     * 创建新的公共条件模板：表达式经编译、规范化后落库，可下发属性由服务端静态分析得出。
      * </p>
      *
      * @param tenantId   租户ID
@@ -46,7 +47,7 @@ public interface ConditionAppService {
     /**
      * 更新权限条件
      * <p>
-     * 以业务键 code 定位并更新权限条件的基本信息和规则（code 本身不可更新）。
+     * 以业务键 code 定位并更新权限条件的基本信息和表达式（code 本身不可更新）。
      * </p>
      *
      * @param tenantId   租户ID
@@ -59,17 +60,13 @@ public interface ConditionAppService {
     /**
      * 查询权限条件列表
      * <p>
-     * 获取租户的所有权限条件列表（条件模板数量有界，全量返回不分页，
-     * 与 service-config 同款定案）。
-     * 双轨制（T-PERM-048）：缺省只返回 MANAGED 管理页条件（权限条件页口径）；
-     * includeInline=true 时含授权页内联条件（授权页回显用）。
+     * 获取租户的全部公共条件模板（条件数量有界，全量返回不分页，与 service-config 同款定案）。
      * </p>
      *
-     * @param tenantId      租户ID
-     * @param includeInline 是否包含内联条件
+     * @param tenantId 租户ID
      * @return 条件列表
      */
-    List<ConditionResp> listConditions(Long tenantId, Boolean includeInline);
+    List<ConditionResp> listConditions(Long tenantId);
 
     /**
      * 按业务键批量删除权限条件
@@ -82,4 +79,13 @@ public interface ConditionAppService {
      * @param operatorId 操作者ID
      */
     void deleteConditionsByCodes(Long tenantId, List<String> codes, Long operatorId);
+
+    /**
+     * 条件表达式实时校验（编辑器高级模式）：编译 + 规范化 + 可下发属性判定，不落库。
+     * 未通过不抛业务异常，结论在响应里给出（输入过程中会反复调用）。
+     *
+     * @param expression 表达式原文
+     * @return 校验结果
+     */
+    ConditionCheckResp checkExpression(String expression);
 }

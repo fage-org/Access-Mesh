@@ -4,14 +4,14 @@ title: 权限依赖声明与自动授权（简化方案）
 status: adopted
 domain: access-service
 supersedes: docs/archive/2026-09-20/dependency-auto-grant-path-design.md
-last_reviewed: 2026-12-08（T-ACCESS-172：依赖图与声明改操作 ID、操作删除全引用守卫、迭代式增量拓扑判环、资源启停暂停/恢复 AUTO_DEP 传播）；此前 2026-12-08（T-ACCESS-171：类型删除对全部类型键取 RESOURCE_ENTITY 锁）；此前 2026-12-07（T-ACCESS-170：入口矩阵补用户删除两条路径的取锁；SYS_MENU 退出树锁全序）；此前 2026-12-06（§13 对账任务随任务设施移除）；此前 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
+last_reviewed: 2026-12-10（T-ACCESS-175：内联条件搬上授权行——§6.3 事实键的条件身份（公共按 conditionId、内联按规范化哈希）、§6.4 去孤儿回收、§7/§8 清理路径与锁矩阵去 INLINE 回收、§12 预览身份改 INLINE 哈希）；此前 2026-12-08（T-ACCESS-172：依赖图与声明改操作 ID、操作删除全引用守卫、迭代式增量拓扑判环、资源启停暂停/恢复 AUTO_DEP 传播）；此前 2026-12-08（T-ACCESS-171：类型删除对全部类型键取 RESOURCE_ENTITY 锁）；此前 2026-12-07（T-ACCESS-170：入口矩阵补用户删除两条路径的取锁；SYS_MENU 退出树锁全序）；此前 2026-12-06（§13 对账任务随任务设施移除）；此前 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-11-23（§16 动态 SQL「仍暂缓」表述订正为已随 T-PERM-036 完成验证）；此前 2026-10-17
 ---
 
 # 权限依赖声明与自动授权（简化方案）
 
 > 本稿为已采纳的实施方向：资源同步与依赖声明保持独立，SDK 协调可选；保留写时物化，来源按需解释，不建立逐种子逐完整路径的持久 support。原完整路径存储、强制两步接入和跨 owner 手工 override 口径由本稿取代。
 >
-> 交付状态：070 服务认证与 078 协议校准已完成；071 声明编译、资源共序、生命周期、迁移及 SDK 已于 2026-09-21 收口（全量含 E2E 回归 + 双轨/外评处置完毕，风格清理转出 T-PERM-079）。072 角色物化已于 2026-09-21 落地：共享推导核心（AutoGrantDerivation，§6.3.1 全表单测）、物化器（AutoGrantMaterializationDomainService，完整 desired 重算 + 事实键精确 diff）、触发面入口接线（apply-grant-plan/manifest/资源 DELETE 与 FULL/操作蕴含边变更/类型删除与所有权变更/角色删除；T-ACCESS-172 起资源启停同属触发面）、操作引用拒绝 20069、INLINE 统一时序回收、M4 共同锁与提交闸门（PgIT 验证）；grant_dep_id 已由 T-PERM-105 退役（T-PERM-103），角色删除回收含授权根（Q-023 留观守卫）。旧 autoGrant 与 20048 已退役。073 解释/界面已于 2026-09-21 落地：来源解释 explain（契约 §12.3.1）、授撤影响预览 preview-grant-plan（§11.4.1，prevalidate 拆纯准备 prepare + 保存阶段 INLINE 物化）、声明诊断 declaration-status（§12.3）、依赖页声明状态与来源解释查看器、授权页「预览影响」手动按钮与 M5 边界说明、对账 AutoGrantReconcileDomainService（只读发现，2026-09-21 落地）已于 2026-12-06 随 T-ACCESS-165 连同任务设施删除（§13）；explain / 预览影响 / 声明诊断由 AutoGrantInsightPgIT 真实 PG 回归锁定。
+> 交付状态：070 服务认证与 078 协议校准已完成；071 声明编译、资源共序、生命周期、迁移及 SDK 已于 2026-09-21 收口（全量含 E2E 回归 + 双轨/外评处置完毕，风格清理转出 T-PERM-079）。072 角色物化已于 2026-09-21 落地：共享推导核心（AutoGrantDerivation，§6.3.1 全表单测）、物化器（AutoGrantMaterializationDomainService，完整 desired 重算 + 事实键精确 diff）、触发面入口接线（apply-grant-plan/manifest/资源 DELETE 与 FULL/操作蕴含边变更/类型删除与所有权变更/角色删除；T-ACCESS-172 起资源启停同属触发面）、操作引用拒绝 20069、M4 共同锁与提交闸门（PgIT 验证；内联条件自 T-ACCESS-175 起随授权行存取，无独立回收）；grant_dep_id 已由 T-PERM-105 退役（T-PERM-103），角色删除回收含授权根（Q-023 留观守卫）。旧 autoGrant 与 20048 已退役。073 解释/界面已于 2026-09-21 落地：来源解释 explain（契约 §12.3.1）、授撤影响预览 preview-grant-plan（§11.4.1，prevalidate 拆纯准备 prepare，T-ACCESS-175 起为四个内部组件类）、声明诊断 declaration-status（§12.3）、依赖页声明状态与来源解释查看器、授权页「预览影响」手动按钮与 M5 边界说明、对账 AutoGrantReconcileDomainService（只读发现，2026-09-21 落地）已于 2026-12-06 随 T-ACCESS-165 连同任务设施删除（§13）；explain / 预览影响 / 声明诊断由 AutoGrantInsightPgIT 真实 PG 回归锁定。
 
 <a id="scope"></a>
 ## 1. 目标与范围
@@ -202,7 +202,7 @@ manifest 的范围是 tenant + 服务身份，与资源范围代次独立；同�
 
 ### 6.3 精确去重与互斥
 
-**M2 已定（2026-09-20）**：保留实际推导出的各操作事实，只合并同角色内资源、canonical 操作、条件身份完全相同的自动事实。不同操作不因覆盖关系删行；不同条件身份不因表达式相似或宽窄关系合并，NULL 与窄条件变体均保留。MANUAL 与 AUTO_DEP 来源仍可并存，不因手工行或类型级授权覆盖而省略推导结果。接受较多授权行，以精确事实去重控制重复，不实施覆盖反链或额外的压缩算法。
+**M2 已定（2026-09-20）**：保留实际推导出的各操作事实，只合并同角色内资源、canonical 操作、条件身份完全相同的自动事实。条件身份（T-ACCESS-175）：公共条件按 `conditionId`，授权行内联条件按规范化表达式的 SHA-256——公共条件即使表达式相同也按 ID 区分，内联条件规范化文本相同即同一身份。不同操作不因覆盖关系删行；不同条件身份不因表达式相似或宽窄关系合并，NULL 与窄条件变体均保留。MANUAL 与 AUTO_DEP 来源仍可并存，不因手工行或类型级授权覆盖而省略推导结果。接受较多授权行，以精确事实去重控制重复，不实施覆盖反链或额外的压缩算法。
 
 互斥继续沿现有引擎的 canonical 操作与入口评估集合语义。UPDATE 覆盖 VIEW 且两者均被推导时，两行均参与各入口既有过滤；若满足条件后的同一互斥评估集合包含规则两端，按既有规则两端剔除，不能先删除 VIEW 来规避冲突。此选择是自动授权的行为定案，不宣称与旧覆盖压缩方案等价；操作覆盖仍用于触发匹配和运行时权限匹配，不用于压缩物化结果。
 
@@ -218,7 +218,7 @@ manifest 的范围是 tenant + 服务身份，与资源范围代次独立；同�
 |---|---|---|
 | A:VIEW/C1 → B:READ，B:READ → C:VIEW；D:VIEW/NONE → B:READ | B:READ/C1、C:VIEW/C1、B:READ/NONE、C:VIEW/NONE | 撤 D 仅移除 NONE 变体；撤 A 后自动结果为空；中间 B 在两次计算中都必须继续向 C 传播 |
 | A:VIEW/C1 → B:READ；D:VIEW/C1 → B:READ | B:READ/C1 一条事实、两条直接支持边 | 撤 A 保留 B；撤 D 才删除 B，不按物理授权 ID 或单个 grant_dep_id 清理 |
-| A:VIEW/C1 → B:READ；D:VIEW/C2 → B:READ，C1/C2 表达式相同 | B:READ/C1 与 B:READ/C2 | 两条件身份必须保留；条件相等性不由表达式判断 |
+| A:VIEW/C1 → B:READ；D:VIEW/C2 → B:READ，C1/C2 表达式相同 | B:READ/C1 与 B:READ/C2 | 两个公共条件身份必须保留；公共条件的相等性不由表达式判断（内联条件则按规范化哈希，同表达式即同一身份，T-ACCESS-175） |
 | A:VIEW/NONE 与 A:EXPORT/C1；仅 EXPORT → B:READ | B:READ/C1 | 不得从同资源的无条件 VIEW 借用 NONE |
 | AUTO B:VIEW 与独立 MANUAL B:VIEW/NONE 并存 | AUTO 按图独立存在 | 撤完自动来源只删 AUTO，MANUAL 仍存在；不以 MANUAL 覆盖为由提前压缩 AUTO |
 
@@ -226,9 +226,11 @@ manifest 的范围是 tenant + 服务身份，与资源范围代次独立；同�
 
 ### 6.4 diff、撤销与条件回收
 
+> 标题与锚点保留以免断链；内联条件回收已随 T-ACCESS-175 退役（见下）。
+
 desired 为存续依据；多来源不按路径计数。来源改变后完整重算，无来源的自动行同事务删除，独立 MANUAL 行不由物化删除。
 
-INLINE 维持“一个 MANUAL 属主 + 多个系统派生引用”，用户不可显式共享。授予撤销/资源删除/类型级联/角色删除先收集候选 conditionId，完成自身删除与重算后，事务末尾按实际引用归零回收。不能提前回收，也不能因派生引用尚存而跳过后无人再处理。
+内联条件随授权行（T-ACCESS-175）：种子行的内联表达式、规范化哈希与可下发位由派生的 AUTO_DEP 行原样复制，事实身份以规范化哈希表达，用户不可经 `conditionCode` 显式引用内联条件。授权行删除、换绑公共条件或清除条件时内联条件随行消亡——没有独立的条件行，也就没有孤儿回收（原「一个 MANUAL 属主 + 多个系统派生引用、事务末尾按引用归零回收」的 INLINE 模板行口径随之退役）。
 
 ### 6.5 来源图不持久化
 
@@ -254,7 +256,7 @@ INLINE 维持“一个 MANUAL 属主 + 多个系统派生引用”，用户不�
 
 **资源停用/恢复已定（2026-12-08 修订，T-ACCESS-172；取代 2026-09-20 M1「停用不充当自动撤权动作、不暂停传播」的传播口径）**：停用资源暂停作为自动授权传播节点——源、目标或中间资源停用后，穿过它的推导事实按完整 desired 重算同事务回收；恢复不要求额外发布 manifest，平台按当前种子与图重建。撤销显式种子、删除资源或修改依赖时仍按完整 desired 重算收缩。停用不改变声明编译（§5），也不等于删除：删除回收声明贡献，不能靠恢复资源找回。此决定只规定自动授权事实与传播，不改变资源自身的运行时鉴权语义，不承诺停用即所有鉴权入口拒绝访问，也不放宽来源服务停用后的同步入口门禁。回归锁：`AutoGrantMaterializationPgIT`（停用种子/中间/目标资源回收与恢复重建、停用期间无关路径继续推导）与`AutoGrantMaterializationDomainServiceImplTest`（受影响角色集合与上游反查分批）。
 
-资源归属/整类引用沿[关系契约](access-service-api-contract.md#resource-association-contract)限定有主上下文时的有效贡献，不改变 AUTO_DEP 的种子或传播算法。资源删除清理实例授权及依附子项时，保留删除前受影响角色集合并交既有物化服务重算，不能等种子删除后仅按剩余资源授权反查角色。通用类型解绑只精确清理指定父下子项；DIRECT/AUTO_DEP 保留，运行时再按当前主资源关系过滤。相关角色失效与条件孤儿回收仍在原事务/提交后协议内完成。
+资源归属/整类引用沿[关系契约](access-service-api-contract.md#resource-association-contract)限定有主上下文时的有效贡献，不改变 AUTO_DEP 的种子或传播算法。资源删除清理实例授权及依附子项时，保留删除前受影响角色集合并交既有物化服务重算，不能等种子删除后仅按剩余资源授权反查角色。通用类型解绑只精确清理指定父下子项；DIRECT/AUTO_DEP 保留，运行时再按当前主资源关系过滤。相关角色失效仍在原事务/提交后协议内完成（授权行上的内联条件随行消亡，T-ACCESS-175 起无独立条件回收）。
 
 资源新增不因 scope_all 自动派生；REJECTED 通过重发恢复，不设隐式 resolver。资源删除后恢复并重传，同 revision 不得被历史 SUCCESS 错误短路。
 
@@ -263,7 +265,7 @@ INLINE 维持“一个 MANUAL 属主 + 多个系统派生引用”，用户不�
 <a id="consistency"></a>
 ## 8. 并发与事务
 
-MANUAL diff、编译影响、AUTO_DEP diff、INLINE 回收与变更标记在对应写事务内完成，中断整体回滚。缓存走既有 afterCommit，刷新窗口沿入口现契约，不宣称提交等于所有快照立即刷新。
+MANUAL diff、编译影响、AUTO_DEP diff 与变更标记在对应写事务内完成，中断整体回滚。缓存走既有 afterCommit，刷新窗口沿入口现契约，不宣称提交等于所有快照立即刷新。
 
 共享串行边界复用租户 RESOURCE_ENTITY 树写锁，资源发布、manifest 编译、MANUAL 授权变化及全部会收缩自动授权的写入口均在读取推导输入之前取得此锁，持有到 afterCompletion。不另设编译锁、逐角色锁或持久推导版本。目标树锁族全序固定为 SYS_ORG → ABSTRACT_ROLE → RESOURCE_ENTITY，需要更早树锁的入口先取得它们（SYS_MENU 只保护菜单树自身，菜单写事务不读取授权推导输入，自 T-ACCESS-170 起不在全序内）；持有 RESOURCE_ENTITY 后不得再请求前面的树锁。角色重算按 ID 升序批量处理以固定写入顺序，正确性由共同租户锁保障。
 
@@ -275,15 +277,15 @@ TypeDefinitionAppServiceImpl.deleteTypesByIds 的混合 resource_type/role_type 
 
 | 写入口族 | 共同锁前置位置 | 本事务闭环 |
 |---|---|---|
-| apply-grant-plan / 系统种子及显式授权清理 | 读取被改授权与推导输入之前；已有高序树锁按全序先取 | MANUAL 改动、AUTO_DEP diff、条件孤儿回收与 afterCommit 标记 |
+| apply-grant-plan / 系统种子及显式授权清理 | 读取被改授权与推导输入之前；已有高序树锁按全序先取 | MANUAL 改动、AUTO_DEP diff 与 afterCommit 标记 |
 | manifest FULL / 资源 sync、FULL、资源移除 | 代次/所有权复核与声明、资源、图装载之前 | 版本状态、编译聚合、受影响角色完整重算 |
 | 资源类型/操作/所有权变更 | 锁内重绑类型身份，读取依赖/授权引用之前 | 引用拒绝或重编译与重算；类型授权根按既有生命周期处理 |
 | 角色/主体/组织删除及本地投影级联 | 先取得入口需要的 SYS_ORG/ABSTRACT_ROLE 与主体事务锁，再取得 RESOURCE_ENTITY（本地用户与外部主体的删除入口只取主体事务锁→RESOURCE_ENTITY）；随后读取授权和依赖引用（菜单删除不投影资源行，只持 SYS_MENU 单锁，不进入本边界） | 被删角色不重建自动行，其余受影响角色完整重算 |
-| 条件编辑/删除与 INLINE 属主回收 | 读取授权引用/准备删除条件之前 | 保持条件身份直传，最后按真实剩余引用回收 |
+| 公共条件编辑/删除 | 读取授权引用/准备删除条件之前 | 引用守卫 20059（零引用才放行）；内联条件不在此行——随授权行存取，无独立回收（T-ACCESS-175） |
 
 锁内全图一致视图批量装载是当前采用形态，不拆成可能陈旧或彼此分离的快照来绕过锁；性能优化须维持同一事务事实视图。[来源](../archive/2026-09-26/decision-registry-before.md)（原第 153 行）。
 
-**实施边界**：矩阵中 MANAGED 条件编辑/删除的共同锁尚未全部落实，既有条件删除交错接受范围见[契约条件删除段](access-service-api-contract.md#151-permission-conditionapiaccesspermission-condition)。不得把矩阵的目标约束当作已关闭该窗口的证明。
+**实施边界**：矩阵中公共条件模板编辑/删除的共同锁尚未全部落实，既有条件删除交错接受范围见[契约条件删除段](access-service-api-contract.md#151-permission-conditionapiaccesspermission-condition)。不得把矩阵的目标约束当作已关闭该窗口的证明。
 
 资源/依赖/授权/角色等已接线部分由 071/072 逐个实际调用点核对（含内部领域调用；bootstrap 固定图为内部类型不入依赖图，无需接线）。提交闸门已覆盖未提交新种子遇到删边（AutoGrantMaterializationPgIT M4 用例）与定义/资源删除交错；对账不代替正常事务保证。
 
@@ -336,9 +338,9 @@ explain/preview 的条件装载必须带租户；apply 响应同事务新鲜读�
 
 例：A/C 均支持 B，预览撤 A 时显示 B 由 C 保留；保存前 C 已被撤销，则保存撤 A 同时回收无其他来源的 B。保存成功后前端刷新实际权限与来源，不把旧预览继续展示为提交结果；刷新失败须明确显示结果暂未刷新，不能伪称旧预览已生效。预览计算失败或数据不全应标识无法预览，不能展示为零影响；预览失败本身不取代或绕过正常保存校验。
 
-预览入口为角色授权族的 preview-grant-plan（契约 §11.4.1；T-ACCESS-174 请求解耦为无版本字段的 `GrantPlanPreviewRequest`），门禁分档：非空 plan 复用保存的 ROLE:MANAGE 门禁、角色有效性与委托/形状验证，不额外要求 CONDITION 写权限；空 plan 纯读形态（授权矩阵生效视图）放行 ROLE:VIEW。计划解析与校验已提取为纯准备入口 prepare（T-PERM-073 落地）：包含 create 的新建及 update 的就地编辑/换绑新建，INLINE 以负数合成 ID 暂挂，保存阶段才由 prevalidate 执行对应 INLINE 写入并应用（不先真实写再回滚）；两入口共享校验，禁止另写宽松预览算法。
+预览入口为角色授权族的 preview-grant-plan（契约 §11.4.1；T-ACCESS-174 请求解耦为无版本字段的 `GrantPlanPreviewRequest`），门禁分档：非空 plan 复用保存的 ROLE:MANAGE 门禁、角色有效性与委托/形状验证，不额外要求 CONDITION 写权限；空 plan 纯读形态（授权矩阵生效视图）放行 ROLE:VIEW。计划解析与校验已提取为纯准备入口 prepare（T-PERM-073 落地）：包含 create 的新建及 update 的就地编辑/换绑新建；内联表达式在 prepare 内即编译（T-ACCESS-175，原「INLINE 以负数合成 ID 暂挂、保存阶段物化」退役），预览不落库、保存才把编译结果写进授权行；两入口共享校验，禁止另写宽松预览算法。
 
-现有 INLINE 的就地编辑沿用 EXISTING 身份，只在预览内覆盖条件定义，不新分配身份。新 INLINE 条件在预览中以请求条目位置区分身份（例如 creates[0] 与 updates[1]），即使表达式相同也不合并；未分配物理 conditionId，不调用序列、不落库、不产生权限变更标记。共享推导事实的条件身份须同时支持已存 ID 与预览临时身份。保存重新准备并生成实际 ID，预览键不作为提交凭证。一次性一致视图采用 §11 的只读事务；其余正式字段见契约 §11.4.1（已落地），不承诺从预览到保存的数据冻结。
+内联条件的事实身份是其规范化表达式的 SHA-256（T-ACCESS-175）：预览与保存后身份一致，不需要合成 ID，不调用序列、不落库、不产生权限变更标记。预览的 ConditionRef 对 INLINE 给出 `inlineConditionHash`，仅当该哈希由本计划条目首次引入时带 `requestItemRef`（例如 creates[0]），已落库的内联条件不带；同一规范化表达式（哈希相同）即同一身份，不同条目写出的同一表达式合并。共享推导事实的条件身份同时支持公共条件 ID 与内联哈希。保存重新准备，预览键不作为提交凭证。一次性一致视图采用 §11 的只读事务；其余正式字段见契约 §11.4.1（已落地），不承诺从预览到保存的数据冻结。
 
 当场提示“独立目标权限”及类型级/父继承不触发边界。依赖页显示服务、同步状态、失败原因、源/目标及影响角色，revision/编译来源放详情。依赖页只读，移除手工新增、编辑、删除及旧批量同步入口，不提供同 owner 编辑或跨 owner override；变更提示指向所属服务的 manifest 发布流程。
 

@@ -708,7 +708,7 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
             .collect(Collectors.toSet());
         resourceTypeOwnershipGuard.rejectIfAnySyncManagedByValues(tenantId, allTypeValues);
 
-        // 统一资源删除入口（T-ACCESS-171）：授权行/子权限/内联条件回收、关系行清理、依赖收缩与
+        // 统一资源删除入口（T-ACCESS-171）：授权行/子权限回收、关系行清理、依赖收缩与
         // AUTO_DEP 重算、角色授权版本递增及失效登记全部在入口内完成，本层只做键解析、门禁与
         // 路径专属守卫
         Set<Long> deletedIds = resourceDeletionDomainService.deleteResources(tenantId, allIdsToDelete, operatorId);

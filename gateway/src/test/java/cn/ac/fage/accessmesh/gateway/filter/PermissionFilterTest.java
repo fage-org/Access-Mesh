@@ -172,6 +172,31 @@ class PermissionFilterTest {
         org.mockito.Mockito.verify(chain, org.mockito.Mockito.never()).filter(any());
     }
 
+    @Test
+    void authenticatedOnlyPath_allowsAuthenticatedUserWithoutFetchingSnapshot_butDeniesUnauthenticated()
+        throws InterruptedException {
+        Route route = Route.async()
+            .id("access-service")
+            .uri(URI.create("lb://access-service"))
+            .metadata("serviceCode", "access-service")
+            .predicate(exchange -> true)
+            .build();
+        MockServerHttpRequest request = MockServerHttpRequest
+            .method(HttpMethod.POST, URI.create("/api/access/permission-condition/check-expression"))
+            .build();
+
+        // 已登录租户主体：无需拉取快照或持有 CONDITION:VIEW，直接放行下游
+        ServerWebExchange authenticated = routedExchange(request, route, TENANT_ID, USER_ID, SUBJECT_TYPE_CODE);
+        assertThat(awaitFilterCompletion(authenticated, 5)).isTrue();
+        verifyNoInteractions(permissionClient);
+        org.mockito.Mockito.verify(chain).filter(authenticated);
+
+        // 未携带主体登录属性（绕过 AuthTokenFilter 时）：仍拒绝放行
+        ServerWebExchange unauthenticated = routedExchange(request, route, null, null, null);
+        assertThat(awaitCapturedStatus(unauthenticated, 5)).isEqualTo(HttpStatus.FORBIDDEN);
+        verifyNoInteractions(permissionClient);
+    }
+
     /** 最小日志行收集 appender（log4j-core 主 jar 无 ListAppender，测试内自实现）。 */
     private static final class LineAppender extends org.apache.logging.log4j.core.appender.AbstractAppender {
         private final java.util.List<String> lines = new java.util.ArrayList<>();

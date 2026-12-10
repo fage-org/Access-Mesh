@@ -78,6 +78,11 @@ access:
   tenant:
     gate:
       ttl: 20s
+  # 条件时区（T-ACCESS-175，部署级单值）：CEL 条件里 request.date / time / hour / dayOfWeek
+  # 的换算时区。进程与数据库时钟仍是 UTC，只有条件里的日期时间变量按本时区取值；
+  # 非法时区名启动失败。
+  condition:
+    timezone: ${ACCESS_CONDITION_TIMEZONE:UTC}
   # 首次部署只建立独立平台账号；全部租户随后从运营台开通。
   # 已存在平台账号时不覆盖凭据；首次创建需显式提供强密码。
   platform:

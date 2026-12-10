@@ -6,7 +6,7 @@ domain: common
 design_refs:
   - docs/design/architecture.md
   - docs/design/access-service-api-contract.md
-last_reviewed: 2026-12-09（T-ACCESS-173：§1 架构原则的判定入口改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§3.2/§3.3/§3.5 操作创建与追加去位掩码、错误码 20069 改 OPERATION_REFERENCED 全引用守卫）；此前 2026-12-08（T-ACCESS-171：角色同步单条 DELETE 有子拒绝）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役）；此前 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
+last_reviewed: 2026-12-10（T-ACCESS-175：§5.1 条件改 CEL 表达式口径——变量、`cidrMatch` 与只开放的标准宏 `has()`、公共条件模板与授权行内联条件）；此前 2026-12-09（T-ACCESS-173：§1 架构原则的判定入口改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§3.2/§3.3/§3.5 操作创建与追加去位掩码、错误码 20069 改 OPERATION_REFERENCED 全引用守卫）；此前 2026-12-08（T-ACCESS-171：角色同步单条 DELETE 有子拒绝）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役）；此前 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
 ---
 
 # AccessMesh 扩展指南（接入与二次开发全景）
@@ -24,7 +24,7 @@ last_reviewed: 2026-12-09（T-ACCESS-173：§1 架构原则的判定入口改共
 | 1 | 业务服务接入 | 「我的服务怎么接入 AccessMesh 鉴权？」 | api-contract §19.8；`services/example-service.md` | `ExampleProtectedApiE2EIT` |
 | 2 | 自有资源类型 | 「我要按门店/项目/单据控制权限，怎么建模？」 | api-contract §13/§19.2/§19.1/§19.8；类型所有权声明见 api-contract §13 | `CustomResourceTypeSlicePgIT`（本指南配套） |
 | 3 | 主体/角色体系 | 「我的用户/角色体系与标准设计不一致」 | api-contract §19.4 + §19.9（syncTypes 白名单） | AbstractUserSyncAppServiceTest 等单测组 |
-| 4 | 条件与范围 | 「时间/IP 限制、数据范围怎么配？边界在哪？」 | api-contract §5.6/§6.7；core-flows | 条件双轨制用例组（T-PERM-048） |
+| 4 | 条件与范围 | 「时间/IP 限制、数据范围怎么配？边界在哪？」 | api-contract §15.1/§11.4/§6.7；engine/core-flows | CEL 条件用例组（T-ACCESS-175：`CelConditionRuntimeEvaluateTest`、`ConditionProjectionAndInlineRowPgIT`、`DecisionStagesTest` 内联条件组） |
 | 5 | 前端页面 | 「我想在管理台加自己的页面」 | `docs/design/frontend/README.md` 及各页面设计 | 前端 view hook 测试组 |
 
 **架构原则**：AccessMesh 的扩展模型是**数据声明式**，不是代码插件式。除前端页面外，所有扩展通过「声明类型 + 同步数据 + 配置授权」完成，不要求接入方编写平台内代码。无权限判定 SPI 插槽——判定语义由统一引擎（`QueryGate` 判定面门面＋共享内核与三执行器）唯一承载（见 §6 能力边界）。
@@ -249,12 +249,12 @@ URL 指向服务根地址，不附加 /api/access（方法映射已包含完整�
 
 ## 5. 场景四：条件与范围权限
 
-### 5.1 条件（时间/IP 类环境断言）
+### 5.1 条件（CEL 表达式）
 
-- **封闭操作符集**（填条件时的 `type` 代码名）：`DATE_RANGE`（日期区间）、`TIME_RANGE`（时段）、`IP_WHITELIST`（IP 白名单）、`IP_BLACKLIST`（IP 黑名单），共 4 类。**不可自定义条件操作符**（求值器 `ConditionEvalUtils` 为 perm-common 静态实现，Gateway 与 access-service 共享同语义；无扩展插槽；填白名单外的类型名评估 fail-closed 恒拒绝）。
+- **条件是 CEL 表达式**（T-ACCESS-175）：结果类型 bool；可引用 `request.ip`/`request.date`/`request.time`/`request.hour`/`request.dayOfWeek`、`subject.userId`/`subject.typeCode`/`subject.externalId`/`subject.attrs`、`resource.typeCode`/`resource.code`/`resource.attrs`，自定义函数 `cidrMatch(ip, cidrList)`；标准宏只开放 `has()`（`subject.attrs`、`resource.attrs` 的键）。例：`request.hour >= 9 && request.hour < 18`、`cidrMatch(request.ip, ['10.0.0.0/8'])`。**不可自定义条件函数或变量**（变量声明集与 `cidrMatch` 由 perm-common 的 `CelConditionRuntime` 固定提供，access-service 与网关共享同一实现；无扩展插槽；引用未声明变量在写入时即被拒绝 20031，求值失败按不通过处理）。
 - 主权限挂条件时不可转授（`canGrant=false`，违反返回 20041）；子权限不能独立挂条件或设置可转授（20043），其生效依赖真实父上下文的判定。条件允许集只描述可求值规则，不授予角色、资源或操作权限。
-- **双轨制**（T-PERM-048）：管理页条件（source=MANAGED，独立 CRUD、可复用）vs 授权 INLINE 内联条件（随授权记录声明，仅 source=INLINE）。
-- 时钟语义：`evaluatedAt` 由引擎统一注入（跨进程一致性靠 NTP，业务粒度按天/小时）。
+- **公共条件模板与授权行内联条件**：管理页条件存 `permission_condition`（独立 CRUD、可复用，授权页以 `conditionCode` 引用）；授权页内联条件随授权行存 `role_resource_permission.inline_condition`（规范化文本、哈希、可下发位三列），随行同生共死、不可被显式引用（T-ACCESS-175 取代旧 INLINE 模板行）。
+- 时钟语义：评估时刻由引擎按请求统一注入，日期/时间类变量按部署级条件时区 `access.condition.timezone` 换算（缺省 UTC，不做多租户时区；跨进程时钟一致性靠 NTP，业务粒度按天/小时）。
 
 ### 5.2 范围权限（scopeMode 四态）
 

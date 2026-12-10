@@ -92,14 +92,6 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
     }
 
     @Override
-    public Set<Long> selectConditionIdsByPermIds(Long tenantId, List<Long> permissionIds) {
-        if (permissionIds == null || permissionIds.isEmpty()) {
-            return Collections.emptySet();
-        }
-        return roleResourcePermissionMapper.selectConditionIdsByPermIds(tenantId, permissionIds);
-    }
-
-    @Override
     public Set<Long> selectReferencedOperationIds(Long tenantId, Set<Long> operationIds) {
         if (operationIds == null || operationIds.isEmpty()) {
             return Collections.emptySet();
@@ -146,7 +138,7 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
     @Override
     public GrantRecycleResult recycleGrantsOnResources(Long tenantId, List<Long> resourceIds) {
         if (resourceIds == null || resourceIds.isEmpty()) {
-            return new GrantRecycleResult(Set.of(), Set.of());
+            return new GrantRecycleResult(Set.of());
         }
         // 盘点先于授权行软删：行软删后 delete_flag != 0，事后盘点得到空集
         Set<Long> holderRoleIds = new java.util.TreeSet<>();
@@ -160,9 +152,6 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
         SqlBatches.forEach(direct, batch ->
             permIds.addAll(roleResourcePermissionMapper.selectValidChildPermIdsByDependOnIds(tenantId, batch)));
         List<Long> all = new java.util.ArrayList<>(permIds);
-        Set<Long> conditionIds = new java.util.LinkedHashSet<>();
-        SqlBatches.forEach(all, batch ->
-            conditionIds.addAll(roleResourcePermissionMapper.selectConditionIdsByPermIds(tenantId, batch)));
         if (!all.isEmpty()) {
             int affected = softDeleteBatch(tenantId, all, LocalDateTime.now());
             if (affected != all.size()) {
@@ -171,6 +160,6 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
                     "授权行在回收期间被并发改动，请重试");
             }
         }
-        return new GrantRecycleResult(holderRoleIds, conditionIds);
+        return new GrantRecycleResult(holderRoleIds);
     }
 }

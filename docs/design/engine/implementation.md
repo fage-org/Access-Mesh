@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-09（T-ACCESS-173：§3 全节改写为共享内核＋三执行器，§1.1/§2.1/§2.4/§2.10/§5/§7/§17 的引擎入口与消费点同步）；此前 2026-12-08（T-ACCESS-172：§1.2 目录树去掉 OperationPermissionUtils，§3.3/§3.5/§3.6 准入目录核查与候选 SQL 改操作 ID 集，§4.1 按操作 ID 反查操作码，§5.2 失效触发面补蕴含边增删，§6.3 内部对象改 RolePermEntry/OperationCatalog，§8.1 业务键范围去位掩码形态）；此前 2026-12-08（T-ACCESS-171：§5.2 失效触发面补外部主体与外部角色的同步删除通道）；此前 2026-12-07（T-ACCESS-171：预检管线拆分为类内步骤方法、墓碑孪生判定带操作维度；预检阶段顺序同步）；此前 2026-12-07（T-ACCESS-171：§4.1/§4.2 apply-grant-plan 接入授权版本乐观并发控制——接口表、入参/出参示意、执行链路与「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
+last_reviewed: 2026-12-10（T-ACCESS-175：§2.5 条件领域服务改 CEL 编译与求值（内联轨生命周期随内联搬行退役），§3.5 条件上下文、`cidrMatch` 与 `has()` 属性存在性口径，§4.1 预检管线正式拆四个内部组件类并去掉内联回收阶段，§5.2 失效触发面补互斥规则即时失效与内联条件随行）；此前 2026-12-09（T-ACCESS-173：§3 全节改写为共享内核＋三执行器，§1.1/§2.1/§2.4/§2.10/§5/§7/§17 的引擎入口与消费点同步）；此前 2026-12-08（T-ACCESS-172：§1.2 目录树去掉 OperationPermissionUtils，§3.3/§3.5/§3.6 准入目录核查与候选 SQL 改操作 ID 集，§4.1 按操作 ID 反查操作码，§5.2 失效触发面补蕴含边增删，§6.3 内部对象改 RolePermEntry/OperationCatalog，§8.1 业务键范围去位掩码形态）；此前 2026-12-08（T-ACCESS-171：§5.2 失效触发面补外部主体与外部角色的同步删除通道）；此前 2026-12-07（T-ACCESS-171：预检管线拆分为类内步骤方法、墓碑孪生判定带操作维度；预检阶段顺序同步）；此前 2026-12-07（T-ACCESS-171：§4.1/§4.2 apply-grant-plan 接入授权版本乐观并发控制——接口表、入参/出参示意、执行链路与「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -119,7 +119,7 @@ cn.ac.fage.accessmesh.permission
 │   ├── TypeDefinitionMapper
 │   └── UserRoleMapper
 ├── entity / dto / vo / enums / util（关键类型示例）
-│   ├── ConditionEvalUtils
+│   ├── CelConditionRuntime / CelConditionVariables / CidrMatch（perm-common `cel` 包，T-ACCESS-175）
 │   ├── JsonValidationUtils
 │   ├── OperatorContext / OperatorUtil
 │   ├── PageUtil
@@ -222,25 +222,23 @@ public interface PermissionConflictDomainService {
 
 ---
 
-### 2.5 `PermissionConditionDomainService` — 条件校验 + 内联轨生命周期（T-PERM-048 扩展 2026-09-11）
+### 2.5 `PermissionConditionDomainService` — CEL 条件编译与求值（T-ACCESS-175）
 
 ```java
 public interface PermissionConditionDomainService {
-    List<RolePermEntry> evaluate(Long tenantId, List<RolePermEntry> entries, Map<String, Object> context);
-    // T-PERM-061 批量判定：请求级条件快照评估器（四态 fail-close + 增量装载，见 §3.10）
+    // CEL 编译：校验（长度/AST 节点数/正则程序指令数/返回类型/未声明变量）→ 规范化 → SHA-256 哈希 → 静态变量分析得出可下发属性；
+    // 管理页条件、授权行内联条件与实时校验接口共用同一入口，编译不过抛 20031
+    CompiledCelCondition compileExpression(String expression);
+    // T-PERM-061 批量判定：请求级条件评估器（公共条件四态快照 fail-close + 增量装载 + 内联条件随行求值，见 §3.5）
     BatchConditionEvaluator openBatchEvaluator(Long tenantId);
-    // 原 explain 排查明细 evaluateDetailed 已随 T-PERM-059 删除（2026-09-10）
-
-    // T-PERM-048 双轨制：条件规则写入口径校验双轨共享（管理页 create/update 与内联轨同源）
-    void assertConditionRulesValid(String conditionRules, boolean gatewayEvaluable);
-    // 内联轨生命周期（apply-grant-plan 同事务调用；门禁随授权入口 ROLE:MANAGE 携带，定案②）
-    PermissionCondition createInlineCondition(Long tenantId, Long operatorId, InlineConditionDef def);
-    void editInlineCondition(Long tenantId, Long operatorId, PermissionCondition condition, InlineConditionDef def);
-    Set<Long> recycleOrphanInlineConditions(Long tenantId, Set<Long> candidateIds);
+    List<PermissionCondition> selectValidConditionsByIds(Long tenantId, Set<Long> ids);
+    List<PermissionCondition> selectValidConditionsByCodes(Long tenantId, Set<String> codes);
+    // 已删除：原 explain 排查明细 evaluateDetailed（T-PERM-059）；T-PERM-048 的 assertConditionRulesValid /
+    // createInlineCondition / editInlineCondition / recycleOrphanInlineConditions（T-ACCESS-175，内联条件搬上授权行）
 }
 ```
 
-条件双轨制（T-PERM-048 五项定案 2026-09-11，详见 [历史定案原文](../../archive/2026-09-26/decision-registry-before.md)）：`permission_condition.source` 区分 MANAGED（管理页轨——ConditionAppService CRUD，update/remove 实例级门禁 CONDITION:UPDATE/DELETE@{code} 经 resource_entity(CONDITION) 投影解析，删除引用守卫 20059，有实例投影）与 INLINE（内联轨——apply-grant-plan 携带 inlineCondition 同事务创建/编辑/回收，由一个 MANUAL 授权拥有，可被其多个系统派生 AUTO_DEP 行按同一条件身份引用；禁止用户显式共享，回收须确认零有效引用（见 [自动授权设计 §6.4](../dependency-auto-grant.md#64-diff撤销与条件回收)），code 自动生成 inline- 前缀，enabled 恒 true，不投影；管理面防线 20060 三面 + conditionCode 引用轨值域焊死 MANAGED）。条件写路径同事务维护 CONDITION 实例投影（`LocalProjectionDomainService.upsertConditionResource`，status 镜像 enabled）+ bootstrap 自愈补种（`backfillConditionProjections` 仅 MANAGED）。写入口径含 CIDR 参数校验（T-PERM-109，2026-10-14）：外部输入路径的 IP 黑白名单 `items[].params.cidrs` 每项经 `ConditionEvalUtils.isValidCidr` 共享单源校验、非法拒 20031；DB 读回旧规则的仅改名/停用更新不回溯拦截（判定器运行时已 fail-closed，见 §3.5）。
+条件单轨（T-ACCESS-175，取代 T-PERM-048 双轨制）：条件是 CEL 表达式（结果类型 bool）。公共条件模板存 `permission_condition.expression`（规范化文本；`source` 列与 INLINE 模板行退役），管理面仍走 ConditionAppService CRUD——update/remove 实例级门禁 CONDITION:UPDATE/DELETE@{code} 经 resource_entity(CONDITION) 投影解析、删除引用守卫 20059，写路径同事务维护 CONDITION 实例投影（`LocalProjectionDomainService.upsertConditionResource`，status 镜像 enabled）与 bootstrap 自愈补种（`backfillConditionProjections`）。授权页内联条件不落条件表，随授权行存 `role_resource_permission.inline_condition`（规范化文本）、`inline_condition_hash`（SHA-256）与 `inline_gateway_evaluable` 三列：由 apply-grant-plan 的预检编译后写进行（§4.1），授权行删除、换绑公共条件或清除条件时随行消亡——没有独立的条件行，也就没有孤儿回收。编译入口唯一 `compileExpression`（管理页条件、授权行内联条件、实时校验接口 `permission-condition/check-expression` 三处共用）：长度（默认 4096 码点）、AST 节点数上限、正则程序指令数上限（常量正则编译期拒绝，动态正则求值期不通过）、返回类型 bool、仅引用已声明变量任一不满足即 20031；通过后以规范化文本落库，`gateway_evaluable` 由编译期静态变量分析得出（仅引用 `request.*` 为 true，引用 `subject.*`/`resource.*` 为 false），客户端不可写。共享运行时在 perm-common `cel` 包（`CelConditionRuntime`/`CelConditionVariables`/`CidrMatch`），行为由 `CelConditionRuntimeCompileTest`/`CelConditionRuntimeEvaluateTest`/`CelConditionVariablesTest`/`CidrMatchTest` 锁定。
 
 ---
 
@@ -313,8 +311,7 @@ public interface PermissionGrantDomainService {
 > 薄门面 `QueryGate`（T-PERM-089）。旧 `PermQueryEngine` 与四旧 DTO、`TargetMode`、`ResolveContext`
 > （T-PERM-092）以及混批协议壳（`QueryExecutionEngine`/`QueryRequest`/`QueryItem`/`OutputSpec` 等）均已
 > 删除，X04 退役锁=`QueryBoundaryArchitectureTest` 断言主源码不得再现。
-> 保留的旧语义锚：角色互斥在主体解析阶段统一过滤（T-PERM-075）；条件上下文多层对象 `PermEvalContext`
-> （T-PERM-057）；判定面闭包止步同类型（跨类型父边写通道已拦，语义保留作 DB 直写脏数据防线，
+> 保留的旧语义锚：角色互斥在主体解析阶段统一过滤（T-PERM-075）；条件上下文为单层 `ConditionEnvironment`（原多层对象 `PermEvalContext` 随 T-ACCESS-175 删除）；判定面闭包止步同类型（跨类型父边写通道已拦，语义保留作 DB 直写脏数据防线，
 > T-PERM-068）。OAuth2 委托用户链路维持不接入权限判定面（2026-08-22 用户决策，见 §3.9）。
 
 ### 3.1 入口：判定面门面与三个执行器
@@ -344,7 +341,7 @@ Set<Long> deniedEntityIds = queryGate.getDeniedEntityIds(tenantId, subjectId,
 ```
 
 **门面评估口径**：实例目标先判类型级授权、再判实例授权（整类授权覆盖任意实例）；判定面继承开
-（授父覆盖子）；clientIp 从当前请求自动装配（无请求上下文时 IP 类条件 fail-closed）。抛异常语义在
+（授父覆盖子）；clientIp 从当前请求自动装配（无请求上下文时不绑定 `request.ip`，引用它的表达式 fail-closed）。抛异常语义在
 调用方（管理轨 AppService 经引擎门面 `AdminPermissionValidator` 抛出、权限轨 AppService if-throw）；
 主体参数即主体 ID（T-ORG-001）；未知类型/未知操作/未解析到投影实体的编码 fail-closed 拒绝；空白码
 直接拒绝且不拖垮同批其他目标。**架构约束**：门面仅依赖执行器、引擎共享词汇与基础设施工具，禁止
@@ -434,7 +431,7 @@ AdmissionExecutor（准入）
     ├─ checkAdmission / collectCandidates 共用：要求解析（配置故障优先于 NO_ROLE）
     │     → ALL/实例原行一次装载 → 子行批量核父结构（无效行告警剔除）
     ├─ checkAdmission：按当前环境评估本行条件，存在通过的候选即可进入
-    └─ collectCandidates：只核条件规则可用状态，候选按条件身份完整保留
+    └─ collectCandidates：只核公共条件可用状态，候选按条件身份完整保留
 ```
 
 **共享装载不变量**：同请求内全部目标的类型/操作解析、整类与实例 SQL、闭包 CTE、条件装载全部请求级
@@ -497,22 +494,18 @@ X∪同类型祖先链作为查询目标集（改变 allowed/denied）。
   （`resolveEffectiveRoles`＋`computeRoleMutex` 双删叠加，三个执行器同源）；写守卫看原始持有窗口经
   `SubjectDomainService.batchResolveRawHoldings`，不经此入口；授权时校验沿 T-PERM-063 落地（§2.4 守卫族）。
 - **条件上下文**：`CallerContext`（调用方层：clientIp 受信提取 + attributes）＋ `RunContext` 单时钟
-  （请求级唯一 evaluatedAt）→ `PermEvalContext` 展平为评估输入 Map（clientIp/evaluatedAt/attributes
-  三层；时间类条件优先消费 evaluatedAt，缺省回退本机时钟——网关快照重评维持既有行为）。
-- **IP 条件 CIDR 参数口径（T-PERM-109，2026-10-14；外评 P2-2 处置同日；codex sol r2 数值化收口
-  2026-10-15；r3 补全同日）**：`ConditionEvalUtils` 单源（判定器/条件写入口/前端基础校验同语义）——合法 = IP 数值
-  字面量，或 字面量/前缀（前缀 1-3 位 ASCII 纯数字且 ≤ 地址族位数，IPv4=32/IPv6=128；负数/带符号/
-  夹带串/全角数字拒绝）；地址校验与匹配**共用同一套纯字节解析器**（`parseNumericAddress`：IPv4 严格
-  点分四段；IPv6 分组/压缩/IPv4 映射尾且映射尾仅允许整地址末位——`1.2.3.4::` 形态拒绝，**压缩
-  右侧解析失败（超界组/非法点分尾）立即拒绝**——曾按 0 组放行后在游标计算处 NPE〔r3 P2-2，写入口
-  500/判定面兜底误拒〕；**zone（%scope）一律拒绝**——CIDR 条目无 zone 匹配语义且其解析平台相关；全程无 `InetAddress.getByName`，
-  不存在「校验放行而解析拒绝」的落差面——r2 前经 getByName 匹配的差形态会在匹配期降级为未命中、
-  黑名单反转为放行）。**跨族匹配归一（r3 P2-1）**：仅 IPv4-mapped（`::ffff:a.b.c.d`）↔IPv4 在
-  匹配层归一后可比（恢复 InetAddress 将 mapped 解析为 Inet4Address 的既有语义——mapped 网段前缀
-  换算 -96 与内嵌 v4 比较；纯 v6 × v4 不匹配，`::/0` 非 mapped 网段不含 v4 客户端）；无前缀单地址
-  按归一后**字节等值**（压缩/全写同址等价、mapped↔v4 等价，取代字符串等值）。判定面 fail-closed：任一 CIDR 非法 →
-  整个 IP 条件不满足（前置全量校验、合法项先命中不短路；黑名单不因「无匹配→反转」放行非法配置）。
-  合法 /0（全族）与单地址用途保持。
+  （请求级唯一 evaluatedAt）→ `ConditionEnvironment`（clientIp/evaluatedAt/attributes/userId/被访问资源）由条件求值器绑定 CEL 变量：`request.*` 的日期时间按部署级条件时区 `access.condition.timezone` 自请求级 evaluatedAt 换算（不回退本机时钟）；`subject.*` 仅在表达式引用时读取主体画像（`SubjectProfileSource` 读 IAM 用户表，一次执行至多一次）；`resource.typeCode/code` 取被访问资源（清单/范围查询取授权行自身资源），业务 attributes 绑定到 `resource.attrs`；评估记忆按（规范化表达式, 被访问资源）区分。
+- **IP 网段匹配 `cidrMatch(ip, cidrList)`（T-ACCESS-175 自 T-PERM-109 的 CIDR 参数口径平移）**：`CidrMatch` 纯字节级实现，
+  校验与匹配共用同一套字面量解析器，全程无 `InetAddress.getByName`；客户端 IP 畸形或名单含任一非法网段即抛错，
+  判定器按求值失败处理——白名单 `cidrMatch(...)` 与黑名单 `!cidrMatch(...)` 同为 fail-closed（返回 false 会在取反后放行）。
+  先全量校验再匹配，合法项命中不得短路遮蔽后面的非法项；IPv4-mapped 与 IPv4 跨族归一后比较，合法 /0 与单地址用途保持。
+  行为由 `CidrMatchTest` 逐项锁定。
+- **属性存在性 `has()`（T-ACCESS-175）**：运行时只开放 `has` 标准宏，且只作用于 `subject.attrs`、`resource.attrs` 的键
+  （`has(request.ip)`、`has(resource.code)` 这类对非映射变量的引用按无效表达式拒绝）；`exists`/`all`/`map`/`filter`
+  展开为对列表的遍历，不开放。`has` 展开为存在性测试，键存在为 true、缺键为 false；直接取不存在的键会求值出错
+  并按不通过处理，所以「属性缺失也满足」须写成
+  `!has(resource.attrs.department) || resource.attrs.department != 'finance'`。行为由 `CelConditionRuntimeCompileTest`、
+  `CelConditionRuntimeEvaluateTest` 锁定。
 - **审计证据（T-PERM-088）**：`ConflictEvidence` 按 execution＋item＋stage＋ruleRef 聚合，
   `ExecutionObserver` 在每次执行结束时一次受控输出（`QueryAuditCollector`：幂等闸、输出/聚合期异常
   不覆盖主异常、A04 标 EXECUTION_ERROR_AFTER_CONFIRMED_STAGE）；单行单规则结构化摘要（截断到 512
@@ -520,7 +513,7 @@ X∪同类型祖先链作为查询目标集（改变 allowed/denied）。
   同步输出的 `CONFLICT_DETECTED` WARN 日志，无异步池与独立事务；输出失败回滚该条去重标记。证据通道的
   退役范围见[服务架构·判定证据提交目标](../access-service-architecture.md#query-evidence-submission)。
 
-**操作准入（T-ACCESS-057）**：准入固定跳过 PERM_MUTEX，父行只核同租户、同角色、未软删和单层主行结构；不评父条件、不执行父目标检查。`GrantFact.admissionCandidateKind()` 区分 ALL、INSTANCE 与 CONTEXT_DEFERRED，父运行时判断延后业务。在线与候选收集共用新鲜操作目录和候选查询，不读清单结果。准入 FACTS 批量核条件四态及顶层逻辑/结构，坏条件排除并记诊断，不按当前环境筛除有效规则。在线成功可逻辑短路，拒绝必须穷尽；候选收集对每个要求完整收集。条件参数的实际求值仍复用既有领域算法；读取故障整体抛技术异常。协议与审计范围见[契约总册 §25.3](../access-service-api-contract.md#operation-admission-protocol)。
+**操作准入（T-ACCESS-057）**：准入固定跳过 PERM_MUTEX，父行只核同租户、同角色、未软删和单层主行结构；不评父条件、不执行父目标检查。`GrantFact.admissionCandidateKind()` 区分 ALL、INSTANCE 与 CONTEXT_DEFERRED，父运行时判断延后业务。在线与候选收集共用新鲜操作目录和候选查询，不读清单结果。准入 FACTS 批量核公共条件四态（内联条件随授权行，不读条件表），坏条件排除并记诊断，不按当前环境筛除有效规则。在线成功可逻辑短路，拒绝必须穷尽；候选收集对每个要求完整收集。条件求值走共享 CEL 运行时；读取故障整体抛技术异常。协议与审计范围见[契约总册 §25.3](../access-service-api-contract.md#operation-admission-protocol)。
 
 ### 3.6 结果模型与外部响应转换
 
@@ -575,7 +568,7 @@ query-scopes 四态分组（T-PERM-009 契约维持）：分组在 `ScopeAndReso
 | 资源权限查询 | `POST /api/access/auth/query-resources`    | `listAccessibleResources`；树扩展=展示展开 |
 | 范围权限查询 | `POST /api/access/auth/query-scopes`       | `queryScopes`（`ReadMode.CACHED_SNAPSHOT`）；四态分组由执行器给出 |
 | 操作准入在线判定 | `POST /api/access/auth/interface-admission` | `checkAdmission`（完整路由匹配/歧义 20070/悬空 20071→唯一要求；T-ACCESS-059） |
-| 操作准入快照 | `POST /api/access/auth/interface-admission-snapshot` | 全部去重要求一次 `collectCandidates`；`InterfaceAdmissionSnapshotAssembler` 投影候选分支（条件内联共享 `GatewayPushableRules`），configGeneration 构建期自一致校验（T-ACCESS-059） |
+| 操作准入快照 | `POST /api/access/auth/interface-admission-snapshot` | 全部去重要求一次 `collectCandidates`；`InterfaceAdmissionSnapshotAssembler` 投影候选分支（T-ACCESS-175 过渡期：带条件候选一律 `gatewayEvaluable=false`、`conditionRules` 恒 null），configGeneration 构建期自一致校验（T-ACCESS-059） |
 | 权限串/菜单派生 | `POST /api/access/permission-view/effective-permission-codes`（及 `user-menu` 内部派生） | `listAccessibleResources`（保留事实＋展示投影＋有效操作投影＋描述块） |
 | 转授校验     | `PermissionGrantDomainService.checkCanGrant` | `listRawFacts`（`ReadMode.FRESH_DB`，写校验面新鲜度；操作定义装载留领域侧） |
 
@@ -590,8 +583,7 @@ query-scopes 四态分组（T-PERM-009 契约维持）：分组在 `ScopeAndReso
   `ROLE_MUTEX_RULE` 经 `SubjectResolver`，`TYPE_VALUE`/`TYPE_CODE` 的批量解析经 `FactStore`，`CONDITION_RULES`
   经 `PolicyEvaluator`，`ROLE_PERM_SNAPSHOT` 仅 `FactStore` 按 `ReadMode.CACHED_SNAPSHOT` 消费；对应的批量
   入口方法只允许 `engine.kernel` 调用（`QueryBoundaryArchitectureTest` 锁定，内核之外直接调用即绕开
-  共享内核）。能力包内的单点类型解析（`resolveTypeValue`/`resolveTypeCode`）与条件规则写校验路径的单条
-  规则装载不在该锁内，沿用既有缓存读写。判定与准入的授权行直接查库、不经快照。
+  共享内核）。能力包内的单点类型解析（`resolveTypeValue`/`resolveTypeCode`）不在该锁内，沿用既有缓存读写。判定与准入的授权行直接查库、不经快照。
 - **缓存边界**：ROLE_PERM_SNAPSHOT（=List\<RolePermEntry\>，L2_ONLY）/
   EFFECTIVE_ROLES / 网关快照键与失效不因引擎切换改变（目录代码随 T-ACCESS-059 切换为
   gw:interface-admission-snapshot，schema 隔离 N22）；已删除的旧 DTO 与混批协议类型全仓零序列化点，
@@ -622,8 +614,8 @@ T-PERM-089 起，替代旧 queryBatch A+ 形态——wire 契约零变化：请�
 - **请求级父上下文**：同值 `ParentRequirement` 可挂多个目标，按值只判定一次；父类型/父编码空白
   归一为无父（父判定必不命中语义等价）。
 - **共享装载**：类型/操作解析、整类/实例 SQL、条件装载全部请求级合并（②计数锁：N=10/100 下
-  mapper 调用次数不变）；条件规则按请求内增量装载（同 conditionId 跨阶段至多回源一次，⑪锁；
-  仅 OK 入正缓存、失败态 fail-close，⑨锁）。
+  mapper 调用次数不变）；公共条件规则按请求内增量装载（同 conditionId 跨阶段至多回源一次，⑪锁；
+  仅 OK 入正缓存、失败态 fail-close，⑨锁）；内联条件取授权行上的表达式编译求值，评估记忆按（表达式, 被访问资源）区分（T-ACCESS-175）。
 - **逐目标互斥语义**：各目标候选集合独立评估（⑤真锁）；冲突证据按目标独立成行
   （⑧锁：两目标同规则冲突=两条 CONFLICT_DETECTED 证据日志行，单行单规则结构化摘要）。
 - **reason 双轨**：类型级目标原因（整类授权条件清空→CONDITION_NOT_MET，实际权限互斥命中且最终拒绝→PERMISSION_CONFLICT /
@@ -744,8 +736,8 @@ public record RolePermissionItemsResp(
 2. 门禁：操作者对目标角色持有 `ROLE:MANAGE`，不满足抛 `SecurityException`。门禁读的不是自动授权的推导输入，放在取锁之前。
 3. 取 `RESOURCE_ENTITY` 树写锁，与 manifest 编译、资源、类型、操作、角色删除的写路径共用同一把锁；锁内读取角色有效性，角色不存在或已停用返回 20001、20003。
 4. 按 `expectedGrantVersion` 条件递增授权版本（`RoleGrantVersionDomainService.incrementIfCurrent`，只写独立表 `role_grant_version`、不读写 `abstract_role` 行）：与当前版本不一致返回 20082，整批回滚。先于预检，陈旧页面提交不触发任何校验副作用。
-5. 唯一预检 `prevalidate`：`prepare` 加内联条件物化。
-6. `apply`：软删 `removes` 并级联软删子权限，更新属性，插入 `creates` 及其子权限，回收引用归零的内联条件。受影响行数与计划不符返回 20036，唯一约束冲突返回 20033。
+5. 唯一预检 `prevalidate`：`prepare`（四个独立包私有组件按预检阶段顺序编排，见下表）。
+6. `apply`：软删 `removes` 并级联软删子权限，更新属性，插入 `creates` 及其子权限（内联条件随行三列写入，或随改绑/清除同事务解除）。受影响行数与计划不符返回 20036，唯一约束冲突返回 20033。
 7. 同事务重算该角色的 `AUTO_DEP`，与现有行做差异后落库；AUTO_DEP 行有真实增删时再递增一次该角色的授权版本。
 8. 登记缓存失效范围。
 9. 重新查询角色权限行并组装响应（条目 + 当前授权版本）。事务提交后由 `@PermissionChange` 统一失效缓存并广播。
@@ -754,24 +746,23 @@ public record RolePermissionItemsResp(
 
 #### 预检阶段顺序
 
-`prepare` 由保存与预览共用。下表自上而下执行，任一阶段拒绝即返回该阶段的错误码，后续阶段不再执行；错误码与规则原文见契约 §11.4。授权版本条件递增（20082）不属于本表：由保存入口在调用 `prepare` 之前执行，预览不做版本校验。
+`prepare` 由保存与预览共用，内部按固定顺序编排四个独立包私有组件类（同包独立文件，各自仅注入最小必要依赖，物理隔离职责）——结构校验 `PlanStructureValidator`（零 Bean 依赖，只读请求本身）、解析装配 `PlanAssembler`（装载既有行、解析身份与定义、编译内联条件、构建计划行）、规则守卫 `PlanRuleGuard`（对已装载事实的拒绝判定）、委托校验 `DelegationVerifier`（仅依赖 `PermissionGrantDomainService`），阶段间中间态由包私有 `GrantPlanContext` 承载；T-ACCESS-175 正式拆类，阶段顺序与错误码优先级不变。下表自上而下执行，任一阶段拒绝即返回该阶段的错误码，后续阶段不再执行；错误码与规则原文见契约 §11.4。授权版本条件递增（20082）不属于本表：由保存入口在调用 `prepare` 之前执行，预览不做版本校验。
 
 | 阶段 | 内容 | 主要错误码 |
 | --- | --- | --- |
 | 1 计划形状 | `creates` 的 API 类型拒绝；空计划；`updates`、`removes` 各自不得重复；同一 id 不得同时出现在 `updates` 与 `removes` | 20044、20002、20027 |
 | 2 既有行与引用 | 装载角色现有授权行；被触达的 API 类型行拒绝；被引用的权限 id 必须存在；墓碑孪生行（操作命中墓碑身份上被撤销操作的非种子行）、`AUTO_DEP`、授权根、平台种子行只读；子权限不可更新 | 20044、20009、20036、20075、20034、20061、20074、20043 |
 | 3 新建项的键 | 挂父的子权限不得再带子权限；父权限必须是主权限且不在本次删除中；子权限不带条件与再授予；键的形状 | 20027、20009、20010、20043、20012、20006 |
-| 4 身份解析 | 资源类型值与资源实例的批量解析；按类型集合读取操作定义（新建项解析出的类型值加被更新行的类型）；条件码（引用轨只接受管理页条件）的存在性；新建项内联条件规则的校验；装载被更新行与被删除行的现绑定条件 | 20007、20006、20060、20031 |
-| 5 构建新建行 | 按 `creates` 顺序逐项判定，子权限在主权限之后：操作码适用性、资源实例存在性、属性不变量（条件不可转授、条件必须启用）；收集委托键与待物化的内联条件 | 20005、20004、20041、20042 |
+| 4 身份解析 | 资源类型值与资源实例的批量解析；按类型集合读取操作定义（新建项解析出的类型值加被更新行的类型）；条件码（引用轨只接受公共条件模板）的存在性；新建项内联表达式的 CEL 编译；装载被更新行的现绑定公共条件 | 20007、20006、20031 |
+| 5 构建新建行 | 按 `creates` 顺序逐项判定，子权限在主权限之后：操作码适用性、资源实例存在性、属性不变量（条件不可转授、条件必须启用）；收集委托键（内联表达式已编译进计划行） | 20005、20004、20041、20042 |
 | 6 唯一性与子权限 | 直接授权唯一性，按本请求 `removes` 生效后的状态查重；子权限类型策略；资源关联绑定 | 20033、20011 |
 | 7 更新行定义解析 | 被更新行的类型码、资源实例与操作 ID（按 ID 反查操作码，「权限定义已变更」守卫与委托键解析用） | — |
-| 8 构建更新行 | 至少改一项；条件二选一；属性不变量；操作定义或资源已不存在时拒绝 | 20027、20041、20042、20036 |
-| 9 内联回收候选 | 被更新行换绑或清除、被删除行删除后失去引用的原绑定条件（来源过滤在回收侧）；原「删除审计」已随 T-ACCESS-164 移除 | — |
-| 10 委托校验 | `creates` 与 `updates` 的委托键同批校验 | 20040 |
+| 8 构建更新行 | 至少改一项；条件二选一；内联表达式的 CEL 编译；属性不变量；操作定义或资源已不存在时拒绝 | 20027、20031、20041、20042、20036 |
+| 9 委托校验 | `creates` 与 `updates` 的委托键同批校验 | 20040 |
 
 `creates` 的校验先于 `updates`，委托校验最后。`creates` 内部按请求顺序逐项判定，一项的操作码适用性、资源实例存在性与属性不变量全部通过后才判定下一项。契约只规定了 20041 → 20042 → 20033 的先后和子权限规则的优先，`creates` 与 `updates` 之间的先后由本表决定。
 
-行级属性不变量、直接授权唯一性与委托校验在 `PermissionGrantDomainService`，条件的读写、校验与回收在 `PermissionConditionDomainService`，子权限类型策略的唯一公开解析入口是 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy`。`prepare` 是编排方法（T-ACCESS-171）：每个阶段一个类内步骤方法，调用顺序即上表顺序；步骤方法按四个内部组件分组——结构校验（只读请求本身：阶段 1）、解析装配（装载既有行、解析身份与定义、构建计划行：阶段 2 的装载与阶段 4、5、7、8、9）、规则守卫（对已装载事实的拒绝判定：阶段 2 的守卫与阶段 3、6）与委托校验（阶段 10）；阶段间的中间结果由单次计划内的 `PlanContext` 承载。拆分不改变阶段顺序与错误码优先级（原「保持单方法」的口径已随墓碑操作维度这次功能改动取代，拆分评估见 [Q-065](../../pending-problems.md#q-065)）。
+行级属性不变量、直接授权唯一性与委托校验在 `PermissionGrantDomainService`，表达式编译与条件读取在 `PermissionConditionDomainService`（内联条件不再有独立的写与回收），子权限类型策略的唯一公开解析入口是 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy`。`prepare` 是编排方法：调用四个独立包私有组件类的步骤，调用顺序即上表顺序——结构校验（只读请求本身：阶段 1）、解析装配（装载既有行、解析身份与定义、构建计划行：阶段 2 的装载与阶段 4、5、7、8）、规则守卫（对已装载事实的拒绝判定：阶段 2 的守卫与阶段 3、6）与委托校验（阶段 9）；阶段间的中间结果由单次计划内的 `GrantPlanContext` 承载。拆分不改变阶段顺序与错误码优先级（原「保持单方法」的口径已随 T-ACCESS-171 的墓碑操作维度改动取代，拆分评估见 [Q-065](../../pending-problems.md#q-065)）。
 
 墓碑孪生判定带操作维度（T-ACCESS-171）：按身份归并软删种子行的操作位，触达的非种子行操作位与之有交集才判为孪生行——同一资源上其他操作的授权行不受单个操作墓碑牵连；操作位掩码去除后改以 `operation_permission_id` 表达（T-ACCESS-172）。启动检查仍按身份分组判定，放行与拒启结论不随操作维度变化。
 
@@ -838,7 +829,7 @@ API 资源删除 / 资源软删导致角色权限事实变化
   → 相关接口快照失效
 
 本地投影实体软删（USER/ORG/ROLE，T-ACCESS-170 ProjectionCleanupDomainService；外部主体与外部角色的同步删除同经该服务，T-ACCESS-171）
-  → 同事务回收被删角色持有授权与目标侧授权（含 depend_on 子权限、内联条件），软删 user_role 绑定与投影行
+  → 同事务回收被删角色持有授权与目标侧授权（含 depend_on 子权限；行上内联条件随行消亡），软删 user_role 绑定与投影行
   → PermissionChangeContext.markRoles/markRoleSnapshots/markUsers/markServiceCodes
   → afterCommit 失效 ROLE_PERM_SNAPSHOT / EFFECTIVE_ROLES，并广播 serviceCodes 清 Gateway 本地快照
   → 停用/删除用户：markLogoutUsers 登记的用户在提交后逐个 StpUtil.logout（单个失败只告警）
@@ -846,6 +837,15 @@ API 资源删除 / 资源软删导致角色权限事实变化
 条件规则变更（permission_condition）
   → PermissionChangeContext.markConditions(conditionIds)
   → afterCommit 批量失效 CONDITION_RULES；RolePermEntry 缓存只保存 conditionId，条件仍实时评估
+
+互斥规则变更（permission_conflict_rule：create/update/remove，T-ACCESS-175）
+  → 涉及 ROLE_MUTEX（新建/删除或类型切换触及 ROLE_MUTEX）：PermissionChangeContext.markConflictRules(tenantId)
+    → afterCommit 失效 ROLE_MUTEX_RULE 租户级单键，并以 tenantWide=true 广播（Gateway 整租户清理快照）
+  → 纯 PERM_MUTEX（判定直读 DB、准入不执行权限互斥）：PermissionChangeContext.markVisibility(tenantId)
+    → afterCommit 仅清理 ORG_VISIBILITY，不触发 ROLE_MUTEX_RULE 清理与网关整租户广播风暴
+
+内联条件变更（授权行 inline_condition 三列，T-ACCESS-175）
+  → 随授权行写入/软删，经授权写入口的 markRoles 失效 ROLE_PERM_SNAPSHOT；没有独立条件行与回收
 
 操作权限定义变更（operation_permission：createOperation/updateOperation/deleteOperations；
   resource_type 创建联动预置、type-definition/remove 级联软删同口径；操作蕴含边增删
@@ -858,7 +858,7 @@ API 资源删除 / 资源软删导致角色权限事实变化
 
 ### 5.3 Gateway 操作准入流程
 
-Gateway 使用已验证身份、服务编码和原始路由构建准入快照键。L1 未命中时调用 `interface-admission-snapshot`：服务端读取完整启用路由，按业务类型/操作去重后`AdmissionExecutor.collectCandidates` 一次批量收集准入候选，保留条件身份并延后业务互斥与父上下文判定；配置代次自一致及服务启停终校验通过后返回。
+Gateway 使用已验证身份、服务编码和原始路由构建准入快照键。L1 未命中时调用 `interface-admission-snapshot`：服务端读取完整启用路由，按业务类型/操作去重后`AdmissionExecutor.collectCandidates` 一次批量收集准入候选，保留条件身份并延后业务互斥与父上下文判定（T-ACCESS-175 过渡期：带条件候选一律 `gatewayEvaluable=false`、`conditionRules` 恒 null，网关对带条件分支一律回源；显式条件身份与网关 CEL 求值归 T-ACCESS-176）；配置代次自一致及服务启停终校验通过后返回。
 
 网关以四态匹配（ALLOW/FALLBACK/DENY/CONFIG_FAULT）处理快照，需回源时调用同语义 `interface-admission`，不消费旧 API:ACCESS 授权。进入业务后仍执行实际目标最终鉴权。目录 `gw:interface-admission-snapshot` 为 L1_ONLY，TTL≤15s、加载截止≤5s，上游权限事实 L2≤10s，总陈旧边界≤30s。完整协议见 [契约总册 §25](../access-service-api-contract.md#operation-admission-protocol)。
 
@@ -1082,9 +1082,9 @@ Map<PermissionGrantDomainService.GrantCheckKey, PermissionGrantDomainService.Gra
 #### 实现要点
 
 1. **scopeMode 校验**：`INSTANCE` -> operator 可用 `scopeAll=true` 或同一特定资源权限；`ALL` -> operator 必须已有 `scopeAll=true`。
-2. **update 项**：`canGrant=true` 或 `conditionCode` 变更（清空/覆盖）-> 走 `verifyDelegation` 同批 `checkCanGrant` 校验（update 项与 creates 共组 GrantCheckKey 集合；`canGrantPermission` 单键入口现为测试消费面，生产写路径均经批量校验）。
+2. **update 项**：`canGrant=true` 或 `conditionCode`/`inlineCondition` 变更（清空/覆盖）-> 走 `verifyDelegation` 同批 `checkCanGrant` 校验（update 项与 creates 共组 GrantCheckKey 集合；`canGrantPermission` 单键入口现为测试消费面，生产写路径均经批量校验）。
 3. **批量收口**：`prevalidateGrantPlan` 内一次 `selectByTenantAndResourceTypes` 加载后内存分组，查询次数与资源类型数量无关。
-4. **条件不可转授**：`conditionCode != null -> canGrant=false` 由数据库约束与预检共同保证，因此不存在“受限条件 + canGrant”的合法来源记录。
+4. **条件不可转授**：`conditionCode` 或 `inline_condition` 非 null -> `canGrant=false` 由数据库约束与预检共同保证，因此不存在“受限条件 + canGrant”的合法来源记录。
 
 ---
 

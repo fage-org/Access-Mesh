@@ -17,6 +17,7 @@ import {
   resourceDeclaration,
   associationLabel
 } from "@/utils/resource-association";
+import { summarizeCelExpression } from "@/utils/cel-condition";
 import { useChildCandidates } from "../utils/child-candidates";
 import type { GrantRecordKey } from "@/api/permission-grant";
 import {
@@ -64,7 +65,13 @@ function parentLabel(parent: EffectiveRecord): string {
     parent.resourceName ??
     parent.resourceCode ??
     `全部资源（${parent.resourceTypeCode}）`;
-  return `${resource} · ${parent.operationCode ?? "未知操作"} · ${parent.conditionCode ?? "无条件"}`;
+  // T-ACCESS-175：内联绑定行 conditionCode 为 null，标签随行回显内联表达式（截断）
+  const condition =
+    parent.conditionCode ??
+    (parent.inlineCondition != null
+      ? `内联:${summarizeCelExpression(parent.inlineCondition)}`
+      : "无条件");
+  return `${resource} · ${parent.operationCode ?? "未知操作"} · ${condition}`;
 }
 
 const childList = computed(() => props.childrenProvider(props.parent));

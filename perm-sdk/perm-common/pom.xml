@@ -62,5 +62,13 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-http-converter</artifactId>
         </dependency>
+        <!-- T-ACCESS-175：Google CEL 共享条件运行时（编译/规范化/求值/cidrMatch）落本模块供
+             access-service 与 gateway 同源消费；optional 使纯 SDK 消费者不被动引入 CEL 及其
+             传递依赖（protobuf/ANTLR 等），实际求值的两个服务各自显式引入 -->
+        <dependency>
+            <groupId>dev.cel</groupId>
+            <artifactId>cel</artifactId>
+            <optional>true</optional>
+        </dependency>
     </dependencies>
 </project>

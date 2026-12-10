@@ -6,6 +6,8 @@
 
 ### Added
 
+- **条件表达式实时校验端点（T-ACCESS-175）**：新增 `POST /api/access/permission-condition/check-expression`（请求 `{expression}`，响应 `{valid, gatewayEvaluable, normalizedExpression, reason}`），与写入口同一套 CEL 编译规则但不落库，供条件页与授权页内联条件输入时实时校验；在 Gateway 归入 `gateway.permission.authenticated-only-paths`（须已登录且过租户门禁，免操作准入快照校验，不进匿名白名单）。
+
 - **操作覆盖关系配置界面（T-ACCESS-174）**：管理台资源与操作定义页新增「操作覆盖关系」面板，按资源类型查看、新增与移除操作覆盖边，调用 T-ACCESS-172 的 `operation-permission/implication/{list,add,remove}`（成环 20083、重复边 20084 给出专用提示）；操作表新增「覆盖」列展示该操作的直接覆盖关系。
 
 - **操作蕴含边接口（T-ACCESS-172）**：新增 `POST /api/access/operation-permission/implication/{list,add,remove}`——操作覆盖关系改由同类型 `operation_implication` 有向无环图表达（写时禁环：成环/自环/互相覆盖 20083、重复边 20084）；资源类型创建时随 CRUD 预置 `UPDATE/DELETE → VIEW` 蕴含边，自定义操作默认无出边、由管理员显式配置。
@@ -36,6 +38,9 @@
 - **独立依赖 manifest 发布通道与可选 SDK（T-PERM-071）**：新增 M2M 端点 `POST /api/access/integration/permission-manifest/full-sync`（服务凭证认证，所属服务发布依赖声明清单，逐项 RESOLVED/REJECTED 诊断）；SDK 新增 `perm-registration-spring-boot-starter`（静态 JSON 启动发布/动态 Provider 固定快照/显式资源前置与两步协调，默认关闭）；资源与清单发布引入发布源递增代次（平台按 scope 原子拒旧、同代次同指纹重试放行）。
 
 ### Changed
+
+- **条件切 Google CEL（T-ACCESS-175，破坏性）**：权限条件由 JSON 规则（`{logic, items[]}`）改为 CEL 表达式。`permission_condition` 只存公共条件模板，`ConditionResp` 以 `expression` 取代 `conditionRules` 与 `source`，条件写请求不再接受 `gatewayEvaluable`（服务端按表达式引用的变量派生：仅引用 `request.*` 可下发网关，引用 `subject.*` 或 `resource.*` 不可）；表达式须返回 bool、最长 4096 字符，语法错误、引用未声明变量、超复杂度或类型不符返回 20031 `CONDITION_RULES_INVALID`（消息改「条件表达式无效」），20060 退役且码值不复用；条件列表请求体为空对象（`includeInline` 退役）。授权页内联条件改为授权行上的表达式：`apply-grant-plan` 的 `inlineCondition` 由 `{name, conditionRules, gatewayEvaluable}` 改为 `{expression}`，随授权行保存与消亡，`RolePermissionItemResp` 新增 `inlineCondition`；预览与来源解释的条件身份 `ConditionRef.kind` 以 `INLINE` 取代 `PREVIEW_INLINE` 并携带规范化表达式哈希 `inlineConditionHash`（同一表达式即同一身份），来源解释目标可用 `inlineConditionHash` 定位内联条件变体。可用变量：`request.ip`、`request.date`、`request.time`、`request.hour`、`request.dayOfWeek`（按部署级条件时区 `access.condition.timezone` 换算，缺省 UTC）、`subject.*`、`resource.*`，自定义函数 `cidrMatch(ip, cidrList)`，标准宏只开放 `has()`（`subject.attrs`、`resource.attrs` 的键）。**升级顺序为先 gateway 后 access-service，回滚顺序相反**：T-ACCESS-176 落地前网关不做本地条件求值，带条件分支一律回源在线判定；准入快照协议已提版至 `schemaVersion = 2`（新版网关兼容接收 1 与 2，旧版网关遇到 2 立刻 `CONFIG_FAULT` 503 阻断，关闭版本偏斜静默放行风险）。`V1` 迁移脚本为重写形态，存量开发库须按重建手册重建。
+- **权限互斥规则按资源类型作用域（T-ACCESS-175）**：`PERM_MUTEX` 规则的两端操作必须均存在且同属一个资源类型（否则 20027），请求留空 `resourceTypeValue` 时由服务端按两端操作自动推导并落库，判定仅对该类型资源上的授权生效。涉及 `ROLE_MUTEX` 的规则变更改为即时失效 `ROLE_MUTEX_RULE` 缓存并通知网关整租户清理，纯 `PERM_MUTEX` 变更仅清 `ORG_VISIBILITY` 不触发网关风暴。
 
 - **授权预览请求解耦与生效集合后端化（T-ACCESS-174，破坏性）**：`POST /api/access/role-resource-permission/preview-grant-plan` 的内层 `request` 由保存请求形态改为预览专用的 `GrantPlanPreviewRequest`（`domainCode`、`roleTypeCode`、`roleExternalId`、`plan`），不再包含 `expectedGrantVersion`，预览不返回版本漂移提示；直接调用该接口的集成方须去掉内层的 `expectedGrantVersion`，保存接口 `apply-grant-plan` 的请求不变。响应新增生效集合段 `effective`、`effectiveTotal`、`effectiveTruncated`：按服务端最新事实计算草稿应用后角色的最终有效操作（操作覆盖闭包、资源树继承与自动授权推导），每个单元格带结构化来源（资源继承段 `inheritedFrom`、操作覆盖段 `viaOperationCode`、条件身份与来源行引用），同受 `maxItems` 展示预算截断。外层请求新增可选的 `effectiveResourceTypeCode`、`includeImpact`、`includeEffective`（单类型过滤与分段开关，缺省时计算全部内容）。`plan` 的创建、更新、删除列表全空时为纯读形态。管理台授权页的生效视图与来源链改为消费该段，前端不再自行推导操作覆盖与资源继承。
 
@@ -110,6 +115,7 @@
 
 ### Removed
 
+- **旧 JSON 条件解释器（T-ACCESS-175，破坏性）**：移除 `ConditionEvalUtils`、`GatewayPushableRules`、`ConditionSource`（INLINE 假模板行）、预览期负数合成条件 ID 与各删除路径的孤儿条件回收；前端 `ReConditionEditor` 暂留但已无页面引用，随 T-ACCESS-176 清理。
 - **错误码 20008 退役，授权链操作定义按类型读取（T-PERM-125，破坏性）**：`role-resource-permission/apply-grant-plan` 的预检与保存后的响应组装、`role-resource-permission/list`、`resource-dependency/explain` 的目标解析只读取相关资源类型的操作定义，不再装载全租户操作定义。`operationCode` 在目标资源类型下没有同码定义时统一返回 `OPERATION_NOT_FOUND(20005)`，不再用 `RESOURCE_TYPE_OPERATION_MISMATCH(20008)` 区分「操作码存在于其他类型」；该错误码常量删除，码值不复用。按 20008 分支处理的调用方（脚本、集成方）须改按 20005 处理；管理台前端已同步删除该常量与提示。其余校验顺序与错误码不变。
 - **GROUP_ROLE 运行时展开退役（T-PERM-123，破坏性）**：解析有效角色与互斥写守卫的原始持有候选时，不再展开 `user_role` 中 `target_type='GROUP_ROLE'` 的存量绑定行，该形态行被忽略、不产生任何权限；互斥候选与角色变更的缓存失效反查同样只按直接绑定查用户。依赖「经分组角色继承组内角色权限」的存量数据会失去这部分权限且无报错——没有在用的环境存在此类数据，不提供数据订正。`GROUP_ROLE` 的类型码、类型种子、各入口的拒绝（创建、更新、同步、绑定）以及存量行的读取与清理通道（`move`、`remove`、`user-role/revoke`）保留；管理接口与同步接口对 GROUP_ROLE 的拒绝提示改为与实际支持面一致的说法。
 - **SDK 客户端移除管理面方法声明（T-PERM-122，破坏性）**：perm-client starter 的 `PermissionFeignClient` 只保留服务凭证通道方法——运行时查询（check、batch-check、query-resources、query-scopes）、资源同步（resource-entity 的 sync、full-sync）与接口准入（interface-admission、interface-admission-snapshot），含既有显式凭证头重载；用户删除、角色增查、用户角色查/分配/撤销、资源增改删、操作列表、有效权限码、资源关系候选与详情的方法声明移除。这些声明此前在任何受支持配置下调用均返回 403（拦截器不向白名单外路径注入凭证，服务端拒绝无凭证直连），移除不改变运行行为。编译期引用这些方法的接入方须改为经 Gateway 携带用户身份按契约调用，或经管理台操作；服务端端点不变。perm-common 中随之失去引用方的 `UserRolesResp` 与仓库内零引用的 `IdWithTenantReq` 同批移除（服务端使用自己的同名类或本无消费方，不受影响），其余协议 DTO 保留。

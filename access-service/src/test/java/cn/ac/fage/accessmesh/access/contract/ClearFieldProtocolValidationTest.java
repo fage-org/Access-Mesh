@@ -216,7 +216,7 @@ class ClearFieldProtocolValidationTest {
         return java.util.stream.Stream.of(
             org.junit.jupiter.params.provider.Arguments.of(
                 cn.ac.fage.accessmesh.access.rule.dto.req.ConditionCreateReq.class, "description",
-                "{\"code\":\"cond-a\",\"name\":\"条件A\",\"conditionRules\":\"[]\"}"),
+                "{\"code\":\"cond-a\",\"name\":\"条件A\",\"expression\":\"true\"}"),
             org.junit.jupiter.params.provider.Arguments.of(
                 cn.ac.fage.accessmesh.access.menu.dto.req.MenuCreateReq.class, "icon",
                 "{\"menuType\":\"MENU\",\"displayName\":\"菜单A\"}"),

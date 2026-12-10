@@ -303,6 +303,13 @@ class GatewayApplicationConfigTest {
             .containsProperty("gateway.permission.unregistered-policy")).isFalse();
         assertTrue(defaults.contains("/api/access/user/reset-password"),
             "GatewayProperties.Whitelist.paths 默认值必须包含 /api/access/user/reset-password（与 yml 同源），实际 " + defaults);
+        // T-ACCESS-175：条件表达式实时预检归入 authenticated-only-paths（须已登录+过租户门禁，免操作准入快照），不进白名单
+        var authOnly = props.getPermission().getAuthenticatedOnlyPaths();
+        var defaultAuthOnly = new GatewayProperties().getPermission().getAuthenticatedOnlyPaths();
+        assertThat(authOnly).contains("/api/access/permission-condition/check-expression");
+        assertThat(defaultAuthOnly).contains("/api/access/permission-condition/check-expression");
+        assertThat(wl).doesNotContain("/api/access/permission-condition/check-expression");
+        assertThat(defaults).doesNotContain("/api/access/permission-condition/check-expression");
         // Spring 应用名（Nacos 服务名）配置加载
         String appName = applicationContext.getEnvironment().getProperty("spring.application.name");
         assertTrue("gateway".equals(appName), "spring.application.name 必须为 gateway，实际 " + appName);

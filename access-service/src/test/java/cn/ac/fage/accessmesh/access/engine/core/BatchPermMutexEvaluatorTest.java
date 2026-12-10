@@ -31,7 +31,8 @@ import cn.ac.fage.accessmesh.access.support.LogCapture;
  * <p>
  * 锁计算零通知（互斥命中证据日志由新引擎按 ConflictEvidence 受控输出，T-PERM-088）、
  * 规则请求级装载一次（T-ACCESS-172 去位掩码后条目直接携带操作 ID，评估器不依赖操作目录）
- * 与集合语义（两端同场才冲突且两端全丢）。
+ * 与集合语义（两端同场才冲突且两端全丢）；PERM_MUTEX 按规则选定的资源类型作用域匹配
+ * （T-ACCESS-175：未选类型对全部类型生效，选了类型只看该类型上的授权）。
  * </p>
  */
 @ExtendWith(MockitoExtension.class)
@@ -63,9 +64,28 @@ class BatchPermMutexEvaluatorTest {
             .thenReturn(List.of(rule));
     }
 
+    private void stubRules(PermissionConflictRule... rules) {
+        lenient().when(conflictRuleMapper.selectByConflictType(eq(TENANT), eq("PERM_MUTEX")))
+            .thenReturn(List.of(rules));
+    }
+
+    private PermissionConflictRule rule(Long ruleId, Long firstOpId, Long secondOpId, Integer resourceTypeValue) {
+        PermissionConflictRule rule = new PermissionConflictRule();
+        rule.setId(ruleId);
+        rule.setFirstOperationPermissionId(firstOpId);
+        rule.setSecondOperationPermissionId(secondOpId);
+        rule.setResourceTypeValue(resourceTypeValue);
+        return rule;
+    }
+
     /** 授权行条目：操作 ID 即规则端点引用的 operation_permission.id。 */
     private RolePermEntry entry(long operationId) {
-        return new RolePermEntry(operationId * 1000, 20L, 200L, "sys:r", TYPE, operationId,
+        return entry(TYPE, operationId);
+    }
+
+    /** 指定资源类型上的授权行条目（resource_type 即 type_value）。 */
+    private RolePermEntry entry(int resourceType, long operationId) {
+        return new RolePermEntry(operationId * 1000 + resourceType, 20L, 200L, "sys:r", resourceType, operationId,
             "OP" + operationId, "MANUAL", false, null, false, null, false);
     }
 
@@ -105,7 +125,7 @@ class BatchPermMutexEvaluatorTest {
 
     /**
      * 互斥按条目自身的操作 ID 判定、不展开操作覆盖：持有 MANAGE（经蕴含边覆盖 UPDATE）的行
-     * 不是规则端点 UPDATE，单端在场不构成冲突（覆盖展开属 T-ACCESS-175 互斥语义范围）。
+     * 不是规则端点 UPDATE，单端在场不构成冲突（入口评估集合由引擎按操作覆盖闭包选定）。
      */
     @Test
     void computeMustMatchRuleEndpointsByExactOperationId_withoutExpandingCoverage() {
@@ -133,5 +153,66 @@ class BatchPermMutexEvaluatorTest {
 
         assertEquals(2, computation.filtered().size(), "空规则：条目原样保留");
         assertTrue(computation.triggeredRuleIds().isEmpty());
+    }
+
+    @Test
+    void unscopedRuleMustMatchEndpointsAcrossAllResourceTypes() {
+        stubRule(1L, VIEW_OP, UPDATE_OP);
+
+        // 规则未选资源类型：两端落在不同类型的授权上同样同场，两端全丢
+        BatchPermMutexEvaluator.PermMutexComputation computation = service.openBatchMutexEvaluator(TENANT)
+            .compute(List.of(entry(TYPE, VIEW_OP), entry(5, UPDATE_OP)));
+
+        assertTrue(computation.filtered().isEmpty(), "全局规则跨类型命中：两端全丢");
+        assertEquals(Set.of(1L), computation.triggeredRuleIds());
+    }
+
+    @Test
+    void scopedRuleMustOnlyTriggerWhenBothEndsAreGrantedOnItsResourceType() {
+        stubRules(rule(1L, VIEW_OP, UPDATE_OP, TYPE));
+
+        BatchPermMutexEvaluator evaluator = service.openBatchMutexEvaluator(TENANT);
+
+        // 两端分属不同类型：同场不成立，条目全部保留
+        BatchPermMutexEvaluator.PermMutexComputation acrossTypes = evaluator.compute(
+            List.of(entry(TYPE, VIEW_OP), entry(5, UPDATE_OP)));
+        assertEquals(2, acrossTypes.filtered().size(), "带作用域规则：两端落在不同资源类型上不构成冲突");
+        assertTrue(acrossTypes.triggeredRuleIds().isEmpty());
+
+        // 两端都在规则作用域之外的类型上：规则不生效
+        BatchPermMutexEvaluator.PermMutexComputation foreignType = evaluator.compute(
+            List.of(entry(5, VIEW_OP), entry(5, UPDATE_OP)));
+        assertEquals(2, foreignType.filtered().size(), "带作用域规则：作用域外的类型不受影响");
+        assertTrue(foreignType.triggeredRuleIds().isEmpty());
+
+        // 两端都在规则选定的类型上：命中且两端全丢
+        BatchPermMutexEvaluator.PermMutexComputation onScope = evaluator.compute(
+            List.of(entry(TYPE, VIEW_OP), entry(TYPE, UPDATE_OP)));
+        assertTrue(onScope.filtered().isEmpty(), "带作用域规则：作用域内两端同场全丢");
+        assertEquals(Set.of(1L), onScope.triggeredRuleIds());
+    }
+
+    @Test
+    void scopedRuleMustOnlyRemoveEntriesOfItsResourceType() {
+        stubRules(rule(1L, VIEW_OP, UPDATE_OP, TYPE));
+
+        BatchPermMutexEvaluator.PermMutexComputation computation = service.openBatchMutexEvaluator(TENANT)
+            .compute(List.of(entry(TYPE, VIEW_OP), entry(TYPE, UPDATE_OP), entry(5, VIEW_OP)));
+
+        // 同一操作在其他类型上的授权不是规则端点所在，保留
+        assertEquals(List.of(entry(5, VIEW_OP)), computation.filtered(), "带作用域规则只剔除其资源类型上的条目");
+        assertEquals(Set.of(1L), computation.triggeredRuleIds());
+    }
+
+    @Test
+    void scopedAndUnscopedRulesMustCombineIndependently() {
+        stubRules(rule(1L, VIEW_OP, UPDATE_OP, TYPE), rule(2L, VIEW_OP, 700L, null));
+
+        BatchPermMutexEvaluator.PermMutexComputation computation = service.openBatchMutexEvaluator(TENANT)
+            .compute(List.of(entry(TYPE, VIEW_OP), entry(TYPE, UPDATE_OP), entry(5, VIEW_OP), entry(5, UPDATE_OP), entry(5, 700L)));
+
+        // 规则 1 只剔除类型 TYPE 上的两端；规则 2 全局命中，VIEW 与 700 在全部类型上剔除
+        assertEquals(List.of(entry(5, UPDATE_OP)), computation.filtered(), "作用域规则与全局规则各按自身作用域剔除");
+        assertEquals(Set.of(1L, 2L), computation.triggeredRuleIds());
     }
 }

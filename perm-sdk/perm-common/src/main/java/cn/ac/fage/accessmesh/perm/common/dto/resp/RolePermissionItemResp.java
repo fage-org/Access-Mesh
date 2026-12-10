@@ -19,12 +19,13 @@ import java.time.LocalDateTime;
  * @param operationPermissionId 授予的操作 ID（operation_permission.id，T-ACCESS-172 取代 grantedBits）
  * @param operationCode        操作编码
  * @param canGrant             是否可授予他人
- * @param conditionCode        条件编码，无条件时为null
+ * @param conditionCode        公共条件编码；未引用公共条件时为 null
  * @param scopeMode            范围模式
  * @param dependOn             依赖的权限ID，无依赖时为null
  * @param grantSource          授权来源：MANUAL（手工授权）/ AUTO_DEP（依赖自动）/ AUTHORITY_ROOT（授权根种子，只读）/ BOOTSTRAP_SEED（平台初始化种子，只读）
  * @param createdAt            创建时间
  * @param childCount           直接子权限数量
+ * @param inlineCondition      内联条件表达式（规范化 CEL 文本，T-ACCESS-175）；与 conditionCode 二选一，无条件时为 null
  */
 public record RolePermissionItemResp(
     Long id,
@@ -40,5 +41,6 @@ public record RolePermissionItemResp(
     Long dependOn,
     String grantSource,
     LocalDateTime createdAt,
-    long childCount
+    long childCount,
+    String inlineCondition
 ) {}

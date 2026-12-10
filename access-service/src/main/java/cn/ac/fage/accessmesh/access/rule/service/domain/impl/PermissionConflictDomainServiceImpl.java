@@ -265,8 +265,8 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
 
         // 回填缓存（JSON格式，剩余 TTL；T-PERM-075：空规则集也缓存——防穿透。
         // 互斥过滤统一进全部判定入口后，空规则租户的每次判定都会读本缓存，
-        // 不缓存空集会使判定路径每次打 DB。立规后运行时沿 10s TTL 收敛，
-        // 写守卫（findAssignMutexConflicts/findUsersHoldingBothRoles）DB 直查不受影响）
+        // 不缓存空集会使判定路径每次打 DB。T-ACCESS-175 起 ROLE_MUTEX 规则增删改经
+        // @PermissionChange 事务提交后立即失效本缓存并广播网关；写守卫 DB 直查不受影响）
         try {
             List<Map<String, Long>> toCache = mutexPairs.stream()
                 .map(p -> Map.of("first", p.first(), "second", p.second()))
@@ -329,27 +329,56 @@ public class PermissionConflictDomainServiceImpl implements PermissionConflictDo
             if (rules.isEmpty()) {
                 return new PermMutexComputation(List.copyOf(entries), Set.of());
             }
-            // 集合语义：对子集整体算 opIds，两端同场才冲突且两端全丢
-            Set<Long> opIds = entries.stream()
-                .map(RolePermEntry::operationPermissionId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-            Set<Long> triggeredRuleIds = new LinkedHashSet<>();
-            Set<Long> conflictingOpIds = new HashSet<>();
-            for (PermissionConflictRule rule : rules) {
-                if (rule.getFirstOperationPermissionId() != null && rule.getSecondOperationPermissionId() != null
-                    && opIds.contains(rule.getFirstOperationPermissionId())
-                    && opIds.contains(rule.getSecondOperationPermissionId())) {
-                    triggeredRuleIds.add(rule.getId());
-                    conflictingOpIds.add(rule.getFirstOperationPermissionId());
-                    conflictingOpIds.add(rule.getSecondOperationPermissionId());
+            // 集合语义：对子集整体算 opIds，两端同场才冲突且两端全丢。
+            // 作用域（T-ACCESS-175）：规则选了资源类型时只看该类型上的授权——两端操作须同时出现在该
+            // 类型的条目里才命中，剔除也只落在该类型的条目上；未选类型（null）对全部类型生效
+            Set<Long> opIds = new HashSet<>();
+            Map<Integer, Set<Long>> opIdsByType = new HashMap<>();
+            for (RolePermEntry entry : entries) {
+                Long opId = entry.operationPermissionId();
+                if (opId == null) {
+                    continue;
+                }
+                opIds.add(opId);
+                if (entry.resourceType() != null) {
+                    opIdsByType.computeIfAbsent(entry.resourceType(), ignored -> new HashSet<>()).add(opId);
                 }
             }
+            Set<Long> triggeredRuleIds = new LinkedHashSet<>();
+            // 键为规则的作用域类型，null=全局规则
+            Map<Integer, Set<Long>> conflictingOpIdsByScope = new HashMap<>();
+            for (PermissionConflictRule rule : rules) {
+                Long firstOp = rule.getFirstOperationPermissionId();
+                Long secondOp = rule.getSecondOperationPermissionId();
+                if (firstOp == null || secondOp == null) {
+                    continue;
+                }
+                Integer scope = rule.getResourceTypeValue();
+                Set<Long> scopedOpIds = scope == null ? opIds : opIdsByType.getOrDefault(scope, Set.of());
+                if (scopedOpIds.contains(firstOp) && scopedOpIds.contains(secondOp)) {
+                    triggeredRuleIds.add(rule.getId());
+                    Set<Long> conflicting = conflictingOpIdsByScope.computeIfAbsent(scope, ignored -> new HashSet<>());
+                    conflicting.add(firstOp);
+                    conflicting.add(secondOp);
+                }
+            }
+            Set<Long> globalConflictingOpIds = conflictingOpIdsByScope.getOrDefault(null, Set.of());
             List<RolePermEntry> filtered = entries.stream()
                 .filter(entry -> entry.operationPermissionId() == null
-                    || !conflictingOpIds.contains(entry.operationPermissionId()))
+                    || !isConflicting(entry, globalConflictingOpIds, conflictingOpIdsByScope))
                 .collect(Collectors.toList());
             return new PermMutexComputation(filtered, triggeredRuleIds);
+        }
+
+        /** 条目是否落在命中的互斥操作上：全局命中直接算；带作用域的命中只对同类型条目生效。 */
+        private static boolean isConflicting(RolePermEntry entry, Set<Long> globalConflictingOpIds,
+                                             Map<Integer, Set<Long>> conflictingOpIdsByScope) {
+            Long opId = entry.operationPermissionId();
+            if (globalConflictingOpIds.contains(opId)) {
+                return true;
+            }
+            Set<Long> scoped = conflictingOpIdsByScope.get(entry.resourceType());
+            return scoped != null && scoped.contains(opId);
         }
 
         @Override

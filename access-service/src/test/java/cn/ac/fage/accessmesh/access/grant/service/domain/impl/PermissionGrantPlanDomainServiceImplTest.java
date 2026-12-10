@@ -19,6 +19,7 @@ import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantDomainSe
 import cn.ac.fage.accessmesh.access.grant.service.domain.PermissionGrantPlanDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.RoleGrantVersionDomainService;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
+import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
 import cn.ac.fage.accessmesh.perm.common.enums.ScopeMode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -45,6 +46,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -487,12 +489,10 @@ class PermissionGrantPlanDomainServiceImplTest {
             PermissionCondition current = new PermissionCondition();
             current.setId(77L);
             current.setCode("cond-keep");
-            current.setSource("MANAGED");
             current.setEnabled(true);
             PermissionCondition changed = new PermissionCondition();
             changed.setId(88L);
             changed.setCode("cond-next");
-            changed.setSource("MANAGED");
             changed.setEnabled(true);
             when(conditionDomainService.selectValidConditionsByCodes(TENANT, java.util.Set.of("cond-next")))
                 .thenReturn(List.of(changed));
@@ -528,8 +528,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         @Test
         void shouldCascadeSoftDeleteChildrenOnMainPermissionRemove() {
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared =
-                new PermissionGrantPlanDomainService.PreparedGrantPlan(
-                    TENANT, ROLE, List.of(), List.of(), List.of(5L), java.util.Set.of(), java.util.Set.of());
+                new PermissionGrantPlanDomainService.PreparedGrantPlan(TENANT, ROLE, List.of(), List.of(), List.of(5L), java.util.Set.of());
             when(rolePermissionMapper.softDeleteBatch(eq(TENANT), eq(List.of(5L)), any()))
                 .thenReturn(1);
 
@@ -1198,8 +1197,7 @@ class PermissionGrantPlanDomainServiceImplTest {
         @Test
         void shouldRejectRemoveWhenAffectedRowCountChanges() {
             PermissionGrantPlanDomainService.PreparedGrantPlan prepared =
-                new PermissionGrantPlanDomainService.PreparedGrantPlan(
-                    TENANT, ROLE, List.of(), List.of(), List.of(99L), java.util.Set.of(), java.util.Set.of());
+                new PermissionGrantPlanDomainService.PreparedGrantPlan(TENANT, ROLE, List.of(), List.of(), List.of(99L), java.util.Set.of());
             when(rolePermissionMapper.softDeleteBatch(eq(TENANT), eq(List.of(99L)), any()))
                 .thenReturn(0);
 
@@ -1330,39 +1328,51 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
     }
 
-    /** T-PERM-048 内联轨回归锁（定案①：apply-grant-plan 同事务创建/编辑/回收，1:1 不可共享） */
+    /** T-ACCESS-175 内联条件随授权行存储：表达式在预检期编译/规范化/哈希后写进行，预览与保存同源。 */
     @Nested
-    class TPerm048InlineTrack {
+    class InlineConditionOnGrantRow {
 
         private static final ApplyGrantPlanReq.InlineConditionDef DEF =
-            new ApplyGrantPlanReq.InlineConditionDef("内联条件", "{}", null);
+            new ApplyGrantPlanReq.InlineConditionDef("request.hour >= 9 && request.hour <= 18");
 
-        private PermissionCondition inlineCondition(long id, String code) {
+        /** 编译桩：原文 → 规范化文本 + 其 SHA-256 + 可下发位（共享运行时自身由 perm-common 单测锁定）。 */
+        private void stubCompile(String raw, String normalized, boolean gatewayEvaluable) {
+            when(conditionDomainService.compileExpression(raw)).thenReturn(new CompiledCelCondition(
+                normalized, sha256(normalized), gatewayEvaluable, java.util.Set.of("request.hour")));
+        }
+
+        private static String sha256(String text) {
+            try {
+                return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            } catch (java.security.NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        private static RoleResourcePermission inlineRow() {
+            RoleResourcePermission row = existing(5L, null, "MANUAL");
+            row.setInlineCondition("request.hour >= 9 && request.hour <= 18");
+            row.setInlineConditionHash("a".repeat(64));
+            row.setInlineGatewayEvaluable(true);
+            return row;
+        }
+
+        private static PermissionCondition publicCondition(String code, long id) {
             PermissionCondition condition = new PermissionCondition();
             condition.setId(id);
             condition.setTenantId(TENANT);
             condition.setCode(code);
-            condition.setName("内联条件");
-            condition.setConditionRules("{}");
             condition.setEnabled(true);
-            condition.setSource(cn.ac.fage.accessmesh.access.rule.enums.ConditionSource.INLINE.getValue());
-            return condition;
-        }
-
-        private PermissionCondition managedCondition(long id, String code) {
-            PermissionCondition condition = inlineCondition(id, code);
-            condition.setSource(cn.ac.fage.accessmesh.access.rule.enums.ConditionSource.MANAGED.getValue());
             return condition;
         }
 
         @Test
-        void shouldCreateInlineConditionAndBindOnCreateKey() {
-            // 创建轨：key.inlineCondition 落库（同事务）并绑定为该行条件（旧实现无内联形态）
+        void shouldBindCompiledInlineExpressionOnCreatedRow() {
+            // 内联表达式不是条件行：授权行自己携带规范化表达式 + 哈希 + 可下发位，不引用 condition_id
             stubCreateBase();
             stubDelegationAllowed();
-            PermissionCondition created = inlineCondition(99L, "inline-abc");
-            when(conditionDomainService.createInlineCondition(eq(TENANT), eq(SUBJECT), any()))
-                .thenReturn(created);
+            stubCompile(DEF.expression(), DEF.expression(), true);
 
             var prepared = service.prevalidate(TENANT, SUBJECT, ROLE, null,
                 new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
@@ -1370,42 +1380,100 @@ class PermissionGrantPlanDomainServiceImplTest {
                         "VIEW", ScopeMode.INSTANCE, null, DEF, null), null, List.of())),
                     List.of(), List.of()));
 
-            assertEquals(99L, prepared.creates().get(0).permission().getConditionId());
-            verify(conditionDomainService).createInlineCondition(eq(TENANT), eq(SUBJECT), eq(DEF));
+            RoleResourcePermission created = prepared.creates().get(0).permission();
+            assertNull(created.getConditionId());
+            assertEquals(DEF.expression(), created.getInlineCondition());
+            assertEquals(sha256(DEF.expression()), created.getInlineConditionHash());
+            assertTrue(created.getInlineGatewayEvaluable());
+            verify(conditionDomainService).compileExpression(DEF.expression());
+        }
+
+        @Test
+        void shouldPersistNormalizedExpressionInsteadOfRawText() {
+            // 落库/参与哈希的是规范化文本（去多余空白、统一字面量形态），不是请求原文
+            stubCreateBase();
+            stubDelegationAllowed();
+            String raw = "cidrMatch( request.ip , ['10.0.0.0/8'] )";
+            String normalized = "cidrMatch(request.ip, [\"10.0.0.0/8\"])";
+            stubCompile(raw, normalized, true);
+
+            var prepared = service.prevalidate(TENANT, SUBJECT, ROLE, null,
+                new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
+                    new ApplyGrantPlanReq.GrantRecordKey("DATA", "report:sales", "default",
+                        "VIEW", ScopeMode.INSTANCE, null, new ApplyGrantPlanReq.InlineConditionDef(raw), null),
+                    null, List.of())),
+                    List.of(), List.of()));
+
+            RoleResourcePermission created = prepared.creates().get(0).permission();
+            assertEquals(normalized, created.getInlineCondition());
+            assertEquals(sha256(normalized), created.getInlineConditionHash());
+        }
+
+        @Test
+        void shouldRejectInvalidInlineExpressionOnCreate() {
+            // 无效表达式在校验前移阶段拒绝（20031），不写任何授权行
+            stubCreateBase();
+            when(conditionDomainService.compileExpression("request.hour =="))
+                .thenThrow(new BizException(20031, "条件表达式无效"));
+
+            BizException exception = assertThrows(BizException.class, () -> service.prevalidate(
+                TENANT, SUBJECT, ROLE, null,
+                new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
+                    new ApplyGrantPlanReq.GrantRecordKey("DATA", "report:sales", "default",
+                        "VIEW", ScopeMode.INSTANCE, null,
+                        new ApplyGrantPlanReq.InlineConditionDef("request.hour =="), null), null, List.of())),
+                    List.of(), List.of())));
+
+            assertEquals(20031, exception.getErrorCode());
+            verify(rolePermissionMapper, never()).insert(any());
+        }
+
+        @Test
+        void shouldRejectInvalidInlineExpressionOnUpdate() {
+            stubUpdateRemoveBase(inlineRow());
+            when(conditionDomainService.compileExpression("subject.nope == 1"))
+                .thenThrow(new BizException(20031, "条件表达式无效"));
+
+            BizException exception = assertThrows(BizException.class, () -> service.prevalidate(
+                TENANT, SUBJECT, ROLE, null,
+                new ApplyGrantPlanReq.GrantPlan(List.of(),
+                    List.of(new ApplyGrantPlanReq.UpdateItem(5L, null, null,
+                        new ApplyGrantPlanReq.InlineConditionDef("subject.nope == 1"))), List.of())));
+
+            assertEquals(20031, exception.getErrorCode());
         }
 
         @Test
         void shouldRejectWhenConditionCodeAndInlineTogether() {
-            // 二选一互斥：conditionCode（引用轨）与 inlineCondition（内联轨）同现拒绝（validateKeyShapes 期，早于类型解析）
+            // 二选一互斥：conditionCode（引用轨）与 inlineCondition（内联轨）同现拒绝（早于类型解析与编译）
             assertThrows(BizException.class, () -> service.prevalidate(
                 TENANT, SUBJECT, ROLE, null,
                 new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
                     new ApplyGrantPlanReq.GrantRecordKey("DATA", "report:sales", "default",
                         "VIEW", ScopeMode.INSTANCE, "work-time", DEF, null), null, List.of())),
                     List.of(), List.of())));
-            verify(conditionDomainService, never()).createInlineCondition(any(), any(), any());
+            verify(conditionDomainService, never()).compileExpression(any());
         }
 
         @Test
         void shouldRejectUpdateWhenConditionCodeAndInlineTogether() {
-            // update 轨同款互斥（双轨评审 P1 补拒）：conditionCode 非空 + inlineCondition 同传拒绝
-            // ——旧实现静默落内联丢弃引用（20006 存在性预检仍跑，本用例用已知条件短路无关面）
+            // update 轨同款互斥：conditionCode 非空 + inlineCondition 同传拒绝（旧实现静默落内联丢弃引用）
             stubUpdateRemoveBase(existing(5L, null, "MANUAL"));
             when(conditionDomainService.selectValidConditionsByCodes(eq(TENANT), anySet()))
-                .thenReturn(List.of(managedCondition(31L, "work-time")));
+                .thenReturn(List.of(publicCondition("work-time", 31L)));
 
             assertThrows(BizException.class, () -> service.prevalidate(
                 TENANT, SUBJECT, ROLE, null,
                 new ApplyGrantPlanReq.GrantPlan(List.of(),
                     List.of(new ApplyGrantPlanReq.UpdateItem(5L, null, "work-time", DEF)), List.of())));
-            verify(conditionDomainService, never()).createInlineCondition(any(), any(), any());
+            verify(conditionDomainService, never()).compileExpression(any());
         }
 
         @Test
         void shouldRejectChildKeyWithInlineCondition() {
-            // 20043 同口径覆盖内联：子权限不承载任何形态的条件绑定（create 循环期拒绝，早于类型解析）
-            RoleResourcePermission parent = existing(5L, null, "MANUAL");
-            when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(parent));
+            // 20043 同口径覆盖内联：子权限不承载任何形态的条件绑定（早于类型解析）
+            when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE))
+                .thenReturn(List.of(existing(5L, null, "MANUAL")));
 
             BizException exception = assertThrows(BizException.class, () -> service.prevalidate(
                 TENANT, SUBJECT, ROLE, null,
@@ -1418,117 +1486,139 @@ class PermissionGrantPlanDomainServiceImplTest {
         }
 
         @Test
-        void shouldReject20060WhenConditionCodeReferencesInline() {
-            // 1:1 的 API 焊点：conditionCode 引用轨值域=MANAGED（旧实现可引用任意条件）
-            stubCreateBase();
-            PermissionCondition inline = inlineCondition(99L, "inline-abc");
-            when(conditionDomainService.selectValidConditionsByCodes(eq(TENANT), anySet()))
-                .thenReturn(List.of(inline));
-
-            BizException exception = assertThrows(BizException.class, () -> service.prevalidate(
-                TENANT, SUBJECT, ROLE, null,
-                new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
-                    new ApplyGrantPlanReq.GrantRecordKey("DATA", "report:sales", "default",
-                        "VIEW", ScopeMode.INSTANCE, "inline-abc", null, null), null, List.of())),
-                    List.of(), List.of())));
-
-            assertEquals(20060, exception.getErrorCode());
-        }
-
-        @Test
-        void shouldEditExistingInlineOnUpdateKeepingBinding() {
-            // 就地编辑：现绑定为 INLINE → editInlineCondition 同 id 保持（不新建、不回收）
-            RoleResourcePermission row = existing(5L, null, "MANUAL");
-            row.setConditionId(99L);
-            stubUpdateRemoveBase(row);
-            PermissionCondition current = inlineCondition(99L, "inline-abc");
-            when(conditionDomainService.selectValidConditionsByIds(eq(TENANT), anySet()))
-                .thenReturn(List.of(current));
-
+        void shouldEditInlineExpressionOnTheSameRow() {
+            // 就地改表达式：行上规范化文本/哈希/可下发位整体替换，没有条件行的新建或回收
+            stubUpdateRemoveBase(inlineRow());
             stubDelegationAllowed();
+            String next = "subject.typeCode == 'VIP'";
+            stubCompile(next, next, false);
+
             var prepared = service.prevalidate(TENANT, SUBJECT, ROLE, null,
                 new ApplyGrantPlanReq.GrantPlan(List.of(),
                     List.of(new ApplyGrantPlanReq.UpdateItem(5L, null, null,
-                        new ApplyGrantPlanReq.InlineConditionDef("改名", RULES_JSON, null))),
-                    List.of()));
+                        new ApplyGrantPlanReq.InlineConditionDef(next))), List.of()));
 
             RoleResourcePermission updated = prepared.updates().get(0);
-            assertEquals(99L, updated.getConditionId());
-            verify(conditionDomainService).editInlineCondition(eq(TENANT), eq(SUBJECT), eq(current), any());
-            verify(conditionDomainService, never()).createInlineCondition(any(), any(), any());
-            assertTrue(prepared.inlineRecycleCandidates().isEmpty());
+            assertNull(updated.getConditionId());
+            assertEquals(next, updated.getInlineCondition());
+            assertEquals(sha256(next), updated.getInlineConditionHash());
+            assertFalse(updated.getInlineGatewayEvaluable());
         }
 
         @Test
-        void shouldRebindToNewInlineWhenCurrentIsNullOrManaged() {
-            // 换绑：inlineCondition 非空 = 最终条件为内联（现绑定 null/MANAGED → 新建内联行）
-            stubUpdateRemoveBase(existing(5L, null, "MANUAL"));
-            when(conditionDomainService.createInlineCondition(eq(TENANT), eq(SUBJECT), any()))
-                .thenReturn(inlineCondition(100L, "inline-new"));
+        void shouldReleasePublicBindingWhenReboundToInline() {
+            // 公共条件 → 内联：condition_id 置空，内联三列写入（二选一互斥由服务端保证，不依赖客户端）
+            RoleResourcePermission row = existing(5L, null, "MANUAL");
+            row.setConditionId(77L);
+            stubUpdateRemoveBase(row);
             stubDelegationAllowed();
+            stubCompile(DEF.expression(), DEF.expression(), true);
 
             var prepared = service.prevalidate(TENANT, SUBJECT, ROLE, null,
                 new ApplyGrantPlanReq.GrantPlan(List.of(),
-                    List.of(new ApplyGrantPlanReq.UpdateItem(5L, null, null, DEF)), List.of()));
+                    List.of(new ApplyGrantPlanReq.UpdateItem(5L, null, "", DEF)), List.of()));
 
-            assertEquals(100L, prepared.updates().get(0).getConditionId());
-            verify(conditionDomainService).createInlineCondition(eq(TENANT), eq(SUBJECT), eq(DEF));
-            assertTrue(prepared.inlineRecycleCandidates().isEmpty());
+            RoleResourcePermission updated = prepared.updates().get(0);
+            assertNull(updated.getConditionId());
+            assertEquals(DEF.expression(), updated.getInlineCondition());
+            // 装载行保持改前快照（预览的 before 视图不被计划构建污染）
+            assertEquals(77L, row.getConditionId());
+            assertNull(row.getInlineCondition());
         }
 
         @Test
-        void shouldCollectRecycleCandidateWhenClearingInlineBinding() {
-            // 回收候选：清除内联绑定（conditionCode=""）→ 原 id 进候选（apply 段归零回收）
-            RoleResourcePermission row = existing(5L, null, "MANUAL");
-            row.setConditionId(99L);
-            stubUpdateRemoveBase(row);
-            when(conditionDomainService.selectValidConditionsByIds(eq(TENANT), anySet()))
-                .thenReturn(List.of(inlineCondition(99L, "inline-abc")));
+        void shouldReleaseInlineColumnsWhenReboundToPublicCondition() {
+            // 内联 → 公共条件：内联三列同步置空（三列同步 CHECK），只留 condition_id
+            stubUpdateRemoveBase(inlineRow());
+            stubDelegationAllowed();
+            when(conditionDomainService.selectValidConditionsByCodes(eq(TENANT), anySet()))
+                .thenReturn(List.of(publicCondition("work-time", 31L)));
+
+            var prepared = service.prevalidate(TENANT, SUBJECT, ROLE, null,
+                new ApplyGrantPlanReq.GrantPlan(List.of(),
+                    List.of(new ApplyGrantPlanReq.UpdateItem(5L, null, "work-time", null)), List.of()));
+
+            RoleResourcePermission updated = prepared.updates().get(0);
+            assertEquals(31L, updated.getConditionId());
+            assertNull(updated.getInlineCondition());
+            assertNull(updated.getInlineConditionHash());
+            assertNull(updated.getInlineGatewayEvaluable());
+        }
+
+        @Test
+        void shouldClearInlineColumnsWhenConditionCodeIsExplicitEmpty() {
+            // 精确空串 = 清除条件：内联三列一起清，不残留哈希或可下发位
+            stubUpdateRemoveBase(inlineRow());
             stubDelegationAllowed();
 
             var prepared = service.prevalidate(TENANT, SUBJECT, ROLE, null,
                 new ApplyGrantPlanReq.GrantPlan(List.of(),
                     List.of(new ApplyGrantPlanReq.UpdateItem(5L, null, "", null)), List.of()));
 
-            assertNull(prepared.updates().get(0).getConditionId());
-            assertTrue(prepared.inlineRecycleCandidates().contains(99L));
+            RoleResourcePermission updated = prepared.updates().get(0);
+            assertNull(updated.getConditionId());
+            assertNull(updated.getInlineCondition());
+            assertNull(updated.getInlineConditionHash());
+            assertNull(updated.getInlineGatewayEvaluable());
         }
 
         @Test
-        void shouldRecycleOrphanInlineConditionsOnApply() {
-            // apply 末段：removes/updates 落库后判定引用归零回收（旧实现无回收面=孤儿累积）
-            var prepared = new PermissionGrantPlanDomainService.PreparedGrantPlan(
-                TENANT, ROLE, List.of(), List.of(), List.of(5L), java.util.Set.of(),
-                java.util.Set.of(99L));
-            when(rolePermissionMapper.softDeleteBatch(eq(TENANT), eq(List.of(5L)), any()))
-                .thenReturn(1);
-
-            service.apply(prepared);
-
-            verify(conditionDomainService).recycleOrphanInlineConditions(TENANT, java.util.Set.of(99L));
-        }
-
-        @Test
-        void shouldNotRecycleManagedConditionCandidates() {
-            // 回收候选含 MANAGED 来源 id：prevalidate 收集不做来源过滤，过滤在回收侧
-            //（PermissionConditionDomainServiceImplTest.recycleShouldFilterManaged 补锁；此处锁候选透传语义）
-            RoleResourcePermission row = existing(5L, null, "MANUAL");
-            row.setConditionId(31L);
-            stubUpdateRemoveBase(row);
-            when(conditionDomainService.selectValidConditionsByIds(eq(TENANT), anySet()))
-                .thenReturn(List.of(managedCondition(31L, "work-time")));
-            when(conditionDomainService.createInlineCondition(eq(TENANT), eq(SUBJECT), any()))
-                .thenReturn(inlineCondition(100L, "inline-new"));
+        void shouldKeepInlineColumnsWhenOnlyCanGrantChanges() {
+            // 只改 canGrant：条件绑定（含内联三列）原样保留
+            stubUpdateRemoveBase(inlineRow());
             stubDelegationAllowed();
 
             var prepared = service.prevalidate(TENANT, SUBJECT, ROLE, null,
                 new ApplyGrantPlanReq.GrantPlan(List.of(),
-                    List.of(new ApplyGrantPlanReq.UpdateItem(5L, null, "", DEF)), List.of()));
+                    List.of(new ApplyGrantPlanReq.UpdateItem(5L, Boolean.TRUE, null, null)), List.of()));
 
-            assertTrue(prepared.inlineRecycleCandidates().contains(31L));
+            RoleResourcePermission updated = prepared.updates().get(0);
+            assertEquals(Boolean.TRUE, updated.getCanGrant());
+            assertEquals("request.hour >= 9 && request.hour <= 18", updated.getInlineCondition());
+            assertEquals("a".repeat(64), updated.getInlineConditionHash());
+            assertEquals(Boolean.TRUE, updated.getInlineGatewayEvaluable());
         }
 
-        private static final String RULES_JSON =
-            "{\"logic\":\"AND\",\"items\":[]}";
+        @Test
+        void shouldRejectInlineConditionWithCanGrantTrue() {
+            // 20041 最终态口径覆盖内联：带内联条件的主权限不可转授（create 与 update 同拒）；
+            // 属性校验先于委托校验，不读转授判定
+            doCallRealMethod().when(permissionGrantDomainService).validateGrantAttributes(any());
+            stubCreateBase();
+            stubCompile(DEF.expression(), DEF.expression(), true);
+
+            BizException createError = assertThrows(BizException.class, () -> service.prevalidate(
+                TENANT, SUBJECT, ROLE, null,
+                new ApplyGrantPlanReq.GrantPlan(List.of(new ApplyGrantPlanReq.CreateItem(
+                    new ApplyGrantPlanReq.GrantRecordKey("DATA", "report:sales", "default",
+                        "VIEW", ScopeMode.INSTANCE, null, DEF, true), null, List.of())),
+                    List.of(), List.of())));
+            assertEquals(20041, createError.getErrorCode());
+
+            RoleResourcePermission row = inlineRow();
+            when(rolePermissionMapper.selectValidByRoleId(TENANT, ROLE)).thenReturn(List.of(row));
+            BizException updateError = assertThrows(BizException.class, () -> service.prevalidate(
+                TENANT, SUBJECT, ROLE, null,
+                new ApplyGrantPlanReq.GrantPlan(List.of(),
+                    List.of(new ApplyGrantPlanReq.UpdateItem(5L, Boolean.TRUE, null, DEF)), List.of())));
+            assertEquals(20041, updateError.getErrorCode());
+        }
+
+        @Test
+        void applyMustWriteInlineColumnsOfUpdatedRow() {
+            // 保存：内联三列随 update 的可变属性一起落库（只写 condition_id 会让内联条件在保存后丢失）
+            RoleResourcePermission updated = inlineRow();
+            var prepared = new PermissionGrantPlanDomainService.PreparedGrantPlan(
+                TENANT, ROLE, List.of(), List.of(updated), List.of(), java.util.Set.of());
+            when(rolePermissionMapper.updateGrantAttributes(TENANT, ROLE, 5L, false, null,
+                "request.hour >= 9 && request.hour <= 18", "a".repeat(64), true, updated.getUpdatedAt()))
+                .thenReturn(1);
+
+            service.apply(prepared);
+
+            verify(rolePermissionMapper).updateGrantAttributes(TENANT, ROLE, 5L, false, null,
+                "request.hour >= 9 && request.hour <= 18", "a".repeat(64), true, updated.getUpdatedAt());
+            verifyNoInteractions(conditionDomainService);
+        }
     }
 }

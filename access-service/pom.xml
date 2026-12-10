@@ -66,6 +66,11 @@
             <groupId>cn.ac.fage.accessmesh</groupId>
             <artifactId>perm-common</artifactId>
         </dependency>
+        <!-- T-ACCESS-175：perm-common 内的 CEL 共享条件运行时为 optional，服务端显式引入引擎 -->
+        <dependency>
+            <groupId>dev.cel</groupId>
+            <artifactId>cel</artifactId>
+        </dependency>
 
         <!-- Spring Boot -->
         <dependency>

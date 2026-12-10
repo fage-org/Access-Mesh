@@ -361,7 +361,7 @@ public class UserManageAppServiceImpl implements UserManageAppService {
         }
 
         // T-ACCESS-019：USER 资源投影同事务软删，实例授权目标随之不可解析（fail-closed）。
-        // T-ACCESS-170：经统一清理先回收指向投影行的目标侧授权（含 depend_on 子权限与内联条件），
+        // T-ACCESS-170：经统一清理先回收指向投影行的目标侧授权（含 depend_on 子权限），
         // 不再留指向已删主体的授权行
         projectionCleanupDomainService.cleanupSubjectUserProjections(tenantId, existingUserIds);
 

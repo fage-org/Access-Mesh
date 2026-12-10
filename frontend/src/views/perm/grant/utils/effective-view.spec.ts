@@ -21,6 +21,7 @@ const NONE = {
   kind: "NONE",
   conditionId: null,
   conditionCode: null,
+  inlineConditionHash: null,
   requestItemRef: null
 } as const;
 
@@ -120,9 +121,10 @@ describe("buildEffectiveMatrix（三态标记推导）", () => {
           source({
             seed: { permissionId: null, requestItemRef: "creates[0]" },
             conditionRef: {
-              kind: "PREVIEW_INLINE",
+              kind: "INLINE",
               conditionId: null,
               conditionCode: null,
+              inlineConditionHash: "a".repeat(64),
               requestItemRef: "creates[0]"
             },
             createdAt: null
@@ -139,7 +141,7 @@ describe("buildEffectiveMatrix（三态标记推导）", () => {
       .get("MANAGE")!;
     expect(manageCell.sources[0].mark).toBe("add");
     expect(manageCell.sources[0].createdAt).toBeNull();
-    expect(manageCell.sources[0].conditionRef.kind).toBe("PREVIEW_INLINE");
+    expect(manageCell.sources[0].conditionRef.kind).toBe("INLINE");
   });
 
   it("基线独有来源（被删记录投影/消失的推导）标记 remove 并渲染红色侧", () => {
@@ -176,6 +178,7 @@ describe("buildEffectiveMatrix（三态标记推导）", () => {
         kind: "EXISTING",
         conditionId: 11,
         conditionCode: "office-hours",
+        inlineConditionHash: null,
         requestItemRef: null
       }
     });
@@ -216,12 +219,14 @@ describe("buildEffectiveMatrix（三态标记推导）", () => {
       kind: "EXISTING" as const,
       conditionId: 11,
       conditionCode: "office-hours",
+      inlineConditionHash: null,
       requestItemRef: null
     };
     const cond2 = {
-      kind: "PREVIEW_INLINE" as const,
+      kind: "INLINE" as const,
       conditionId: null,
       conditionCode: null,
+      inlineConditionHash: "b".repeat(64),
       requestItemRef: "creates[0]"
     };
     const baselineAuto = source({
@@ -247,9 +252,46 @@ describe("buildEffectiveMatrix（三态标记推导）", () => {
     expect(
       cell.sources.find(s => s.conditionRef.kind === "EXISTING")?.mark
     ).toBeNull();
-    expect(
-      cell.sources.find(s => s.conditionRef.kind === "PREVIEW_INLINE")?.mark
-    ).toBe("add");
+    expect(cell.sources.find(s => s.conditionRef.kind === "INLINE")?.mark).toBe(
+      "add"
+    );
+  });
+
+  it("T-ACCESS-175：INLINE 身份按 inlineConditionHash 编码——同 hash 基线/草稿同身份不标 remove，不同 hash 身份互异", () => {
+    const autoWithHash = (hash: string) =>
+      source({
+        seed: { permissionId: null, requestItemRef: null },
+        grantSource: "AUTO_DEP",
+        conditionRef: {
+          kind: "INLINE",
+          conditionId: null,
+          conditionCode: null,
+          inlineConditionHash: hash,
+          requestItemRef: null
+        },
+        createdAt: null
+      });
+    // 同 hash（hash 保存前后稳定，requestItemRef 不参与身份）：基线来源不误标 remove
+    const sameHash = build(
+      [element(TYPE, "rpt:dept", "VIEW", [autoWithHash("c".repeat(64))])],
+      [element(TYPE, "rpt:dept", "VIEW", [autoWithHash("c".repeat(64))])]
+    );
+    const sameCell = sameHash.cells
+      .get(instanceRowKey(TYPE, "rpt:dept", "default"))!
+      .get("VIEW")!;
+    expect(sameCell.sources).toHaveLength(1);
+    expect(sameCell.sources[0].mark).toBeNull();
+    // 不同 hash（内联表达式被改写）：live 独有标 add、基线独有标 remove（身份互异不合并）
+    const changedHash = build(
+      [element(TYPE, "rpt:dept", "VIEW", [autoWithHash("c".repeat(64))])],
+      [element(TYPE, "rpt:dept", "VIEW", [autoWithHash("d".repeat(64))])]
+    );
+    const diffCell = changedHash.cells
+      .get(instanceRowKey(TYPE, "rpt:dept", "default"))!
+      .get("VIEW")!;
+    expect(diffCell.sources).toHaveLength(2);
+    expect(diffCell.sources.filter(s => s.mark === "remove")).toHaveLength(1);
+    expect(diffCell.sources.filter(s => s.mark === "add")).toHaveLength(1);
   });
 
   it("同 code 不同 codeType 的资源继承来源身份互不碰撞（基线独有正常标 remove）", () => {

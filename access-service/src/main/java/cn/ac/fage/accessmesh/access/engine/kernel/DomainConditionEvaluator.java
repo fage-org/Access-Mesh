@@ -6,14 +6,13 @@ import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 /**
- * {@link ConditionEvaluator} 的当前实现：对接既有 JSON 条件存储接口
- * （{@link PermissionConditionDomainService#openBatchEvaluator}，规则经 {@code CONDITION_RULES} 缓存读取，
- * 仅可用规则入正缓存，失败态评估时拒绝）。
+ * {@link ConditionEvaluator} 的实现：对接 CEL 条件存储接口
+ * （{@link PermissionConditionDomainService#openBatchEvaluator}，公共条件经 {@code CONDITION_RULES}
+ * 缓存读取，仅可用条件入正缓存，失败态评估时拒绝；内联条件表达式随授权行）。
  */
 public final class DomainConditionEvaluator implements ConditionEvaluator {
 
@@ -38,8 +37,13 @@ public final class DomainConditionEvaluator implements ConditionEvaluator {
             }
 
             @Override
-            public List<RolePermEntry> evaluate(List<RolePermEntry> entries, Map<String, Object> evalContext) {
-                return batch.evaluate(tenantId, entries, evalContext);
+            public RuleStatus inlineStatus(String expression) {
+                return batch.inlineStatus(expression);
+            }
+
+            @Override
+            public List<RolePermEntry> evaluate(List<RolePermEntry> entries, ConditionEnvironment environment) {
+                return batch.evaluate(tenantId, entries, environment);
             }
         };
     }

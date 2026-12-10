@@ -17,7 +17,13 @@ import java.util.Set;
  * @param roleIds      受影响角色ID集合（角色权限变更）
  * @param userIds      受影响用户ID集合（用户角色关系变更）
  * @param serviceCodes 受影响服务编码集合（API mapping / 资源 / syncInterfaces 变更 → Gateway 本地快照陈旧）
+ * @param tenantWide   受影响面不可枚举（如互斥规则变更，T-ACCESS-175）：Gateway 无条件做租户级清理
  */
-public record PermInvalidateEvent(Long tenantId, Set<Long> roleIds, Set<Long> userIds, Set<String> serviceCodes)
-    implements Serializable {
+public record PermInvalidateEvent(Long tenantId, Set<Long> roleIds, Set<Long> userIds, Set<String> serviceCodes,
+                                 boolean tenantWide) implements Serializable {
+
+    /** 常规形态：清理范围由 roleIds/userIds/serviceCodes 三者决定。 */
+    public PermInvalidateEvent(Long tenantId, Set<Long> roleIds, Set<Long> userIds, Set<String> serviceCodes) {
+        this(tenantId, roleIds, userIds, serviceCodes, false);
+    }
 }

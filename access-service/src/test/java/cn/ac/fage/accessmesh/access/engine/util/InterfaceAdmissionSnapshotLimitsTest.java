@@ -5,7 +5,6 @@ import tools.jackson.databind.json.JsonMapper;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
 import cn.ac.fage.accessmesh.access.engine.kernel.EngineLimits;
 import cn.ac.fage.accessmesh.access.engine.kernel.QueryBudgetExceededException;
-import cn.ac.fage.accessmesh.access.rule.mapper.PermissionConditionMapper;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;
 import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.AdmissionRequirement;
@@ -61,6 +60,6 @@ class InterfaceAdmissionSnapshotLimitsTest {
 
     private InterfaceAdmissionSnapshotAssembler assembler(EngineLimits limits) {
         return new InterfaceAdmissionSnapshotAssembler(mock(OperationPermissionMapper.class),
-            mock(PermissionConditionMapper.class), mock(TypeResolutionService.class), json, limits);
+            mock(TypeResolutionService.class), json, limits);
     }
 }

@@ -66,7 +66,7 @@ import static org.mockito.Mockito.when;
  * 覆盖设计 §6.3.1 全部可检验预期与 §7 触发面：apply-grant-plan 授/撤触发完整重算、
  * 共享来源单源保留/末源回收、条件变体（含 NULL）直传、AUTO/MANUAL 并存、中间事实传播、
  * 资源停用暂停传播/启停重建（重构方案 §5.3）、manifest 撤依赖收缩、操作生命周期引用拒绝（20069）、
- * 角色删除级联回收（拍板 A）、INLINE 统一时序回收，以及 M4 提交闸门（新种子未提交时删边）。
+ * 角色删除级联回收（拍板 A），以及 M4 提交闸门（新种子未提交时删边）。
  * 引擎对候选行的消费语义由 AutoGrantEngineContractPgIT（078）校准，本类断言物化事实行。
  * </p>
  */
@@ -124,23 +124,32 @@ class AutoGrantMaterializationPgIT {
         assertThat(autoFacts(f)).isEmpty();
     }
 
-    @Test void shouldKeepInlineConditionVariantAlongsideNullVariantAndRecycleAfterWithdraw() {
-        // MANUAL 种子单形态（manual_direct 唯一）——NULL 与带条件变体经两个种子源并存：
-        // a:VIEW/inline-C1 与 c:VIEW 无条件共享边到 b，推导出 b:READ 两个条件变体
+    @Test void shouldKeepInlineConditionVariantAlongsideNullVariantAndVanishWithItsSeed() {
+        // MANUAL 种子单形态（manual_direct 唯一）——NULL 与带内联条件变体经两个种子源并存：
+        // a:VIEW（内联条件）与 c:VIEW 无条件共享边到 b，推导出 b:READ 两个条件变体；
+        // 派生行复制种子的内联表达式/哈希/可下发位，按规范化哈希与 NULL 变体去重并存
         Fixture f = fixture();
+        long conditionsBefore = conditionRows();
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"), dep(f, "cb", "c", "b", "VIEW", "READ"));
         grantTo(f, "a", "VIEW", inline("inline-a"));
-        assertThat(autoFacts(f)).containsExactly("b:READ#" + inlineConditionId(f, "inline-a"));
+        String hash = inlineHashOf(f, "inline-a");
+        assertThat(autoFacts(f)).containsExactly("b:READ#" + hash);
+        assertThat(autoRow(f, "b", "READ"))
+            .containsEntry("condition_id", null)
+            .containsEntry("inline_condition", "resource.code != \"inline-a\"")
+            .containsEntry("inline_condition_hash", sha256("resource.code != \"inline-a\""))
+            .containsEntry("inline_gateway_evaluable", Boolean.FALSE);
         grantTo(f, "c", "VIEW", null);
-        assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ#" + inlineConditionId(f, "inline-a"), "b:READ");
-        // 撤无条件种子：仅移除 NULL 变体；带条件变体与 INLINE 条件行保留（多来源按事实键独立存续）
+        assertThat(autoFacts(f)).containsExactlyInAnyOrder("b:READ#" + hash, "b:READ");
+        // 撤无条件种子：仅移除 NULL 变体；带内联条件的变体保留（多来源按事实键独立存续）
         revoke(f, manualPermId(f, "c", "VIEW", null));
-        assertThat(autoFacts(f)).containsExactly("b:READ#" + inlineConditionId(f, "inline-a"));
-        assertThat(inlineAlive(f, "inline-a")).isTrue();
-        // 撤带条件种子：自动变体消失，INLINE 引用归零同事务回收
-        revoke(f, manualPermId(f, "a", "VIEW", inlineConditionId(f, "inline-a")));
+        assertThat(autoFacts(f)).containsExactly("b:READ#" + hash);
+        assertThat(inlineGrantCount(f)).isEqualTo(2);
+        // 撤带内联条件的种子：自动变体随 desired 消失；内联条件随授权行消亡，条件表自始至终不变
+        revoke(f, manualPermId(f, "a", "VIEW", hash));
         assertThat(autoFacts(f)).isEmpty();
-        assertThat(inlineAlive(f, "inline-a")).isFalse();
+        assertThat(inlineGrantCount(f)).isZero();
+        assertThat(conditionRows()).isEqualTo(conditionsBefore);
     }
 
     @Test void shouldKeepDownstreamWhenSharedSourceRemains_thenWithdrawOnLastSource() {
@@ -285,15 +294,17 @@ class AutoGrantMaterializationPgIT {
         assertThat(autoFacts(f)).isEmpty();
     }
 
-    @Test void shouldRecycleAllGrantRowsAndInlineConditionsOnRoleDeletion() {
+    @Test void shouldRemoveAllGrantRowsOnRoleDeletion() {
+        // 角色删除：带内联条件的种子行与派生行一并软删（内联条件随行消亡），条件表不变
         Fixture f = fixture();
+        long conditionsBefore = conditionRows();
         publish(f, dep(f, "ab", "a", "b", "VIEW", "READ"));
         grantTo(f, "a", "VIEW", inline("inline-role"));
-        assertThat(autoFacts(f)).containsExactly("b:READ#" + inlineConditionId(f, "inline-role"));
+        assertThat(autoFacts(f)).containsExactly("b:READ#" + inlineHashOf(f, "inline-role"));
         roleManage.deleteRoles(1L, List.of(f.roleId()), 100L);
         assertThat(autoFacts(f)).isEmpty();
         assertThat(manualFacts(f)).isEmpty();
-        assertThat(inlineAlive(f, "inline-role")).isFalse();
+        assertThat(conditionRows()).isEqualTo(conditionsBefore);
         assertThat(jdbc.queryForObject(
             "SELECT count(*) FROM role_resource_permission WHERE abstract_role_id=? AND delete_flag=0",
             Integer.class, f.roleId())).isZero();
@@ -576,8 +587,9 @@ class AutoGrantMaterializationPgIT {
             .detail().failedCount()).isZero();
     }
 
+    /** 内联条件定义：表达式带 tag，使不同用例的内联条件规范化哈希互不相同。 */
     private ApplyGrantPlanReq.InlineConditionDef inline(String tag) {
-        return new ApplyGrantPlanReq.InlineConditionDef(tag, "{\"logic\":\"AND\",\"items\":[]}", null);
+        return new ApplyGrantPlanReq.InlineConditionDef("resource.code != '" + tag + "'");
     }
 
     private void grantTo(Fixture f, String resourceCode, String operationCode, ApplyGrantPlanReq.InlineConditionDef inlineCondition) {
@@ -602,6 +614,15 @@ class AutoGrantMaterializationPgIT {
         return typeCode;
     }
 
+    private static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private long resourceId(Fixture f, String code) {
         return jdbc.queryForObject("SELECT id FROM resource_entity WHERE tenant_id=1 AND resource_type=? AND code=? AND code_type='default' AND delete_flag=0", Long.class, f.type(), code);
     }
@@ -610,19 +631,28 @@ class AutoGrantMaterializationPgIT {
         return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), operationId(f, operationCode));
     }
 
-    private long manualPermId(Fixture f, String resourceCode, String operationCode, Long conditionId) {
-        if (conditionId == null) {
-            return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND condition_id IS NULL AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), operationId(f, operationCode));
+    /** MANUAL 行 ID：inlineHash 为空取无条件行（公共/内联条件列皆空），否则取带该内联哈希的行。 */
+    private long manualPermId(Fixture f, String resourceCode, String operationCode, String inlineHash) {
+        if (inlineHash == null) {
+            return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND condition_id IS NULL AND inline_condition_hash IS NULL AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), operationId(f, operationCode));
         }
-        return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND condition_id=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), operationId(f, operationCode), conditionId);
+        return jdbc.queryForObject("SELECT id FROM role_resource_permission WHERE abstract_role_id=? AND resource_entity_id=? AND operation_permission_id=? AND inline_condition_hash=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", Long.class, f.roleId(), resourceId(f, resourceCode), operationId(f, operationCode), inlineHash);
     }
 
-    private long inlineConditionId(Fixture f, String tag) {
-        return jdbc.queryForObject("SELECT id FROM permission_condition WHERE tenant_id=1 AND name=? AND source='INLINE' AND delete_flag=0", Long.class, tag);
+    /** 目标角色唯一带内联条件的种子行的规范化哈希。 */
+    private String inlineHashOf(Fixture f, String tag) {
+        return jdbc.queryForObject("SELECT inline_condition_hash FROM role_resource_permission WHERE tenant_id=1 AND abstract_role_id=? "
+            + "AND inline_condition=? AND COALESCE(grant_source,'MANUAL')='MANUAL' AND delete_flag=0", String.class,
+            f.roleId(), "resource.code != \"" + tag + "\"");
     }
 
-    private boolean inlineAlive(Fixture f, String tag) {
-        return jdbc.queryForObject("SELECT count(*) FROM permission_condition WHERE tenant_id=1 AND name=? AND delete_flag=0", Integer.class, tag) > 0;
+    private long inlineGrantCount(Fixture f) {
+        return jdbc.queryForObject("SELECT count(*) FROM role_resource_permission WHERE tenant_id=1 AND abstract_role_id=? "
+            + "AND inline_condition IS NOT NULL AND delete_flag=0", Long.class, f.roleId());
+    }
+
+    private long conditionRows() {
+        return jdbc.queryForObject("SELECT count(*) FROM permission_condition WHERE tenant_id=1 AND delete_flag=0", Long.class);
     }
 
     private List<String> autoFacts(Fixture f) {
@@ -635,7 +665,7 @@ class AutoGrantMaterializationPgIT {
 
     private List<String> facts(Fixture f, String source) {
         var rows = jdbc.queryForList("""
-                SELECT r.code AS code, op.code AS operation, p.condition_id AS cond
+                SELECT r.code AS code, op.code AS operation, p.condition_id AS cond, p.inline_condition_hash AS inline
                 FROM role_resource_permission p
                 JOIN resource_entity r ON r.id = p.resource_entity_id
                 JOIN operation_permission op ON op.id = p.operation_permission_id
@@ -646,7 +676,11 @@ class AutoGrantMaterializationPgIT {
         for (var row : rows) {
             String fact = row.get("code") + ":" + row.get("operation");
             Object cond = row.get("cond");
-            if (cond != null) fact = fact + "#" + ((Number) cond).longValue();
+            if (cond != null) {
+                fact = fact + "#" + ((Number) cond).longValue();
+            } else if (row.get("inline") != null) {
+                fact = fact + "#" + row.get("inline");
+            }
             result.add(fact);
         }
         return result;

@@ -38,8 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
+import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService.ConditionRule;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -234,8 +233,8 @@ class ScopeAndResourceExecutorTest {
 
     /** 同一批授权只装载一次条件规则；缓存里已有的规则不再回源。 */
     @Test
-    void should_reuseHotConditionAcrossList_whenSameConditionAppearsOnSeveralRows() throws Exception {
-        JsonNode rule = JsonMapper.builder().configureForJackson2().build().readTree(EngineTestHarness.PASSING_DATE_RANGE);
+    void should_reuseHotConditionAcrossList_whenSameConditionAppearsOnSeveralRows() {
+        ConditionRule rule = new ConditionRule(EngineTestHarness.PASSING_CONDITION, true);
         when(harness.cache.getBatch(AccessCacheCatalog.CONDITION_RULES, 1L, Set.of(501L))).thenReturn(Map.of(501L, rule));
         RoleResourcePermission scope = harness.grant(101, 1, null, "VIEW");
         scope.setConditionId(501L);
@@ -263,7 +262,7 @@ class ScopeAndResourceExecutorTest {
         var two = harness.grant(102, 1, 100L, "UPDATE"); two.setGrantSource("AUTO_DEP"); two.setDependOn(999L); two.setConditionId(500L);
         harness.listRows.addAll(List.of(one, two));
         when(harness.conditionMapper.selectValidByIds(1L, Set.of(500L)))
-            .thenReturn(List.of(EngineTestHarness.condition(500, true, EngineTestHarness.PASSING_DATE_RANGE)));
+            .thenReturn(List.of(EngineTestHarness.condition(500, true, EngineTestHarness.PASSING_CONDITION)));
         ResourceListResult result = list(direction);
         assertThat(ids(result.retained())).containsExactly(101L, 102L);
         assertThat(result.retained()).extracting(GrantFact::grantSource).containsExactly("MANUAL", "AUTO_DEP");
@@ -297,8 +296,14 @@ class ScopeAndResourceExecutorTest {
         assertThat(result.resourceTypeCodes()).containsEntry(1, "REPORT");
         verify(harness.resourceMapper, times(direction.parents() ? 1 : 0)).selectSelfAndAncestorClosureBatch(anyLong(), anySet());
         verify(harness.resourceMapper, times(direction.children() ? 1 : 0)).selectDescendantIdsBatch(anyLong(), anySet());
-        // 展开行的展示实体同样要装载描述
-        verify(harness.resources).selectValidByIds(1L, expected);
+        // 带条件的授权行先按自身资源取编码（条件绑定 resource.code，T-ACCESS-175），其余展示实体再装载描述；
+        // 同一实体经请求内记忆只读一次
+        verify(harness.resources).selectValidByIds(1L, Set.of(100L));
+        Set<Long> remaining = new LinkedHashSet<>(expected);
+        remaining.remove(100L);
+        if (!remaining.isEmpty()) {
+            verify(harness.resources).selectValidByIds(1L, remaining);
+        }
     }
 
     /** 二十种资源类型的清单一次装载全部类型目录与类型码。 */

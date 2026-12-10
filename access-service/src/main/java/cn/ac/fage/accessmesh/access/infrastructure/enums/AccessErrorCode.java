@@ -481,13 +481,13 @@ public enum AccessErrorCode {
     SYNC_TARGET_STATUS_INVALID(20030, "同步 targetStatus 不在 entityKind 允许范围内"),
 
     /**
-     * 条件规则不可下发 Gateway 评估
+     * 条件表达式无效（T-ACCESS-175）
      * <p>
-     * gatewayEvaluable=true 时，conditionRules.items[].type 必须全部在
-     * {@code ConditionEvalUtils.GATEWAY_PUSHABLE_TYPES} 白名单内。
+     * CEL 表达式未通过写入口校验：语法错误、引用未声明的变量、超过长度或 AST 节点数上限、
+     * 返回类型不是 bool。可下发属性由服务端静态分析自动判定，不再作为校验条件。
      * </p>
      */
-    CONDITION_RULES_INVALID(20031, "条件规则不可下发 Gateway 评估"),
+    CONDITION_RULES_INVALID(20031, "条件表达式无效"),
 
     /**
      * 等价冲突规则已存在
@@ -625,15 +625,6 @@ public enum AccessErrorCode {
      * 授权资产被删条件连带消失比要求显式解绑更危险）。message 携带冲突条件 code 清单。
      */
     CONDITION_REFERENCED_BY_GRANTS(20059, "条件被授权引用，不可删除：请先解绑/换条件（零引用才可删）"),
-
-    /**
-     * 内联条件不可管理面管理（T-PERM-048 双轨制，2026-09-11 定案①）：三面共用——
-     * ①权限条件页 update/remove 遇 source=INLINE 行拒绝（内联条件只能在授权页随记录更改，
-     * 管理页查不到也不能管理）；②管理面 list/detail 读面拒绝（list 默认只回 MANAGED）；
-     * ③apply-grant-plan 的 conditionCode 引用轨遇 INLINE 行拒绝（内联条件 1:1 属于创建它的
-     * 授权记录，不可被显式 code 引用或共享——引用轨值域=MANAGED）。
-     */
-    CONDITION_INLINE_NOT_MANAGEABLE(20060, "内联条件不可在管理面管理/不可被显式引用（只能在授权页随记录更改）"),
 
     /**
      * 授权根种子行只读（T-PERM-062）：grant_source=AUTHORITY_ROOT 的行经 apply-grant-plan

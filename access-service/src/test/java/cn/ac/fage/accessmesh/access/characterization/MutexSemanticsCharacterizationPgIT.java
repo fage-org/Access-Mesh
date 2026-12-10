@@ -77,12 +77,19 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
     /** R01/R02 存活集观测类型段（955/956）：各角色各持一条整类授权，授权行的角色集合即存活集 */
     private static final int TYPE_R01 = 955;
     private static final int TYPE_R02 = 956;
+    /** S01/S02 资源类型作用域段（T-ACCESS-175）：S02 用两个类型观测作用域内外的差别 */
+    private static final int TYPE_S01 = 971;
+    private static final int TYPE_S02_A = 972;
+    private static final int TYPE_S02_B = 973;
     private static final String CODE_R01 = "R2BMX5";
     private static final String CODE_R02 = "R2BMX6";
     private static final String CODE_D01 = "R2BMX1";
     private static final String CODE_D02 = "R2BMX2";
     private static final String CODE_D03 = "R2BMX3";
     private static final String CODE_D04 = "R2BMX4";
+    private static final String CODE_S01 = "R2BMX7";
+    private static final String CODE_S02_A = "R2BMX8";
+    private static final String CODE_S02_B = "R2BMX9";
 
     @Autowired private QueryGate queryGate;
     @Autowired private DecisionExecutor decisions;
@@ -338,6 +345,57 @@ class MutexSemanticsCharacterizationPgIT extends SharedPgItBase {
         assertThat(survival)
             .as("R02 正确语义锚：两端不同场不触发、无传递冲突（T-PERM-083 修复后不变）")
             .containsExactlyInAnyOrder("A", "C", "D");
+    }
+
+    // ===== S01/S02：PERM_MUTEX 资源类型作用域（T-ACCESS-175） =====
+
+    @Test
+    @DisplayName("S01 作用域锚：规则选定资源类型——两端都落在该类型的授权上 → 同目标两端同场拒绝")
+    void shouldDenyWhenBothEndsOfScopedRuleAreGrantedOnItsResourceType() {
+        R2BaselineFixture fx = fixture();
+        fx.newType(TYPE_S01, CODE_S01);
+        long viewOp = fx.insertOperation(TYPE_S01, "VIEW");
+        long updateOp = fx.insertOperation(TYPE_S01, "UPDATE", "VIEW");
+        fx.insertScopedPermMutexRule(TYPE_S01, viewOp, updateOp);
+        long role = fx.insertRoleRow(R2BaselineFixture.TENANT, "s01");
+        long user = fx.insertUserWithRoles(R2BaselineFixture.TENANT, "s01", role);
+        long entity = fx.insertResourceRow(TYPE_S01, "r2b-mx-s1");
+        fx.insertPermRow(role, TYPE_S01, entity, viewOp, false, null);
+        fx.insertPermRow(role, TYPE_S01, entity, updateOp, false, null);
+
+        var single = checkAppService.check(R2BaselineFixture.TENANT, new AuthCheckReq(
+            "USER", String.valueOf(user), CODE_S01, "r2b-mx-s1", "VIEW",
+            null, null, null, null, null, null, null, Map.of()));
+
+        assertThat(single.allowed()).as("S01：作用域内两端同场 → 拒绝").isFalse();
+        assertThat(single.reason()).isEqualTo("PERMISSION_CONFLICT");
+    }
+
+    @Test
+    @DisplayName("S02 作用域锚：规则选定资源类型——端点操作只出现在其他资源类型的授权行上 → 不同场，放行")
+    void shouldAllowWhenRuleEndsAreNotGrantedOnTheScopedResourceType() {
+        // 生产写路径落库的授权行 resource_type 恒等于操作所属类型，本例另一端直插为「类型 B 的授权行
+        // 携带类型 A 的 UPDATE」——只有规则按 resource_type_value 收窄作用域才放行；
+        // 规则若被当成全局规则（列未映射）则两端同场拒绝
+        R2BaselineFixture fx = fixture();
+        fx.newType(TYPE_S02_A, CODE_S02_A);
+        fx.newType(TYPE_S02_B, CODE_S02_B);
+        long viewOp = fx.insertOperation(TYPE_S02_A, "VIEW");
+        long updateOp = fx.insertOperation(TYPE_S02_A, "UPDATE", "VIEW");
+        fx.insertScopedPermMutexRule(TYPE_S02_A, viewOp, updateOp);
+        long roleX = fx.insertRoleRow(R2BaselineFixture.TENANT, "s02-x");
+        long roleY = fx.insertRoleRow(R2BaselineFixture.TENANT, "s02-y");
+        long user = fx.insertUserWithRoles(R2BaselineFixture.TENANT, "s02", roleX, roleY);
+        long entityA = fx.insertResourceRow(TYPE_S02_A, "r2b-mx-a2");
+        long entityB = fx.insertResourceRow(TYPE_S02_B, "r2b-mx-b2");
+        fx.insertPermRow(roleX, TYPE_S02_A, entityA, viewOp, false, null);
+        fx.insertPermRow(roleY, TYPE_S02_B, entityB, updateOp, false, null);
+
+        var single = checkAppService.check(R2BaselineFixture.TENANT, new AuthCheckReq(
+            "USER", String.valueOf(user), CODE_S02_A, "r2b-mx-a2", "VIEW",
+            null, null, null, null, null, null, null, Map.of()));
+
+        assertThat(single.allowed()).as("S02：规则只对所选资源类型上的授权生效 → 另一类型上的端点不算同场").isTrue();
     }
 
     // ===== 夹具辅助 =====

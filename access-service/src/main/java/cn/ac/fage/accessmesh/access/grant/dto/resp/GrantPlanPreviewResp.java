@@ -57,21 +57,24 @@ public record GrantPlanPreviewResp(
     public record ResourceKey(String resourceTypeCode, String resourceCode, String codeType) {}
 
     /**
-     * 条件身份：NONE（无条件）/ EXISTING（既有条件，conditionId + 可见描述 conditionCode）/
-     * PREVIEW_INLINE（预览临时身份，requestItemRef 如 creates[0]、updates[1]，未分配物理 ID）。
+     * 条件身份：NONE（无条件）/ EXISTING（既有公共条件，conditionId + 可见描述 conditionCode）/
+     * INLINE（授权行内联条件，inlineConditionHash 为规范化 CEL 文本的 SHA-256——保存前后同一表达式
+     * 身份不变，预览不需要合成临时 ID）。INLINE 的 requestItemRef 仅在该内联条件由本计划条目首次
+     * 引入时非空（如 creates[0]、updates[1]）；已落库的内联条件与 explain 输出恒为 null。
      */
-    public record ConditionRef(String kind, Long conditionId, String conditionCode, String requestItemRef) {
+    public record ConditionRef(String kind, Long conditionId, String conditionCode,
+                               String inlineConditionHash, String requestItemRef) {
 
         public static ConditionRef none() {
-            return new ConditionRef("NONE", null, null, null);
+            return new ConditionRef("NONE", null, null, null, null);
         }
 
         public static ConditionRef existing(Long conditionId, String conditionCode) {
-            return new ConditionRef("EXISTING", conditionId, conditionCode, null);
+            return new ConditionRef("EXISTING", conditionId, conditionCode, null, null);
         }
 
-        public static ConditionRef previewInline(String requestItemRef) {
-            return new ConditionRef("PREVIEW_INLINE", null, null, requestItemRef);
+        public static ConditionRef inline(String inlineConditionHash, String requestItemRef) {
+            return new ConditionRef("INLINE", null, null, inlineConditionHash, requestItemRef);
         }
     }
 
@@ -96,7 +99,7 @@ public record GrantPlanPreviewResp(
      * @param grantSource      MANUAL / AUTO_DEP / AUTHORITY_ROOT / BOOTSTRAP_SEED
      * @param inheritedFrom    资源继承段：来源授权所在资源（目标行自身或 ALL 行时为 null）
      * @param viaOperationCode 操作覆盖段：命中的授予操作码（本列直接授予时为 null）
-     * @param conditionRef     来源条件身份（NONE / EXISTING / PREVIEW_INLINE，含计划解析条件）
+     * @param conditionRef     来源条件身份（NONE / EXISTING / INLINE，含计划解析与计划引入的条件）
      * @param canGrant         来源是否可再授予（计划新建按请求值）
      * @param createdAt        来源行创建时间（计划新建为 null）
      * @param childCount       来源行直接子权限数（计划新建按计划 children 计数）

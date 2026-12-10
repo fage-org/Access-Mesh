@@ -7,16 +7,15 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
-import jakarta.validation.constraints.Size;
 
 import java.util.List;
 
 /**
  * 角色权限聚合变更请求。
  *
- * <p>creates、updates、removes 在同一事务中原子执行。条件双轨制（T-PERM-048）：
- * 条件绑定形态二选一——{@code conditionCode}（引用管理页条件，值域=MANAGED）或
- * {@code inlineCondition}（内联定义，随计划同事务创建/回收），同记录同时出现拒绝。</p>
+ * <p>creates、updates、removes 在同一事务中原子执行。条件绑定二选一（T-ACCESS-175）：
+ * {@code conditionCode}（引用公共条件模板）或 {@code inlineCondition}（授权行自己的 CEL 表达式，
+ * 随授权行同生共死），同记录同时出现拒绝。</p>
  *
  * <p>乐观并发控制（T-ACCESS-171）：请求携带授权页读取时的授权版本，服务端在 RESOURCE_ENTITY
  * 锁内按 {@code WHERE grant_version = expectedGrantVersion} 条件递增，不匹配即并发冲突。</p>
@@ -37,20 +36,16 @@ public record ApplyGrantPlanReq(
 ) {
 
     /**
-     * 授权页内联条件定义（T-PERM-048 定案①）。
+     * 授权页内联条件定义（T-ACCESS-175）：CEL 表达式直接存在授权行上。
      *
-     * <p>内联条件 1:1 属于其授权记录：随 apply-grant-plan 同事务创建（source=INLINE、
-     * code 自动生成 inline- 前缀、enabled 恒 true），授权行删除/换绑时引用归零同事务回收。
-     * 门禁随授权入口 ROLE:MANAGE 携带（定案②），不单独要求 CONDITION 写权限。</p>
+     * <p>内联条件 1:1 属于其授权记录：随 apply-grant-plan 同事务写入授权行，授权行删除/换绑时随行消亡，
+     * 不落权限条件表、无需孤儿回收。可下发属性由服务端编译期静态分析得出，客户端不可指定。
+     * 门禁随授权入口 ROLE:MANAGE 携带，不单独要求 CONDITION 写权限。</p>
      *
-     * @param name              条件名称（必填，DDL NOT NULL）
-     * @param conditionRules    条件规则 JSON（必填，写入口径校验同管理页轨）
-     * @param gatewayEvaluable  可下发 Gateway 评估（缺省 false）
+     * @param expression CEL 条件表达式（必填）：服务端编译、规范化后落库，未通过返回 20031
      */
     public record InlineConditionDef(
-        @NotBlank @Size(max = 128) String name,
-        @NotBlank String conditionRules,
-        Boolean gatewayEvaluable
+        @NotBlank String expression
     ) {}
 
     public record GrantPlan(

@@ -9,6 +9,7 @@ import { computed, ref } from "vue";
 import { LocationInformation } from "@element-plus/icons-vue";
 import type { AddChange, DraftChange, SubmitState } from "../utils/types";
 import { changeGroupKey } from "../utils/types";
+import { summarizeCelExpression } from "@/utils/cel-condition";
 
 const props = defineProps<{
   changes: DraftChange[];
@@ -43,8 +44,8 @@ const addGroups = computed<AddGroup[]>(() => {
     const first = items[0];
     const condition =
       first.summary.conditionCode ??
-      (first.summary.inlineName != null
-        ? `内联:${first.summary.inlineName}`
+      (first.summary.inlineExpression != null
+        ? `内联:${summarizeCelExpression(first.summary.inlineExpression)}`
         : null) ??
       "无条件";
     return {
@@ -91,18 +92,26 @@ function updateSummary(
       `可转授：${change.before.canGrant ? "是" : "否"} → ${change.after.canGrant ? "是" : "否"}`
     );
   }
-  // before 恒为 baseline 记录（无内联定义字段）：其内联绑定经 conditionCode 裸码保真显示
-  const beforeInlineName = null as string | null;
-  const afterInlineName =
-    change.after.inlineCondition != null
-      ? `内联:${change.after.inlineCondition.name}`
+  // T-ACCESS-175：内联表达式随授权行回显——before 为 baseline 行（inlineCondition 表达式），
+  // after 为草稿内联定义；内联清除时条件码两侧均 null，靠两侧内联摘要差异表达
+  const beforeInline =
+    change.before.inlineCondition != null
+      ? `内联:${summarizeCelExpression(change.before.inlineCondition)}`
       : null;
+  const afterInline =
+    change.after.inlineCondition != null
+      ? `内联:${summarizeCelExpression(change.after.inlineCondition.expression)}`
+      : null;
+  // 变更判定用完整表达式：两侧摘要同前缀仅尾部不同时也必须显示条件变更
+  const inlineChanged =
+    change.before.inlineCondition !==
+    (change.after.inlineCondition?.expression ?? null);
   if (
     change.before.conditionCode !== change.after.conditionCode ||
-    beforeInlineName !== afterInlineName
+    inlineChanged
   ) {
     parts.push(
-      `条件：${change.before.conditionCode ?? beforeInlineName ?? "无"} → ${change.after.conditionCode ?? afterInlineName ?? "无"}`
+      `条件：${change.before.conditionCode ?? beforeInline ?? "无"} → ${change.after.conditionCode ?? afterInline ?? "无"}`
     );
   }
   return parts.join("；") || "内容调整";

@@ -3,7 +3,7 @@ doc_type: design
 title: 权限条件 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-10-04
+last_reviewed: 2026-12-10
 ---
 
 # 3.2 权限条件 前端设计
@@ -11,6 +11,7 @@ last_reviewed: 2026-10-04
 > 任务：T-FE-009（第 2 批末项，mock 驱动）
 > 后端契约：api-contract.md §5.6（含 permission-condition 契约要点，T-PERM-029 收口）
 > 后端任务：T-PERM-029（permission-condition/*，Phase 2，已收口 2026-08-30）
+> 条件模型切换：T-ACCESS-175（CEL 表达式取代 JSON 规则，2026-12-10；可视化表单生成 CEL 归 T-ACCESS-176）
 
 ## 布局结构
 
@@ -23,7 +24,7 @@ last_reviewed: 2026-10-04
 │ │   #title: 搜索栏（keyword + enabled 筛选 + 重置，本地过滤）        │ │
 │ │   #buttons: 新增条件（CONDITION:CREATE）                           │ │
 │ │   pure-table:                                                      │ │
-│ │     编码 | 名称 | 启用 | Gateway评估 | 规则 | 描述 | 创建时间 | 操作│ │
+│ │     编码 | 名称 | 启用 | Gateway评估 | 表达式 | 描述 | 创建时间 | 操作│ │
 │ └────────────────────────────────────────────────────────────────────┘ │
 └────────────────────────────────────────────────────────────────────────┘
 ```
@@ -42,36 +43,28 @@ last_reviewed: 2026-10-04
 | tenantId | number | 租户 ID |
 | code | string | 条件编码（业务键，uk tenant+code，创建后不可改） |
 | name | string | 条件名称 |
-| conditionRules | string | 条件规则 JSON 字符串，结构 {logic, items[]} |
+| expression | string | CEL 条件表达式（规范化文本；T-ACCESS-175 取代 conditionRules 与 source） |
 | enabled | boolean | 是否启用 |
-| gatewayEvaluable | boolean | 是否可下发 Gateway 评估（T-PERM-017） |
+| gatewayEvaluable | boolean | 是否可下发 Gateway 评估（T-ACCESS-175：服务端按表达式引用的变量派生，只读） |
 | description | string\|null | 条件描述 |
 | createdAt | string | 创建时间 |
 | updatedAt | string | 更新时间（T-PERM-029 补齐） |
 
-### conditionRules JSON 结构（对齐 ConditionEvalUtils）
+### CEL 表达式口径（T-ACCESS-175）
 
-```json
-{
-  "logic": "AND",
-  "items": [
-    { "type": "DATE_RANGE",   "params": { "start": "2025-01-01", "end": "2025-12-31" } },
-    { "type": "TIME_RANGE",   "params": { "start": "09:00:00",   "end": "18:00:00" } },
-    { "type": "IP_WHITELIST", "params": { "cidrs": ["192.168.1.0/24"] } },
-    { "type": "IP_BLACKLIST", "params": { "cidrs": ["10.0.0.0/8"] } }
-  ]
-}
-```
+条件是一行 Google CEL 表达式：结果类型须为 bool，最长 4096 字符（按码点计），AST 节点数有上限。保存前由服务端编译并以规范化文本落库，前端不做语法判定。
 
-- `logic`：AND | OR，缺省 AND（VALID_LOGIC = {AND, OR}）
-- 4 种预置类型（GATEWAY_PUSHABLE_TYPES 全覆盖）：
-  - DATE_RANGE：params.start/end，`yyyy-MM-dd`
-  - TIME_RANGE：params.start/end，`HH:mm:ss`（支持跨午夜）
-  - IP_WHITELIST/IP_BLACKLIST：params.cidrs[]，CIDR 列表
+- 可用变量：`request.ip`、`request.date`（`YYYY-MM-DD`）、`request.time`（`HH:mm`）、`request.hour`（0–23）、`request.dayOfWeek`（1–7，周一=1）；`subject.userId`、`subject.typeCode`、`subject.externalId`、`subject.attrs`；`resource.typeCode`、`resource.code`、`resource.attrs`。
+- 自定义函数：`cidrMatch(ip, cidrList)`，畸形地址一律不通过。
+- 标准宏只开放 `has()`，只作用于 `subject.attrs`、`resource.attrs` 的键（如 `has(subject.attrs.level)`）；取不存在的键按条件不通过，要「属性缺失也满足」写成 `!has(resource.attrs.department) || resource.attrs.department != 'finance'`。完整口径见[契约总册 §15.1](../access-service-api-contract.md#contract-section-15-1)。
+- `gatewayEvaluable` 由服务端静态分析得出：表达式仅引用 `request.*` 为 true，引用 `subject.*` 或 `resource.*` 为 false。列表「Gateway 评估」列与编辑表单按它显示「可下发 / 实时鉴权」标签——标签表达的是可下发属性；T-ACCESS-176 落地前网关不做本地条件求值，带条件分支一律回源在线判定。
+- 变量与示例的固定提示文案是 `@/utils/cel-condition` 的 `CEL_VARIABLE_HINT`；带变量提示弹层的编辑器归 [T-ACCESS-176](../../tasks/T-ACCESS-176.md)。
+
+旧 JSON 规则结构（`{logic, items[]}`，日期范围 / 时间范围 / IP 白名单 / IP 黑名单四类）与可视化表单随本次切换退出编辑链路。`ReConditionEditor` 与 `@/utils/condition-rules` 两个文件暂时保留但已无页面引用，由 T-ACCESS-176 改造成「表单生成 CEL」后删除旧 JSON 模型。
 
 ### 表单字段（ConditionFormData）
 
-code / name / enabled（开关）/ gatewayEvaluable（开关）/ description（textarea）/ rules（结构化，提交时 `serializeRules` 序列化为 JSON 字符串）。
+code / name / enabled（开关）/ description（textarea）/ expression（CEL textarea，必填、最长 4096）。`gatewayEvaluable` 不再是表单字段：由服务端派生，编辑态按已存值只读展示。
 
 ## 交互流程
 
@@ -83,52 +76,48 @@ code / name / enabled（开关）/ gatewayEvaluable（开关）/ description（t
 ### 新增/编辑（弹窗 ConditionForm）
 
 - code：create 可编辑 / edit 只读（业务键）。
-- 条件规则可视化编辑器（Q1=A）：
-  - logic 单选（AND/OR）。
-  - items 行：[type 下拉] [params 动态表单] [删除]，`v-for :key="item._id"`（前端运行时 id，不进 JSON）。
-  - params 动态：DATE_RANGE/TIME_RANGE -> start+end（date-picker/time-picker）；IP_* -> cidrs[]（tag 输入，回车/逗号/空格批量添加）。
-  - + 添加条件项。
-- gatewayEvaluable 开关暴露（Q2=暴露），开启时前端预校验 items type 全在白名单（对齐后端 `validateGatewayPushable`），4 类都在实际总能通过；保留以防未来扩展类型。
-- 提交前校验：表单 rules + itemsValid（至少 1 项且 params 完整）+ gatewayPushableViolation。
-- 提交：`serializeRules(rules)` -> createCondition/updateCondition。
+- 条件表达式：CEL textarea（4 行，`maxlength` 4096，下方固定变量提示）。输入防抖 400ms 调 `check-expression`，不通过时在输入框下方显示服务端 `reason`，校验中显示「表达式校验中…」（`useExpressionCheck`，见 `@/utils/cel-condition-check`）。
+- 提交前校验：表单规则（code/name 必填，expression 必填且不超长）加表达式校验。防抖未落地、或编辑态未触发过输入时，提交前同步补一次 `check-expression`。端点不可用（网络异常）时不以前端校验阻断，合法性由后端保存校验（20031）兜底。
+- 提交：`{code, name, expression, enabled, description}` -> createCondition / updateCondition（不再携带 `gatewayEvaluable`）。
 
 ### 删除
 
 - ElMessageBox 确认 -> removeConditions([row.code]) -> loadList（T-PERM-029：按业务键批量，不存在的 code 静默跳过）。
 
-### 规则摘要列
+### 表达式列
 
-- `summarizeRules(conditionRules)` -> `AND · 2 项（日期范围、IP 白名单）`。
-- el-popover hover 展开完整 JSON（pre 格式）。
+- 列表列名「表达式」：`summarizeCelExpression(expression)` 折叠空白，超过 40 字符截断加省略号。
+- el-popover hover 展开完整表达式（pre 格式）。
 
 ## API 依赖
 
 | 接口 | 方法 | 请求 | 响应 | 权限 |
 |---|---|---|---|---|
-| /api/access/permission-condition/list | POST | ConditionListReq{includeInline?}（T-PERM-048：缺省只回 MANAGED） | ItemsResp<ConditionResp> | 无读取门禁（产品确认，全租户开放） |
+| /api/access/permission-condition/list | POST | `{}`（T-ACCESS-175：列表只含公共条件模板，旧 `includeInline` 退役） | ItemsResp<ConditionResp> | 无读取门禁（产品确认，全租户开放） |
 | /api/access/permission-condition/detail | POST | ConditionDetailReq{conditionCode} | ConditionResp | 无读取门禁；查不到 20006（T-PERM-029） |
+| /api/access/permission-condition/check-expression | POST | ConditionCheckReq{expression} | ConditionCheckResp{valid, gatewayEvaluable, normalizedExpression, reason} | 已登录租户会话（Gateway `authenticated-only-paths`，免操作准入；T-ACCESS-175） |
 | /api/access/permission-condition/create | POST | ConditionCreateReq | ConditionResp | CONDITION:CREATE |
-| /api/access/permission-condition/update | POST | ConditionUpdateReq{code,...} | ConditionResp | CONDITION:UPDATE@{code}（T-PERM-048 升实例级；INLINE 行 20060） |
+| /api/access/permission-condition/update | POST | ConditionUpdateReq{code,...} | ConditionResp | CONDITION:UPDATE@{code}（T-PERM-048 升实例级；表达式非法 20031） |
 | /api/access/permission-condition/remove | POST | ConditionRemoveReq{codes} | Void | CONDITION:DELETE@{code} 实例级全有或全无（T-PERM-048）+ 引用守卫 20059 |
 
 后端实现：ConditionController + ConditionAppServiceImpl。
-conditionRules 评估：ConditionEvalUtils（perm-common，Gateway 与 access-service 权限面共享）。
+表达式编译与求值：`perm-common` 共享 CEL 运行时（`CelConditionRuntime`，access-service 引擎消费）。网关本地求值归 T-ACCESS-176，过渡期带条件分支一律回源。
 
 > **联调注记（T-FE-020，2026-09-02）**：本页消费 4 端点（list/create/update/remove）经 Gateway 真实链路收口——list 先在册（授权页消费），create/update/remove +3 端点补注册 bootstrap 清单；detail 本页不消费未注册。逐 DTO 比对零漂移。条件读端点无门禁（产品定案），写三档 CONDITION:CREATE/UPDATE/DELETE 固定图原持（T-PERM-030 预置，本任务零新增）。
 
 ## 组件结构
 
 - `index.vue` - 页面壳 + PureTableBar + 弹窗调度。
-- `components/ConditionForm.vue` - 条件元信息表单（code/name/enabled/gatewayEvaluable/description）+ 复用 `ReConditionEditor` 渲染条件规则（T-FE-024 抽取）。
+- `components/ConditionForm.vue` - 条件表单（code/name/enabled/description 加 CEL 表达式 textarea 与实时校验，T-ACCESS-175）；`gatewayEvaluable` 只读展示。
 - `utils/hook.ts` - 列表加载 + CRUD + 本地过滤。
 - `utils/perms.ts` - 权限码 SSOT。
-- `utils/types.ts` - 条件表单元信息类型（ConditionFormData）；规则模型（ConditionRules / 序列化 / 摘要 / 常量）已抽到 `@/utils/condition-rules`（T-FE-024）。
+- `utils/types.ts` - 条件表单类型（ConditionFormData，含 expression）。共享常量与摘要函数在 `@/utils/cel-condition`，实时校验 composable 在 `@/utils/cel-condition-check`。
 - `api/permission-condition.ts` - 类型 + API 函数。
 - `mock/permission-condition.ts` - **已随 T-FE-020 退役删除**（路由自 T-FE-041 切真实路径起失配；种子数据经 `_shared/permission-condition-store` 保留——授权页 mock 仍消费，其联调任务 T-FE-018 届时一并处置）。
 
 ### 可复用组件识别（T-FE-001 池）
 
-- **权限条件选择器**：本页独立 CRUD。T-FE-024 曾抽取共享组件 `ReConditionPicker` + `ReConditionEditor`，供本页与权限授予页附加设置弹窗共用。2026-07-26 权限授予页 v1+v2 整体删除重做，`ReConditionPicker` 随之删除（仅服务权限授予页），`ReConditionEditor` 保留（本页 ConditionForm 继续使用）。两处共享同一规则模型 `@/utils/condition-rules`。
+- **权限条件选择器**：本页独立 CRUD。T-FE-024 曾抽取共享组件 `ReConditionPicker` + `ReConditionEditor`，供本页与权限授予页附加设置弹窗共用。2026-07-26 权限授予页 v1+v2 整体删除重做，`ReConditionPicker` 随之删除（仅服务权限授予页），`ReConditionEditor` 保留（本页 ConditionForm 继续使用）。两处共享同一规则模型 `@/utils/condition-rules`。T-ACCESS-175 起条件页与授权页都改用 CEL textarea，`ReConditionEditor` 已无页面引用（文件保留至 T-ACCESS-176）。
 
 ## 权限接线
 
@@ -170,6 +159,8 @@ sec 负责条件定义（与 RESOURCE/OPERATION 同源），拥有 CREATE+UPDATE
 前端已随 T-PERM-029 同步切业务键（api/hook/index/mock + 授权页契约 spec 两用例订正），Phase 3 联调（T-FE-020）无需再动本页接口层。
 
 ## §9 条件双轨制收口（T-PERM-048，2026-09-11）
+
+> **已被 T-ACCESS-175 取代（2026-12-10）**：条件改为单轨——`permission_condition` 只存公共条件模板，授权页内联条件是授权行上的 CEL 表达式（[契约总册 §15.1](../access-service-api-contract.md#contract-section-15-1)）。下文双轨制口径只作历史记录：list 不再有 `includeInline`，`ConditionResp` 没有 `source` 字段，20060 `CONDITION_INLINE_NOT_MANAGEABLE` 已退役（码值不复用）。20059 引用守卫、实例级写门禁与描述清空语义不变。
 
 本页为**管理页条件轨**（source=MANAGED）唯一管理面，双轨制定案（五项见 [历史定案原文](../../archive/2026-09-26/decision-registry-before.md) 同日行）落地口径：
 

@@ -75,7 +75,7 @@ public final class EngineKernel {
         // 执行耗时观测：从真实执行起点（结构校验之后）计时
         long startedNanos = System.nanoTime();
         run.bindFactories(
-            () -> new PolicyEvaluator(run, conditions, conflicts, facts.entries()),
+            () -> new PolicyEvaluator(run, conditions, conflicts, facts.entries(), facts),
             () -> new DecisionCore(run, facts));
         try {
             run.budget().inputContext(caller);

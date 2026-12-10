@@ -1,7 +1,6 @@
 package cn.ac.fage.accessmesh.access.engine.kernel;
 
 import cn.ac.fage.accessmesh.access.engine.core.BatchPermMutexEvaluator.MutexRuleRef;
-import cn.ac.fage.accessmesh.access.engine.dto.PermEvalContext;
 import cn.ac.fage.accessmesh.access.engine.kernel.EngineLimits.Budget;
 import cn.ac.fage.accessmesh.access.resource.dto.req.ResourceResolveKey;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
@@ -193,9 +192,14 @@ public final class RunContext {
         return subjectResolution;
     }
 
-    /** 条件评估输入：调用方属性 + 受信客户端 IP + 固定评估时刻。 */
-    public Map<String, Object> evalContext() {
-        return new PermEvalContext(caller.clientIp(), evaluatedAt, caller.attributes()).toEvalMap();
+    /**
+     * 条件求值环境（CEL 变量绑定的输入）：可信客户端 IP + 固定评估时刻 + 调用方业务属性 +
+     * 主体用户 + 本次求值的被访问资源。
+     *
+     * @param resource 被访问资源（resource.* 的绑定值）
+     */
+    public ConditionEnvironment conditionEnvironment(ResourceContext resource) {
+        return new ConditionEnvironment(caller.clientIp(), evaluatedAt, caller.attributes(), userId(), resource);
     }
 
     public Budget budget() {

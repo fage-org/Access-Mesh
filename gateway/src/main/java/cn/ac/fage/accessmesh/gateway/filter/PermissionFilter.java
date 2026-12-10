@@ -31,6 +31,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
+import org.springframework.util.AntPathMatcher;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.web.server.ServerWebExchange;
@@ -39,6 +40,7 @@ import reactor.core.publisher.Mono;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -77,6 +79,7 @@ import java.util.concurrent.TimeoutException;
 public class PermissionFilter implements GlobalFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(PermissionFilter.class);
+    private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
     private static final String SKIP_AUTH_ATTR = "skipAuth";
     private static final String USER_ID_ATTR = "userId";
     private static final String TENANT_ID_ATTR = "tenantId";
@@ -89,6 +92,7 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     private final InterfaceSnapshotCacheInvalidator invalidator;
     private final ObjectMapper objectMapper;
     private final Duration snapshotLoadDeadline;
+    private final List<String> authenticatedOnlyPaths;
 
     // 监控指标（固定 fail-closed；来源 tag 区分快照/在线回源）
     private final Counter unreachableSnapshotCounter;
@@ -123,6 +127,8 @@ public class PermissionFilter implements GlobalFilter, Ordered {
         this.invalidator = invalidator;
         this.objectMapper = objectMapper;
         this.snapshotLoadDeadline = gatewayProperties.getPermission().getSnapshotLoadDeadline();
+        List<String> configuredAuthOnly = gatewayProperties.getPermission().getAuthenticatedOnlyPaths();
+        this.authenticatedOnlyPaths = configuredAuthOnly == null ? List.of() : List.copyOf(configuredAuthOnly);
 
         this.unreachableSnapshotCounter = Counter.builder("gateway.perm.unreachable")
             .tag("source", "snapshot")
@@ -172,6 +178,10 @@ public class PermissionFilter implements GlobalFilter, Ordered {
         String serviceCode = String.valueOf(route.getMetadata().getOrDefault("serviceCode", route.getId()));
         String httpMethod = exchange.getRequest().getMethod().name();
         String path = exchange.getRequest().getURI().getPath();
+        // 已完成 AuthTokenFilter + TenantGateFilter 身份与租户门禁，命中 authenticated-only 清单的无状态辅助端点直接放行
+        if (isAuthenticatedOnlyPath(path)) {
+            return chain.filter(exchange);
+        }
         String clientIp = resolveClientIp(exchange);
 
         String identifier = InterfaceSnapshotCacheKeys.build(subjectTypeCode, userId, serviceCode);
@@ -223,6 +233,18 @@ public class PermissionFilter implements GlobalFilter, Ordered {
                 log.error("Unexpected error during admission check (key={}), failing closed", loadKey, e);
                 return writeServiceUnavailable(exchange, "鉴权服务暂时不可用");
             });
+    }
+
+    private boolean isAuthenticatedOnlyPath(String path) {
+        if (path == null || authenticatedOnlyPaths.isEmpty()) {
+            return false;
+        }
+        for (String pattern : authenticatedOnlyPaths) {
+            if (pattern != null && (pattern.equals(path) || PATH_MATCHER.match(pattern, path))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 缓存命中可用性预检：失效代际之外补快照时效检查（过期条目按 miss 重载，不硬 503）。 */
@@ -297,7 +319,7 @@ public class PermissionFilter implements GlobalFilter, Ordered {
      * 即使清洗配置被误删，网关自评也不采信可伪造头；下游 access-service 消费
      * Gateway 重建的 XFF（值同为本观测值）。
      * </p>
-     * 用于条件评估 IP_WHITELIST / IP_BLACKLIST 与在线回源上下文。
+     * 用于在线回源判定上下文（过渡期网关不本地求值条件，T-ACCESS-175）。
      */
     private String resolveClientIp(ServerWebExchange exchange) {
         InetSocketAddress remote = exchange.getRequest().getRemoteAddress();

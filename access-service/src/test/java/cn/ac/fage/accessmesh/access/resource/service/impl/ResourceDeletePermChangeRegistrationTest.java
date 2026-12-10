@@ -42,7 +42,7 @@ import static org.mockito.Mockito.when;
 /**
  * 管理面资源删除入口的委托契约（T-ACCESS-171，重构方案 §5.1）。
  * <p>
- * 授权行/子权限/内联条件回收、关系行清理、依赖收缩、AUTO_DEP 重算、授权版本递增与角色/路由失效
+ * 授权行/子权限回收、关系行清理、依赖收缩、AUTO_DEP 重算、授权版本递增与角色/路由失效
  * 登记已随统一资源删除入口收入领域层（见 {@code ResourceDeletionDomainServiceImplTest}）。本类
  * 锁定应用服务一侧：取锁 → 波及集展开 → SYNC 类型守卫对全集判定 → 统一入口执行一次（拿的是
  * 全集），响应按入口返回的已删集合分类。

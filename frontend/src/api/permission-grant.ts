@@ -8,7 +8,7 @@
  * 后端实现：access-service PermissionGrantController + PermissionGrantAppServiceImpl
  *
  * T-PERM-034 已实现的契约要点：
- * - `RolePermissionItem` 统一返回 14 字段；list 支持 resourceTypeCode/includeChildren。
+ * - `RolePermissionItem` 统一返回 15 字段（T-ACCESS-175 增 `inlineCondition`）；list 支持 resourceTypeCode/includeChildren。
  * - `apply-grant-plan` 是授权页面唯一写入口（记录级 creates/updates/removes，
  *   单事务原子 + 受影响行数断言；无幂等表/clientRequestId，第十四轮收窄），
  *   旧写端点 save/revoke/children/add-child/remove-child 已删除（网关 403——注册清单外拦截，请求不达后端；§11.2 端点退役收口）。
@@ -152,8 +152,11 @@ export type RolePermissionItem = {
   operationPermissionId: number;
   /** 是否可再授予 */
   canGrant: boolean;
-  /** 条件码；无条件为 null */
+  /** 条件码；无条件或内联条件绑定为 null（T-ACCESS-175：inlineCondition 与 conditionCode 互斥，
+   *  inlineCondition 非空 = 该行最终条件为该内联表达式） */
   conditionCode: string | null;
+  /** 内联条件表达式（规范化后的 CEL，T-ACCESS-175 随授权行存储；null=未绑定内联条件） */
+  inlineCondition: string | null;
   /** 范围模式 INSTANCE / ALL */
   scopeMode: GrantScopeMode;
   /** 父权限 id；主权限为 null */
@@ -185,22 +188,19 @@ export type RolePermissionListReq = {
 };
 
 /**
- * 授权页内联条件定义（T-PERM-048 双轨制定案①）：随 apply-grant-plan 同事务创建/回收，
- * 1:1 属于其授权记录（不可被 conditionCode 显式引用/共享）；门禁随授权入口 ROLE:MANAGE 携带。
+ * 授权页内联条件定义（T-ACCESS-175）：CEL 表达式随 apply-grant-plan 同事务写在授权行上，
+ * 1:1 属于其授权记录、随行消亡（不可被 conditionCode 显式引用/共享）；门禁随授权入口
+ * ROLE:MANAGE 携带。表达式由服务端校验并派生 gatewayEvaluable，客户端不可指定可下发位。
  */
 export type InlineConditionDef = {
-  /** 条件名称（必填，DDL NOT NULL） */
-  name: string;
-  /** 条件规则 JSON 字符串（写入口径校验同管理页轨） */
-  conditionRules: string;
-  /** 可下发 Gateway 评估（缺省 false） */
-  gatewayEvaluable?: boolean;
+  /** CEL 条件表达式（结果须为 bool；服务端 check-expression 同口径校验） */
+  expression: string;
 };
 
 /**
  * 授权记录键（apply-grant-plan creates 的 key / children 项）。
  * 跨字段约束：scopeMode=INSTANCE -> resourceCode/codeType 必填；scopeMode=ALL -> 两者为 null；
- * 条件绑定二选一（T-PERM-048）：conditionCode（引用轨，值域=MANAGED 条件）或 inlineCondition（内联轨）。
+ * 条件绑定二选一（T-ACCESS-175）：conditionCode（引用公共条件模板）或 inlineCondition（授权行内联表达式）。
  */
 export type GrantRecordKey = {
   resourceTypeCode: string;
@@ -228,9 +228,9 @@ export type GrantPlanCreate = {
 /**
  * plan.updates[] 项（三态协议）：
  * - canGrant：null/缺省=不改 / true / false
- * - conditionCode：缺省或 null=不改 / ""=清除 / 非空=覆盖（值域=MANAGED 条件）
- * - inlineCondition（T-PERM-048）：非空=该记录最终条件为该内联定义（现绑 INLINE 就地编辑 /
- *   现绑 null/MANAGED 新建换绑；与 conditionCode 非空互斥）
+ * - conditionCode：缺省或 null=不改 / ""=清除 / 非空=覆盖（值域=公共条件模板）
+ * - inlineCondition（T-ACCESS-175）：非空=该记录最终条件为该授权行内联表达式（覆盖原无条件/
+ *   公共条件/旧内联；与 conditionCode 非空互斥）
  */
 export type GrantPlanUpdate = {
   id: number;
@@ -308,11 +308,15 @@ export const applyGrantPlan = async (
 
 // ========== 授撤影响预览（T-PERM-073，总册 §11.4.1） ==========
 
-/** 条件身份：NONE / EXISTING（conditionId+可见描述）/ PREVIEW_INLINE（请求条目临时身份） */
+/** 条件身份：NONE / EXISTING（conditionId+可见描述）/ INLINE（内联表达式，T-ACCESS-175 取代
+ *  PREVIEW_INLINE；inlineConditionHash=规范化表达式 SHA-256 64 位小写 hex，保存前后稳定，
+ *  requestItemRef 仅当前请求首次引入该 hash 的计划条目非空，如 "creates[0]"） */
 export type PreviewConditionRef = {
-  kind: "NONE" | "EXISTING" | "PREVIEW_INLINE";
+  kind: "NONE" | "EXISTING" | "INLINE";
   conditionId: number | null;
   conditionCode: string | null;
+  /** 内联条件规范化表达式哈希（kind=INLINE 时非空；其余 null） */
+  inlineConditionHash: string | null;
   requestItemRef: string | null;
 };
 
@@ -418,7 +422,7 @@ export type PreviewGrantPlanReq = {
 
 /**
  * 授撤影响预览（POST /api/access/role-resource-permission/preview-grant-plan）。
- * 只读：非空 plan 与保存同源校验（不创建 INLINE 条件）、门禁=ROLE:MANAGE；
+ * 只读：非空 plan 与保存同源校验（不写任何行）、门禁=ROLE:MANAGE；
  * 空 plan 为纯读形态（矩阵生效视图），门禁=ROLE:VIEW（T-ACCESS-174 分档）。
  * 预览失败 = 无法预览（显式标识），不能展示为零影响；保存独立进行、不依赖预览。
  */

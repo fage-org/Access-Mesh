@@ -13,7 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  *   <li>资源实体 9_641_000+；角色 9_642_000+；主体 9_643_000+；API 映射 9_644_000+；
  *       授权行 9_645_000+；条件 9_646_000+；冲突规则 9_647_000+；操作 9_649_000+；</li>
  *   <li>基线图全部显式 id + {@code ON CONFLICT (id) DO NOTHING} 幂等，跨用例重复种安全；</li>
- *   <li>唯一条件 COND_UNSAT 为恒不满足 DATE_RANGE（2000-01-01~2001-01-01），
+ *   <li>唯一条件 COND_UNSAT 为恒不满足的日期条件（评估时刻不可能是 2000-06-15），
  *       全家族期望输出不依赖运行时钟漂移；查询面评估时刻由引擎入口统一钉一次
  *       （RunContext 单时钟，批内单一评估时刻）。</li>
  * </ul>
@@ -94,7 +94,7 @@ public final class R2BaselineFixture {
     public static final long PERM_API_E1_ACCESS = 9_645_009L;
     public static final long PERM_API_SCOPE_ALL = 9_645_010L;
 
-    /** 恒不满足条件（DATE_RANGE 2000~2001）与角色互斥规则（X⊥Y） */
+    /** 恒不满足条件（日期恒为 2000-06-15）与角色互斥规则（X⊥Y） */
     public static final long COND_UNSAT = 9_646_001L;
     public static final long RULE_ROLE_MUTEX_XY = 9_647_001L;
 
@@ -114,9 +114,7 @@ public final class R2BaselineFixture {
     public static final long TENANT_R1B = 90_942L;
     public static final long TENANT_R2 = 90_943L;
 
-    private static final String COND_UNSAT_RULES =
-        "{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":"
-            + "{\"start\":\"2000-01-01\",\"end\":\"2001-01-01\"}}]}";
+    private static final String COND_UNSAT_EXPRESSION = "request.date == '2000-06-15'";
 
     private final JdbcTemplate jdbc;
 
@@ -189,11 +187,11 @@ public final class R2BaselineFixture {
         insertPerm(PERM_API_SCOPE_ALL, ROLE_S2, TYPE_API, null, apiAccess, true, null);
 
         jdbc.update(
-            "INSERT INTO permission_condition (id, tenant_id, code, name, condition_rules, enabled, "
-                + "gateway_evaluable, source, created_at, updated_at) VALUES "
-                + "(?, ?, 'r2b-cond-unsat', 'r2b-恒不满足', ?, true, false, 'MANAGED', now(), now()) "
+            "INSERT INTO permission_condition (id, tenant_id, code, name, expression, enabled, "
+                + "gateway_evaluable, created_at, updated_at) VALUES "
+                + "(?, ?, 'r2b-cond-unsat', 'r2b-恒不满足', ?, true, true, now(), now()) "
                 + "ON CONFLICT (id) DO NOTHING",
-            COND_UNSAT, TENANT, COND_UNSAT_RULES);
+            COND_UNSAT, TENANT, COND_UNSAT_EXPRESSION);
         jdbc.update(
             "INSERT INTO permission_conflict_rule (id, tenant_id, conflict_type, first_abstract_role_id, "
                 + "second_abstract_role_id, description) VALUES (?, ?, 'ROLE_MUTEX', ?, ?, 'r2b-baseline') "
@@ -323,6 +321,14 @@ public final class R2BaselineFixture {
             "INSERT INTO permission_conflict_rule (tenant_id, conflict_type, first_operation_permission_id, "
                 + "second_operation_permission_id, description) VALUES (?, 'PERM_MUTEX', ?, ?, 'r2b-mx') RETURNING id",
             Long.class, TENANT, firstOpId, secondOpId);
+    }
+
+    /** 新建带资源类型作用域的 PERM_MUTEX 规则（T-ACCESS-175：只对该类型上的授权生效；RETURNING id）。 */
+    public long insertScopedPermMutexRule(int typeValue, long firstOpId, long secondOpId) {
+        return jdbc.queryForObject(
+            "INSERT INTO permission_conflict_rule (tenant_id, conflict_type, first_operation_permission_id, "
+                + "second_operation_permission_id, resource_type_value, description) VALUES (?, 'PERM_MUTEX', ?, ?, ?, 'r2b-mx') RETURNING id",
+            Long.class, TENANT, firstOpId, secondOpId, typeValue);
     }
 
     /** 新建 ROLE_MUTEX 规则（两个角色端点；插入顺序=物理序，R01 顺序敏感性控制点）。 */

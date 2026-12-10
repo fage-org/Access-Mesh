@@ -62,8 +62,9 @@ import java.util.stream.Collectors;
  * </p>
  * <p>
  * 硬契约：无缓存直读、不声明独立事务（AppService 只读一致视图事务包裹）、不写任何数据；
- * preview 经 {@link PermissionGrantPlanDomainService#prepare} 与保存同源校验（不写 INLINE；
- * 空 plan 纯读形态绕过 prepare 改用 {@code PlannedGrantPlan.empty}，T-ACCESS-174），
+ * preview 经 {@link PermissionGrantPlanDomainService#prepare} 与保存同源校验（纯准备不落库——
+ * 内联条件在 prepare 内即完成编译/规范化/哈希，预览与保存后的条件身份一致；空 plan 纯读形态
+ * 绕过 prepare 改用 {@code PlannedGrantPlan.empty}，T-ACCESS-174），
  * 禁止另写宽松预览算法。能力包 Mapper 边界不变——编译图/声明经
  * {@link DependencyCompilationDomainService} 读取。
  * </p>
@@ -76,7 +77,7 @@ public class AutoGrantInsightDomainService {
         .comparing((SeedRef ref) -> ref.permissionId() == null ? Long.MAX_VALUE : ref.permissionId())
         .thenComparing(ref -> ref.requestItemRef() == null ? "" : ref.requestItemRef());
 
-    /** FactKey 渲染元组序（契约 §11.4.1：ResourceKey 各字段 → operationCode → ConditionRef(kind/id/itemRef)）。 */
+    /** FactKey 渲染元组序（契约 §11.4.1：ResourceKey 各字段 → operationCode → ConditionRef(kind/id/hash/itemRef)）。 */
     static final Comparator<FactKey> FACT_KEY_ORDER = Comparator
         .comparing((FactKey key) -> key.resource().resourceTypeCode(), Comparator.nullsFirst(Comparator.naturalOrder()))
         .thenComparing(key -> key.resource().resourceCode(), Comparator.nullsFirst(Comparator.naturalOrder()))
@@ -84,6 +85,7 @@ public class AutoGrantInsightDomainService {
         .thenComparing(key -> key.operationCode(), Comparator.nullsFirst(Comparator.naturalOrder()))
         .thenComparing(key -> key.conditionRef().kind(), Comparator.nullsFirst(Comparator.naturalOrder()))
         .thenComparing(key -> key.conditionRef().conditionId(), Comparator.nullsFirst(Comparator.naturalOrder()))
+        .thenComparing(key -> key.conditionRef().inlineConditionHash(), Comparator.nullsFirst(Comparator.naturalOrder()))
         .thenComparing(key -> key.conditionRef().requestItemRef(), Comparator.nullsFirst(Comparator.naturalOrder()));
 
     private final RoleResourcePermissionMapper rolePermissionMapper;
@@ -125,12 +127,16 @@ public class AutoGrantInsightDomainService {
                               Set<Long> pausedResourceIds,
                               List<PermissionDependencyDeclaration> declarations) {}
 
-    /** 事实键渲染上下文（资源行/类型值索引/类型编码/条件行/脱离当前编译图的孤立行操作码兜底）。 */
+    /**
+     * 事实键渲染上下文（资源行/类型值索引/类型编码/条件行/脱离当前编译图的孤立行操作码兜底/
+     * 计划首次引入的内联条件哈希 → 引入它的计划条目引用，非预览渲染路径恒空）。
+     */
     record RenderContext(Map<Long, ResourceEntity> resourceById,
                          Map<Long, Integer> resourceTypeByEntity,
                          Map<Integer, String> resourceTypeCodeByValue,
                          Map<Long, PermissionCondition> conditionById,
-                         Map<Long, String> fallbackOperationCodeById) {}
+                         Map<Long, String> fallbackOperationCodeById,
+                         Map<String, String> planInlineItemRefByHash) {}
 
     /** 单角色自动授权一致视图：行事实 + 编译图 + 渲染上下文。 */
     public record AutoGrantView(List<RoleResourcePermission> rows,
@@ -139,9 +145,17 @@ public class AutoGrantInsightDomainService {
                                 TenantGraph graph,
                                 RenderContext render) {}
 
-    /** explain 目标事实（AppService 解析业务键后传入；conditionId=null 表示无条件变体）。 */
+    /**
+     * explain 目标事实（AppService 解析业务键后传入）。条件身份二选一：conditionId 引用公共条件，
+     * inlineConditionHash 为内联条件规范化哈希；两者皆空表示无条件变体。
+     */
     public record ExplainTargetFact(Long resourceEntityId, long operationPermissionId, Long conditionId,
-                                    FactKey factKey) {}
+                                    String inlineConditionHash, FactKey factKey) {
+
+        Fact fact() {
+            return new Fact(resourceEntityId, operationPermissionId, conditionId, inlineConditionHash);
+        }
+    }
 
     /** explain 输出限额（契约 §12.3.1：只限制输出，不影响完整推导）。 */
     public record ExplainLimits(int maxDepth, int maxNodes, int maxEdges) {}
@@ -263,7 +277,7 @@ public class AutoGrantInsightDomainService {
             });
         }
         return new RenderContext(resourceById, typeByEntity, typeCodeByValue, conditionById,
-            Map.copyOf(fallbackOperationCodeById));
+            Map.copyOf(fallbackOperationCodeById), Map.of());
     }
 
     // ===== explain：共享 DAG 计算 =====
@@ -298,7 +312,7 @@ public class AutoGrantInsightDomainService {
                 .filter(fact -> !desired.contains(fact))
                 .forEach(universe::add);
         } else {
-            backwardClosure(new Fact(target.resourceEntityId(), target.operationPermissionId(), target.conditionId()),
+            backwardClosure(target.fact(),
                 predecessors, universe);
         }
 
@@ -310,7 +324,7 @@ public class AutoGrantInsightDomainService {
             // target 模式目标保底入选（2026-09-21 贴回外评拍板）：截断只挤祖先，不把用户
             // 查询的目标本身挤出输出——目标恒在反向闭包与深度候选内（闭包起点即目标），
             // 未入选只可能因名额被祖先占满，替换最后一个名额
-            Fact targetFact = new Fact(target.resourceEntityId(), target.operationPermissionId(), target.conditionId());
+            Fact targetFact = target.fact();
             if (depthEligible.contains(targetFact) && !outputNodes.contains(targetFact)) {
                 List<Fact> pinned = new ArrayList<>(outputNodes);
                 pinned.remove(pinned.size() - 1);
@@ -374,7 +388,7 @@ public class AutoGrantInsightDomainService {
             roots.addAll(participatingSeeds);
             actualFacts.stream().filter(fact -> !desired.contains(fact)).forEach(roots::add);
         } else {
-            roots.add(new Fact(target.resourceEntityId(), target.operationPermissionId(), target.conditionId()));
+            roots.add(target.fact());
         }
         Set<Fact> eligible = new TreeSet<>();
         Deque<Fact> frontier = new ArrayDeque<>();
@@ -415,7 +429,7 @@ public class AutoGrantInsightDomainService {
         for (Fact fact : outputNodes) {
             // 目标可能不在授权行或依赖图中；沿用 AppService 已解析的完整身份。
             boolean isTarget = target != null && fact.equals(
-                new Fact(target.resourceEntityId(), target.operationPermissionId(), target.conditionId()));
+                target.fact());
             rendered.put(fact, isTarget ? target.factKey() : renderFact(view, null, fact));
         }
         List<Fact> ordered = new ArrayList<>(outputNodes);
@@ -661,7 +675,8 @@ public class AutoGrantInsightDomainService {
      */
     private record EffectiveRow(Long rowId, String requestItemRef, Long resourceEntityId, Integer resourceType,
                                 boolean scopeAll, Long operationPermissionId, Long conditionId,
-                                String grantSource, boolean canGrant, LocalDateTime createdAt, int childCount) {}
+                                String inlineConditionHash, String grantSource, boolean canGrant,
+                                LocalDateTime createdAt, int childCount) {}
 
     /** 单元格内部工作键：（ALL/实例， 资源 ID， 操作 ID）；ALL 行资源 ID 为 null、类型由 {@code allType} 携带。 */
     private record CellKey(boolean scopeAll, Long resourceEntityId, Long operationId, Integer allType) {
@@ -677,7 +692,8 @@ public class AutoGrantInsightDomainService {
 
     /** 生效来源内部累积形态（渲染前：资源/操作以 ID 携带，输出时统一转业务键）。 */
     private record PendingSource(SeedRef seed, String grantSource, Long inheritedFromId, Long viaOperationId,
-                                 Long conditionId, boolean canGrant, LocalDateTime createdAt, int childCount) {}
+                                 Long conditionId, String inlineConditionHash, boolean canGrant,
+                                 LocalDateTime createdAt, int childCount) {}
 
     /** 生效元素渲染元组序：typeCode → scopeAll（实例在前 ALL 在后）→ resourceCode → codeType → operationCode。 */
     private static final Comparator<EffectiveElement> EFFECTIVE_ORDER = Comparator
@@ -751,7 +767,7 @@ public class AutoGrantInsightDomainService {
             rows.add(new EffectiveRow(null, planned.createItemRefs().get(index),
                 permission.getResourceEntityId(), permission.getResourceType(),
                 Boolean.TRUE.equals(permission.getScopeAll()), permission.getOperationPermissionId(),
-                permission.getConditionId(), permission.getGrantSource(),
+                permission.getConditionId(), permission.getInlineConditionHash(), permission.getGrantSource(),
                 Boolean.TRUE.equals(permission.getCanGrant()), null,
                 create.children() == null ? 0 : create.children().size()));
         }
@@ -826,7 +842,8 @@ public class AutoGrantInsightDomainService {
                         new PendingSource(seed, row.grantSource(),
                             isSelfTarget(row, targetId) ? null : row.resourceEntityId(),
                             coveredOperationId.equals(row.operationPermissionId()) ? null : row.operationPermissionId(),
-                            row.conditionId(), row.canGrant(), row.createdAt(), row.childCount()));
+                            row.conditionId(), row.inlineConditionHash(), row.canGrant(), row.createdAt(),
+                            row.childCount()));
                 }
             }
         }
@@ -844,7 +861,7 @@ public class AutoGrantInsightDomainService {
                         new PendingSource(seed, GrantSource.AUTO_DEP.getValue(),
                             targetId.equals(fact.resourceEntityId()) ? null : fact.resourceEntityId(),
                             coveredOperationId.equals(fact.operationPermissionId()) ? null : fact.operationPermissionId(),
-                            fact.conditionId(), false,
+                            fact.conditionId(), fact.inlineConditionHash(), false,
                             actual == null ? null : actual.getCreatedAt(),
                             actual == null ? 0 : childCountByRowId.getOrDefault(actual.getId(), 0L).intValue()));
                 }
@@ -866,7 +883,8 @@ public class AutoGrantInsightDomainService {
     private EffectiveRow toEffectiveRow(RoleResourcePermission row, Long rowId, String requestItemRef, int childCount) {
         return new EffectiveRow(rowId, requestItemRef, row.getResourceEntityId(), row.getResourceType(),
             Boolean.TRUE.equals(row.getScopeAll()), row.getOperationPermissionId(), row.getConditionId(),
-            row.getGrantSource(), Boolean.TRUE.equals(row.getCanGrant()), row.getCreatedAt(), childCount);
+            row.getInlineConditionHash(), row.getGrantSource(), Boolean.TRUE.equals(row.getCanGrant()),
+            row.getCreatedAt(), childCount);
     }
 
     /** 操作的前向覆盖闭包（含自身）；目录缺失时退化为仅自身（防御软删类型）。 */
@@ -912,7 +930,7 @@ public class AutoGrantInsightDomainService {
                 source.inheritedFromId() == null ? null : renderResourceKey(view, source.inheritedFromId()),
                 source.viaOperationId() == null ? null
                     : operationCodeOf(view, catalogs, typeValue, source.viaOperationId()),
-                renderCondition(view, planned, source.conditionId()),
+                renderCondition(view, planned, source.conditionId(), source.inlineConditionHash()),
                 source.canGrant(), source.createdAt(), source.childCount()))
             .sorted(Comparator.comparing(EffectiveSource::seed, SEED_REF_NULLABLE_ORDER))
             .toList();
@@ -940,7 +958,11 @@ public class AutoGrantInsightDomainService {
         return view.render().fallbackOperationCodeById().get(operationId);
     }
 
-    /** 渲染上下文扩展：计划新建行引用的资源行 + 计划解析条件（引用轨/现绑定轨）并入。 */
+    /**
+     * 渲染上下文扩展：计划新建行引用的资源行 + 计划解析条件（引用轨/现绑定轨）并入；
+     * 内联条件标注计划条目归属——当前授权行上尚不存在的规范化哈希即本计划首次引入，
+     * 指向引入它的条目（creates 先于 updates，同哈希多条目取首个）；已落库的哈希不挂条目。
+     */
     private RenderContext extendRenderContext(Long tenantId, AutoGrantView view, PlannedGrantPlan planned) {
         Set<Long> plannedResourceIds = planned.creates().stream()
             .map(create -> create.permission().getResourceEntityId())
@@ -971,8 +993,25 @@ public class AutoGrantInsightDomainService {
         }
         Map<Long, PermissionCondition> conditionById = new HashMap<>(view.render().conditionById());
         conditionById.putAll(planned.resolvedConditions());
+        Set<String> persistedInlineHashes = view.rows().stream()
+            .map(RoleResourcePermission::getInlineConditionHash)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+        Map<String, String> planInlineItemRefByHash = new HashMap<>();
+        for (int index = 0; index < planned.creates().size(); index++) {
+            String hash = planned.creates().get(index).permission().getInlineConditionHash();
+            if (hash != null && !persistedInlineHashes.contains(hash)) {
+                planInlineItemRefByHash.putIfAbsent(hash, planned.createItemRefs().get(index));
+            }
+        }
+        for (int index = 0; index < planned.updates().size(); index++) {
+            String hash = planned.updates().get(index).getInlineConditionHash();
+            if (hash != null && !persistedInlineHashes.contains(hash)) {
+                planInlineItemRefByHash.putIfAbsent(hash, "updates[" + index + "]");
+            }
+        }
         return new RenderContext(resourceById, typeByEntity, typeCodeByValue, conditionById,
-            view.render().fallbackOperationCodeById());
+            view.render().fallbackOperationCodeById(), Map.copyOf(planInlineItemRefByHash));
     }
 
     /** 渲染上下文补装（生效集合继承展开）：装入缺失实例实体并增量解析类型编码（评审 P1 修复）。 */
@@ -992,7 +1031,7 @@ public class AutoGrantInsightDomainService {
             typeCodeByValue.putAll(typeResolutionService.batchResolveTypeCodes(tenantId, "resource_type", newTypeValues));
         }
         return new RenderContext(resourceById, typeByEntity, typeCodeByValue,
-            base.conditionById(), base.fallbackOperationCodeById());
+            base.conditionById(), base.fallbackOperationCodeById(), base.planInlineItemRefByHash());
     }
 
     /**
@@ -1040,7 +1079,7 @@ public class AutoGrantInsightDomainService {
 
     // ===== 共享渲染 =====
 
-    /** 完整事实键渲染（业务键 + 操作码 + 条件身份；planned 非空时支持合成 ID/计划解析条件）。 */
+    /** 完整事实键渲染（业务键 + 操作码 + 条件身份；planned 非空时含计划引入的内联条件/计划解析条件）。 */
     private FactKey renderFact(AutoGrantView view, PlannedGrantPlan planned, Fact fact) {
         ResourceEntity entity = view.render().resourceById().get(fact.resourceEntityId());
         Integer typeValue = view.render().resourceTypeByEntity().get(fact.resourceEntityId());
@@ -1049,7 +1088,7 @@ public class AutoGrantInsightDomainService {
             entity == null ? null : entity.getCode(),
             entity == null ? null : (entity.getCodeType() == null ? "default" : entity.getCodeType()));
         return new FactKey(resource, renderOperationCode(view, fact),
-            renderCondition(view, planned, fact.conditionId()));
+            renderCondition(view, planned, fact.conditionId(), fact.inlineConditionHash()));
     }
 
     private String renderOperationCode(AutoGrantView view, Fact fact) {
@@ -1062,12 +1101,17 @@ public class AutoGrantInsightDomainService {
         return view.render().fallbackOperationCodeById().get(fact.operationPermissionId());
     }
 
-    private ConditionRef renderCondition(AutoGrantView view, PlannedGrantPlan planned, Long conditionId) {
-        if (conditionId == null) return ConditionRef.none();
-        if (conditionId < 0L) {
-            return ConditionRef.previewInline(planned == null ? null
-                : planned.syntheticConditionRefs().get(conditionId));
+    /**
+     * 条件身份渲染：内联条件按规范化哈希（本计划首次引入时附计划条目引用）；公共条件按行 ID +
+     * 条件编码（计划引用轨解析出的条件并入渲染上下文）；皆空为 NONE。
+     */
+    private ConditionRef renderCondition(AutoGrantView view, PlannedGrantPlan planned, Long conditionId,
+                                         String inlineConditionHash) {
+        if (inlineConditionHash != null) {
+            return ConditionRef.inline(inlineConditionHash,
+                view.render().planInlineItemRefByHash().get(inlineConditionHash));
         }
+        if (conditionId == null) return ConditionRef.none();
         PermissionCondition condition = view.render().conditionById().get(conditionId);
         if (condition == null && planned != null) {
             condition = planned.resolvedConditions().get(conditionId);

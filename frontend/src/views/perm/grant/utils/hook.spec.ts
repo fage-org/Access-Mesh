@@ -150,12 +150,12 @@ describe("授权页类型候选降级判定", () => {
         new Promise(resolve => {
           resolveOld = () =>
             resolve({
-              items: [{ id: 1, code: "stale", source: "INLINE" }]
+              items: [{ id: 1, code: "stale", expression: "true" }]
             });
         })
     );
     getConditionList.mockResolvedValueOnce({
-      items: [{ id: 2, code: "fresh", source: "INLINE" }]
+      items: [{ id: 2, code: "fresh", expression: "true" }]
     });
     const p1 = hook.refreshConditions();
     const p2c = hook.refreshConditions();
@@ -165,15 +165,15 @@ describe("授权页类型候选降级判定", () => {
     expect(hook.conditions.value.map(c => c.code)).toEqual(["fresh"]);
   });
 
-  it("T-PERM-048 P2-1：refreshConditions 独立于 depsLoaded 闩锁（保存后内联条件回流通道，旧实现无此入口）", async () => {
+  it("T-PERM-048 P2-1：refreshConditions 独立于 depsLoaded 闩锁（保存后条件列表刷新通道，旧实现无此入口；T-ACCESS-175 列表仅公共条件模板）", async () => {
     const hook = usePermissionGrant();
     hook.retryLoadDeps();
     await flush();
-    expect(getConditionList).toHaveBeenCalledWith(true);
+    expect(getConditionList).toHaveBeenCalledWith();
     const callsAfterLoad = getConditionList.mock.calls.length;
     // 阀锁后再刷：绕过 depsLoaded（loadDeps 二次调用不重拉，refreshConditions 独立重拉）
     getConditionList.mockResolvedValue({
-      items: [{ id: 9, code: "inline-x", source: "INLINE" }]
+      items: [{ id: 9, code: "inline-x", expression: "true" }]
     });
     await hook.refreshConditions();
     expect(getConditionList.mock.calls.length).toBe(callsAfterLoad + 1);
@@ -562,6 +562,7 @@ describe("授权草稿会话恢复", () => {
       operationPermissionId: 9001,
       canGrant: true,
       conditionCode: null,
+      inlineCondition: null,
       scopeMode: "INSTANCE" as const,
       dependOn: null,
       grantSource: "MANUAL" as const,
@@ -666,7 +667,7 @@ describe("授权草稿会话恢复", () => {
     }
   );
 
-  it("20082 授权版本冲突重定基后同步刷新条件列表（使他人新增的内联条件名称可正确回显）", async () => {
+  it("20082 授权版本冲突重定基后同步刷新条件列表（使他人新增的公共条件名称可正确回显）", async () => {
     const api = await import("@/api/permission-grant");
     const { RequestError } = await import("@/api/_envelope");
     vi.mocked(api.getRolePermissionList)
@@ -707,9 +708,9 @@ describe("授权草稿会话恢复", () => {
       items: [
         {
           id: 88,
-          code: "inline-peer-new",
-          name: "他人新增内联",
-          source: "INLINE"
+          code: "peer-cond-new",
+          name: "他人新增条件",
+          expression: "request.dayOfWeek <= 5"
         }
       ]
     });
@@ -717,7 +718,7 @@ describe("授权草稿会话恢复", () => {
     await hook.handleSaveAll();
 
     expect(getConditionList).toHaveBeenCalledTimes(1);
-    expect(hook.conditions.value.map(c => c.code)).toEqual(["inline-peer-new"]);
+    expect(hook.conditions.value.map(c => c.code)).toEqual(["peer-cond-new"]);
     expect(messageMock).toHaveBeenCalledWith(
       expect.stringContaining("已加载最新授权"),
       { type: "error" }
@@ -765,6 +766,7 @@ describe("生效视图预览刷新链路（T-ACCESS-174：后端单一权威 + �
     kind: "NONE" as const,
     conditionId: null,
     conditionCode: null,
+    inlineConditionHash: null,
     requestItemRef: null
   };
 

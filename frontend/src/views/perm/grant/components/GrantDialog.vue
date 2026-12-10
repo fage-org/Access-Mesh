@@ -7,8 +7,10 @@
  * - ALL 收敛为资源树右上角的"全量"选择按钮；勾选 ALL 自动聚焦当前类型 ALL 槽位，
  *   取消 ALL 回 INSTANCE 焦点清空；显式复制把聚焦记录属性应用到已勾选目标；
  * - 子权限配置器单父上下文（父 = 聚焦记录），按 SUB_PERM 允许集过滤候选。
+ * - T-ACCESS-175：内联条件收敛为 CEL 表达式（textarea + check-expression 防抖校验，
+ *   服务端派生 gatewayEvaluable 只读；旧 ReConditionEditor 可视化表单不再消费）。
  */
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { PREVIEW_BOUNDARY_NOTES } from "../utils/preview-impact";
 import type { TypeDefResp } from "@/api/type-def";
 import type { ResourceTreeNode } from "@/api/resource-operation";
@@ -18,15 +20,13 @@ import type {
   InlineConditionDef,
   RolePermissionItem
 } from "@/api/permission-grant";
-import ReConditionEditor from "@/components/ReConditionEditor/src/index.vue";
 import { message } from "@/utils/message";
 import {
-  createEmptyRules,
-  parseRules,
-  serializeRules,
-  validateRulesComplete,
-  type ConditionRules
-} from "@/utils/condition-rules";
+  CEL_EXPRESSION_MAX_LENGTH,
+  CEL_VARIABLE_HINT,
+  summarizeCelExpression
+} from "@/utils/cel-condition";
+import { useExpressionCheck } from "@/utils/cel-condition-check";
 import type { OperationDef } from "../utils/types";
 import {
   applyDraftToRecords,
@@ -109,15 +109,11 @@ const focusConditionCode = ref<string | null>(null);
 const focusCanGrant = ref(false);
 /** 焦点属性是否被用户修改过（未修改则不产生 update） */
 const focusTouched = ref(false);
-/** 内联条件编辑态（T-PERM-048 双轨制定案①）：非空 = 该记录最终条件为内联定义；
+/** 内联条件编辑态（T-ACCESS-175 CEL 化）：非空 = 该记录最终条件为该内联表达式；
  *  与 focusConditionCode 互斥（内联态下 conditionCode 恒 null） */
-const focusInline = ref<InlineConditionDef | null>(null);
-/** 内联规则编辑模型（结构化，ReConditionEditor v-model；序列化进 focusInline.conditionRules） */
-const inlineRulesModel = ref<ConditionRules>(createEmptyRules());
-/** 内联编辑器实例（确认前校验入口） */
-const inlineEditorRef = ref<InstanceType<typeof ReConditionEditor> | null>(
-  null
-);
+const focusInline = ref<string | null>(null);
+/** 内联表达式实时校验（check-expression 防抖；确认前经 verdict 裁决，只认当前表达式） */
+const inlineCheck = useExpressionCheck();
 
 // ========== 操作权限（按资源类型分组；专属与全局分组展示） ==========
 
@@ -320,12 +316,19 @@ const focusedRecord = computed<EffectiveRecord | null>(() => {
 const sourceHint = computed<string | null>(() => {
   const slot = focusSlot.value;
   const record = focusedRecord.value;
-  if (!slot || !record || record.conditionCode == null) return null;
+  if (
+    !slot ||
+    !record ||
+    (record.conditionCode == null && record.inlineCondition == null)
+  ) {
+    return null;
+  }
   const hasUnconditional = localView.value.mains.some(
     m =>
       m.id !== record.id &&
       m.draftMark !== "remove" &&
       m.conditionCode == null &&
+      m.inlineCondition == null &&
       slotKeyOf({
         resourceTypeCode: m.resourceTypeCode,
         resourceCode: m.resourceCode,
@@ -347,6 +350,7 @@ function focusOn(slot: FocusSlot | null) {
     focusConditionCode.value = null;
     focusCanGrant.value = false;
     focusInline.value = null;
+    inlineCheck.reset();
     focusTouched.value = false;
     return;
   }
@@ -354,32 +358,12 @@ function focusOn(slot: FocusSlot | null) {
     ? null
     : findSlotRecord(localView.value, slot);
   focusCanGrant.value = record?.canGrant ?? false;
-  // T-PERM-048 双轨：现绑定为 INLINE 条件（conditions 含内联实体）→ 内联编辑态预载规则；
-  // 草稿 add 的内联绑定 → 从生效记录的 inlineCondition 预载；其余 → managed 引用态
-  const boundInline = record?.conditionCode
-    ? props.conditions.find(
-        c => c.code === record.conditionCode && c.source === "INLINE"
-      )
-    : null;
-  const draftInline =
-    !boundInline && record?.inlineCondition ? record.inlineCondition : null;
-  const inlineSource = boundInline
-    ? {
-        name: boundInline.name,
-        conditionRules: boundInline.conditionRules,
-        gatewayEvaluable: boundInline.gatewayEvaluable
-      }
-    : draftInline
-      ? { ...draftInline }
-      : null;
-  if (inlineSource) {
-    focusInline.value = inlineSource;
-    inlineRulesModel.value = parseRules(inlineSource.conditionRules);
-    focusConditionCode.value = null;
-  } else {
-    focusInline.value = null;
-    focusConditionCode.value = record?.conditionCode ?? null;
-  }
+  // T-ACCESS-175：现绑内联条件随授权行回显（record.inlineCondition 表达式）→ 内联编辑态预载；
+  // 其余 → 公共条件引用态
+  focusInline.value = record?.inlineCondition ?? null;
+  inlineCheck.reset();
+  focusConditionCode.value =
+    focusInline.value != null ? null : (record?.conditionCode ?? null);
   focusTouched.value = false;
 }
 
@@ -394,7 +378,8 @@ function applyFocusEdit() {
     slot,
     attributes: {
       conditionCode: focusConditionCode.value,
-      inlineCondition: focusInline.value,
+      inlineCondition:
+        focusInline.value != null ? { expression: focusInline.value } : null,
       canGrant: focusCanGrant.value
     },
     view: localView.value
@@ -405,78 +390,56 @@ function applyFocusEdit() {
 function handleConditionChange(value: string | null) {
   focusConditionCode.value = value;
   focusInline.value = null; // 引用轨/无条件：退出内联态（三态互斥）
+  inlineCheck.reset();
   if (value != null) focusCanGrant.value = false; // 条件不可转授
   focusTouched.value = true;
   applyFocusEdit();
 }
 
-/** 切换内联编辑模式（T-PERM-048）：当前非内联态时以空定义进入；内联态重复点击为 no-op */
+/** 切换内联编辑模式（T-ACCESS-175）：当前非内联态时以空表达式进入；内联态重复点击为 no-op。
+ *  空表达式草稿由 validateInlineDefs 在确认时拦截，不合法不可提交。 */
 function handleSwitchToInline() {
   if (focusInline.value != null) return;
-  focusInline.value = {
-    name: "",
-    conditionRules: "{}",
-    gatewayEvaluable: false
-  };
-  inlineRulesModel.value = createEmptyRules();
+  focusInline.value = "";
   focusConditionCode.value = null;
   focusCanGrant.value = false; // 内联条件不可转授（20041 同口径）
   focusTouched.value = true;
   applyFocusEdit();
 }
 
-/** 退出内联态回无条件（内联定义未保存前移除即弃） */
+/** 退出内联态回无条件（内联表达式未保存前移除即弃） */
 function handleRemoveInline() {
   focusInline.value = null;
   focusConditionCode.value = null;
+  inlineCheck.reset();
   focusTouched.value = true;
   applyFocusEdit();
 }
 
-function handleInlineNameChange(value: string | string | number) {
-  if (focusInline.value == null) return;
-  focusInline.value = { ...focusInline.value, name: String(value ?? "") };
+/** 内联表达式编辑（check-expression 防抖实时校验；非法不阻断输入，确认时拦截） */
+function handleInlineExpressionChange(value: string) {
+  focusInline.value = value;
+  inlineCheck.scheduleCheck(value);
   focusTouched.value = true;
   applyFocusEdit();
 }
 
-function handleInlineGatewayChange(value: boolean | string | number) {
-  if (focusInline.value == null) return;
-  focusInline.value = {
-    ...focusInline.value,
-    gatewayEvaluable: value === true
-  };
-  focusTouched.value = true;
-  applyFocusEdit();
-}
-
-function handleInlineRulesChange(rules: ConditionRules) {
-  inlineRulesModel.value = rules;
-  if (focusInline.value == null) return;
-  focusInline.value = {
-    ...focusInline.value,
-    conditionRules: serializeRules(rules)
-  };
-  focusTouched.value = true;
-  applyFocusEdit();
-}
-
-/** 内联定义确认前校验：名称必填 + 规则完整性（ReConditionEditor.validate 同款口径） */
-function validateInlineBeforeConfirm(): string | null {
+/**
+ * 内联表达式确认前校验：空表达式 + 以当前表达式为准的校验结论（T-ACCESS-175）。
+ * 防抖窗口内 inlineCheck.error 可能还是上一条表达式的失败原因，不得直接据此拦截（claude 外评 P3-1）；
+ * 校验端点不可用（如网络异常）时不阻断提交，合法性由后端保存校验（20031）兜底。
+ */
+async function validateInlineBeforeConfirm(): Promise<string | null> {
   if (focusInline.value == null) return null;
-  if (!focusInline.value.name.trim()) return "内联条件名称不能为空";
-  if (!inlineEditorRef.value?.validate()) return "内联条件规则不完整";
-  return null;
+  const expression = focusInline.value;
+  if (!expression.trim()) return "内联条件表达式不能为空";
+  return inlineCheck.verdict(expression, "内联条件表达式无效");
 }
 
-/** 全草稿内联校验（claude/codex 外评 P2-2）：纯函数 validateInlineDefs（grant-plan.ts，可单测；
- *  第三参传 item 参数完整性校验——半成品条件项（空 start/end/cidrs）一并拦截） */
+/** 全草稿内联校验（claude/codex 外评 P2-2 通道保留）：纯函数 validateInlineDefs
+ *  （grant-plan.ts，可单测）——空/超长表达式在任何非聚焦草稿上一并拦截 */
 function validateAllDraftInline(): string | null {
-  return validateInlineDefs(
-    slotDraft.value.changes,
-    parseRules,
-    validateRulesComplete
-  );
+  return validateInlineDefs(slotDraft.value.changes);
 }
 
 function handleCanGrantChange(value: boolean | string | number) {
@@ -514,7 +477,7 @@ const settingsHint = computed(() => {
 const copyVisible = ref(false);
 const copyTargets = ref<string[]>([]);
 
-/** 复制入口可用：聚焦记录存在且条件为启用中（停用条件不可复制，20042 同口径） */
+/** 复制入口可用：聚焦记录存在且引用条件为启用中（停用条件不可复制，20042 同口径） */
 const copyEnabled = computed(() => {
   const record = focusedRecord.value;
   if (!record) return false;
@@ -522,30 +485,20 @@ const copyEnabled = computed(() => {
     const condition = props.conditions.find(
       c => c.code === record.conditionCode
     );
-    // INLINE 实体 enabled 恒 true；停用不可复制仅针对 MANAGED（20042 同口径）
+    // 停用不可复制仅针对公共条件引用轨（20042 同口径）；内联绑定无启停概念恒可复制
     return condition?.enabled === true;
   }
   return true;
 });
 
-/** 复制源内联定义（T-PERM-048）：baseline 绑定内联 → 从 conditions INLINE 实体深拷贝；
- *  草稿 add 内联 → 生效记录 inlineCondition；无内联 → null（复制走 managed 引用轨） */
+/** 复制源内联定义（T-ACCESS-175）：现绑内联随授权行表达式包成独立定义；
+ *  引用轨/无条件 → null（复制走公共条件引用轨） */
 const copySourceInline = computed<InlineConditionDef | null>(() => {
   const record = focusedRecord.value;
   if (!record) return null;
-  if (record.conditionCode != null) {
-    const condition = props.conditions.find(
-      c => c.code === record.conditionCode && c.source === "INLINE"
-    );
-    return condition
-      ? {
-          name: condition.name,
-          conditionRules: condition.conditionRules,
-          gatewayEvaluable: condition.gatewayEvaluable
-        }
-      : null;
-  }
-  return record.inlineCondition ? { ...record.inlineCondition } : null;
+  return record.inlineCondition != null
+    ? { expression: record.inlineCondition }
+    : null;
 });
 
 /** 复制目标候选：当前操作已勾选的 MANUAL 主记录（INSTANCE；排除源自身与 suspended 待撤销，四审 P1-2） */
@@ -847,7 +800,10 @@ let isOpening = false;
 watch(
   () => props.modelValue,
   async visible => {
-    if (!visible) return;
+    if (!visible) {
+      inlineCheck.reset();
+      return;
+    }
     editorMode.value = "main";
     localChanges.value = [...props.draftChanges];
     slotDraft.value = {
@@ -893,6 +849,10 @@ watch(
 /** 范围切换 -> 重新预填（不改默认 scopeMode，评审问题 1；v3.1 焦点由 allScopeSelected 管理） */
 watch(scopeMode, async () => {
   await applyPresetForCurrentScope();
+});
+
+onBeforeUnmount(() => {
+  inlineCheck.reset();
 });
 
 // ========== 树勾选 ↔ 草稿实时同步 + 焦点（v3.1 S2） ==========
@@ -1017,16 +977,13 @@ function nodeSummary(node: ResourceTreeNode): string[] {
   if (!record) return [];
   const tags: string[] = [];
   if (record.inlineCondition != null) {
-    // 草稿内联绑定（T-PERM-048）：定义未落库，无 code 可查——直接展示定义名
-    tags.push(`内联:${record.inlineCondition.name || "未命名"}`);
+    // 内联绑定（T-ACCESS-175）：随授权行表达式回显，超长截断
+    tags.push(`内联:${summarizeCelExpression(record.inlineCondition)}`);
   } else if (record.conditionCode != null) {
     const condition = props.conditions.find(
       c => c.code === record.conditionCode
     );
-    // baseline 内联绑定按 code 命中 INLINE 实体（includeInline 加载），标注内联来源
-    const inlineTag =
-      condition?.source === "INLINE" ? `内联:${condition.name}` : null;
-    tags.push(inlineTag ?? condition?.name ?? record.conditionCode);
+    tags.push(condition?.name ?? record.conditionCode);
   } else {
     tags.push("无条件");
   }
@@ -1167,9 +1124,11 @@ function handleRestoreChild(record: EffectiveRecord) {
 }
 
 /** 确定：expandSuspended 双路径展开（baseline→remove / add→取消变更组）后提交完整草稿。
- *  内联定义在场时先校验（名称必填 + 规则完整性），不合法阻断提交（T-PERM-048）。 */
-function handleConfirm() {
-  const inlineError = validateAllDraftInline() ?? validateInlineBeforeConfirm();
+ *  内联表达式在场时先校验（全草稿空/超长兜底 + check-expression 结果），不合法阻断提交
+ *  （T-ACCESS-175；保存仍由后端 20031 兜底）。 */
+async function handleConfirm() {
+  const inlineError =
+    validateAllDraftInline() ?? (await validateInlineBeforeConfirm());
   if (inlineError != null) {
     message(inlineError, { type: "warning" });
     return;
@@ -1360,7 +1319,7 @@ function handleClose() {
         </div>
         <div v-if="focusInline != null" class="inline-condition-editor">
           <div class="inline-editor-heading">
-            <span class="field-label">内联条件（随本条授权保存创建）</span>
+            <span class="field-label">内联条件（随本条授权保存）</span>
             <el-button
               size="small"
               text
@@ -1370,25 +1329,28 @@ function handleClose() {
               移除内联条件
             </el-button>
           </div>
+          <!-- T-ACCESS-175：CEL 表达式 textarea（check-expression 防抖校验；最小对齐形态） -->
           <el-input
-            :model-value="focusInline.name"
-            placeholder="内联条件名称（必填）"
-            size="small"
-            class="inline-name-input"
-            @update:model-value="handleInlineNameChange"
+            :model-value="focusInline"
+            type="textarea"
+            :rows="3"
+            :maxlength="CEL_EXPRESSION_MAX_LENGTH"
+            show-word-limit
+            placeholder="CEL 表达式，如 request.hour >= 9 && request.hour < 18"
+            class="inline-expression-input"
+            @update:model-value="handleInlineExpressionChange"
           />
-          <ReConditionEditor
-            ref="inlineEditorRef"
-            :model-value="inlineRulesModel"
-            :gateway-evaluable="focusInline.gatewayEvaluable === true"
-            @update:model-value="handleInlineRulesChange"
-          />
-          <el-checkbox
-            :model-value="focusInline.gatewayEvaluable === true"
-            @update:model-value="handleInlineGatewayChange"
+          <div
+            v-if="inlineCheck.error.value"
+            class="inline-expression-error"
+            role="alert"
           >
-            可下发 Gateway 评估
-          </el-checkbox>
+            {{ inlineCheck.error.value }}
+          </div>
+          <div v-else-if="inlineCheck.checking.value" class="expression-tip">
+            表达式校验中…
+          </div>
+          <pre class="cel-hint">{{ CEL_VARIABLE_HINT }}</pre>
         </div>
         <!-- D4 有效来源提示（v3.1，措辞限定） -->
         <div v-if="sourceHint" class="source-hint">{{ sourceHint }}</div>
@@ -1733,8 +1695,31 @@ function handleClose() {
       justify-content: space-between;
     }
 
-    .inline-name-input {
-      max-width: 320px;
+    .inline-expression-input {
+      width: 100%;
+    }
+
+    .inline-expression-error {
+      font-size: 12px;
+      color: var(--el-color-danger);
+    }
+
+    .expression-tip {
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+    }
+
+    .cel-hint {
+      padding: var(--space-2);
+      margin: 0;
+      font-family:
+        ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--el-text-color-secondary);
+      white-space: pre-wrap;
+      background: var(--el-fill-color-lighter);
+      border-radius: var(--radius-md);
     }
   }
 

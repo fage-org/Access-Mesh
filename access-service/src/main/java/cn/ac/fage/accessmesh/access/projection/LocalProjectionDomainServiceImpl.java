@@ -7,7 +7,6 @@ import cn.ac.fage.accessmesh.access.user.entity.AbstractUser;
 import cn.ac.fage.accessmesh.access.rule.entity.PermissionCondition;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity;
 import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
-import cn.ac.fage.accessmesh.access.rule.enums.ConditionSource;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.role.mapper.AbstractRoleMapper;
@@ -418,18 +417,17 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
     @Override
     public int backfillConditionProjections(Long tenantId) {
         Integer resourceType = requireType(tenantId, "resource_type", ResourceTypeCode.CONDITION);
-        // 仅 MANAGED 条件投影（T-PERM-048 定案⑤：INLINE 内联条件无资源身份消费者，不投影）
-        List<PermissionCondition> validManaged = permissionConditionMapper.selectByTenantId(tenantId)
+        // 条件表只存公共条件模板，全部投影（T-ACCESS-175：内联条件随授权行，不落条件表）
+        List<PermissionCondition> validConditions = permissionConditionMapper.selectByTenantId(tenantId)
             .stream()
-            .filter(condition -> ConditionSource.MANAGED.getValue().equals(condition.getSource()))
             .toList();
-        Set<String> expectedCodes = validManaged.stream()
+        Set<String> expectedCodes = validConditions.stream()
             .map(PermissionCondition::getCode)
             .collect(Collectors.toSet());
         List<ResourceEntity> existingRows = resourceEntityMapper
             .selectValidByResourceTypes(tenantId, Set.of(resourceType));
-        // 野行告警：CONDITION 类型下 code 不匹配任何有效 MANAGED 条件的存量资源行——
-        // 特性上线前 CONDITION 为 MANAGED 类型管理面手工可建，现入 SYNC 族 20055 只读成僵尸；
+        // 野行告警：CONDITION 类型下 code 不匹配任何有效条件的存量资源行——
+        // 特性上线前 CONDITION 为管理面手工可建，现入 SYNC 族 20055 只读成僵尸；
         // 不自动清理（软删行可能是有效授权目标），清理语句见 rebuild-runbook FAQ
         for (ResourceEntity row : existingRows) {
             if (CODE_TYPE_DEFAULT.equals(row.getCodeType()) && !expectedCodes.contains(row.getCode())) {
@@ -437,7 +435,7 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
                     + "tenantId={}, resourceEntityId={}, code={}", tenantId, row.getId(), row.getCode());
             }
         }
-        if (validManaged.isEmpty()) {
+        if (validConditions.isEmpty()) {
             return 0;
         }
         // 已有投影判定严格限定 code_type=default（codex 外评 P2-5：与 upsert/softDelete 定位对称；
@@ -449,7 +447,7 @@ public class LocalProjectionDomainServiceImpl implements LocalProjectionDomainSe
             .collect(Collectors.toSet());
         LocalDateTime now = LocalDateTime.now();
         List<ResourceEntity> toInsert = new ArrayList<>();
-        for (PermissionCondition condition : validManaged) {
+        for (PermissionCondition condition : validConditions) {
             if (existingCodes.contains(condition.getCode())) {
                 continue;
             }

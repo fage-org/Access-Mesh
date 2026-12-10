@@ -55,7 +55,7 @@ public class PermissionGrantController {
 
     /**
      * 授撤影响预览（T-PERM-073，总册 §11.4.1）。
-     * <p>只读预览：与保存同源校验（纯准备，不创建 INLINE），输出授撤导致的自动权限
+     * <p>只读预览：与保存同源校验（纯准备，不写任何行），输出授撤导致的自动权限
      * added/removed/retained 与现有漂移标识；仅供参考，不构成保存凭证。</p>
      */
     @PostMapping("/preview-grant-plan")

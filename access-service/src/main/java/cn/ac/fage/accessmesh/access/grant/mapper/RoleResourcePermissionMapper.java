@@ -125,18 +125,7 @@ public interface RoleResourcePermissionMapper extends BaseMapper<RoleResourcePer
                                                          @Param("conditionIds") Set<Long> conditionIds);
 
     /**
-     * 按权限行 id 集合查询其非空 condition_id（T-PERM-048 内联回收：级联删除授权行前收集候选，
-     * 与 {@link #selectReferencedConditionIds} 互为反向——本方法按行取条件、彼方法按条件查行）。
-     *
-     * @param tenantId      租户ID
-     * @param permissionIds 权限行ID集合（不可为空）
-     * @return 非空 condition_id 去重集合
-     */
-    java.util.Set<Long> selectConditionIdsByPermIds(@Param("tenantId") Long tenantId,
-                                                     @Param("permissionIds") java.util.List<Long> permissionIds);
-
-    /**
-     * 查询条件ID集合中仍被有效授权行引用的 condition_id（T-PERM-048 条件删除引用守卫/内联回收共用）。
+     * 查询条件ID集合中仍被有效授权行引用的 condition_id（T-PERM-048 条件删除引用守卫）。
      * <p>
      * 仅按 {@code condition_id + delete_flag=0} 过滤，同时覆盖类型级（scope_all）与实例级两形态行。
      * 与 {@link #selectServiceCodesByConditionGrantTypes}（按授权类型超集查广播面）语义不同——本方法只判存在性。
@@ -174,13 +163,17 @@ public interface RoleResourcePermissionMapper extends BaseMapper<RoleResourcePer
                                    @Param("deletedAt") LocalDateTime deletedAt);
 
     /**
-     * 按租户、角色和记录ID更新授权可变属性；conditionId 允许显式写 null。
+     * 按租户、角色和记录ID更新授权可变属性；conditionId 与内联条件三列都按入参全量覆盖（允许显式写 null，
+     * 换绑/清除条件时内联列随之置空，T-ACCESS-175）。
      */
     int updateGrantAttributes(@Param("tenantId") Long tenantId,
                               @Param("roleId") Long roleId,
                               @Param("permissionId") Long permissionId,
                               @Param("canGrant") Boolean canGrant,
                               @Param("conditionId") Long conditionId,
+                              @Param("inlineCondition") String inlineCondition,
+                              @Param("inlineConditionHash") String inlineConditionHash,
+                              @Param("inlineGatewayEvaluable") Boolean inlineGatewayEvaluable,
                               @Param("updatedAt") LocalDateTime updatedAt);
 
     /**

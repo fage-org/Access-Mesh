@@ -252,9 +252,10 @@ export function usePermissionGrant() {
   }
 
   /**
-   * 条件列表刷新（T-PERM-048 claude 外评 P2-1）：includeInline 拉全量。
-   * 独立于 depsLoaded 闩锁——保存成功后新建/回收的内联条件必须回流，否则新内联 code
-   * 在 conditions 缺失：回显回落「无条件」、复制误判停用、误点无条件会清除并回收该内联。
+   * 条件列表刷新（T-PERM-048 claude 外评 P2-1 通道保留）：仅公共条件模板
+   * （T-ACCESS-175：内联条件随授权行 inlineCondition 回显，不再进入条件列表）。
+   * 独立于 depsLoaded 闩锁——保存/重定基后刷新，保证他人新增的公共条件名称/表达式
+   * 可正确回显。
    */
   /** 条件刷新单调代际（codex 外评 P2-4：连续保存/与首载并发时旧响应晚归会回写过期列表，
    *  主从页请求序号守卫先例同款——过期响应丢弃） */
@@ -263,7 +264,7 @@ export function usePermissionGrant() {
   async function refreshConditions() {
     const seq = ++conditionsSeq;
     try {
-      const conditionResp = await getConditionList(true);
+      const conditionResp = await getConditionList();
       if (seq !== conditionsSeq) return; // 已有更新请求在途/完成，本响应过期
       conditions.value = conditionResp.items ?? [];
     } catch {
@@ -309,7 +310,7 @@ export function usePermissionGrant() {
         getOperationList({})
       ]);
       // 🔧 T-FE-040 v3.1（S5）：条件查看全租户开放（2026-08-08 产品确认），条件列表始终加载；
-      // 🔧 T-PERM-048：includeInline=true 含内联条件（回显内联名称/规则；选择器侧过滤 INLINE）
+      // 🔧 T-ACCESS-175：列表仅公共条件模板（内联条件随授权行 inlineCondition 回显）
       await refreshConditions();
       typeCandidates.value = typeResp
         .filter(
@@ -1139,15 +1140,15 @@ export function usePermissionGrant() {
         }
         subjectPermissionTypes.value = [...types].sort();
       }
-      // T-PERM-048 claude 外评 P2-1：保存产生的内联条件（新建/回收）回流 conditions，
-      // 保证本会话内新建内联可回显/编辑/复制
+      // T-ACCESS-175：保存后刷新公共条件列表（他人新增条件名称/表达式可回显；
+      // 内联条件不再入列，随授权行 inlineCondition 回显）
       await refreshConditions();
       // 保存成功 → 基线生效视图按新事实重载（changes 已清空，watcher 不再触发草稿态刷新）
       await reloadBaselineEffective();
       message("保存成功", { type: "success" });
     } else if (grantStore.submit.kind === "saveFailed") {
       if (grantStore.submit.reloadedBaseline) {
-        // 20082 版本冲突重定基后同步刷新条件列表与基线生效视图；changes 经 store 原地重定基
+        // 20082 版本冲突重定基后同步刷新条件列表（他人新增公共条件可回显）与基线生效视图；changes 经 store 原地重定基
         // （rebaseUpdateChangesOnBaseline 不换数组引用，changes watcher 不触发）——草稿态
         // 由 reloadBaselineEffective 尾部按存留草稿显式重算（评审 C1/P2 修复），
         // 否则新基线独有来源（他人新增行）被集合差误标红（remove）

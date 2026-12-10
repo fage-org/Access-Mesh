@@ -13,6 +13,7 @@ import cn.ac.fage.accessmesh.access.engine.kernel.OperationDefinition;
 import cn.ac.fage.accessmesh.access.engine.kernel.PolicyEvaluator;
 import cn.ac.fage.accessmesh.access.engine.kernel.QueryEngineMetrics.SelectionKind;
 import cn.ac.fage.accessmesh.access.engine.kernel.QueryEngineMetrics.StageOutcome;
+import cn.ac.fage.accessmesh.access.engine.kernel.ResourceContext;
 import cn.ac.fage.accessmesh.access.engine.kernel.RunContext;
 import cn.ac.fage.accessmesh.access.engine.kernel.RunContext.AuthorizationStage;
 import cn.ac.fage.accessmesh.access.engine.kernel.Stage;
@@ -70,7 +71,9 @@ public final class AdmissionExecutor {
             List<GrantFact> selected = select(run, clauses).get(request.requirement());
             PolicyEvaluator policies = run.policies();
             policies.preload(selected);
-            PolicyEvaluator.Verdict verdict = policies.evaluateAdmission(selected, true);
+            // 准入只问「能否进入操作」，未定位实例：条件 resource.* 只绑定类型码
+            PolicyEvaluator.Verdict verdict = policies.evaluateAdmission(selected, true,
+                new ResourceContext(request.requirement().resourceTypeCode(), null));
             run.stage(SelectionKind.OPERATION_ADMISSION, Stage.ADMISSION_CANDIDATES, StageOutcome.COMPLETED);
             if (!verdict.retained().isEmpty()) {
                 return new AdmissionCheckResult(run.executionId(), run.evaluatedAt(), true, null);
@@ -103,7 +106,8 @@ public final class AdmissionExecutor {
             policies.preloadAll(selected.values());
             Map<TypeOperation, List<GrantFact>> candidates = new LinkedHashMap<>();
             selected.forEach((requirement, raw) ->
-                candidates.put(requirement, policies.evaluateAdmission(raw, false).retained()));
+                candidates.put(requirement, policies.evaluateAdmission(raw, false,
+                    new ResourceContext(requirement.resourceTypeCode(), null)).retained()));
             run.stage(SelectionKind.OPERATION_ADMISSION, Stage.ADMISSION_CANDIDATES, StageOutcome.COMPLETED);
             return new AdmissionCandidatesResult(run.executionId(), run.evaluatedAt(), candidates);
         });
@@ -169,14 +173,14 @@ public final class AdmissionExecutor {
 
     /**
      * 候选行结构有效性：整类行不带实体、实例行必须带实体；依赖父权限的子行要求父行存在、
-     * 父行自身是主授权、同一角色，且子行不挂条件、不可转授。
+     * 父行自身是主授权、同一角色，且子行不挂条件（公共或内联）、不可转授。
      */
     private static boolean validStructure(GrantFact fact, GrantFact parent) {
         if (!validScope(fact)) return false;
         return fact.dependOn() == null
             || parent != null && parent.dependOn() == null && validScope(parent)
             && Objects.equals(parent.roleId(), fact.roleId())
-            && fact.conditionId() == null && !Boolean.TRUE.equals(fact.canGrant());
+            && !fact.hasCondition() && !Boolean.TRUE.equals(fact.canGrant());
     }
 
     private static boolean validScope(GrantFact fact) {

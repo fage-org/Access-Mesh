@@ -298,6 +298,35 @@ class DecisionStagesTest {
         assertThat(result.outcome("target").reason()).isEqualTo(DenyReason.DEPENDENT_NOT_IN_PARENT_CONTEXT);
     }
 
+    /** 类型级阶段绑定具体实例的 resource.code：整类授权挂 resource.code 条件时，ByCode 与 ByEntityId 均正确求值，TypeOnly 保持 fail-closed。 */
+    @Test
+    void should_bindResourceCodeInTypeGrantStage_forByCodeAndByEntityId_whileKeepingTypeOnlyDenied() {
+        RoleResourcePermission scope = harness.grant(101, 1, null, "VIEW");
+        scope.setInlineCondition("resource.code.startsWith('HR-')");
+        harness.scopeRows.add(scope);
+
+        var entity = new cn.ac.fage.accessmesh.access.resource.entity.ResourceEntity();
+        entity.setId(100L);
+        entity.setResourceType(1);
+        entity.setCode("HR-100");
+        entity.setCodeType("default");
+        entity.setName("HR 报表");
+        when(harness.resources.selectValidByIds(1L, Set.of(100L))).thenReturn(List.of(entity));
+
+        DecisionBatchResult result = execute(
+            item("matchCode", new TargetClause(REPORT_VIEW, new ByCode("HR-001", null, null))),
+            item("missCode", new TargetClause(REPORT_VIEW, new ByCode("FIN-001", null, null))),
+            item("matchId", clause(100L)),
+            DecisionTarget.typeLevel("typeOnly", List.of(REPORT_VIEW)));
+
+        assertThat(result.outcome("matchCode").allowed()).isTrue();
+        assertThat(result.outcome("missCode").reason()).isEqualTo(DenyReason.CONDITION_NOT_MET);
+        assertThat(result.outcome("matchId").allowed()).isTrue();
+        assertThat(result.outcome("typeOnly").reason()).isEqualTo(DenyReason.CONDITION_NOT_MET);
+        // 仅 ByEntityId 目标在带条件时批量查一次资源描述；ByCode 直接用目标自带编码
+        verify(harness.resources, times(1)).selectValidByIds(1L, Set.of(100L));
+    }
+
     /** 类型级阶段的条件不通过时继续实例阶段；两个目标共用一次条件装载。 */
     @Test
     void should_continueInstanceAndPreserveFailurePriority_whenScopeConditionFails() {
@@ -493,8 +522,7 @@ class DecisionStagesTest {
             nanos.set(Duration.ofSeconds(ids.contains(501L) ? 3 : secondReadSeconds).toNanos());
             // 类型级阶段的条件不通过才会进入实例阶段：501 恒不通过，502 通过
             return ids.stream().map(id -> EngineTestHarness.condition(id, true, id == 501L
-                ? "{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":{\"start\":\"2099-01-01\",\"end\":\"2099-12-31\"}}]}"
-                : EngineTestHarness.PASSING_DATE_RANGE)).toList();
+                ? EngineTestHarness.FAILING_CONDITION : EngineTestHarness.PASSING_CONDITION)).toList();
         });
         DecisionBatchResult result = execute(item("x", clause(100)));
         assertThat(result.outcome("x").matchedPermissionIds()).containsExactly(102L);
@@ -614,7 +642,7 @@ class DecisionStagesTest {
         child.setConditionId(501L);
         harness.instanceRows.add(child);
         when(harness.conditionMapper.selectValidByIds(eq(1L), argThat((Set<Long> ids) -> ids.contains(501L))))
-            .thenReturn(List.of(EngineTestHarness.condition(501, true, EngineTestHarness.PASSING_DATE_RANGE)));
+            .thenReturn(List.of(EngineTestHarness.condition(501, true, EngineTestHarness.PASSING_CONDITION)));
         DecisionOutcome outcome = only(execute(child("parent", 100)));
         assertThat(outcome.matchedPermissionIds()).containsExactly(101L);
         assertThat(outcome.explain().parent().passed()).isTrue();
@@ -640,8 +668,7 @@ class DecisionStagesTest {
             first.setConditionId(500L);
             String start = conflicting ? "2000-01-01" : "2100-01-01";
             when(harness.conditionMapper.selectValidByIds(1L, Set.of(500L))).thenReturn(List.of(EngineTestHarness.condition(500, true,
-                "{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":{\"start\":\"" + start
-                    + "\",\"end\":\"2101-01-01\"}}]}")));
+                "request.date >= '" + start + "' && request.date <= '2101-01-01'")));
         }
         harness.instanceRows.add(first);
         if (conflicting) {
@@ -666,6 +693,67 @@ class DecisionStagesTest {
         assertThat(outcome.allowed()).isTrue();
         assertThat(outcome.matchedPermissionIds()).containsExactly(101L);
         assertThat(outcome.conditionEvaluated()).isTrue();
+    }
+
+    // ===== 授权行内联条件（T-ACCESS-175）：与公共条件同一条件阶段，表达式取授权行、不读条件表 =====
+
+    /** 内联条件不通过：条件阶段摘掉该行（fail-close），全程不读公共条件表。 */
+    @Test
+    void inlineConditionOnGrantRow_shouldFailCloseWithoutReadingPublicConditions() {
+        RoleResourcePermission conditional = harness.grant(101, 1, 100L, "VIEW");
+        conditional.setInlineCondition(EngineTestHarness.FAILING_CONDITION);
+        conditional.setInlineGatewayEvaluable(true);
+        harness.instanceRows.add(conditional);
+
+        DecisionOutcome outcome = only(execute(item("x", clause(100))));
+
+        assertThat(outcome.allowed()).isFalse();
+        assertThat(outcome.reason()).isEqualTo(DenyReason.CONDITION_NOT_MET);
+        assertThat(outcome.conditionEvaluated()).isTrue();
+        assertThat(outcome.matchedPermissionIds()).isEmpty();
+        verifyNoInteractions(harness.conditionMapper);
+    }
+
+    @Test
+    void inlineConditionOnGrantRow_shouldAllowWhenExpressionPasses() {
+        RoleResourcePermission conditional = harness.grant(101, 1, 100L, "VIEW");
+        conditional.setInlineCondition(EngineTestHarness.PASSING_CONDITION);
+        conditional.setInlineGatewayEvaluable(true);
+        harness.instanceRows.add(conditional);
+
+        DecisionOutcome outcome = only(execute(item("x", clause(100))));
+
+        assertThat(outcome.allowed()).isTrue();
+        assertThat(outcome.matchedPermissionIds()).containsExactly(101L);
+        verifyNoInteractions(harness.conditionMapper);
+    }
+
+    /** 内联条件引用 request.ip：按调用方 IP 求值，不在白名单的地址不通过。 */
+    @ParameterizedTest(name = "clientIp={0} allowed={1}")
+    @CsvSource({"127.0.0.1,false", "10.1.2.3,true"})
+    void inlineConditionOnGrantRow_shouldBindCallerIp(String clientIp, boolean allowed) {
+        RoleResourcePermission conditional = harness.grant(101, 1, 100L, "VIEW");
+        conditional.setInlineCondition("cidrMatch(request.ip, ['10.0.0.0/8'])");
+        conditional.setInlineGatewayEvaluable(true);
+        harness.instanceRows.add(conditional);
+
+        DecisionOutcome outcome = only(engine.check(new DecisionRequest(EngineTestHarness.TENANT,
+            new Roles(Set.of(EngineTestHarness.ROLE)), CallerContext.of(clientIp), List.of(item("x", clause(100))))));
+
+        assertThat(outcome.allowed()).isEqualTo(allowed);
+    }
+
+    /** 内联条件失败的一端先被条件阶段摘掉，互斥不再成立（与公共条件同一阶段顺序）。 */
+    @Test
+    void failedInlineConditionShouldBeRemovedBeforeMutex_whenOnlyOtherEndpointRemains() {
+        harness.mutex();
+        harness.instanceRows.add(harness.grant(101, 1, 100L, "VIEW"));
+        RoleResourcePermission conditional = harness.grant(102, 1, 100L, "UPDATE");
+        conditional.setInlineCondition(EngineTestHarness.FAILING_CONDITION);
+        harness.instanceRows.add(conditional);
+
+        assertThat(only(execute(item("x", clause(100)))).matchedPermissionIds()).containsExactly(101L);
+        verifyNoInteractions(harness.conditionMapper);
     }
 
     @Test

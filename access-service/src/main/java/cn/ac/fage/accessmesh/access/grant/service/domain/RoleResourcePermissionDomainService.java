@@ -16,7 +16,7 @@ import java.util.Set;
  * </p>
  */
 public interface RoleResourcePermissionDomainService {
-    record AssociationGrant(Long id, Long roleId, Long conditionId, Long primaryId, Integer resourceType) {}
+    record AssociationGrant(Long id, Long roleId, Long primaryId, Integer resourceType) {}
     List<AssociationGrant> selectAssociationGrants(Long tenantId, Set<Long> resourceIds, boolean includeDirect);
     boolean hasBusinessGrantHistoryForTypes(Long tenantId, Set<Integer> resourceTypes);
 
@@ -77,16 +77,7 @@ public interface RoleResourcePermissionDomainService {
     Set<Long> selectRoleIdsByResourceTypes(Long tenantId, Set<Integer> resourceTypes);
 
     /**
-     * 按权限行 ID 集合查询其非空 condition_id（级联删授权行前收集内联条件回收候选）。
-     *
-     * @param tenantId      租户ID
-     * @param permissionIds 权限行ID集合
-     * @return 非空 condition_id 去重集合
-     */
-    Set<Long> selectConditionIdsByPermIds(Long tenantId, List<Long> permissionIds);
-
-    /**
-     * 查询条件 ID 集合中仍被有效授权行引用的 condition_id（条件删除引用守卫 / 内联回收归零判定共用；
+     * 查询条件 ID 集合中仍被有效授权行引用的 condition_id（条件删除引用守卫；
      * 无缓存直读——调用方事务内软删授权行后必须读到未提交状态）。
      *
      * @param tenantId     租户ID
@@ -125,14 +116,14 @@ public interface RoleResourcePermissionDomainService {
      * 资源侧授权回收（资源删除入口与投影实体删除共用，T-ACCESS-171）：回收指向给定资源行的全部有效授权行
      * 及其 {@code depend_on} 子权限。盘点先于授权行软删；软删行数与盘点不一致抛
      * {@code PERMISSION_NOT_FOUND}（并发改动，调用方事务整体回滚）。归属角色的授权版本随软删递增；
-     * 行上内联条件的归零回收与缓存失效登记由调用方按返回值完成。
+     * 授权行上的内联条件随行软删一并失效（T-ACCESS-175）。
      *
      * @param tenantId    租户ID
      * @param resourceIds 资源行ID列表
-     * @return 盘点到的持有角色与被回收行上绑定的条件ID（都没有时为空集）
+     * @return 盘点到的持有角色（没有时为空集）
      */
     GrantRecycleResult recycleGrantsOnResources(Long tenantId, List<Long> resourceIds);
 
-    /** 资源侧授权回收的盘点结果：持有角色（授权版本已递增）与被回收行上绑定的条件ID。 */
-    record GrantRecycleResult(Set<Long> holderRoleIds, Set<Long> conditionIds) {}
+    /** 资源侧授权回收的盘点结果：持有角色（授权版本已递增）。 */
+    record GrantRecycleResult(Set<Long> holderRoleIds) {}
 }

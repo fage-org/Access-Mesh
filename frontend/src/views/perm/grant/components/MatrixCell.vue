@@ -18,6 +18,7 @@ import {
   GRANT_SOURCE_LABELS,
   GRANT_SOURCE_READONLY_HINTS
 } from "@/api/permission-grant";
+import { shortConditionHash } from "@/utils/cel-condition";
 import { computed } from "vue";
 import type { CellSource } from "../utils/effective-view";
 import {
@@ -141,15 +142,18 @@ function isDirect(s: CellSource): boolean {
   return s.nodeInheritFromCode == null && s.opInheritFromCode == null;
 }
 
-/** 条件展示：EXISTING=条件编码 / PREVIEW_INLINE=草稿内联（未落库） / NONE=无 */
+/** 条件展示：EXISTING=条件编码 / INLINE=内联表达式（hash 短前缀；新建条目附条目位置）/ NONE=无 */
 function conditionLabel(s: CellSource): string {
   if (s.conditionRef.kind === "EXISTING") {
     return (
       s.conditionRef.conditionCode ?? `条件 #${s.conditionRef.conditionId}`
     );
   }
-  if (s.conditionRef.kind === "PREVIEW_INLINE") {
-    return `内联条件（草稿 ${s.conditionRef.requestItemRef ?? ""}）`;
+  if (s.conditionRef.kind === "INLINE") {
+    if (s.conditionRef.requestItemRef != null) {
+      return `内联条件（草稿 ${s.conditionRef.requestItemRef}）`;
+    }
+    return `内联条件 ${shortConditionHash(s.conditionRef.inlineConditionHash)}`;
   }
   return "无";
 }

@@ -55,14 +55,6 @@ public interface PermissionConditionMapper extends BaseMapper<PermissionConditio
                                                   @Param("codes") Set<String> codes);
 
     /**
-     * 根据ID集合查询有效权限条件（无租户过滤，用于批量加载）
-     *
-     * @param ids 权限条件ID集合
-     * @return 权限条件列表
-     */
-    List<PermissionCondition> selectValidByIdsNoTenant(@Param("ids") Set<Long> ids);
-
-    /**
      * 根据ID和租户ID查询有效权限条件
      *
      * @param conditionId 条件ID

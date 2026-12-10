@@ -10,8 +10,7 @@ import java.util.Set;
  * 树写锁（含 RESOURCE_ENTITY——回收授权行前取得）后调用本服务，统一执行：
  * </p>
  * <ol>
- *   <li>软删指向投影资源行（{@code resource_entity.id}）的目标侧授权行及其 {@code depend_on} 子权限，
- *       按引用归零回收行上内联条件；</li>
+ *   <li>软删指向投影资源行（{@code resource_entity.id}）的目标侧授权行及其 {@code depend_on} 子权限；</li>
  *   <li>删角色时软删指向它的 {@code user_role} 绑定行与它持有的全部 {@code role_resource_permission} 行；</li>
  *   <li>登记受影响角色、用户的缓存失效（afterCommit 由 {@code @PermissionChange} AOP 处理）。</li>
  * </ol>

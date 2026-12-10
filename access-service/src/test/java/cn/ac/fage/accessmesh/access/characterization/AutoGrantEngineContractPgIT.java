@@ -212,10 +212,10 @@ class AutoGrantEngineContractPgIT extends SharedPgItBase {
     }
 
     private long condition(boolean satisfied) {
-        String rules = satisfied ? "{\"logic\":\"AND\",\"items\":[]}"
-                : "{\"logic\":\"AND\",\"items\":[{\"type\":\"DATE_RANGE\",\"params\":{\"start\":\"2000-01-01\",\"end\":\"2001-01-01\"}}]}";
-        return jdbc.queryForObject("INSERT INTO permission_condition(tenant_id,code,name,condition_rules,enabled,source) VALUES (?,?,'condition',?,true,'MANAGED') RETURNING id",
-                Long.class, TENANT, UUID.randomUUID().toString(), rules);
+        // 不满足形态：评估时刻不可能落在 2000-06-15
+        String expression = satisfied ? "true" : "request.date == '2000-06-15'";
+        return jdbc.queryForObject("INSERT INTO permission_condition(tenant_id,code,name,expression,enabled) VALUES (?,?,'condition',?,true) RETURNING id",
+                Long.class, TENANT, UUID.randomUUID().toString(), expression);
     }
 
     private long grant(Fixture f, long operationId, Long condition, String source) {

@@ -8,7 +8,6 @@ import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.resource.entity.ResourceApiMapping;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService;
-import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.stereotype.Service;
@@ -36,20 +35,17 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
     private final AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
     private final RoleResourcePermissionDomainService roleResourcePermissionDomainService;
     private final ResourceApiMappingDomainService apiMappingDomainService;
-    private final PermissionConditionDomainService conditionDomainService;
 
     public ProjectionCleanupDomainServiceImpl(LocalProjectionDomainService localProjectionDomainService,
                                               SubjectDomainService subjectDomainService,
                                               AutoGrantMaterializationDomainService autoGrantMaterializationDomainService,
                                               RoleResourcePermissionDomainService roleResourcePermissionDomainService,
-                                              ResourceApiMappingDomainService apiMappingDomainService,
-                                              PermissionConditionDomainService conditionDomainService) {
+                                              ResourceApiMappingDomainService apiMappingDomainService) {
         this.localProjectionDomainService = localProjectionDomainService;
         this.subjectDomainService = subjectDomainService;
         this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
         this.roleResourcePermissionDomainService = roleResourcePermissionDomainService;
         this.apiMappingDomainService = apiMappingDomainService;
-        this.conditionDomainService = conditionDomainService;
     }
 
     @Override
@@ -119,7 +115,7 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
 
     /**
      * 目标侧授权级联：软删指向投影资源行的授权行及其 depend_on 子权限（子权限可能跨资源类型，
-     * 按 depend_on 展开），按引用归零回收行上内联条件，并登记受影响角色与服务。
+     * 按 depend_on 展开），并登记受影响角色与服务。
      */
     private void recycleTargetGrants(Long tenantId, List<Long> resourceIds) {
         if (resourceIds.isEmpty()) {
@@ -143,9 +139,6 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
         // 授权行的盘点、回收、版本递增与行数守卫由授权事实门面一次完成——与资源删除入口同一实现
         RoleResourcePermissionDomainService.GrantRecycleResult recycled =
             roleResourcePermissionDomainService.recycleGrantsOnResources(tenantId, resourceIds);
-        if (!recycled.conditionIds().isEmpty()) {
-            conditionDomainService.recycleOrphanInlineConditions(tenantId, recycled.conditionIds());
-        }
         PermissionChangeContext.markRoles(tenantId, recycled.holderRoleIds());
         PermissionChangeContext.markServiceCodes(tenantId, affectedServiceCodes);
     }
