@@ -4,6 +4,7 @@ import cn.ac.fage.accessmesh.access.engine.core.BatchConditionEvaluator;
 import cn.ac.fage.accessmesh.access.engine.core.BatchConditionEvaluator.RuleStatus;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConditionDomainService;
+import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
 
 import java.util.List;
 import java.util.Objects;
@@ -39,6 +40,16 @@ public final class DomainConditionEvaluator implements ConditionEvaluator {
             @Override
             public RuleStatus inlineStatus(String expression) {
                 return batch.inlineStatus(expression);
+            }
+
+            @Override
+            public CompiledCelCondition compiledRule(Long conditionId) {
+                return batch.compiledRule(conditionId);
+            }
+
+            @Override
+            public CompiledCelCondition compiledInline(String expression) {
+                return batch.compiledInline(expression);
             }
 
             @Override

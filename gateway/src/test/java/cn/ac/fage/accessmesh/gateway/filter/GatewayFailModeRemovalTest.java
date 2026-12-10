@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import static cn.ac.fage.accessmesh.gateway.support.PermissionFilterTestSupport.utcMatcher;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
@@ -99,6 +100,7 @@ class GatewayFailModeRemovalTest {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         new PermissionFilter(
             mock(PermissionClient.class),
+            utcMatcher(),
             mock(CacheService.class),
             mock(InvalidationMarker.class),
             mock(InterfaceSnapshotLoadRegistry.class),
@@ -132,6 +134,7 @@ class GatewayFailModeRemovalTest {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         new PermissionFilter(
             mock(PermissionClient.class),
+            utcMatcher(),
             mock(CacheService.class),
             mock(InvalidationMarker.class),
             mock(InterfaceSnapshotLoadRegistry.class),

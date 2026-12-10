@@ -17,8 +17,8 @@ import type { ConditionFormData } from "./types";
 /**
  * 权限条件页 hook。
  *
- * 布局：单表格（扁平条件模板 CRUD，非树）+ 弹窗表单（CEL 条件表达式 textarea，
- * 经 check-expression 实时校验，T-ACCESS-175 最小对齐）。
+ * 布局：单表格（扁平条件模板 CRUD，非树）+ 弹窗表单（CEL 双模式编辑器：基础表单生成 /
+ * 高级表达式输入，经 check-expression 实时校验；T-ACCESS-175 引入 CEL，T-ACCESS-176 接入编辑器）。
  *
  * 权限（设计 §权限接线）：
  * - 🔧 T-FE-040 v3.1（S5）：条件查看全租户开放（2026-08-08 产品确认，非敏感信息），

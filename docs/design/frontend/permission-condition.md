@@ -11,7 +11,7 @@ last_reviewed: 2026-12-10
 > 任务：T-FE-009（第 2 批末项，mock 驱动）
 > 后端契约：api-contract.md §5.6（含 permission-condition 契约要点，T-PERM-029 收口）
 > 后端任务：T-PERM-029（permission-condition/*，Phase 2，已收口 2026-08-30）
-> 条件模型切换：T-ACCESS-175（CEL 表达式取代 JSON 规则，2026-12-10；可视化表单生成 CEL 归 T-ACCESS-176）
+> 条件模型切换：T-ACCESS-175（CEL 表达式取代 JSON 规则，2026-12-10）；T-ACCESS-176（CEL 双模式编辑器 `ReCelConditionEditor`：基础表单生成规范 CEL、高级模式表达式输入，2026-12-10）
 
 ## 布局结构
 
@@ -50,21 +50,30 @@ last_reviewed: 2026-12-10
 | createdAt | string | 创建时间 |
 | updatedAt | string | 更新时间（T-PERM-029 补齐） |
 
-### CEL 表达式口径（T-ACCESS-175）
+### CEL 表达式口径（T-ACCESS-175 / T-ACCESS-176）
 
-条件是一行 Google CEL 表达式：结果类型须为 bool，最长 4096 字符（按码点计），AST 节点数有上限。保存前由服务端编译并以规范化文本落库，前端不做语法判定。
+条件是一行 Google CEL 表达式：结果类型须为 bool，最长 4096 字符（按码点计），AST 节点数有上限。保存前由服务端编译并以规范化文本落库，前端不做语法判定。前端基础模式生成的文本与服务端规范化文本同形（两侧测试共同锁定），所以保存后重新打开能原样解析回表单。
 
 - 可用变量：`request.ip`、`request.date`（`YYYY-MM-DD`）、`request.time`（`HH:mm`）、`request.hour`（0–23）、`request.dayOfWeek`（1–7，周一=1）；`subject.userId`、`subject.typeCode`、`subject.externalId`、`subject.attrs`；`resource.typeCode`、`resource.code`、`resource.attrs`。
 - 自定义函数：`cidrMatch(ip, cidrList)`，畸形地址一律不通过。
 - 标准宏只开放 `has()`，只作用于 `subject.attrs`、`resource.attrs` 的键（如 `has(subject.attrs.level)`）；取不存在的键按条件不通过，要「属性缺失也满足」写成 `!has(resource.attrs.department) || resource.attrs.department != 'finance'`。完整口径见[契约总册 §15.1](../access-service-api-contract.md#contract-section-15-1)。
-- `gatewayEvaluable` 由服务端静态分析得出：表达式仅引用 `request.*` 为 true，引用 `subject.*` 或 `resource.*` 为 false。列表「Gateway 评估」列与编辑表单按它显示「可下发 / 实时鉴权」标签——标签表达的是可下发属性；T-ACCESS-176 落地前网关不做本地条件求值，带条件分支一律回源在线判定。
-- 变量与示例的固定提示文案是 `@/utils/cel-condition` 的 `CEL_VARIABLE_HINT`；带变量提示弹层的编辑器归 [T-ACCESS-176](../../tasks/T-ACCESS-176.md)。
+- `gatewayEvaluable` 由服务端静态分析得出：表达式仅引用 `request.*` 为 true，引用 `subject.*` 或 `resource.*` 为 false。列表「Gateway 评估」列与编辑表单按它显示「可下发 / 实时鉴权」标签——标签表达的是可下发属性：可下发的条件由网关用同一份共享运行时本地求值（T-ACCESS-176），引用主体或资源变量的条件回源在线判定。
+- 变量与函数说明的文案是 `@/utils/cel-condition` 的 `CEL_VARIABLE_HINT`，由编辑器高级模式的「变量与函数说明」弹层展示。
 
-旧 JSON 规则结构（`{logic, items[]}`，日期范围 / 时间范围 / IP 白名单 / IP 黑名单四类）与可视化表单随本次切换退出编辑链路。`ReConditionEditor` 与 `@/utils/condition-rules` 两个文件暂时保留但已无页面引用，由 T-ACCESS-176 改造成「表单生成 CEL」后删除旧 JSON 模型。
+### CEL 双模式编辑器（T-ACCESS-176）
+
+共享组件 `ReCelConditionEditor`（`@/components/ReCelConditionEditor`，授权弹窗内联条件区共用），值是 CEL 表达式文本本身：
+
+- **基础模式**：条件项可视化表单——日期范围（`request.date`，含两端）、时间范围（`request.time`，含开始不含结束；开始晚于结束即跨午夜）、星期（`request.dayOfWeek in [...]`，周一=1）、IP 白名单（`cidrMatch(request.ip, [...])`）与黑名单（`!(cidrMatch(...))`）；条件项之间用同一个逻辑连接（全部满足 `&&` / 任一满足 `||`）。生成文本与服务端规范化文本同形，所以保存后重新打开能原样解析回表单；只有落在基础模型内的写法才解析得回来（且或混用、`request.dayOfWeek <= 5` 这类写法留在高级模式），转回表单会改变语义的文本一律不解析。整点写法 `request.hour >= 9 && request.hour < 18` 等价折算成时间范围。互转逻辑在 `@/utils/cel-basic-rules`。
+- **高级模式**：表达式输入框（`maxlength` 4096）加「变量与函数说明」弹层；输入防抖 400ms 调 `check-expression`，校验通过后显示服务端派生的可下发属性（可下发 Gateway 评估 / 引用主体或资源变量，回源实时判定）。
+- **模式切换与草稿**：按表达式能否解析决定初始模式（空表达式进基础模式）。切到高级模式不改文本，文本没变时切回来基础表单草稿原样恢复；切回基础模式以当前文本为准，解析不了则提示并留在高级模式。
+- **值与完整性分离**：基础模式全部条件项填完时更新表达式、全部删空时给出空串；存在未填完的条件项时不覆写宿主已有表达式（避免切换高级模式或授权弹窗切换焦点时丢掉已填项），通过组件暴露的 `isIncomplete()` 在提交前给出明确提示拦截。
+
+编辑器的模式与草稿规则在 `ReCelConditionEditor/src/model.ts`（单测锁定），SFC 只做模板与宿主接线。旧 JSON 规则结构（`{logic, items[]}`）与编辑器 `ReConditionEditor`、`@/utils/condition-rules` 已随 T-ACCESS-176 删除。
 
 ### 表单字段（ConditionFormData）
 
-code / name / enabled（开关）/ description（textarea）/ expression（CEL textarea，必填、最长 4096）。`gatewayEvaluable` 不再是表单字段：由服务端派生，编辑态按已存值只读展示。
+code / name / enabled（开关）/ description（textarea）/ expression（CEL 双模式编辑器，必填、最长 4096）。`gatewayEvaluable` 不再是表单字段：由服务端派生，编辑态按已存值只读展示。
 
 ## 交互流程
 
@@ -76,8 +85,8 @@ code / name / enabled（开关）/ description（textarea）/ expression（CEL t
 ### 新增/编辑（弹窗 ConditionForm）
 
 - code：create 可编辑 / edit 只读（业务键）。
-- 条件表达式：CEL textarea（4 行，`maxlength` 4096，下方固定变量提示）。输入防抖 400ms 调 `check-expression`，不通过时在输入框下方显示服务端 `reason`，校验中显示「表达式校验中…」（`useExpressionCheck`，见 `@/utils/cel-condition-check`）。
-- 提交前校验：表单规则（code/name 必填，expression 必填且不超长）加表达式校验。防抖未落地、或编辑态未触发过输入时，提交前同步补一次 `check-expression`。端点不可用（网络异常）时不以前端校验阻断，合法性由后端保存校验（20031）兜底。
+- 条件表达式：`ReCelConditionEditor` 双模式编辑器（见上文）。高级模式输入防抖 400ms 调 `check-expression`，不通过时在输入框下方显示服务端 `reason`，校验中显示「表达式校验中…」，通过后显示可下发属性标签（校验状态由本表单的 `useExpressionCheck` 持有并传给编辑器，见 `@/utils/cel-condition-check`）。
+- 提交前校验：表单规则（code/name 必填，expression 必填且不超长，另查编辑器 `isIncomplete()` 拦截基础模式未填完的条件项）加表达式校验。防抖未落地、或编辑态未触发过输入时，提交前同步补一次 `check-expression`。端点不可用（网络异常）时不以前端校验阻断，合法性由后端保存校验（20031）兜底。
 - 提交：`{code, name, expression, enabled, description}` -> createCondition / updateCondition（不再携带 `gatewayEvaluable`）。
 
 ### 删除
@@ -101,23 +110,23 @@ code / name / enabled（开关）/ description（textarea）/ expression（CEL t
 | /api/access/permission-condition/remove | POST | ConditionRemoveReq{codes} | Void | CONDITION:DELETE@{code} 实例级全有或全无（T-PERM-048）+ 引用守卫 20059 |
 
 后端实现：ConditionController + ConditionAppServiceImpl。
-表达式编译与求值：`perm-common` 共享 CEL 运行时（`CelConditionRuntime`，access-service 引擎消费）。网关本地求值归 T-ACCESS-176，过渡期带条件分支一律回源。
+表达式编译与求值：`perm-common` 共享 CEL 运行时（`CelConditionRuntime`，access-service 引擎与网关共用）；可下发条件由网关本地求值（T-ACCESS-176）。前端基础模式生成的表达式形态由服务端 `CelConditionRuntimeCompileTest` 与前端 `cel-basic-rules.spec.ts` 两侧共同锁定。
 
 > **联调注记（T-FE-020，2026-09-02）**：本页消费 4 端点（list/create/update/remove）经 Gateway 真实链路收口——list 先在册（授权页消费），create/update/remove +3 端点补注册 bootstrap 清单；detail 本页不消费未注册。逐 DTO 比对零漂移。条件读端点无门禁（产品定案），写三档 CONDITION:CREATE/UPDATE/DELETE 固定图原持（T-PERM-030 预置，本任务零新增）。
 
 ## 组件结构
 
 - `index.vue` - 页面壳 + PureTableBar + 弹窗调度。
-- `components/ConditionForm.vue` - 条件表单（code/name/enabled/description 加 CEL 表达式 textarea 与实时校验，T-ACCESS-175）；`gatewayEvaluable` 只读展示。
+- `components/ConditionForm.vue` - 条件表单（code/name/enabled/description 加 CEL 双模式编辑器 `ReCelConditionEditor` 与实时校验，T-ACCESS-175 / T-ACCESS-176）；`gatewayEvaluable` 只读展示。
 - `utils/hook.ts` - 列表加载 + CRUD + 本地过滤。
 - `utils/perms.ts` - 权限码 SSOT。
-- `utils/types.ts` - 条件表单类型（ConditionFormData，含 expression）。共享常量与摘要函数在 `@/utils/cel-condition`，实时校验 composable 在 `@/utils/cel-condition-check`。
+- `utils/types.ts` - 条件表单类型（ConditionFormData，含 expression）。共享常量与摘要函数在 `@/utils/cel-condition`，实时校验 composable 在 `@/utils/cel-condition-check`，基础表单与表达式互转在 `@/utils/cel-basic-rules`。
 - `api/permission-condition.ts` - 类型 + API 函数。
 - `mock/permission-condition.ts` - **已随 T-FE-020 退役删除**（路由自 T-FE-041 切真实路径起失配；种子数据经 `_shared/permission-condition-store` 保留——授权页 mock 仍消费，其联调任务 T-FE-018 届时一并处置）。
 
 ### 可复用组件识别（T-FE-001 池）
 
-- **权限条件选择器**：本页独立 CRUD。T-FE-024 曾抽取共享组件 `ReConditionPicker` + `ReConditionEditor`，供本页与权限授予页附加设置弹窗共用。2026-07-26 权限授予页 v1+v2 整体删除重做，`ReConditionPicker` 随之删除（仅服务权限授予页），`ReConditionEditor` 保留（本页 ConditionForm 继续使用）。两处共享同一规则模型 `@/utils/condition-rules`。T-ACCESS-175 起条件页与授权页都改用 CEL textarea，`ReConditionEditor` 已无页面引用（文件保留至 T-ACCESS-176）。
+- **CEL 条件编辑器**：本页独立 CRUD。T-FE-024 曾为 JSON 规则抽取共享组件 `ReConditionPicker` + `ReConditionEditor`；`ReConditionPicker` 随授权页 v1+v2 重做删除，T-ACCESS-175 起条件页与授权页都改用 CEL 文本框，`ReConditionEditor` 与 `@/utils/condition-rules` 失去页面引用。T-ACCESS-176 以 CEL 双模式编辑器 `ReCelConditionEditor` 取代：旧组件与旧 JSON 规则模型删除，本页表单与授权弹窗内联条件区共用新编辑器。
 
 ## 权限接线
 

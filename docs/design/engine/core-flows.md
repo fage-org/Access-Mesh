@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 核心流程链路
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-10（T-ACCESS-175：§5 CONDITION 类型说明与场景四第 3 步改 CEL 表达式、授权项内联条件随行）；此前 2026-12-09（T-ACCESS-173：§7 权限查询引擎改共享内核＋三执行器口径，§13.1 证据输出时机与 §16 一致性要求同步）；此前 2026-12-08（T-ACCESS-172：场景四授权项一行一个操作；§7 共享装载改操作目录闭包、候选查询按覆盖操作 ID 集批量读取）；此前 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
+last_reviewed: 2026-12-10（T-ACCESS-176：§7 准入候选收集随结果带出编译结果，§9 网关对可下发条件本地 CEL 求值，步骤表与拒绝原因表按现行在线端点口径修正）；此前 2026-12-10（T-ACCESS-175：§5 CONDITION 类型说明与场景四第 3 步改 CEL 表达式、授权项内联条件随行）；此前 2026-12-09（T-ACCESS-173：§7 权限查询引擎改共享内核＋三执行器口径，§13.1 证据输出时机与 §16 一致性要求同步）；此前 2026-12-08（T-ACCESS-172：场景四授权项一行一个操作；§7 共享装载改操作目录闭包、候选查询按覆盖操作 ID 集批量读取）；此前 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
 ---
 
 # Permission Center 核心流程链路
@@ -158,7 +158,7 @@ EngineKernel.execute（每次调用一个运行态）
     │     准入（AdmissionExecutor）
     │       ├─ 新鲜完整操作目录核查要求（配置故障优先于 NO_ROLE）＋覆盖当前要求的操作 ID 集
     │       ├─ ALL/实例候选合批读＋子行父结构批量核查（不评父条件）
-    │       └─ 在线评本行条件、可存在性短路；候选收集只核条件可用状态并完整保留条件身份
+    │       └─ 在线评本行条件、可存在性短路；候选收集只核条件可用状态并完整保留条件身份、随结果带出编译结果
     │          PERM_MUTEX 延后业务；可进入恒要求最终检查
     └─ 收尾 ──► 冲突证据 CONFLICT_DETECTED 本地 WARN 日志（不落库）→ 观测摘要 → 终态指标
 ```
@@ -202,29 +202,29 @@ EngineKernel.execute（每次调用一个运行态）
 
 ## 9. 场景六：Gateway 接口级鉴权
 
-目标：Gateway 在请求进入业务服务前完成操作准入判定（T-ACCESS-059 无迁移期切换；旧 API:ACCESS 快照链已删）。**准入快照为主链路**：Gateway 按 `(tenantId, subjectTypeCode, userId, serviceCode)` 拉取 `interface-admission-snapshot`（完整启用路由＋候选分支投影，契约总册 §25）后本地四态判定（≤15s L1，Redis pub/sub 主动失效）：ALLOW 放行业务层做最终检查、条件不可本地评估等 FALLBACK 回源 `interface-admission` 在线判定、DENY 403、配置故障（路由歧义/未知 schema/时效失败）503。MAY_ENTER 仅表示存在候选资格，业务必须以实际目标做完整实例鉴权（方案 A 两层判定）。
+目标：Gateway 在请求进入业务服务前完成操作准入判定（T-ACCESS-059 无迁移期切换；旧 API:ACCESS 快照链已删）。**准入快照为主链路**：Gateway 按 `(tenantId, subjectTypeCode, userId, serviceCode)` 拉取 `interface-admission-snapshot`（完整启用路由＋候选分支投影，契约总册 §25）后本地四态判定（≤15s L1，Redis pub/sub 主动失效）：ALLOW 放行业务层做最终检查——无条件分支，或可下发条件（只引用 `request.*`，随快照带规范化文本）由网关用共享 CEL 运行时本地求值通过（T-ACCESS-176）；不可下发的条件分支与上下文子行 FALLBACK 回源 `interface-admission` 在线判定；DENY 403；配置故障（路由歧义/未知 schema 或条件身份/时效失败）503。网关只按候选的显式 `conditionKind` 分流，不以 `conditionId` 是否为空判定无条件。MAY_ENTER 仅表示存在候选资格，业务必须以实际目标做完整实例鉴权（方案 A 两层判定）。
 
-| 步骤 | 执行方            | 动作                                                                                           |
-| ---- | ----------------- | ---------------------------------------------------------------------------------------------- |
-| 1    | Gateway           | 解析 Token，得到 `subjectTypeCode + subjectExternalId` 和 `X-Tenant-Id`，并清洗外部伪造 Header |
-| 2    | Gateway           | 提取 `serviceCode + httpMethod + 原始 path`                                                    |
-| 3    | Gateway           | 查询本地 L1 缓存                                                                               |
-| 4    | Gateway           | 本地无通过分支时调用 `POST /api/access/auth/interface-admission` 在线准入判定（T-ACCESS-059）      |
-| 5    | 权限面（access-service） | 按租户、服务、方法、路径匹配 `resource_api_mapping`                                            |
-| 6    | 权限面（access-service） | 解析资源、操作、用户有效角色、条件和冲突规则                                                   |
-| 7    | 权限面（access-service） | 返回 `allowed/reason/matchedResources[]/cacheTtlSeconds`                                       |
-| 8    | Gateway           | 允许则转发业务服务，拒绝则返回 403                                                             |
+| 步骤 | 执行方                   | 动作                                                                                                                                                |
+| ---- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Gateway                  | 解析 Token 得到主体与租户，清洗外部伪造 Header，提取 `serviceCode + httpMethod + 原始 path`                                                         |
+| 2    | Gateway                  | 按 `(tenantId, subjectTypeCode, userId, serviceCode)` 查本地准入快照缓存；未命中在 5 秒截止内回源拉取 `interface-admission-snapshot` 后再判定       |
+| 3    | Gateway                  | 校验快照（协议版本、时效、服务编码），从该服务完整启用路由取全部匹配并收敛为唯一操作要求；路由歧义或配置故障返回 503                                |
+| 4    | Gateway                  | 评该要求的候选分支：无条件分支，或可下发条件本地求值通过 → 允许（ALLOW）；有不可本地评估的分支 → 回源（FALLBACK）；都不成立 → 403（DENY）           |
+| 5    | 权限面（access-service） | 回源时处理 `POST /api/access/auth/interface-admission` 在线判定：核查路由要求，收集候选，按当前请求上下文评估本行条件（延后业务互斥与父上下文判定） |
+| 6    | 权限面（access-service） | 返回 `decision`（`MAY_ENTER` / `DENY`）、`reason`、`requiredPermission` 与 `finalCheckRequired`（恒 `true`）                                        |
+| 7    | Gateway                  | 允许则转发业务服务（业务层对实际目标做最终检查），拒绝返回 403；在线端点返回错误信封或不可用时返回 503                                              |
 
-拒绝原因示例：
+拒绝原因（在线端点 `decision=DENY` 时携带）：
 
-| reason               | 典型含义                     |
-| -------------------- | ---------------------------- |
-| `API_NOT_REGISTERED` | 接口没有映射，白名单模式拒绝 |
-| `USER_DISABLED`      | 主体被停用                   |
-| `NO_ROLE`            | 用户无有效角色               |
-| `NO_PERMISSION`      | 有角色但无接口资源权限       |
-| `CONDITION_NOT_MET`  | 条件不满足                   |
-| `CONFLICT_DETECTED`  | 权限互斥导致失效（角色互斥不产生本 reason——双删后无角色走 `NO_ROLE`；角色互斥双删另行输出 CONFLICT_DETECTED **WARN 日志**，T-PERM-063） |
+| reason               | 典型含义                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `API_NOT_REGISTERED` | 服务未登记或已停用，或路径在该服务的启用路由里没有注册匹配；持有 ALL 也不放行未注册路径 |
+| `USER_NOT_FOUND`     | 主体外部标识解析不到用户                                                                |
+| `NO_ROLE`            | 主体没有有效角色（角色互斥过滤后为空同此）                                              |
+| `NO_CANDIDATE`       | 没有覆盖该操作要求的候选授权                                                            |
+| `CONDITION_NOT_MET`  | 有候选，但条件在当前请求上下文下都不通过                                                |
+
+准入不执行 PERM 权限互斥，也不报告实例冲突；角色互斥在主体解析阶段过滤，命中时另行输出 `CONFLICT_DETECTED` WARN 日志（T-PERM-063），不作为本端点的 `reason`。
 
 **Gateway 操作准入**：使用完整路由与业务操作要求做 ADMISSION_CANDIDATES 存在性判定，准入通过后业务仍须检查实际目标；协议见契约总册 §25。旧 API:ACCESS 在线/快照协议已退役。
 

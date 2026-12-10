@@ -226,6 +226,24 @@ public class PermissionConditionDomainServiceImpl implements PermissionCondition
             return compileQuietly(expression).isPresent() ? RuleStatus.OK : RuleStatus.INVALID;
         }
 
+        @Override
+        public CompiledCelCondition compiledRule(Long conditionId) {
+            LoadedCondition loaded = snapshot.get(conditionId);
+            if (loaded == null) {
+                throw new IllegalStateException("条件状态必须在 preload 后读取");
+            }
+            return LoadedCondition.STATUS_OK.equals(loaded.status())
+                ? compileQuietly(loaded.expression()).orElse(null) : null;
+        }
+
+        @Override
+        public CompiledCelCondition compiledInline(String expression) {
+            if (expression == null || expression.isBlank()) {
+                return null;
+            }
+            return compileQuietly(expression).orElse(null);
+        }
+
         /**
          * 快照评估：无条件放行；条件不可用（缺失/禁用/编译失败/引用损坏）或求值失败一律不通过。
          * 是否带条件以公共/内联两列为准并与 hasCondition 标志取或——标志与列不一致属缓存/存储损坏，

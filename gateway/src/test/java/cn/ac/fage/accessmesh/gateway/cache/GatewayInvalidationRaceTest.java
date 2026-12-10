@@ -3,6 +3,7 @@ package cn.ac.fage.accessmesh.gateway.cache;
 import tools.jackson.databind.json.JsonMapper;
 
 import static cn.ac.fage.accessmesh.gateway.support.PermissionFilterTestSupport.routedExchange;
+import static cn.ac.fage.accessmesh.gateway.support.PermissionFilterTestSupport.utcMatcher;
 
 import cn.ac.fage.accessmesh.common.cache.CacheProperties;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
@@ -89,7 +90,7 @@ class GatewayInvalidationRaceTest {
     private PermissionFilter createFilter() {
         GatewayProperties props = new GatewayProperties();
         props.getPermission().setSnapshotLoadDeadline(Duration.ofSeconds(5));
-        return new PermissionFilter(permissionClient, cacheService, marker, loadRegistry,
+        return new PermissionFilter(permissionClient, utcMatcher(), cacheService, marker, loadRegistry,
             invalidator, props, JsonMapper.builder().configureForJackson2().build(), new SimpleMeterRegistry());
     }
 
@@ -108,7 +109,7 @@ class GatewayInvalidationRaceTest {
 
     private InterfaceAdmissionSnapshotResp snapshot(String marker) {
         return new InterfaceAdmissionSnapshotResp(1, TENANT_ID, null, SERVICE_CODE + ":" + marker,
-            null, null, 0L, List.of(), List.of(), "OPERATION_ADMISSION", true);
+            null, null, 0L, List.of(), List.of(), "OPERATION_ADMISSION", true, null);
     }
 
     private String identifier() {

@@ -2,10 +2,8 @@
 import { ref, reactive, computed, watch, onBeforeUnmount } from "vue";
 import type { FormInstance, FormRules } from "element-plus";
 import { type ConditionResp } from "@/api/permission-condition";
-import {
-  CEL_EXPRESSION_MAX_LENGTH,
-  CEL_VARIABLE_HINT
-} from "@/utils/cel-condition";
+import { ReCelConditionEditor } from "@/components/ReCelConditionEditor";
+import { CEL_EXPRESSION_MAX_LENGTH } from "@/utils/cel-condition";
 import { useExpressionCheck } from "@/utils/cel-condition-check";
 import {
   createEmptyConditionForm,
@@ -22,10 +20,12 @@ const props = defineProps<{
 
 const formData = reactive<ConditionFormData>({ ...createEmptyConditionForm() });
 const formRef = ref<FormInstance>();
+const editorRef = ref<InstanceType<typeof ReCelConditionEditor>>();
 
 const isEdit = computed(() => props.mode === "edit");
 
-// T-ACCESS-175：CEL 表达式经 check-expression 防抖校验（服务端权威；20031 仅保存时兜底）
+// T-ACCESS-175：CEL 表达式经 check-expression 防抖校验（服务端权威；20031 仅保存时兜底）；
+// T-ACCESS-176：编辑器为双模式（基础表单生成 / 高级表达式输入），校验状态在这里持有并传给编辑器
 const expressionCheck = useExpressionCheck();
 
 const rules = computed<FormRules>(() => ({
@@ -43,7 +43,22 @@ const rules = computed<FormRules>(() => ({
     { max: 128, message: "最长 128 字符", trigger: "blur" }
   ],
   expression: [
-    { required: true, message: "请输入条件表达式", trigger: "blur" },
+    {
+      validator: (_rule, _value, callback) => {
+        if (editorRef.value?.isIncomplete()) {
+          callback(new Error("请先填完或删除未完成的条件项"));
+          return;
+        }
+        callback();
+      },
+      trigger: "change"
+    },
+    {
+      required: true,
+      message:
+        "条件表达式不能为空：请在基础模式添加并填完条件项，或在高级模式输入表达式",
+      trigger: "blur"
+    },
     {
       max: CEL_EXPRESSION_MAX_LENGTH,
       message: "最长 4096 字符",
@@ -79,7 +94,8 @@ async function validate(): Promise<boolean> {
     return false;
   }
   // CEL 表达式合法性以服务端 check-expression 为准（T-ACCESS-175）：
-  // 空串由必填规则拦截；非空但最近一次校验未通过/未落地时同步补校验，失败阻断提交
+  // 空串由必填规则拦截（基础模式有没填完的条件项时编辑器给出的就是空串）；
+  // 非空但最近一次校验未通过/未落地时同步补校验，失败阻断提交
   if (!formData.expression.trim()) return false;
   const ok = await expressionCheck.ensureChecked(formData.expression);
   // 校验端点不可用（网络异常）：不以前端校验阻断，
@@ -166,29 +182,16 @@ defineExpose({ validate, getFormData });
     </el-form-item>
 
     <el-form-item label="条件表达式" prop="expression" required>
-      <div class="expression-editor">
-        <el-input
-          v-model="formData.expression"
-          type="textarea"
-          :rows="4"
-          :maxlength="CEL_EXPRESSION_MAX_LENGTH"
-          show-word-limit
-          placeholder="CEL 表达式，如 request.hour >= 9 && request.hour < 18"
-          class="expression-input"
-          @update:model-value="expressionCheck.scheduleCheck"
-        />
-        <div
-          v-if="expressionCheck.error.value"
-          class="expression-error"
-          role="alert"
-        >
-          {{ expressionCheck.error.value }}
-        </div>
-        <div v-else-if="expressionCheck.checking.value" class="expression-tip">
-          表达式校验中…
-        </div>
-        <pre class="cel-hint">{{ CEL_VARIABLE_HINT }}</pre>
-      </div>
+      <!-- T-ACCESS-176：CEL 双模式编辑器（基础表单生成规范表达式 / 高级模式直接输入），
+           长度上限由编辑器 maxlength 承担、实时校验状态由本表单持有并传入 -->
+      <ReCelConditionEditor
+        ref="editorRef"
+        v-model="formData.expression"
+        :error="expressionCheck.error.value"
+        :checking="expressionCheck.checking.value"
+        :gateway-evaluable="expressionCheck.gatewayEvaluable.value"
+        @update:model-value="expressionCheck.scheduleCheck"
+      />
     </el-form-item>
   </el-form>
 </template>
@@ -208,34 +211,5 @@ defineExpose({ validate, getFormData });
   margin-left: var(--space-2);
   font-size: 12px;
   color: var(--el-text-color-secondary);
-}
-
-.expression-editor {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  width: 100%;
-}
-
-.expression-error {
-  font-size: 12px;
-  color: var(--el-color-danger);
-}
-
-.expression-tip {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.cel-hint {
-  padding: var(--space-2);
-  margin: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--el-text-color-secondary);
-  white-space: pre-wrap;
-  background: var(--el-fill-color-lighter);
-  border-radius: var(--radius-md);
 }
 </style>

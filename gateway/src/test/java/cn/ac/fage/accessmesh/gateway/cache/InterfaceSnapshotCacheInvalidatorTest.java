@@ -59,7 +59,7 @@ class InterfaceSnapshotCacheInvalidatorTest {
 
     private InterfaceAdmissionSnapshotResp snapshot(String serviceCode) {
         return new InterfaceAdmissionSnapshotResp(1, 1L, null, serviceCode, null, null, 0L,
-            List.of(), List.of(), "OPERATION_ADMISSION", true);
+            List.of(), List.of(), "OPERATION_ADMISSION", true, null);
     }
 
     @Test

@@ -6,6 +6,7 @@ import cn.ac.fage.accessmesh.access.engine.core.BatchPermMutexEvaluator.MutexRul
 import cn.ac.fage.accessmesh.access.engine.util.RolePermEntryMapper;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
 import cn.ac.fage.accessmesh.access.rule.service.domain.PermissionConflictDomainService;
+import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -233,6 +234,18 @@ public final class PolicyEvaluator {
             }
         }
         return new Verdict(List.copyOf(retained), List.of());
+    }
+
+    /**
+     * 候选行生效条件的编译结果（规范化文本、哈希、可下发属性），零 I/O：公共条件取请求级预载快照，
+     * 内联条件取行上表达式并编译；无条件行、条件不可用或编译失败返回 null。准入快照投影据此下发
+     * 可本地求值的条件文本——可下发与否取表达式自身的静态分析结果，不读授权行上的置位。
+     */
+    public CompiledCelCondition compiledCondition(GrantFact fact) {
+        if (fact.conditionId() != null) {
+            return conditions.compiledRule(fact.conditionId());
+        }
+        return fact.inlineCondition() == null ? null : conditions.compiledInline(fact.inlineCondition());
     }
 
     /**

@@ -3,6 +3,7 @@ package cn.ac.fage.accessmesh.gateway.filter;
 import tools.jackson.databind.json.JsonMapper;
 
 import static cn.ac.fage.accessmesh.gateway.support.PermissionFilterTestSupport.routedExchange;
+import static cn.ac.fage.accessmesh.gateway.support.PermissionFilterTestSupport.utcMatcher;
 
 import cn.ac.fage.accessmesh.common.cache.CacheCatalogEntry;
 import cn.ac.fage.accessmesh.common.cache.CacheMode;
@@ -165,7 +166,7 @@ class SnapshotSafetyBoundaryTest {
 
         GatewayProperties props = new GatewayProperties();
         props.getPermission().setSnapshotLoadDeadline(Duration.ofSeconds(5));
-        filter = new PermissionFilter(permissionClient, gatewayCache, marker, loadRegistry,
+        filter = new PermissionFilter(permissionClient, utcMatcher(), gatewayCache, marker, loadRegistry,
             invalidator, props, objectMapper, new SimpleMeterRegistry());
     }
 
@@ -191,8 +192,8 @@ class SnapshotSafetyBoundaryTest {
             List.of(new InterfaceAdmissionSnapshotResp.RouteEntry("GET", "/api/test",
                 new AdmissionRequirement("EXAMPLE", "VIEW"))),
             List.of(new InterfaceAdmissionSnapshotResp.OperationCandidateEntry(
-                "EXAMPLE", "VIEW", null, true, "ALL", null)),
-            "OPERATION_ADMISSION", true);
+                "EXAMPLE", "VIEW", null, true, "ALL", InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_UNCONDITIONAL, null)),
+            "OPERATION_ADMISSION", true, "UTC");
     }
 
     private InterfaceAdmissionSnapshotResp emptySnapshot() {
@@ -200,7 +201,7 @@ class SnapshotSafetyBoundaryTest {
             InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION, TENANT_ID,
             new InterfaceAdmissionSnapshotResp.Subject(SUBJECT_TYPE_CODE, String.valueOf(USER_ID)),
             SERVICE_CODE, java.time.LocalDateTime.now(), java.time.LocalDateTime.now().plusSeconds(60),
-            0L, List.of(), List.of(), "OPERATION_ADMISSION", true);
+            0L, List.of(), List.of(), "OPERATION_ADMISSION", true, "UTC");
     }
 
     @Test

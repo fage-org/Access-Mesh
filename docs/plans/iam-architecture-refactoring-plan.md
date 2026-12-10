@@ -22,6 +22,7 @@ tasks:
   - T-ACCESS-176
   - T-ACCESS-177
   - T-ACCESS-178
+  - T-ACCESS-179
 acceptance: "阶段一至阶段五（含子里程碑）按序完成设计落地、存留非设计缺陷复核修复、新一代租户审计与权限排障体系落地、全量回归（含容器与 E2E）通过、受影响权威设计回写且索引一致后归档。"
 last_updated: 2026-12-10
 ---
@@ -34,7 +35,7 @@ last_updated: 2026-12-10
 
 ## 非目标
 
-- 本计划已完成阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）并拆出阶段二（`T-ACCESS-169` ~ `T-ACCESS-177`），阶段三至阶段五任务卡按阶段推进时拆出并回填至 `tasks:[]`。
+- 本计划已完成阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）并拆出阶段二（`T-ACCESS-169` ~ `T-ACCESS-179`），阶段三至阶段五任务卡按阶段推进时拆出并回填至 `tasks:[]`。
 - 不建设多租户时区体系，不拆分新微服务，不引入外部消息队列，全库不使用物理外键。
 - 不承担历史生产库在线迁移兼容（项目尚未上线；首个正式版本发布前允许重写 Flyway `V1`，暂不建设老租户增量升级版本链）。
 - 不预先建设轻量同步协议、L2 缓存抖动/single-flight、新租约表或无审计承载期的 `AUDIT_ONLY` 空扩展点。
@@ -117,7 +118,7 @@ last_updated: 2026-12-10
 
 ## 任务清单
 
-唯一权威任务清单与状态见[任务看板](../tasks/README.md)。阶段一（6 卡）已完成，阶段二（里程碑 2A/2B/2C 及联合验收，共 9 卡）已拆出并登记；阶段三至阶段五按阶段准入拆卡回填。
+唯一权威任务清单与状态见[任务看板](../tasks/README.md)。阶段一（6 卡）已完成，阶段二（里程碑 2A/2B/2C 及联合验收）已拆出并登记；阶段三至阶段五按阶段准入拆卡回填。
 
 | ID | 标题 | 状态 | 直接依赖 |
 |---|---|---|---|
@@ -134,9 +135,10 @@ last_updated: 2026-12-10
 | [T-ACCESS-173](../tasks/T-ACCESS-173.md) | 共享内核与三执行器权限查询引擎重写（2B-2） | ✅ | T-ACCESS-172 |
 | [T-ACCESS-174](../tasks/T-ACCESS-174.md) | preview-grant-plan 有效操作/来源链后端增强与前端操作 ID 端到端切透（2B-3，含 2B 端到端回归） | ✅ | T-ACCESS-173 |
 | [T-ACCESS-175](../tasks/T-ACCESS-175.md) | Google CEL 共享运行时、授权行内联条件与互斥规则即时失效（2C-1） | ✅ | T-ACCESS-174 |
-| [T-ACCESS-176](../tasks/T-ACCESS-176.md) | Gateway CEL 求值与快照显式条件身份协议及前端 CEL 编辑器（2C-2，含 2C 端到端回归） | ⚙️ | T-ACCESS-175 |
-| [T-ACCESS-177](../tasks/T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ⚙️ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176、T-ACCESS-178 |
+| [T-ACCESS-176](../tasks/T-ACCESS-176.md) | Gateway CEL 求值与快照显式条件身份协议及前端 CEL 编辑器（2C-2，含 2C 端到端回归） | ✅ | T-ACCESS-175 |
+| [T-ACCESS-177](../tasks/T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ⚙️ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176、T-ACCESS-178、T-ACCESS-179 |
 | [T-ACCESS-178](../tasks/T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ⚙️ | T-ACCESS-171 |
+| [T-ACCESS-179](../tasks/T-ACCESS-179.md) | CEL 条件规范化同构校验接受同运算符右侧分组（Q-103） | ✅ | T-ACCESS-175 |
 
 ## 归档条件
 
@@ -146,5 +148,5 @@ last_updated: 2026-12-10
 
 ## 当前进度
 
-- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169`、`T-ACCESS-170`、`T-ACCESS-171`、`T-ACCESS-172`、`T-ACCESS-173`、`T-ACCESS-174`、`T-ACCESS-175` 已完成并验收通过）。
-- **下一步**：推进 [T-ACCESS-176](../tasks/T-ACCESS-176.md)（里程碑 2C）。
+- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169`、`T-ACCESS-170`、`T-ACCESS-171`、`T-ACCESS-172`、`T-ACCESS-173`、`T-ACCESS-174`、`T-ACCESS-175`、`T-ACCESS-176`、`T-ACCESS-179` 已完成并验收通过）。
+- **下一步**：推进 [T-ACCESS-178](../tasks/T-ACCESS-178.md)（删除路径回收序列合并，依赖的 `T-ACCESS-171` 已完成）；完成后进入 [T-ACCESS-177](../tasks/T-ACCESS-177.md)（阶段二联合回归验收、零残留核查与权威基线回写）。

@@ -3,7 +3,7 @@ doc_type: design
 title: AccessMesh 通用 IAM 架构重构方案
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-10（T-ACCESS-175 落地回写：§3/§5 清理步骤去掉内联条件孤儿回收，§6 预检管线正式拆四个内部组件类，§7 增落地状态——运行时、内联搬行、数据库不变量与互斥即时失效已落地，网关快照显式条件身份与前端双模式编辑器归 T-ACCESS-176）；此前 2026-12-09（新增 §9.3 角色权限只读查看面与「我的权限」自助页设计，承接 Q-101 方案定案：基础角色按 discoverable 开关公开且隐去 CEL 原文、授权页树外独立只读平铺区、我的权限绑定引擎层与三档条件状态；网关 ROLE:VIEW 映射对齐提前并入 T-ACCESS-174）；此前 2026-12-09（§3 落地口径回写：共享内核＋三执行器取代单入口混批执行器、读取来源与评估口径按入口固定、query-scopes 两步同读快照，T-ACCESS-173）；此前 2026-12-08（§6.1 预览请求口径订正：写明外层信封与内层请求的现状，T-ACCESS-174 改内层为预览专用请求记录且不返回 versionStale；同日 §4.1 角色全量缺失校准补集判定与 §4.2 single_assoc 收紧守卫，T-ACCESS-171、T-ACCESS-170；§6.2 预检管线分阶段抽离，T-ACCESS-175）；此前 2026-12-08（§4.1 落地口径：角色同步删除接入统一投影清理与取锁位置、单条 DELETE 有子拒绝，Q-095 角色版；§5.1 波及集取全部树后代与同步通道守卫边界写明，T-ACCESS-171）；此前 2026-12-07（§4.1/§5.1 落地口径：同步删除的取锁位置、授权回收共用授权事实门面方法、被删资源的 API 映射行随行软删、服务删除不清理 sync_metadata，T-ACCESS-171）；此前 2026-12-07（§6.2 落地口径回写：授权计划预检管线拆分与墓碑身份操作维度，T-ACCESS-171）；此前 2026-12-07（§4.1 落地口径回写：同步通道删除外部主体接入统一投影清理，Q-095，T-ACCESS-171）；此前 2026-12-07（§5.1 落地口径回写：统一资源删除入口与调用方、写入顺序、服务删除的依赖足迹清理，T-ACCESS-171）；此前 2026-12-07（§6.1 落地口径回写：授权版本表、list 同快照读取、条件递增先于预校验与全改权入口递增点；§4.1 目标侧授权的版本递增随授权事实门面同事务完成，T-ACCESS-171）；此前 2026-12-07（§4.1 补外部主体删除入口与调用方取锁要求，§4.3 澄清持 RESOURCE_ENTITY 锁后写低序表的前提；§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
+last_reviewed: 2026-12-10（T-ACCESS-179 落地回写：§7.1 规范化规则补「规范化文本与原表达式同构」的判定口径——同运算符逻辑链的结合方式不参与比较，其余每个字段都参与）；此前 2026-12-10（T-ACCESS-176 落地回写：§7 落地状态补全——网关准入快照显式条件身份与网关本地 CEL 求值、前端双模式编辑器均已落地，快照协议 schemaVersion=3；§3.4 准入候选携带编译结果；§9.2 双模式编辑标注已落地）；此前 2026-12-10（T-ACCESS-175 落地回写：§3/§5 清理步骤去掉内联条件孤儿回收，§6 预检管线正式拆四个内部组件类，§7 增落地状态——运行时、内联搬行、数据库不变量与互斥即时失效已落地，网关快照显式条件身份与前端双模式编辑器归 T-ACCESS-176）；此前 2026-12-09（新增 §9.3 角色权限只读查看面与「我的权限」自助页设计，承接 Q-101 方案定案：基础角色按 discoverable 开关公开且隐去 CEL 原文、授权页树外独立只读平铺区、我的权限绑定引擎层与三档条件状态；网关 ROLE:VIEW 映射对齐提前并入 T-ACCESS-174）；此前 2026-12-09（§3 落地口径回写：共享内核＋三执行器取代单入口混批执行器、读取来源与评估口径按入口固定、query-scopes 两步同读快照，T-ACCESS-173）；此前 2026-12-08（§6.1 预览请求口径订正：写明外层信封与内层请求的现状，T-ACCESS-174 改内层为预览专用请求记录且不返回 versionStale；同日 §4.1 角色全量缺失校准补集判定与 §4.2 single_assoc 收紧守卫，T-ACCESS-171、T-ACCESS-170；§6.2 预检管线分阶段抽离，T-ACCESS-175）；此前 2026-12-08（§4.1 落地口径：角色同步删除接入统一投影清理与取锁位置、单条 DELETE 有子拒绝，Q-095 角色版；§5.1 波及集取全部树后代与同步通道守卫边界写明，T-ACCESS-171）；此前 2026-12-07（§4.1/§5.1 落地口径：同步删除的取锁位置、授权回收共用授权事实门面方法、被删资源的 API 映射行随行软删、服务删除不清理 sync_metadata，T-ACCESS-171）；此前 2026-12-07（§6.2 落地口径回写：授权计划预检管线拆分与墓碑身份操作维度，T-ACCESS-171）；此前 2026-12-07（§4.1 落地口径回写：同步通道删除外部主体接入统一投影清理，Q-095，T-ACCESS-171）；此前 2026-12-07（§5.1 落地口径回写：统一资源删除入口与调用方、写入顺序、服务删除的依赖足迹清理，T-ACCESS-171）；此前 2026-12-07（§6.1 落地口径回写：授权版本表、list 同快照读取、条件递增先于预校验与全改权入口递增点；§4.1 目标侧授权的版本递增随授权事实门面同事务完成，T-ACCESS-171）；此前 2026-12-07（§4.1 补外部主体删除入口与调用方取锁要求，§4.3 澄清持 RESOURCE_ENTITY 锁后写低序表的前提；§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
 ---
 
 # AccessMesh 通用 IAM 架构重构方案
@@ -139,7 +139,7 @@ last_reviewed: 2026-12-10（T-ACCESS-175 落地回写：§3/§5 清理步骤去�
 - **包结构**：`engine.kernel` 承载共享内核（`EngineKernel` / `RunContext` 与六个组件）和各执行器共用的词汇类型；`engine.executor` 承载三个执行器及各自的强类型请求/结果；`engine.query` 只保留判定面薄门面 `QueryGate`。装配集中在 `EngineConfiguration`（内核一个 Bean，三个执行器各一个 Bean）。单入口混批执行器及其协议类型、混批校验矩阵整删，退役锁在 `QueryBoundaryArchitectureTest`。
 - **读取来源与评估口径在入口上固定**：`DecisionExecutor.check` 的授权行按「角色 × 操作 ID × 资源实体」分类型级与实例两个阶段精确查库（类型级阶段保留即短路，不执行实例阶段），主资源上下文的父权限判定同样取自该次请求的精确查库；`listAccessibleResources` 固定读 `ROLE_PERM_SNAPSHOT` 并完整评估（先条件、后权限互斥）；`listRawFacts` 只读取不评估，`ReadMode` 必须显式给出（唯一调用方 `checkCanGrant` 固定 `FRESH_DB`；本节原稿的「是否评条件/互斥」开关未落地——该调用方要的就是存储形态的原始行，保留开关只会把混批壳的可组合维度带回来）；`queryScopes` 的父权限判定与范围授权读取同一份授权清单，来源由请求的 `ReadMode` 指定。请求里没有可组合的「读哪里、评不评」开关。
 - **query-scopes 读取来源（2026-12-09 拍板）**：端点固定传 `ReadMode.CACHED_SNAPSHOT`，父权限判定与范围授权两步读同一份快照。撤权经事务提交后的缓存失效生效；广播丢失时存在最长一个快照 TTL（10s）的窗口，期间 `query-scopes` 仍返回范围而 `auth/check` 已返回拒绝。无角色与主资源权限判定未通过在执行器结果里分为 `NO_ROLE` / `NO_PERMISSION`，线格式上同为整体 `NO_PERMISSION` 加全 `DENIED` 分组；主体有角色但没有任何授权行时按主资源权限判定未通过处理。
-- **准入**：操作定义缺失的配置完整性校验（20071）先于 `NO_ROLE`；在线判定 `checkAdmission` 按当前环境评估本行条件，候选收集 `collectCandidates` 只核授权结构与条件规则可用性、完整保留条件身份；两者都不执行权限互斥与资源树闭包。条件求值经内核的 `ConditionEvaluator` 端口（现行实现为领域条件评估器），[§7.2](#s7-2-inline-condition) 的 CEL 可下推条件随 T-ACCESS-175 / T-ACCESS-176 落地，届时只替换该端口的实现 Bean。
+- **准入**：操作定义缺失的配置完整性校验（20071）先于 `NO_ROLE`；在线判定 `checkAdmission` 按当前环境评估本行条件，候选收集 `collectCandidates` 只核授权结构与条件规则可用性、完整保留条件身份；两者都不执行权限互斥与资源树闭包。条件求值经内核的 `ConditionEvaluator` 端口（实现为领域条件评估器，T-ACCESS-175 起求值走 `perm-common` 共享 CEL 运行时）；候选收集随结果携带带条件行的编译结果（T-ACCESS-176），供准入快照给出可下发属性并下发规范化文本，执行器不接触条件存储。
 - **缓存收口**：`EFFECTIVE_ROLES` / `ROLE_MUTEX_RULE` 由 `SubjectResolver` 消费，`CONDITION_RULES` 由 `PolicyEvaluator` 消费，`ROLE_PERM_SNAPSHOT` 由 `FactStore` 消费；引擎查询路径上的类型码批量解析经 `FactStore` 调用缓存批量入口，能力包内的单点类型解析仍由 `TypeResolutionService` 读写 `TYPE_VALUE` / `TYPE_CODE`。查询侧缓存读取入口（含 `ROLE_PERM_SNAPSHOT`）只允许 `engine.kernel` 调用（架构测试缓存入口锁），查询缓存与请求内去重不再散落在执行器之外。
 - **执行框架**：每次调用经 `EngineKernel.execute` 打开一个运行态——结构校验零权限 I/O、固定评估时刻、调用方上下文边界先于任何权限读取、单次预算与观测线——结束时无论成败都输出冲突证据、执行摘要日志与终态指标后释放；运行中的技术故障包装为 `QueryExecutionException`，不伪装成拒绝或半批结果。
 
@@ -296,7 +296,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 
 <a id="module-6-rule"></a>
 
-> **落地状态（2026-12-10，T-ACCESS-175）**：§7.1 的存储改造、`perm-common` 共享 CEL 运行时（`dev.cel:cel`，含 `cidrMatch`、长度/AST 节点数/正则程序大小上限、编译缓存、规范化与 SHA-256、部署级条件时区换算）与编译期静态分析；§7.2 的内联条件收归授权行（三列、五项 CHECK、两张唯一索引）与孤儿回收清除；§7.3 全部——均已落地。**未落地部分归 [T-ACCESS-176](../tasks/T-ACCESS-176.md)**：§7.1「前端双模式编辑」（当前前端为 CEL 文本框 + `permission-condition/check-expression` 实时校验）与 §7.2「网关准入快照显式条件身份」。过渡期快照字段集不变、带条件候选一律 `gatewayEvaluable=false`，网关不做本地条件求值、对带条件分支一律回源（[契约总册 §25.2](access-service-api-contract.md#operation-admission-protocol)）；快照协议已提版至 `schemaVersion = 2`，旧版网关遇到 2 即按配置故障阻断。部署顺序为先网关后 access-service，回滚顺序相反。
+> **落地状态（2026-12-10，T-ACCESS-175 / T-ACCESS-176 / T-ACCESS-179）**：§7.1 的存储改造、`perm-common` 共享 CEL 运行时（`dev.cel:cel`，含 `cidrMatch`、长度/AST 节点数/正则程序大小上限、编译缓存、规范化与 SHA-256、部署级条件时区换算；规范化同构判定按 §7.1 接受同运算符的冗余分组，T-ACCESS-179）、编译期静态分析与前端双模式编辑；§7.2 的内联条件收归授权行（三列、五项 CHECK、两张唯一索引）、孤儿回收清除与网关准入快照显式条件身份；§7.3 全部——均已落地。准入快照协议为 `schemaVersion = 3`：候选带显式条件身份，可下发条件由网关用同一份共享运行时本地求值，不可下发条件与上下文子行回源在线判定（[契约总册 §25.2](access-service-api-contract.md#operation-admission-protocol)）；网关兼容接收旧版 1、2，部署顺序为先网关后 access-service，回滚顺序相反。
 
 
 ### 7.1 Google CEL 条件引擎、存储与静态分层
@@ -306,7 +306,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 - **存储、API 与共享运行时**：
   - `permission_condition` 表将原 JSON 规则列替换为 `expression TEXT NOT NULL`（存规范化后的 CEL 表达式文本，不再保留旧 `{logic, items[]}` JSON）；移除条件写请求（含 `ApplyGrantPlanReq`）中的客户端 `gatewayEvaluable` 入参，该布尔值一律由服务端编译期 AST 静态分析得出。
   - 引入 Google CEL（`dev.cel:cel`）至 `perm-common`（供 `access-service` 与 `gateway` 共享同一编译/求值引擎与纯字节级 `cidrMatch(ip, cidrList)` 自定义函数，畸形 `clientIp` 严格 fail-closed）；网关与服务端均配置表达式最大长度（如 4,096 字符）、最大 AST 节点数限制、正则程序大小限制及编译结果本地缓存，防止表达式复杂度 DoS。
-  - **CEL 规范化规则**：保存前经 CEL 解析器校验语法、限制返回类型为 `bool`，并由统一格式化函数对表达式做规范化（去除首尾与多余空白、统一换行与标准字面量形态）后再落库及计算 SHA-256 哈希，确保前后端与网关语义唯一。
+  - **CEL 规范化规则**：保存前经 CEL 解析器校验语法、限制返回类型为 `bool`，并由统一格式化函数对表达式做规范化（去除首尾与多余空白、统一换行与标准字面量形态）后再落库及计算 SHA-256 哈希，确保前后端与网关语义唯一。规范化文本须与原表达式同构：在内存中直接递归比较语法树与对应节点的引用表，不看节点编号，同运算符的 `&&`、`||` 链只看操作数序列（`a && (b && c)` 与 `a && b && c` 是同一个条件），其余每个字段都参与比较，不同构即拒绝保存（T-ACCESS-179）。
 - **评估上下文变量与部署级单一条件时区**：
   - 请求环境（网关与服务端共有）：`request.ip`（String）、`request.date`（String `YYYY-MM-DD`）、`request.time`（String `HH:mm`）、`request.hour`（int）、`request.dayOfWeek`（int `1..7`）；日期/时间变量按**部署级单一时区配置**（`access.condition.timezone`，不做多租户时区）由 UTC `Instant` 换算得出。
   - 主体属性（仅服务端）：`subject.userId`、`subject.typeCode`、`subject.externalId`、`subject.attrs`（Map）。
@@ -315,7 +315,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
   - 仅引用 `request.*` → 自动置 `gateway_evaluable = true`（可下发 Gateway 本地重评）；
   - 引用任意 `subject.*` 或 `resource.*` → 自动置 `gateway_evaluable = false`（网关标不可本地求值，走回源/业务最终检查）；
   - 语法错误、未声明变量、超复杂度上限或返回类型非 `bool` → 写入直接拒绝（`CONDITION_RULES_INVALID` 20031）；实时校验接口 `permission-condition/check-expression` 对同一原因返回 `valid=false` 加 `reason`，不落库（[契约总册 §15.1](access-service-api-contract.md#contract-section-15-1)）。
-- **前端双模式编辑**：基础模式保留可视化表单（日期、时间、星期、IP 白/黑名单）自动生成 CEL；高级模式提供带变量提示的表达式输入框与后端实时语法/下推属性校验接口。
+- **前端双模式编辑**：基础模式保留可视化表单（日期、时间、星期、IP 白/黑名单）自动生成 CEL；高级模式提供带变量提示的表达式输入框与后端实时语法/下推属性校验接口。落地形态为共享组件 `ReCelConditionEditor`（权限条件页表单与授权弹窗内联条件区共用，T-ACCESS-176）：基础模式的条件项用同一个逻辑（全部满足／任一满足）连接，生成文本与服务端规范化文本同形，保存后能原样解析回表单（互转逻辑在 `@/utils/cel-basic-rules`）；落不进基础模型的表达式留在高级模式按文本编辑；高级模式经 `check-expression` 实时校验并显示服务端派生的可下发属性。旧 JSON 规则编辑器已删除。
 
 ### 7.2 内联条件收归授权行与网关快照显式条件身份
 
@@ -333,8 +333,8 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
     - `uk_role_resource_permission_manual_direct`（`MANUAL` 直接授权）：维持忽略条件列语义（同一角色 + 资源/范围 + 操作 + 父权限至多一条有效 `MANUAL` 行，公共/内联条件为其可变属性）；
     - `uk_role_resource_permission`（含 `AUTO_DEP`）：纳入 `(..., COALESCE(condition_id, 0), COALESCE(inline_condition_hash, ''))`，公共模板按 `condition_id` 去重，内联条件按规范化 `inline_condition_hash` 直传并去重；授权行软删时内联条件随行消亡。
 - **网关准入快照显式条件身份（阻断 `conditionId=null` 误放行）**：
-  - `InterfaceAdmissionSnapshotResp.OperationCandidateEntry` 增加显式 `conditionKind`（`UNCONDITIONAL` / `MANAGED` / `INLINE` / `CONTEXT_DEFERRED`）、`inlineConditionHash` 与 `conditionExpression`（CEL 文本）；
-  - 组装器对 `fact.hasCondition()`（公共条件或内联条件任一非空）均不得输出 `UNCONDITIONAL`；`InterfaceAdmissionMatcher` 严格按 `conditionKind` 分流，**禁止再用 `conditionId == null` 判定无条件放行**；`MANAGED`/`INLINE` 且 `conditionExpression` 为空（`gatewayEvaluable = false`）时一律走 `FALLBACK` 回源。
+  - `InterfaceAdmissionSnapshotResp.OperationCandidateEntry` 增加显式 `conditionKind`（`UNCONDITIONAL` / `MANAGED` / `INLINE` / `CONTEXT_DEFERRED`）与 `conditionExpression`（CEL 文本），快照顶层单源携带部署级条件时区 `conditionTimeZone`（不在线格式冗余下发网关不消费的 `inlineConditionHash`，同要求同类别的不可下发内联条件合并为一条回源占位）；
+  - 组装器对 `fact.hasCondition()`（公共条件或内联条件任一非空）均不得输出 `UNCONDITIONAL`；`InterfaceAdmissionMatcher` 严格按 `conditionKind` 分流，**禁止再用 `conditionId == null` 判定无条件放行**；`MANAGED`/`INLINE` 且 `conditionExpression` 为空（`gatewayEvaluable = false`）时一律走 `FALLBACK` 回源；带条件文本的用共享 CEL 运行时在网关本地求值（`request.ip` 取网关观测的客户端地址，时间类变量按快照单源下发的 `conditionTimeZone` 换算，缺失或非法按配置故障 503），本地未通过不构成通过分支。快照协议 `schemaVersion = 3`，网关兼容接收旧版 1、2（按过渡口径回源）。
 
 ### 7.3 互斥冲突即时失效
 
@@ -428,7 +428,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 <a id="s9-2-frontend-grant"></a>
 
 - **有效权限与来源链收归后端**：增强 `preview-grant-plan` 接口，统一返回草稿提交后的最终有效操作集合（含操作 DAG 传递闭包、资源树继承与 `AUTO_DEP` 推导）及来源链，并**保留现有 `maxItems`/`truncated` 响应预算保护**防止超大载荷；前端彻底删除 `source-chain.ts` 及全部 `BigInt` 位运算复刻代码。
-- **前端组件与交互重构**：拆解 `GrantDialog.vue` 为独立职责子组件；用标准 `AbortController` 替代 `hook.ts` 手工序号锁；草稿写 `sessionStorage` 改为防抖写入（`debounce 300ms`）；条件编辑提供 CEL 基础表单 + 高级表达式双模式；清理独立文件管理页与旧租户审计页面（保留平台审计页面）。
+- **前端组件与交互重构**：拆解 `GrantDialog.vue` 为独立职责子组件；用标准 `AbortController` 替代 `hook.ts` 手工序号锁；草稿写 `sessionStorage` 改为防抖写入（`debounce 300ms`）；条件编辑提供 CEL 基础表单 + 高级表达式双模式（已随 T-ACCESS-176 落地，见 §7.1；本条其余项仍归阶段四）；清理独立文件管理页与旧租户审计页面（保留平台审计页面）。
 
 ### 9.3 角色权限只读查看面与「我的权限」自助页
 

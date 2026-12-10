@@ -117,7 +117,8 @@ public final class AccessCacheCatalog {
             .build();
 
     /**
-     * 条件规则缓存（条件求值链路——公共条件表达式；T-ACCESS-175 过渡期带条件候选回源在线判定，不下发规则文本）
+     * 条件规则缓存（条件求值链路与准入快照投影——公共条件表达式；只引用 request.* 的条件下发网关本地求值，
+     * 其余带条件候选由网关回源在线判定）
      * <p>
      * Key: conditionId
      * Value: {@link PermissionConditionDomainService.ConditionRule} 启用中的公共条件表达式及其可下发属性

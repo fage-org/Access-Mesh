@@ -16,7 +16,7 @@ class InterfaceSnapshotLoadRegistryTest {
 
     @Test
     void shouldStartFreshLoadWhenDownstreamRetriesAfterTerminalSignal() {
-        InterfaceAdmissionSnapshotResp snapshot = new InterfaceAdmissionSnapshotResp(1, 1L, null, "svc", null, null, 0L, List.of(), List.of(), "OPERATION_ADMISSION", true);
+        InterfaceAdmissionSnapshotResp snapshot = new InterfaceAdmissionSnapshotResp(1, 1L, null, "svc", null, null, 0L, List.of(), List.of(), "OPERATION_ADMISSION", true, null);
         AtomicInteger calls = new AtomicInteger();
         Supplier<Mono<InterfaceAdmissionSnapshotResp>> loader = () -> {
             if (calls.incrementAndGet() == 1) {

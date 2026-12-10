@@ -50,7 +50,9 @@ import java.util.stream.Collectors;
  *       {@code subject.attrs} / {@code resource.attrs} 的键，用来表达「属性存在 / 不存在」），会展开成集合遍历的
  *       exists/all/map/filter 不开放；bytes 字面量不支持（条件变量只有字符串、整数与属性映射，没有 bytes 的取值面）。</li>
  *   <li>规范化：按语法树重新输出规范文本（去多余空白与括号、统一引号与数值字面量形态），语义等价由
- *       「规范化文本再编译后语法树结构一致」兜底，不一致则拒绝。CEL 自带反解析器输出字符串字面量不做转义
+ *       「规范化文本再编译后与原表达式同构」兜底，不同构则拒绝——比较不看节点编号，同运算符的
+ *       {@code &&}、{@code ||} 链只看操作数序列（{@code a && (b && c)} 与 {@code a && b && c} 同形），
+ *       其余每个字段都参与比较。CEL 自带反解析器输出字符串字面量不做转义
  *       （{@code "a\b"} 再解析会变成退格符），这里按遍历顺序对位重新转义。</li>
  *   <li>静态分析：引用的变量全名集合；只引用 {@code request.*} 的条件标记为可下发
  *       （{@code gatewayEvaluable}），网关无需服务端上下文即可本地求值。</li>
@@ -257,7 +259,10 @@ public final class CelConditionRuntime {
         return normalized;
     }
 
-    /** 规范化文本必须与原表达式同构：再编译后语法树结构一致，否则拒绝（不得存下语义走样的文本）。 */
+    /**
+     * 规范化文本必须与原表达式同构：再编译后语法树结构与节点引用一致，否则拒绝（不得存下语义走样的文本）。
+     * 同构比较见 {@link CelAstIsomorphism}；任一侧含无法比较的节点时按不同构处理。
+     */
     private CelAbstractSyntaxTree compileNormalized(String normalized, CelAbstractSyntaxTree original) {
         int normalizedLength = normalized.codePointCount(0, normalized.length());
         if (normalizedLength > options.maxExpressionLength()) {
@@ -270,8 +275,7 @@ public final class CelConditionRuntime {
                 throw notNormalizable(normalized);
             }
             CelAbstractSyntaxTree normalizedAst = again.getAst();
-            if (!normalizedAst.getExpr().equals(original.getExpr())
-                || !normalizedAst.getReferenceMap().keySet().equals(original.getReferenceMap().keySet())) {
+            if (!CelAstIsomorphism.isomorphic(normalizedAst, original)) {
                 throw notNormalizable(normalized);
             }
             return normalizedAst;

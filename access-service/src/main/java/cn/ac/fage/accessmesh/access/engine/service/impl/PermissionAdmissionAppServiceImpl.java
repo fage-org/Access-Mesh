@@ -183,7 +183,7 @@ public class PermissionAdmissionAppServiceImpl implements PermissionAdmissionApp
         }
         AdmissionCandidatesResult result = admissions.collectCandidates(
             new AdmissionCandidatesRequest(tenantId, new User(userId), requirements));
-        return snapshotAssembler.projectCandidates(tenantId, result.candidates());
+        return snapshotAssembler.projectCandidates(result.candidates(), result.conditions());
     }
 
     /** 空路由快照（未登记/停用服务）：无参与授权的路由，网关本地恒无命中→DENY。 */

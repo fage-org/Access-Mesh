@@ -45,11 +45,12 @@ public interface PermissionAdmissionAppService {
     /**
      * 构建操作准入快照。
      * <p>
-     * 服务须已登记、启用且为 OPERATION_ADMISSION 模式（否则配置故障 20071）。构建期
-     * 自一致校验：事务内先读配置代次→构建路由与候选→复读代次，变更即废弃重建
+     * 服务未登记或停用时返回空路由快照（该服务无参与授权的路由），引用损坏才是配置故障 20071。
+     * 构建期自一致校验：事务内先读配置代次→构建路由与候选→复读代次，变更即废弃重建
      * （有限重试，仍不一致按技术故障失败关闭）。routes[] 不按主体权限裁剪；
-     * operationCandidates[] 按 type-operation＋条件身份＋候选类别归并，条件候选在
-     * gateway_evaluable=true 且四类型白名单内时内联规则原文。
+     * operationCandidates[] 按 type-operation＋条件身份＋候选类别归并，每个候选以显式
+     * {@code conditionKind} 携带条件身份；条件文本只在表达式只引用 {@code request.*} 时下发，
+     * 网关据此本地求值，其余带条件候选由网关回源在线判定。
      * </p>
      */
     InterfaceAdmissionSnapshotResp interfaceAdmissionSnapshot(Long tenantId, InterfaceAdmissionSnapshotReq req);

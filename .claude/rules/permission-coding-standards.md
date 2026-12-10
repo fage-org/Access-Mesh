@@ -440,17 +440,19 @@ new RolePermEntry(p.getId(), p.getAbstractRoleId(), ...)
 
 ## 14. Condition 条件评估
 
-**MUST** 经内核 `PolicyEvaluator` 评估条件（T-ACCESS-175：条件是 CEL 表达式，公共条件模板与授权行内联条件同一语法）。每段行集到手后先预载再求值：`preload` / `preloadAll` / `preloadByIds` 按条件 ID 并集一次装载，随后段内 `evaluate*` 零 IO。条件会话由内核每次执行打开一个；执行器不得自开会话或接触条件存储。
+**MUST** 经内核 `PolicyEvaluator` 评估条件（T-ACCESS-175：条件是 CEL 表达式，公共条件模板与授权行内联条件同一语法）。每段行集到手后先预载再求值：`preload` / `preloadAll` / `preloadByIds` 按条件 ID 并集一次装载，随后段内 `evaluate*` 零 IO。条件会话由内核每次执行打开一个；执行器不得自开会话或接触条件存储。准入快照要下发条件文本时取编译结果而不重新编译：`AdmissionExecutor.collectCandidates` 经内核 `PolicyEvaluator.compiledCondition(fact)` 取（内部走条件会话的 `compiledRule` / `compiledInline`——公共条件必须已预载，未预载即抛错；不可用或编译失败的行返回 null，快照按不可下发处理），`InterfaceAdmissionSnapshotAssembler` 只消费候选结果里的编译结果，不自编译、不读条件表（T-ACCESS-176）。
 
 ```java
 // ✅ 正确：预载一次，段内求值零 IO
 policy.preload(rawFacts);
 PolicyEvaluator.Verdict verdict = policy.evaluate(rawFacts, accessed);
+CompiledCelCondition compiled = policy.compiledCondition(fact);        // 准入候选收集：编译结果随候选结果交给装配器
 
 // ❌ 禁止
 permissionConditionMapper.selectValidByIds(tenantId, ids);   // 判定链路直查条件表
 conditionDomainService.openBatchEvaluator(tenantId);         // 执行器自开会话，破坏请求级读令牌共享
 CelConditionRuntime.create(CelRuntimeOptions.defaults());    // 自建运行时：编译缓存与变量声明集必须全局一份
+cel.compile(fact.getInlineCondition());                      // 执行器/装配器自编译：绕过请求级编译结果与预载约束
 ```
 
 ## 15. MyBatis-Flex TableDef 使用（全模块）

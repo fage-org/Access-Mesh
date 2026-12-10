@@ -3,7 +3,7 @@ doc_type: design
 title: Gateway 服务设计
 status: adopted
 domain: gateway
-last_reviewed: 2026-12-10（T-ACCESS-175：本地判定序过渡期——带条件候选一律回源、无条件分支判据须同时看 gatewayEvaluable，部署与回滚顺序（不得单独回滚 gateway）；删除 JSON 规则本地求值与 `ConditionEvalUtils`/`GatewayPushableRules`；主动失效补互斥规则变更的 tenantWide 形态）；此前 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需回源，会话校验凭据代次）；此前 2026-12-06（T-ACCESS-165：公告自服务两端点随通知能力移出匿名白名单）；此前 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
+last_reviewed: 2026-12-10（T-ACCESS-176：快照协议提版至 schemaVersion 3、候选带显式条件身份、条件时区由快照单源下发，网关用共享 CEL 运行时本地求值可下发条件与本地判定四态计数，旧版快照 1、2 兼容接收）；此前 2026-12-10（T-ACCESS-175：本地判定序过渡期——带条件候选一律回源、无条件分支判据须同时看 gatewayEvaluable，部署与回滚顺序（不得单独回滚 gateway）；删除 JSON 规则本地求值与 `ConditionEvalUtils`/`GatewayPushableRules`；主动失效补互斥规则变更的 tenantWide 形态）；此前 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需回源，会话校验凭据代次）；此前 2026-12-06（T-ACCESS-165：公告自服务两端点随通知能力移出匿名白名单）；此前 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
 ---
 
 # Gateway 服务设计
@@ -49,8 +49,8 @@ last_reviewed: 2026-12-10（T-ACCESS-175：本地判定序过渡期——带条�
 
 - **清洗（`HeaderCleanFilter`，order -90）**：`gateway.header.clean` 列表加入 `X-Forwarded-For` / `X-Real-IP`，外部传入一律删除；另扩列 `X-Forwarded-Host/Port/Proto/Prefix` 与 `Forwarded`（RFC 7239）——同属外部可伪造转发声明，当前三服务零消费，配合下条启动护栏防未来任一服务消费转发声明时伪造面复活（注意：清洗对 `forward-headers-strategy=framework` 场景**不生效**——Spring 的 ForwardedHeaderTransformer 在全部过滤器之前消费转发头，须靠护栏拒绝）。匹配按 HTTP 头名大小写不敏感（RFC 7230），小写变体（`x-forwarded-for`）一并清除——变体缝隙曾对整个清洗列表有效（含 clean 列表既有全部内部头）。
 - **forward-headers-strategy 启动护栏（`ForwardHeadersStrategyGuard`，codex 外评 P1 处置 2026-09-10）**：`server.forward-headers-strategy=framework` 时 Spring Boot（ReactiveWebServerFactoryAutoConfiguration 条件注册）会启用 ForwardedHeaderTransformer，其在 `HttpWebHandlerAdapter.handle` 首指令（全部 WebFilter 之前）把外部 `X-Forwarded-For` 解析进 `request.getRemoteAddress()` 并删除转发头——清洗来不及参与，`resolveClientIp` 直用 remoteAddr 与 XFF 重建消费的都是伪造 IP（spring-web 6.1.5 + spring-boot 3.2.4 字节码实证）。护栏启动校验：`framework`/`native` 一律拒绝启动（native 在 WebFlux 下无 transformer 不污染，同拒防语义混淆），允许缺省/`none`（Spring Boot 默认）；回归锁钉五分支（缺省/none/NONE 放行，framework/FRAMEWORK/native 拒启）。
-- **重建（单一可信来源）**：HeaderCleanFilter 清洗后以 Gateway 自身观测的 `remoteAddr` 重建 `X-Forwarded-For: <remoteAddr>`。Gateway 5 在未启用 trusted-proxies 时还会在出站阶段删除转发头，因此 `ClientIpHeadersFilter` 在框架头过滤链末位再次仅按 socket 对端重建单值 XFF；不读取客户端转发声明，也不启用代理信任。access-service 门禁条件评估（`ConditionEnvironment` 的 `clientIp`，T-ACCESS-175 取代旧 `PermEvalContext`）、失败留痕日志（HttpRequestUtils）消费该值，网关回源在线准入判定（及 T-ACCESS-176 后的本地 CEL 求值）直接使用 remoteAddr。remoteAddr 不可得时移除 XFF（下游按自身 remoteAddr 兜底）；其他转发声明保持清除。`GatewayApplicationConfigTest` 驱动实际装配的完整出站头过滤链，覆盖伪造多值头及无对端地址两种形态。
-- **网关自身提取客户端 IP 直用 remoteAddr**（`PermissionFilter.resolveClientIp`）：不读任何请求头——即使清洗配置被误删，网关侧传给在线准入（及后续本地 CEL 求值）的 `clientIp` 也不采信可伪造头；下游消费重建 XFF（值同为该观测值）。
+- **重建（单一可信来源）**：HeaderCleanFilter 清洗后以 Gateway 自身观测的 `remoteAddr` 重建 `X-Forwarded-For: <remoteAddr>`。Gateway 5 在未启用 trusted-proxies 时还会在出站阶段删除转发头，因此 `ClientIpHeadersFilter` 在框架头过滤链末位再次仅按 socket 对端重建单值 XFF；不读取客户端转发声明，也不启用代理信任。access-service 门禁条件评估（`ConditionEnvironment` 的 `clientIp`，T-ACCESS-175 取代旧 `PermEvalContext`）、失败留痕日志（HttpRequestUtils）消费该值，网关回源在线准入判定与本地 CEL 求值（T-ACCESS-176）直接使用 remoteAddr。remoteAddr 不可得时移除 XFF（下游按自身 remoteAddr 兜底）；其他转发声明保持清除。`GatewayApplicationConfigTest` 驱动实际装配的完整出站头过滤链，覆盖伪造多值头及无对端地址两种形态。
+- **网关自身提取客户端 IP 直用 remoteAddr**（`PermissionFilter.resolveClientIp`）：不读任何请求头——即使清洗配置被误删，网关侧传给在线准入与本地 CEL 求值的 `clientIp` 也不采信可伪造头；下游消费重建 XFF（值同为该观测值）。
 - **实现约束（存量缺陷修复）**：清洗必须走 `headers(h -> h.remove(...))` 显式删除，**禁止**「构建干净头副本再 `putAll`」——`ServerHttpRequest.Builder#headers` 的 consumer 收到的是原请求头的可写视图，`putAll` 为叠加语义，清洗项不会被移除（归并起旧实现即因此从未真正删除过头，仅靠下游注入 filter 的 set 覆盖兜底；T-GW-008 实测修正并以回归锁钉住）。重建用 `set`（替换）——清洗配置误删时外部任意 XFF 值/多值也被覆盖为单值观测值。
 - **部署前提（多层 LB / nginx / CDN 拓扑）**：Gateway 观测到的是**代理出口 IP**，按真实客户端 IP 的黑白名单在此类拓扑下不工作（所有客户端同呈一个代理 IP）。要么接受白名单只配到代理出口段（粒度变粗），要么把 IP 过滤上移到能看见真实客户端 IP 的最外层可信设施（nginx/WAF）；如需 Gateway 层精确采信真实客户端 IP，须重新评估已弃的 trusted-proxies 方向（另立项）。详见 `.claude/rules/security-standards.md` §7 与 `access-service-rebuild-runbook.md`。
 
@@ -95,15 +95,24 @@ last_reviewed: 2026-12-10（T-ACCESS-175：本地判定序过渡期——带条�
 
 固定顺序：**校验模式/版本/时效 → 完整路由匹配与歧义检测 → 取得唯一要求 → 评该要求的条件分支**（契约 §25.2）：
 
-1. 校验：`schemaVersion` 已知、`authorizationStage=OPERATION_ADMISSION`、`expiresAt` 未过期、服务编码匹配——任一失败 `CONFIG_FAULT`（终端 503，不 stale-allow、不回落旧链）。
+1. 校验：`schemaVersion` 已知、`authorizationStage=OPERATION_ADMISSION`、`expiresAt` 未过期、服务编码匹配，且当前协议（`schemaVersion >= 3`）携带有效 `conditionTimeZone`——任一失败 `CONFIG_FAULT`（终端 503，不 stale-allow、不回落旧链）。
 2. 路由：从 `routes[]` 取全部 `httpMethod`＋Ant 路径匹配命中——无命中 `DENY`（未注册拒绝，ALL 不放行未注册，N15）；命中要求去重后多于一个 → `CONFIG_FAULT`（20070 等价本地检测，N14）。
-3. 候选分支（该要求的 `operationCandidates[]`，OR 语义；**T-ACCESS-175 过渡期形态**）：
-   - 无条件主授权候选（`conditionId=null` **且 `gatewayEvaluable=true`** 且非 `CONTEXT_DEFERRED`）→ `ALLOW`（MAY_ENTER，业务层做最终检查）。
-   - 带条件的候选（公共条件 `conditionId` 非 null；或授权行内联条件——其 `conditionId` 同样为 null，但服务端置 `gatewayEvaluable=false`）
-     与 `CONTEXT_DEFERRED`（恒不可本地评估）→ 标记回源，继续遍历。**网关不在本地求值任何条件**。
+3. 候选分支（该要求的 `operationCandidates[]`，OR 语义；**按快照协议版本分流，T-ACCESS-176**）：
+   - 候选类别为 `CONTEXT_DEFERRED` → 标记回源，继续遍历（仅上下文子行提供的候选恒不可本地评估，父运行时判定归在线/业务；
+     即便其条件身份字段误标成无条件、或带有可下发文本，也不在本地求值）。
+   - 当前协议（`schemaVersion = 3`）严格按显式 `conditionKind` 分流，**不以 `conditionId` 是否为空判定无条件**：
+     - `UNCONDITIONAL`（候选类别为 `ALL` / `INSTANCE`）→ `ALLOW`（MAY_ENTER，业务层做最终检查）；候选类别缺失或未知 → 标记回源。
+     - `MANAGED` / `INLINE` 带 `conditionExpression` → 用 `perm-common` 共享 CEL 运行时在本地求值：通过 → `ALLOW`；
+       未通过（含求值失败——畸形地址、变量未绑定、求值异常，一律按不通过处理）→ 本分支不成立，继续遍历；
+       不带文本（引用主体或资源变量，不可下发）→ 标记回源。
+     - `CONTEXT_DEFERRED` → 标记回源；`conditionKind` 缺失或未知 → `CONFIG_FAULT`。
+   - 旧版快照（`schemaVersion` 1、2，没有条件身份与 `conditionTimeZone` 字段）按过渡口径识别：`conditionId` 为空且 `gatewayEvaluable=true`
+     且候选类别为 `ALL` / `INSTANCE` 的分支是无条件分支，其余带条件候选一律回源。
 4. 遍历结束：无通过分支但有回源标记 → `FALLBACK`（调 `/api/access/auth/interface-admission` 在线判定，context 仅承载 `clientIp`，MAY_ENTER 放行 / DENY 403 / 错误信封 503）；否则 `DENY`（403 正常准入拒绝）。
 
-> **过渡期说明（T-ACCESS-175）**：服务端已把条件切到 CEL，快照协议提版至 **`schemaVersion = 2`**（`CURRENT_SCHEMA_VERSION = 2`，新版网关同时接受 1 与 2 以兼容「先网关后 access-service」的平滑升级）；`conditionRules` 恒 null、带条件候选一律 `gatewayEvaluable=false`，网关不再本地求值条件（原 JSON 规则求值与 `ConditionEvalUtils`/`GatewayPushableRules` 已删除）。无条件分支判据必须同时看 `gatewayEvaluable`：内联条件候选的 `conditionId` 同样为 null，只看 `conditionId` 会把带内联条件的授权当无条件放行（回归锁 `InterfaceAdmissionMatcherTest`）。显式条件身份（`conditionKind`/`inlineConditionHash`/`conditionExpression`）与网关共享 CEL 求值器归 T-ACCESS-176。**版本偏斜运行时兜底**：仍保持「先网关后 access-service，回滚顺序相反」的部署顺序；即使顺序错配或误单独回滚网关，旧版网关（仅认 `schemaVersion = 1`）遇到新版 `schemaVersion = 2` 快照也会立即按 `CONFIG_FAULT` 返回 503，不再静默放行内联条件（见[部署手册](../../ops/deployment.md) §6）。`PermissionFilter` 提取 `clientIp` 的口径不变（直用 Gateway 自身观测的 `remoteAddr`，单一可信来源，T-GW-008）。
+> **协议版本与条件求值（T-ACCESS-176）**：快照协议为 **`schemaVersion = 3`**（`InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION`），每个候选带显式条件身份——`conditionKind`（`UNCONDITIONAL` / `MANAGED` / `INLINE` / `CONTEXT_DEFERRED`）与 `conditionExpression`（仅当表达式只引用 `request.*` 时下发的规范化 CEL 文本；旧 `conditionRules` 字段已随协议删除）；顶层 `conditionTimeZone` 由 access-service 单源下发部署级条件时区。网关与 access-service 消费同一份 `perm-common` CEL 运行时（编译、规范化、求值与 `cidrMatch`）：`request.ip` 取网关自身观测的 `remoteAddr`（单一可信来源，T-GW-008），`request.date` / `request.time` / `request.hour` / `request.dayOfWeek` 按快照单源下发的 `conditionTimeZone` 由判定时钟换算——网关不另设 `access.condition.timezone`，消除两侧配置漂移；v3 快照缺时区或时区非法立即 `CONFIG_FAULT` 返回 503。条件文本无法编译（传输损坏、超长度或节点数上限）按不可本地评估转回源，不猜结论。回归锁：`InterfaceAdmissionMatcherTest`（含「`conditionId` 为空的内联条件不放行」「v3 缺失/非法条件时区 503」「上下文子行候选恒回源」「旧版快照按过渡口径识别」）与 `PermissionFilterTest.LocalConditionEvaluation`。
+>
+> **版本偏斜兜底**：新版网关同时接受 `schemaVersion` 1、2、3——「先网关后 access-service」的升级顺序下，access-service 升级前产出的仍是旧版快照；回滚 access-service 后快照回到旧版，新版网关仍可读。未知版本立即 `CONFIG_FAULT` 返回 503；仍保持「先网关后 access-service，回滚顺序相反」的部署顺序——旧版网关（只认到 2）遇到 3 同样立即 `CONFIG_FAULT` 返回 503，不会把带内联条件的授权当无条件放行（见[部署手册](../../ops/deployment.md) §6）。`PermissionFilter` 提取 `clientIp` 的口径不变（直用 Gateway 自身观测的 `remoteAddr`，单一可信来源，T-GW-008）。
 
 > **候选独立保留（沿 P1-② 语义）**：服务端投影按「type-operation＋条件身份＋候选类别」归并，无条件与各条件分支独立成条——一条分支评估失败不覆盖另一条已成立来源，配合 Matcher OR 语义保证"任一通过分支即 MAY_ENTER"。
 
@@ -165,7 +174,7 @@ Gateway 启动后订阅 Redis topic `perm:invalidate`。access-service 写路径
 
 Gateway 通过 Micrometer 暴露 Prometheus 指标。依赖 `spring-boot-starter-actuator` + `micrometer-registry-prometheus`。
 
-> **Redis 往返与在线回源占比（T-ACCESS-154 核查拍板，2026-11-17）**：不立专项测量任务。观测面已具备——会话类路径（Cookie 适配后与原生 Bearer 同链）每请求约 2~3 次 Redis 往返（会话键校验、token-session 读、门禁单键 GET），OAuth2/M2M 透传网关侧 0 次；在线回源仅快照未命中时发生（5s 全链路硬截止），占比由 `cache.l1.hits/misses`（catalog=`gw:interface-admission-snapshot`）、`gateway.perm.unreachable`、`gateway.perm.fallback` 直接观测，需要数据时从管理端口 Prometheus 取，零开发。
+> **Redis 往返与在线回源占比（T-ACCESS-154 核查拍板，2026-11-17）**：不立专项测量任务。观测面已具备——会话类路径（Cookie 适配后与原生 Bearer 同链）每请求约 2~3 次 Redis 往返（会话键校验、token-session 读、门禁单键 GET），OAuth2/M2M 透传网关侧 0 次；快照回源仅未命中时发生（5s 全链路硬截止），占比由 `cache.l1.hits/misses`（catalog=`gw:interface-admission-snapshot`）、`gateway.perm.unreachable`、`gateway.perm.fallback` 直接观测；准入在线回源的占比看 `gateway.perm.local-decision{decision=FALLBACK}`（T-ACCESS-176：可下发条件已在网关本地求值，只有不可下发的条件分支才回源），需要数据时从管理端口 Prometheus 取，零开发。
 
 **端点暴露（T-GW-007 收口）**：`health/info/prometheus/metrics` 全部仅经**独立管理端口**提供——`management.server.port`（默认 8081，`GATEWAY_MANAGEMENT_PORT` 可覆盖）+ `management.server.address`（默认 127.0.0.1 仅同机可达，`GATEWAY_MANAGEMENT_ADDRESS` 可放开）。注意：端口类变量**不支持空串禁用**——空串经 Binder 绑定为 null（等于未配置），管理端口回退主端口；此时默认 address 仍在会触发 Boot 同端口地址校验启动失败（fail-fast），仅端口与地址同时清空才真正回退为「actuator 主端口匿名可达」。主端口 8080 **不提供任何 `/actuator/**` 端点**（白名单同步移除，主端口 `/actuator/*` 经网关全局异常处理保留 404 状态码返回）；存活/就绪探针与 Prometheus 抓取一律访问管理端口。注意 Nacos 远端 `gateway.yml` 优先级高于本地 application.yml，远端覆盖需保持一致的收敛口径。
 
@@ -177,6 +186,7 @@ Gateway 通过 Micrometer 暴露 Prometheus 指标。依赖 `spring-boot-starter
 | `gateway.perm.unreachable` | `source=interface_admission` | 在线准入回源不可达计数（T-ACCESS-059 起） |
 | `gateway.perm.fallback` | `mode=closed, reason=denied` | fail-closed 拒绝次数 |
 | `gateway.perm.fallback` | `mode=closed, reason=deadline_exceeded` | 快照加载超 5 秒硬截止次数 |
+| `gateway.perm.local-decision` | `decision=ALLOW｜FALLBACK｜DENY｜CONFIG_FAULT` | 网关本地判定四态分布（T-ACCESS-176）：可下发条件本地求值得出的 ALLOW / DENY 不经过在线回源，与 FALLBACK 的占比即本地求值的收益 |
 
 > 所有 `gateway.perm.fallback` counter 统一使用 `{mode, reason}` 标签集。原 `mode=open`/`mode=stale` 系列指标随 fail-mode 删除一并移除。
 

@@ -18,6 +18,7 @@ import cn.ac.fage.accessmesh.access.engine.kernel.RunContext;
 import cn.ac.fage.accessmesh.access.engine.kernel.RunContext.AuthorizationStage;
 import cn.ac.fage.accessmesh.access.engine.kernel.Stage;
 import cn.ac.fage.accessmesh.access.engine.kernel.TypeOperation;
+import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -98,18 +99,28 @@ public final class AdmissionExecutor {
             Map<TypeOperation, Clause> clauses = requirementClauses(run, request.requirements());
             if (run.roles().isEmpty()) {
                 run.stage(SelectionKind.OPERATION_ADMISSION, Stage.ADMISSION_CANDIDATES, StageOutcome.SKIPPED_NO_ROLE);
-                return new AdmissionCandidatesResult(run.executionId(), run.evaluatedAt(), Map.of());
+                return new AdmissionCandidatesResult(run.executionId(), run.evaluatedAt(), Map.of(), Map.of());
             }
             Map<TypeOperation, List<GrantFact>> selected = select(run, clauses);
             PolicyEvaluator policies = run.policies();
             // 全部准入要求的条件 ID 合并一次预载，避免按路由要求循环 N+1 读缓存/查库
             policies.preloadAll(selected.values());
             Map<TypeOperation, List<GrantFact>> candidates = new LinkedHashMap<>();
-            selected.forEach((requirement, raw) ->
-                candidates.put(requirement, policies.evaluateAdmission(raw, false,
-                    new ResourceContext(requirement.resourceTypeCode(), null)).retained()));
+            Map<Long, CompiledCelCondition> conditions = new LinkedHashMap<>();
+            selected.forEach((requirement, raw) -> {
+                List<GrantFact> retained = policies.evaluateAdmission(raw, false,
+                    new ResourceContext(requirement.resourceTypeCode(), null)).retained();
+                candidates.put(requirement, retained);
+                // 带条件候选的生效条件（已在准入求值核过可用）随候选交给快照投影，零额外 I/O
+                for (GrantFact fact : retained) {
+                    CompiledCelCondition condition = policies.compiledCondition(fact);
+                    if (condition != null) {
+                        conditions.put(fact.permissionId(), condition);
+                    }
+                }
+            });
             run.stage(SelectionKind.OPERATION_ADMISSION, Stage.ADMISSION_CANDIDATES, StageOutcome.COMPLETED);
-            return new AdmissionCandidatesResult(run.executionId(), run.evaluatedAt(), candidates);
+            return new AdmissionCandidatesResult(run.executionId(), run.evaluatedAt(), candidates, conditions);
         });
     }
 

@@ -2,7 +2,7 @@
  * CEL 表达式实时校验 composable 测试（T-ACCESS-175，check-expression 防抖通道）。
  * 覆盖：防抖后校验、失败文案取服务端 reason、空串不发请求、ensureChecked
  * 提交兜底（同串放行/防抖未落地补校验）、verdict 确认前裁决只认当前表达式、
- * 端点异常不置错误文案、reset 乱序守卫。
+ * 端点异常不置错误文案、reset 乱序守卫、可下发属性随校验结论给出。
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
@@ -55,6 +55,43 @@ describe("useExpressionCheck（check-expression 防抖校验通道）", () => {
     await flushTimer();
     expect(check.valid.value).toBe(false);
     expect(check.error.value).toBe("unknown field: request.foo");
+  });
+
+  it("可下发属性取服务端结论：通过时透出，不通过/端点异常/空串/复位后为 null", async () => {
+    checkConditionExpression.mockResolvedValue({
+      valid: true,
+      gatewayEvaluable: false,
+      normalizedExpression: "subject.attrs.level == 'vip'",
+      reason: null
+    });
+    const check = useExpressionCheck();
+    expect(check.gatewayEvaluable.value).toBeNull();
+    check.scheduleCheck("subject.attrs.level == 'vip'", 0);
+    await flushTimer();
+    await flushTimer();
+    expect(check.gatewayEvaluable.value).toBe(false);
+
+    // 换成不通过的表达式：上一条的可下发属性不能留着
+    checkConditionExpression.mockResolvedValue({
+      valid: false,
+      gatewayEvaluable: null,
+      normalizedExpression: null,
+      reason: "表达式无效"
+    });
+    check.scheduleCheck("subject.attrs", 0);
+    await flushTimer();
+    await flushTimer();
+    expect(check.gatewayEvaluable.value).toBeNull();
+
+    check.reset();
+    expect(check.gatewayEvaluable.value).toBeNull();
+
+    checkConditionExpression.mockRejectedValue(new Error("network"));
+    check.scheduleCheck("request.hour >= 9", 0);
+    await flushTimer();
+    await flushTimer();
+    expect(check.unavailable.value).toBe(true);
+    expect(check.gatewayEvaluable.value).toBeNull();
   });
 
   it("空串不发起远端请求并清态", async () => {

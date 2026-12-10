@@ -65,6 +65,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>example-service 无 actuator 依赖，就绪探针直接 POST /api/example/demo/hello：
  * 就绪后无身份头返回 HTTP 200 + 信封 code=30002（BizException 映射 HTTP 200）。
  *
+ * <p>T-ACCESS-176 追加 ⑫：CEL 条件在 Gateway 的求值路径——可下发的公共条件与授权行内联条件由
+ * 网关用共享 CEL 运行时本地求值，不可下发（引用主体变量）的条件回源在线判定；观测面是网关的
+ * 本地判定四态计数 {@code gateway.perm.local-decision}（管理端口 metrics 端点）。
+ *
  * <p>注意：本 IT 需在 maven（surefire/IDE 传递完整 java.class.path）下执行；
  * T-ACCESS-031 自 gateway 测试树迁入独立 e2e 模块（模块整轨即 E2E）——随 mvn test
  * 执行，日常全仓经 -DskipE2E=true 跳过（收口必跑）；{@code @Tag("testcontainers")}
@@ -104,6 +108,8 @@ class ExampleProtectedApiE2EIT {
     private static final String ROLE_EXTERNAL_ID = "e2e-example-role";
     private static final String TARGET_USERNAME = "e2e-example-target";
 
+    /** Gateway 管理端口（⑫ 读本地判定四态计数用；管理地址固定 127.0.0.1） */
+    private static int gatewayManagementPort;
     /** 30 秒陈旧窗口（授权生效上界，超时即失败；与 BasicRoleGrant E2E 同口径） */
     private static final Duration STALE_WINDOW = Duration.ofSeconds(30);
 
@@ -160,7 +166,7 @@ class ExampleProtectedApiE2EIT {
 
         int accessPort = freePort();
         int gatewayPort = freePort();
-        int gatewayMgmtPort = freePort();
+        gatewayManagementPort = freePort();
         int examplePort = freePort();
 
         // 三服务并行拉起（均走 SimpleDiscoveryClient 静态直连，互不阻塞启动），就绪后等首管理员落库
@@ -176,8 +182,8 @@ class ExampleProtectedApiE2EIT {
                 URI.create("http://localhost:" + examplePort + "/api/example/demo/hello"),
                 EXAMPLE_SERVICE_CLASSES_DIR),
             () -> startService("gateway", GATEWAY_MAIN_CLASS,
-                gatewayArgs(gatewayPort, gatewayMgmtPort, accessPort, examplePort), gatewayEnv(),
-                URI.create("http://127.0.0.1:" + gatewayMgmtPort + "/actuator/health"), null)));
+                gatewayArgs(gatewayPort, gatewayManagementPort, accessPort, examplePort), gatewayEnv(),
+                URI.create("http://127.0.0.1:" + gatewayManagementPort + "/actuator/health"), null)));
         accessService = started.get(0);
         exampleService = started.get(1);
         gatewayService = started.get(2);
@@ -1081,6 +1087,150 @@ class ExampleProtectedApiE2EIT {
              StatefulRedisConnection<String, String> connection = client.connect()) {
             return connection.sync().get("captcha:" + captchaId);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // T-ACCESS-176：CEL 条件在 Gateway 的本地求值与回源
+    // ------------------------------------------------------------------
+
+    /** 回环地址白名单（只引用 request.ip，可下发）：E2E 客户端与本机 Gateway 直连，来源必为回环地址。 */
+    private static final String LOOPBACK_WHITELIST = "cidrMatch(request.ip, ['127.0.0.0/8', '::1/128'])";
+    /** 不含回环地址的白名单：对 E2E 客户端恒不成立。 */
+    private static final String FOREIGN_WHITELIST = "cidrMatch(request.ip, ['10.99.0.0/16'])";
+
+    /** 一次目标接口请求，以及请求前后网关本地判定四态计数的增量。 */
+    private record DecisionSample(int status, String rawBody, double allow, double fallback, double deny) {}
+
+    private static double localDecisionCount(String decision) throws IOException, InterruptedException {
+        HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(
+                "http://127.0.0.1:" + gatewayManagementPort
+                    + "/actuator/metrics/gateway.perm.local-decision?tag=decision:" + decision))
+            .timeout(Duration.ofSeconds(5)).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode())
+            .as("读取网关本地判定指标必须成功，响应：" + response.body()).isEqualTo(200);
+        return JSON.readTree(response.body()).path("measurements").get(0).path("value").asDouble();
+    }
+
+    private static DecisionSample sampleDecision(String token) throws IOException, InterruptedException {
+        double allow = localDecisionCount("ALLOW");
+        double fallback = localDecisionCount("FALLBACK");
+        double deny = localDecisionCount("DENY");
+        EnvelopeResult result = postEnvelope(gateway() + TARGET_API_PATH, token, "{\"name\":\"E2E\"}");
+        return new DecisionSample(result.status(), result.rawBody(),
+            localDecisionCount("ALLOW") - allow, localDecisionCount("FALLBACK") - fallback,
+            localDecisionCount("DENY") - deny);
+    }
+
+    /**
+     * 轮询到「这一次请求的结论正好来自 expectedDecision 本地判定」为止：授权或条件变更后网关快照
+     * 有陈旧窗口，窗口内的请求结论还是旧快照的（放行 / 回源 / 拒绝），不能拿来判定求值路径。
+     */
+    private static DecisionSample awaitDecision(String token, int expectedStatus, String expectedDecision,
+                                                String failMessage) throws Exception {
+        long deadline = System.nanoTime() + STALE_WINDOW.toNanos();
+        while (System.nanoTime() < deadline) {
+            DecisionSample sample = sampleDecision(token);
+            double expected = switch (expectedDecision) {
+                case "ALLOW" -> sample.allow();
+                case "FALLBACK" -> sample.fallback();
+                default -> sample.deny();
+            };
+            if (sample.status() == expectedStatus && expected == 1.0) {
+                return sample;
+            }
+            assertThat(sample.status() == 200 || sample.status() == 403 || sample.status() == 503)
+                .as(failMessage + "（等待期状态 " + sample.status() + " 超出容忍集，响应：" + sample.rawBody() + "）")
+                .isTrue();
+            sleepQuiet(500);
+        }
+        throw new AssertionError(failMessage + "（30 秒陈旧窗口耗尽）");
+    }
+
+    /**
+     * 改授权行的条件：conditionCode 非空 = 绑定公共条件，conditionCode 为空串 = 清除条件，
+     * inlineExpression 非空 = 换绑内联条件（与空串 conditionCode 同传）。返回授权计划提交结果。
+     */
+    private static JsonNode updateGrantCondition(long permissionId, String conditionCode, String inlineExpression) {
+        var update = JSON.createObjectNode().put("id", permissionId);
+        if (conditionCode != null) {
+            update.put("conditionCode", conditionCode);
+        }
+        if (inlineExpression != null) {
+            update.set("inlineCondition", JSON.createObjectNode().put("expression", inlineExpression));
+        }
+        var plan = JSON.createObjectNode();
+        plan.putNull("creates");
+        plan.set("updates", JSON.createArrayNode().add(update));
+        plan.putNull("removes");
+        var req = JSON.createObjectNode();
+        req.putNull("domainCode");
+        req.put("roleTypeCode", ROLE_TYPE);
+        req.put("roleExternalId", ROLE_EXTERNAL_ID);
+        req.set("plan", plan);
+        return applyGrantPlan(req);
+    }
+
+    @Test
+    @Order(12)
+    @DisplayName("T-ACCESS-176：可下发的公共条件与授权行内联 CEL 条件由 Gateway 本地求值，不可下发条件回源在线判定")
+    void celConditionsAreEvaluatedByGatewayAndNonPushableFallBack() throws Exception {
+        // Order(9) 停用租户后旧会话失效：目标用户重新登录
+        String target = realLogin(TARGET_USERNAME, "E2e-Customer-Changed123!");
+        long permissionId = 0;
+        for (JsonNode item : postForData(gateway() + "/api/access/role-resource-permission/list", adminToken,
+                JSON.createObjectNode().putNull("domainCode").put("roleTypeCode", ROLE_TYPE)
+                    .put("roleExternalId", ROLE_EXTERNAL_ID).put("includeChildren", false)).path("items")) {
+            if (TARGET_REPORT_CODE.equals(item.path("resourceCode").asText())
+                && "VIEW".equals(item.path("operationCode").asText())) {
+                permissionId = item.path("id").asLong();
+            }
+        }
+        assertThat(permissionId).as("必须找到 ⑧ 恢复的 EXAMPLE:VIEW 授权行").isPositive();
+
+        String conditionCode = "e2e-loopback-whitelist";
+        postForData(gateway() + "/api/access/permission-condition/create", adminToken, JSON.createObjectNode()
+            .put("code", conditionCode).put("name", "E2E 回环白名单")
+            .put("expression", LOOPBACK_WHITELIST).put("enabled", true));
+
+        // ① 公共条件（只引用 request.*，可下发）：Gateway 用共享 CEL 运行时本地求值通过 → 放行，不回源
+        assertThat(updateGrantCondition(permissionId, conditionCode, null).path("items").toString())
+            .contains(conditionCode);
+        DecisionSample locallyAllowed = awaitDecision(target, 200, "ALLOW",
+            "公共条件绑定后必须由 Gateway 本地求值放行");
+        assertThat(locallyAllowed.fallback())
+            .as("可下发条件本地求值通过的请求不得回源在线判定").isZero();
+
+        // ② 同一条件改写为不含回环地址：本地求值不通过 → 403，同样不回源
+        //    （拒绝原因是网关本地统一文案，不带在线判定的 reason）
+        postForData(gateway() + "/api/access/permission-condition/update", adminToken, JSON.createObjectNode()
+            .put("code", conditionCode).put("expression", FOREIGN_WHITELIST));
+        DecisionSample locallyDenied = awaitDecision(target, 403, "DENY",
+            "公共条件改写后必须由 Gateway 本地求值拒绝");
+        assertThat(locallyDenied.fallback()).as("可下发条件本地求值不通过的请求不得回源").isZero();
+        assertThat(locallyDenied.rawBody()).doesNotContain("CONDITION_NOT_MET");
+
+        // ③ 授权行内联条件（可下发）：与公共条件同一套本地求值
+        String inline = updateGrantCondition(permissionId, "", LOOPBACK_WHITELIST).path("items").toString();
+        assertThat(inline).contains("inlineCondition").contains("cidrMatch(request.ip");
+        assertThat(awaitDecision(target, 200, "ALLOW", "内联条件必须由 Gateway 本地求值放行").fallback())
+            .isZero();
+
+        // ④ 内联条件引用主体变量（不可下发）：Gateway 没有主体上下文，必须回源在线判定
+        updateGrantCondition(permissionId, null, "subject.userId == " + targetUserId);
+        assertThat(awaitDecision(target, 200, "FALLBACK", "不可下发条件必须回源在线判定").fallback())
+            .as("不可下发条件的请求恰有一次在线回源").isEqualTo(1.0);
+
+        // ⑤ 在线判定不通过：403 的原因是服务端在线判定的 reason 词表
+        updateGrantCondition(permissionId, null, "subject.userId == " + (targetUserId + 1_000_000));
+        DecisionSample remotelyDenied = awaitDecision(target, 403, "FALLBACK",
+            "不可下发条件不通过时必须由在线判定拒绝");
+        assertThat(remotelyDenied.rawBody())
+            .as("在线判定拒绝须带 reason=CONDITION_NOT_MET，响应：" + remotelyDenied.rawBody())
+            .contains("CONDITION_NOT_MET");
+
+        // ⑥ 清除条件，授权行回到无条件
+        updateGrantCondition(permissionId, "", null);
+        awaitDecision(target, 200, "ALLOW", "清除条件后必须回到无条件放行");
     }
 
     private static void sleepQuiet(long millis) {

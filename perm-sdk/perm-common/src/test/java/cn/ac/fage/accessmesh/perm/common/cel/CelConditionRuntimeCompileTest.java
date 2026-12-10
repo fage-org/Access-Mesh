@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -15,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * CEL 条件编译回归锁（T-ACCESS-175，重构方案 §7.1）：长度与 AST 节点上限、返回类型 bool、
  * 未声明变量拒绝、引用变量静态分析（可下发判定）、表达式规范化（语义不变的规范形态）与 SHA-256 哈希；
  * 标准宏只开放 has()，bytes 字面量不在开放面内，均按无效表达式明确拒绝。
+ * 同运算符右侧分组与平铺写法是同一个表达式，同构校验对其余结构差异照旧拒绝（T-ACCESS-179）。
  */
 class CelConditionRuntimeCompileTest {
 
@@ -199,6 +202,131 @@ class CelConditionRuntimeCompileTest {
             assertThat(second.normalizedExpression()).as("idempotent(%s)", expression)
                 .isEqualTo(first.normalizedExpression());
             assertThat(second.hash()).isEqualTo(first.hash());
+        }
+    }
+
+    @Test
+    @DisplayName("同运算符右侧分组与平铺写法是同一个表达式：编译结果（规范化文本、哈希、可下发属性、引用变量集）逐项相同")
+    void sameOperatorGroupingIsSameExpressionAsFlatChain() {
+        String a = "request.date >= \"2026-01-01\"";
+        String b = "request.dayOfWeek in [1, 2]";
+        String c = "request.time >= \"09:00\"";
+        String d = "request.time < \"18:00\"";
+        Map<String, String> groupedToFlat = new LinkedHashMap<>();
+        groupedToFlat.put(a + " && (" + b + " && " + c + ")", a + " && " + b + " && " + c);
+        groupedToFlat.put(a + " || (" + b + " || " + c + ")", a + " || " + b + " || " + c);
+        groupedToFlat.put("((" + a + " && (" + b + " && " + c + ")))", a + " && " + b + " && " + c);
+        groupedToFlat.put(a + " && (" + b + " && (" + c + " && " + d + "))",
+            a + " && " + b + " && " + c + " && " + d);
+        // 分组整体衔接在其他运算符之下：外层结构照旧参与比较
+        groupedToFlat.put(a + " && (" + b + " && " + c + ") || " + d,
+            a + " && " + b + " && " + c + " || " + d);
+        groupedToFlat.put("!(" + a + " && (" + b + " && " + c + "))", "!(" + a + " && " + b + " && " + c + ")");
+        groupedToFlat.put("(" + a + " && (" + b + " && " + c + ")) ? true : false",
+            "(" + a + " && " + b + " && " + c + ") ? true : false");
+        groupedToFlat.put("cidrMatch(request.ip, [\"10.0.0.0/8\"]) && (" + a + " && " + b + ")",
+            "cidrMatch(request.ip, [\"10.0.0.0/8\"]) && " + a + " && " + b);
+        // 引用主体与资源变量的分组：可下发属性与引用变量集随平铺写法一致
+        groupedToFlat.put("subject.userId == 1 && (has(subject.attrs.level) && resource.code.startsWith('HR-'))",
+            "subject.userId == 1 && has(subject.attrs.level) && resource.code.startsWith(\"HR-\")");
+        for (Map.Entry<String, String> entry : groupedToFlat.entrySet()) {
+            assertThat(runtime.compile(entry.getKey())).as("compile(%s)", entry.getKey())
+                .isEqualTo(runtime.compile(entry.getValue()));
+        }
+        CompiledCelCondition pushable = runtime.compile(a + " && (" + b + " && " + c + ")");
+        assertThat(pushable.normalizedExpression()).isEqualTo(a + " && " + b + " && " + c);
+        assertThat(pushable.gatewayEvaluable()).isTrue();
+        assertThat(pushable.referencedVariables())
+            .containsExactlyInAnyOrder("request.date", "request.dayOfWeek", "request.time");
+        assertThat(runtime.compile(a + " || (" + b + " || " + c + ")").normalizedExpression())
+            .isEqualTo(a + " || " + b + " || " + c);
+    }
+
+    @Test
+    @DisplayName("同运算符右侧分组按所写语义求值：三种结合方式结果一致，含「一侧为假、另一侧出错」")
+    void sameOperatorGroupingEvaluatesAsWritten() {
+        String hourFrom = "request.hour >= 9";
+        String gold = "subject.attrs.level == 'gold'";
+        String hourTo = "request.hour < 18";
+        Map<String, CompiledCelCondition> forms = new LinkedHashMap<>();
+        forms.put("flat", runtime.compile(hourFrom + " && " + gold + " && " + hourTo));
+        forms.put("leftGrouped", runtime.compile("(" + hourFrom + " && " + gold + ") && " + hourTo));
+        forms.put("rightGrouped", runtime.compile(hourFrom + " && (" + gold + " && " + hourTo + ")"));
+        // (变量绑定, 期望)：属性缺键时中间操作数求值出错
+        record Expected(boolean passed, boolean evaluationFailed) {
+        }
+        Map<Map<String, Object>, Expected> expectations = new LinkedHashMap<>();
+        expectations.put(Map.of("request.hour", 10, "subject.attrs", Map.of("level", "gold")),
+            new Expected(true, false));
+        expectations.put(Map.of("request.hour", 11, "subject.attrs", Map.of("level", "silver")),
+            new Expected(false, false));
+        expectations.put(Map.of("request.hour", 12, "subject.attrs", Map.of()), new Expected(false, true));
+        // 首个操作数为假：另一侧的求值错误不改变结果（CEL 逻辑运算可交换）
+        expectations.put(Map.of("request.hour", 8, "subject.attrs", Map.of()), new Expected(false, false));
+        expectations.put(Map.of("request.hour", 20, "subject.attrs", Map.of("level", "gold")),
+            new Expected(false, false));
+        for (Map.Entry<String, CompiledCelCondition> form : forms.entrySet()) {
+            for (Map.Entry<Map<String, Object>, Expected> expectation : expectations.entrySet()) {
+                CelEvaluationOutcome outcome = runtime.evaluate(form.getValue(), expectation.getKey());
+                assertThat(outcome.passed()).as("%s %s", form.getKey(), expectation.getKey())
+                    .isEqualTo(expectation.getValue().passed());
+                assertThat(outcome.error().isPresent()).as("%s %s", form.getKey(), expectation.getKey())
+                    .isEqualTo(expectation.getValue().evaluationFailed());
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("映射字面量在开放面内：x in {…} 可编译、可下发、可求值，规范化保持原形态")
+    void mapLiteralCompilesAndEvaluates() throws Exception {
+        CompiledCelCondition compiled = runtime.compile("request.dayOfWeek in {1: true, 2: true}");
+        assertThat(compiled.normalizedExpression()).isEqualTo("request.dayOfWeek in {1: true, 2: true}");
+        assertThat(compiled.gatewayEvaluable()).isTrue();
+        assertThat(compiled.hash()).isEqualTo(sha256("request.dayOfWeek in {1: true, 2: true}"));
+        assertThat(runtime.passes(compiled, Map.of("request.dayOfWeek", 1))).isTrue();
+        assertThat(runtime.passes(compiled, Map.of("request.dayOfWeek", 3))).isFalse();
+    }
+
+    @Test
+    @DisplayName("同构校验对其余结构差异照旧拒绝：解析时被折叠、反解析后又写出来的写法返回 NOT_NORMALIZABLE")
+    void isomorphismGuardStillRejectsStructuralDrift() {
+        for (String drift : new String[] {
+            "!(!(request.hour >= 9))",
+            "!(!(request.hour >= 9)) && request.dayOfWeek in [1, 2]",
+            "-(-request.hour) >= 0"}) {
+            assertThatThrownBy(() -> runtime.compile(drift)).as("compile(%s)", drift)
+                .isInstanceOfSatisfying(CelConditionException.class, error -> {
+                    assertThat(error.getReason()).isEqualTo(CelConditionException.Reason.NOT_NORMALIZABLE);
+                    assertThat(error.getMessage()).contains("规范化后的表达式与原表达式不一致");
+                });
+        }
+    }
+
+    @Test
+    @DisplayName("前端基础模式生成的表达式形态：服务端可编译、可下发，且规范化后与生成文本逐字相同")
+    void frontendBasicModeShapesAreAlreadyNormalized() {
+        // 与 frontend/src/utils/cel-basic-rules.spec.ts 锁定同一批文本：前端表单生成的文本必须就是
+        // 服务端落库的规范文本，保存后重新打开才能原样解析回表单；任何一侧改了形态，另一侧的用例会失败
+        String[] generated = {
+            "request.date >= \"2026-01-01\" && request.date <= \"2026-12-31\"",
+            "request.time >= \"09:00\" && request.time < \"18:00\"",
+            "request.time >= \"22:00\" || request.time < \"06:00\"",
+            "request.dayOfWeek in [1, 2]",
+            "cidrMatch(request.ip, [\"10.0.0.0/8\", \"192.168.0.0/16\"])",
+            "!(cidrMatch(request.ip, [\"10.9.0.0/16\"]))",
+            "request.dayOfWeek in [1, 2] && (request.time >= \"22:00\" || request.time < \"06:00\")",
+            "request.dayOfWeek in [1, 2] && request.time >= \"09:00\" && request.time < \"18:00\""
+                + " && cidrMatch(request.ip, [\"10.0.0.0/8\"])",
+            "request.dayOfWeek in [1, 2] || request.time >= \"09:00\" && request.time < \"18:00\""
+                + " || !(cidrMatch(request.ip, [\"10.9.0.0/16\"]))",
+            "request.time >= \"22:00\" || request.time < \"06:00\" || request.dayOfWeek in [1, 2]",
+            "request.dayOfWeek in [1, 2] && (request.time >= \"22:00\" || request.time < \"06:00\")"
+                + " && (request.time >= \"20:00\" || request.time < \"04:00\")"};
+        for (String expression : generated) {
+            CompiledCelCondition compiled = runtime.compile(expression);
+            assertThat(compiled.normalizedExpression()).as("alreadyNormalized(%s)", expression)
+                .isEqualTo(expression);
+            assertThat(compiled.gatewayEvaluable()).as("gatewayEvaluable(%s)", expression).isTrue();
         }
     }
 

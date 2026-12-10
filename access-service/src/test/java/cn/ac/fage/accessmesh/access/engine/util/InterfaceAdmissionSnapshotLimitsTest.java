@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -60,6 +61,6 @@ class InterfaceAdmissionSnapshotLimitsTest {
 
     private InterfaceAdmissionSnapshotAssembler assembler(EngineLimits limits) {
         return new InterfaceAdmissionSnapshotAssembler(mock(OperationPermissionMapper.class),
-            mock(TypeResolutionService.class), json, limits);
+            mock(TypeResolutionService.class), json, limits, ZoneOffset.UTC);
     }
 }

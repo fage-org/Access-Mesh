@@ -3,6 +3,7 @@ package cn.ac.fage.accessmesh.gateway.filter;
 import tools.jackson.databind.json.JsonMapper;
 
 import static cn.ac.fage.accessmesh.gateway.support.PermissionFilterTestSupport.routedExchange;
+import static cn.ac.fage.accessmesh.gateway.support.PermissionFilterTestSupport.utcMatcher;
 
 import cn.ac.fage.accessmesh.common.cache.CacheProperties;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
@@ -90,7 +91,7 @@ class PermissionFilterTest {
         gatewayProperties = new GatewayProperties();
         gatewayProperties.getPermission().setSnapshotLoadDeadline(Duration.ofSeconds(5));
 
-        filter = new PermissionFilter(permissionClient, cacheService, marker, loadRegistry,
+        filter = new PermissionFilter(permissionClient, utcMatcher(), cacheService, marker, loadRegistry,
             invalidator, gatewayProperties, objectMapper, new SimpleMeterRegistry());
 
         chain = mock(GatewayFilterChain.class);
@@ -136,8 +137,8 @@ class PermissionFilterTest {
             SERVICE_CODE, now, now.plusSeconds(60), 0L,
             List.of(new InterfaceAdmissionSnapshotResp.RouteEntry("GET", "/api/test", requirement)),
             List.of(new InterfaceAdmissionSnapshotResp.OperationCandidateEntry(
-                "EXAMPLE", "VIEW", null, true, "ALL", null)),
-            "OPERATION_ADMISSION", true);
+                "EXAMPLE", "VIEW", null, true, "ALL", InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_UNCONDITIONAL, null)),
+            "OPERATION_ADMISSION", true, "UTC");
     }
 
     /**
@@ -149,7 +150,7 @@ class PermissionFilterTest {
         var now = java.time.LocalDateTime.now();
         var denied = new InterfaceAdmissionSnapshotResp(InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION,
             TENANT_ID, new InterfaceAdmissionSnapshotResp.Subject(SUBJECT_TYPE_CODE, USER_ID.toString()),
-            SERVICE_CODE, now, now.plusSeconds(60), 0L, List.of(), List.of(), "OPERATION_ADMISSION", true);
+            SERVICE_CODE, now, now.plusSeconds(60), 0L, List.of(), List.of(), "OPERATION_ADMISSION", true, "UTC");
         cacheService.put(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID, cacheKey(), denied);
         var exchange = buildExchange();
         exchange.getAttributes().put("requestId", "t085-denied");
@@ -398,7 +399,7 @@ class PermissionFilterTest {
                 InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION, TENANT_ID,
                 new InterfaceAdmissionSnapshotResp.Subject(SUBJECT_TYPE_CODE, String.valueOf(USER_ID)),
                 SERVICE_CODE, past.minusSeconds(60), past, 0L, List.of(), List.of(),
-                "OPERATION_ADMISSION", true);
+                "OPERATION_ADMISSION", true, "UTC");
             cacheService.put(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID, key, expired);
 
             when(permissionClient.interfaceAdmissionSnapshot(anyString(), anyLong(), anyString(), anyLong()))
@@ -426,7 +427,7 @@ class PermissionFilterTest {
         void shouldReturn503AndSkipCache_whenLoadExceedsDeadline() throws InterruptedException {
             // 截止 200ms，回源延迟 1s → 超时
             gatewayProperties.getPermission().setSnapshotLoadDeadline(Duration.ofMillis(200));
-            filter = new PermissionFilter(permissionClient, cacheService, marker, loadRegistry,
+            filter = new PermissionFilter(permissionClient, utcMatcher(), cacheService, marker, loadRegistry,
                 invalidator, gatewayProperties, objectMapper, new SimpleMeterRegistry());
 
             when(permissionClient.interfaceAdmissionSnapshot(anyString(), anyLong(), anyString(), anyLong()))
@@ -446,7 +447,7 @@ class PermissionFilterTest {
             // 截止 400ms；第一次回源 token 失效（立即返回触发重试），重试回源延迟 1s →
             // 重试沿用首次截止（累计已超时），不得重新计时
             gatewayProperties.getPermission().setSnapshotLoadDeadline(Duration.ofMillis(400));
-            filter = new PermissionFilter(permissionClient, cacheService, marker, loadRegistry,
+            filter = new PermissionFilter(permissionClient, utcMatcher(), cacheService, marker, loadRegistry,
                 invalidator, gatewayProperties, objectMapper, new SimpleMeterRegistry());
 
             String key = cacheKey();
@@ -500,7 +501,7 @@ class PermissionFilterTest {
                 InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION, TENANT_ID,
                 new InterfaceAdmissionSnapshotResp.Subject(SUBJECT_TYPE_CODE, String.valueOf(USER_ID)),
                 SERVICE_CODE, now, now.plusSeconds(60), 3L,
-                List.of(), List.of(), "OPERATION_ADMISSION", true);
+                List.of(), List.of(), "OPERATION_ADMISSION", true, "UTC");
 
             AtomicInteger fetches = new AtomicInteger();
             when(permissionClient.interfaceAdmissionSnapshot(anyString(), anyLong(), anyString(), anyLong()))
@@ -537,6 +538,110 @@ class PermissionFilterTest {
 
             assertThat(fetches).hasValue(2);   // 每请求各回源一次（无错误负缓存）
             assertThat(cachedSnapshot()).isNull(); // 错误结果未写缓存
+        }
+    }
+
+    // ─── T-ACCESS-176：可下发条件在网关本地求值（显式条件身份协议） ───
+
+    @Nested
+    class LocalConditionEvaluation {
+
+        private ServerWebExchange exchangeFrom(String clientIp) {
+            Route route = Route.async()
+                .id("example-service-route")
+                .uri(URI.create("lb://example-service"))
+                .metadata("serviceCode", SERVICE_CODE)
+                .predicate(exchange -> true)
+                .build();
+            org.springframework.mock.http.server.reactive.MockServerHttpRequest.BaseBuilder<?> request =
+                MockServerHttpRequest.method(HttpMethod.GET, URI.create("/api/test"));
+            if (clientIp != null) {
+                request = request.remoteAddress(new java.net.InetSocketAddress(clientIp, 40000));
+            }
+            return routedExchange(request.build(), route, TENANT_ID, USER_ID, SUBJECT_TYPE_CODE);
+        }
+
+        /** 缓存一份当前协议快照：GET /api/test 要求 EXAMPLE:VIEW，候选只有给定的一条条件分支。 */
+        private void cacheCandidate(String conditionKind, Long conditionId, String expression) {
+            java.time.LocalDateTime now = java.time.LocalDateTime.now();
+            InterfaceAdmissionSnapshotResp.OperationCandidateEntry candidate =
+                new InterfaceAdmissionSnapshotResp.OperationCandidateEntry(
+                    "EXAMPLE", "VIEW", conditionId, expression != null, "INSTANCE", conditionKind,
+                    expression);
+            InterfaceAdmissionSnapshotResp snapshot = new InterfaceAdmissionSnapshotResp(
+                InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION, TENANT_ID,
+                new InterfaceAdmissionSnapshotResp.Subject(SUBJECT_TYPE_CODE, String.valueOf(USER_ID)),
+                SERVICE_CODE, now, now.plusSeconds(60), 0L,
+                List.of(new InterfaceAdmissionSnapshotResp.RouteEntry("GET", "/api/test",
+                    new AdmissionRequirement("EXAMPLE", "VIEW"))),
+                List.of(candidate),
+                "OPERATION_ADMISSION", true, "UTC");
+            cacheService.put(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID, cacheKey(), snapshot);
+        }
+
+        @Test
+        void pushableConditionPassing_locallyAllows_withoutOnlineAdmission() throws InterruptedException {
+            cacheCandidate(InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_MANAGED, 5L,
+                "cidrMatch(request.ip, ['10.0.0.0/8'])");
+
+            ServerWebExchange exchange = exchangeFrom("10.1.2.3");
+            assertThat(awaitFilterCompletion(exchange, 5)).isTrue();
+
+            org.mockito.Mockito.verify(chain).filter(exchange);
+            verifyNoInteractions(permissionClient);
+        }
+
+        @Test
+        void pushableConditionFailing_locallyDenies_withoutOnlineAdmission() throws InterruptedException {
+            cacheCandidate(InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_MANAGED, 5L,
+                "cidrMatch(request.ip, ['10.0.0.0/8'])");
+
+            ServerWebExchange exchange = exchangeFrom("192.168.1.1");
+            assertThat(awaitCapturedStatus(exchange, 5)).isEqualTo(HttpStatus.FORBIDDEN);
+
+            org.mockito.Mockito.verify(chain, org.mockito.Mockito.never()).filter(org.mockito.ArgumentMatchers.any());
+            verifyNoInteractions(permissionClient);
+        }
+
+        @Test
+        void inlineConditionWithNullConditionId_isNotTakenAsUnconditional() throws InterruptedException {
+            // 回归锁：内联条件的 conditionId 为空，条件不满足时不得被当成无条件分支放行
+            cacheCandidate(InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_INLINE, null,
+                "cidrMatch(request.ip, ['10.0.0.0/8'])");
+
+            ServerWebExchange exchange = exchangeFrom("192.168.1.1");
+            assertThat(awaitCapturedStatus(exchange, 5)).isEqualTo(HttpStatus.FORBIDDEN);
+            org.mockito.Mockito.verify(chain, org.mockito.Mockito.never()).filter(org.mockito.ArgumentMatchers.any());
+            verifyNoInteractions(permissionClient);
+        }
+
+        @Test
+        void nonPushableCondition_fallsBackToOnlineAdmission() throws InterruptedException {
+            cacheCandidate(InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_INLINE, null, null);
+            AdmissionRequirement requirement = new AdmissionRequirement("EXAMPLE", "VIEW");
+            when(permissionClient.interfaceAdmission(anyString(), anyLong(), anyString(), anyString(),
+                    anyString(), org.mockito.ArgumentMatchers.isNull(), anyLong()))
+                .thenReturn(Mono.just(R.ok(
+                    cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionResp.mayEnter(requirement))));
+
+            ServerWebExchange exchange = exchangeFrom(null);
+            assertThat(awaitFilterCompletion(exchange, 5)).isTrue();
+
+            org.mockito.Mockito.verify(permissionClient).interfaceAdmission("USER", USER_ID, SERVICE_CODE, "GET",
+                "/api/test", null, TENANT_ID);
+            org.mockito.Mockito.verify(chain).filter(exchange);
+        }
+
+        @Test
+        void unknownConditionKind_isConfigFault503_withoutOnlineAdmission() throws InterruptedException {
+            cacheCandidate("WHATEVER", null, null);
+
+            ServerWebExchange exchange = exchangeFrom(null);
+            assertThat(awaitCapturedStatus(exchange, 5)).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+
+            org.mockito.Mockito.verify(permissionClient, org.mockito.Mockito.never())
+                .interfaceAdmission(anyString(), anyLong(), anyString(), anyString(), anyString(), any(), anyLong());
+            org.mockito.Mockito.verify(chain, org.mockito.Mockito.never()).filter(org.mockito.ArgumentMatchers.any());
         }
     }
 }

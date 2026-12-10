@@ -7,8 +7,9 @@
  * - ALL 收敛为资源树右上角的"全量"选择按钮；勾选 ALL 自动聚焦当前类型 ALL 槽位，
  *   取消 ALL 回 INSTANCE 焦点清空；显式复制把聚焦记录属性应用到已勾选目标；
  * - 子权限配置器单父上下文（父 = 聚焦记录），按 SUB_PERM 允许集过滤候选。
- * - T-ACCESS-175：内联条件收敛为 CEL 表达式（textarea + check-expression 防抖校验，
- *   服务端派生 gatewayEvaluable 只读；旧 ReConditionEditor 可视化表单不再消费）。
+ * - T-ACCESS-175：内联条件收敛为授权行上的 CEL 表达式（check-expression 防抖校验，服务端派生
+ *   gatewayEvaluable 只读）；T-ACCESS-176：编辑入口换为 ReCelConditionEditor 双模式编辑器
+ *   （基础表单生成 / 高级表达式输入），旧 JSON 规则编辑器已删除。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { PREVIEW_BOUNDARY_NOTES } from "../utils/preview-impact";
@@ -21,11 +22,8 @@ import type {
   RolePermissionItem
 } from "@/api/permission-grant";
 import { message } from "@/utils/message";
-import {
-  CEL_EXPRESSION_MAX_LENGTH,
-  CEL_VARIABLE_HINT,
-  summarizeCelExpression
-} from "@/utils/cel-condition";
+import { summarizeCelExpression } from "@/utils/cel-condition";
+import { ReCelConditionEditor } from "@/components/ReCelConditionEditor";
 import { useExpressionCheck } from "@/utils/cel-condition-check";
 import type { OperationDef } from "../utils/types";
 import {
@@ -112,8 +110,10 @@ const focusTouched = ref(false);
 /** 内联条件编辑态（T-ACCESS-175 CEL 化）：非空 = 该记录最终条件为该内联表达式；
  *  与 focusConditionCode 互斥（内联态下 conditionCode 恒 null） */
 const focusInline = ref<string | null>(null);
-/** 内联表达式实时校验（check-expression 防抖；确认前经 verdict 裁决，只认当前表达式） */
+/** 内联表达式实时校验（check-expression 防抖；确认前经 verdict 裁决，只认当前表达式）。
+ *  校验状态由本弹窗持有并传给内联条件编辑器（T-ACCESS-176）。 */
 const inlineCheck = useExpressionCheck();
+const inlineEditorRef = ref<InstanceType<typeof ReCelConditionEditor>>();
 
 // ========== 操作权限（按资源类型分组；专属与全局分组展示） ==========
 
@@ -416,7 +416,8 @@ function handleRemoveInline() {
   applyFocusEdit();
 }
 
-/** 内联表达式编辑（check-expression 防抖实时校验；非法不阻断输入，确认时拦截） */
+/** 内联表达式编辑（check-expression 防抖实时校验，非法不阻断输入，确认时拦截；
+ *  基础模式有未填完条件项时编辑器不覆写已有表达式，由 inlineEditorRef.isIncomplete 在确认时拦截） */
 function handleInlineExpressionChange(value: string) {
   focusInline.value = value;
   inlineCheck.scheduleCheck(value);
@@ -1127,6 +1128,10 @@ function handleRestoreChild(record: EffectiveRecord) {
  *  内联表达式在场时先校验（全草稿空/超长兜底 + check-expression 结果），不合法阻断提交
  *  （T-ACCESS-175；保存仍由后端 20031 兜底）。 */
 async function handleConfirm() {
+  if (focusInline.value != null && inlineEditorRef.value?.isIncomplete()) {
+    message("请先填完或删除当前未完成的条件项", { type: "warning" });
+    return;
+  }
   const inlineError =
     validateAllDraftInline() ?? (await validateInlineBeforeConfirm());
   if (inlineError != null) {
@@ -1329,28 +1334,18 @@ function handleClose() {
               移除内联条件
             </el-button>
           </div>
-          <!-- T-ACCESS-175：CEL 表达式 textarea（check-expression 防抖校验；最小对齐形态） -->
-          <el-input
+          <!-- T-ACCESS-176：CEL 双模式编辑器。焦点换到别的记录时按槽位重建，
+               上一条记录没填完的基础表单草稿不会带到下一条 -->
+          <ReCelConditionEditor
+            ref="inlineEditorRef"
+            :key="focusSlot ? slotKeyOf(focusSlot) : ''"
             :model-value="focusInline"
-            type="textarea"
+            :error="inlineCheck.error.value"
+            :checking="inlineCheck.checking.value"
+            :gateway-evaluable="inlineCheck.gatewayEvaluable.value"
             :rows="3"
-            :maxlength="CEL_EXPRESSION_MAX_LENGTH"
-            show-word-limit
-            placeholder="CEL 表达式，如 request.hour >= 9 && request.hour < 18"
-            class="inline-expression-input"
             @update:model-value="handleInlineExpressionChange"
           />
-          <div
-            v-if="inlineCheck.error.value"
-            class="inline-expression-error"
-            role="alert"
-          >
-            {{ inlineCheck.error.value }}
-          </div>
-          <div v-else-if="inlineCheck.checking.value" class="expression-tip">
-            表达式校验中…
-          </div>
-          <pre class="cel-hint">{{ CEL_VARIABLE_HINT }}</pre>
         </div>
         <!-- D4 有效来源提示（v3.1，措辞限定） -->
         <div v-if="sourceHint" class="source-hint">{{ sourceHint }}</div>
@@ -1693,33 +1688,6 @@ function handleClose() {
       display: flex;
       align-items: center;
       justify-content: space-between;
-    }
-
-    .inline-expression-input {
-      width: 100%;
-    }
-
-    .inline-expression-error {
-      font-size: 12px;
-      color: var(--el-color-danger);
-    }
-
-    .expression-tip {
-      font-size: 12px;
-      color: var(--el-text-color-secondary);
-    }
-
-    .cel-hint {
-      padding: var(--space-2);
-      margin: 0;
-      font-family:
-        ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 12px;
-      line-height: 1.6;
-      color: var(--el-text-color-secondary);
-      white-space: pre-wrap;
-      background: var(--el-fill-color-lighter);
-      border-radius: var(--radius-md);
     }
   }
 

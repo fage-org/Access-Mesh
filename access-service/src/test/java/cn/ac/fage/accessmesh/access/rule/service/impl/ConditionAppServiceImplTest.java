@@ -167,6 +167,21 @@ class ConditionAppServiceImplTest {
         }
 
         @Test
+        void shouldPersistFlatChain_whenSameOperatorGroupedOnTheRight() {
+            givenCreatePermission();
+
+            service.createCondition(TENANT_ID, new ConditionCreateReq("c-grouped", "n",
+                "cidrMatch(request.ip, ['10.0.0.0/8']) && (request.dayOfWeek in [1, 2] && request.hour >= 9)",
+                true, "d"), OPERATOR_ID);
+
+            ArgumentCaptor<PermissionCondition> captor = ArgumentCaptor.forClass(PermissionCondition.class);
+            verify(conditionMapper).insert(captor.capture());
+            // 同运算符的冗余分组不拒绝：落库文本与去掉括号的写法相同（同一条件身份）
+            assertThat(captor.getValue().getExpression()).isEqualTo(
+                "cidrMatch(request.ip, [\"10.0.0.0/8\"]) && request.dayOfWeek in [1, 2] && request.hour >= 9");
+        }
+
+        @Test
         void shouldMarkNotGatewayEvaluable_whenExpressionReferencesSubjectOrResource() {
             givenCreatePermission();
 
@@ -310,6 +325,18 @@ class ConditionAppServiceImplTest {
             assertThat(resp.valid()).isTrue();
             assertThat(resp.gatewayEvaluable()).isTrue();
             assertThat(resp.normalizedExpression()).isEqualTo("cidrMatch(request.ip, [\"10.0.0.0/8\"])");
+            assertThat(resp.reason()).isNull();
+        }
+
+        @Test
+        void shouldAcceptSameOperatorRightGrouping_andReturnFlatText() {
+            ConditionCheckResp resp = service.checkExpression(
+                "request.hour >= 9 && (request.dayOfWeek in [1, 2] && request.hour < 18)");
+
+            assertThat(resp.valid()).isTrue();
+            assertThat(resp.gatewayEvaluable()).isTrue();
+            assertThat(resp.normalizedExpression())
+                .isEqualTo("request.hour >= 9 && request.dayOfWeek in [1, 2] && request.hour < 18");
             assertThat(resp.reason()).isNull();
         }
 

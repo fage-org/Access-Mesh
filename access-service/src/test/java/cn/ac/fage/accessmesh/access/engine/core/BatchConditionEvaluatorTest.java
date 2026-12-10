@@ -13,6 +13,7 @@ import cn.ac.fage.accessmesh.common.cache.CacheReadToken;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.perm.common.cel.CelConditionRuntime;
 import cn.ac.fage.accessmesh.perm.common.cel.CelRuntimeOptions;
+import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -182,6 +183,39 @@ class BatchConditionEvaluatorTest {
         assertThat(evaluator.ruleStatus(12L)).isEqualTo(RuleStatus.INVALID);
         // 未预载的 ID 不静默当作 NOT_FOUND：状态只能在 preload 后读取（调用方漏预载是缺陷，不得被掩盖）
         assertThatThrownBy(() -> evaluator.ruleStatus(99L)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void compiledRuleMustExposeCompiledConditionOfUsableRulesWithoutExtraIo() {
+        when(conditionMapper.selectValidByIds(eq(TENANT), eq(Set.of(10L, 11L, 12L))))
+            .thenReturn(List.of(dbCondition(10L, true, "cidrMatch(request.ip, ['10.0.0.0/8'])"),
+                dbCondition(11L, false, "true"), dbCondition(12L, true, "request.hour ==")));
+        BatchConditionEvaluator evaluator = service.openBatchEvaluator(TENANT);
+
+        evaluator.preload(TENANT, Set.of(10L, 11L, 12L));
+        CompiledCelCondition compiled = evaluator.compiledRule(10L);
+
+        // 规范化文本与哈希供准入快照下发；可下发属性取表达式自身的静态分析结果
+        assertThat(compiled.normalizedExpression()).isEqualTo("cidrMatch(request.ip, [\"10.0.0.0/8\"])");
+        assertThat(compiled.hash()).isEqualTo("aeb6cf5992810c7a1497855021774c952873fcb26f7a5102694268b96a475c14");
+        assertThat(compiled.gatewayEvaluable()).isTrue();
+        assertThat(evaluator.compiledRule(11L)).as("禁用条件不得下发").isNull();
+        assertThat(evaluator.compiledRule(12L)).as("编译失败条件不得下发").isNull();
+        // 与 ruleStatus 同一读取纪律：未预载的 ID 不静默返回 null
+        assertThatThrownBy(() -> evaluator.compiledRule(99L)).isInstanceOf(IllegalStateException.class);
+        verify(conditionMapper, times(1)).selectValidByIds(eq(TENANT), anySet());
+    }
+
+    @Test
+    void compiledInlineMustFollowCompilationResultWithoutIo() {
+        BatchConditionEvaluator evaluator = service.openBatchEvaluator(TENANT);
+
+        assertThat(evaluator.compiledInline("request.hour >= 9").gatewayEvaluable()).isTrue();
+        assertThat(evaluator.compiledInline("subject.userId == 1").gatewayEvaluable()).isFalse();
+        assertThat(evaluator.compiledInline("request.hour ==")).as("编译失败").isNull();
+        assertThat(evaluator.compiledInline(" ")).as("空白").isNull();
+        assertThat(evaluator.compiledInline(null)).isNull();
+        verifyNoInteractions(conditionMapper, cacheService);
     }
 
     @Test

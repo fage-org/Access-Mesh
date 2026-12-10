@@ -1,6 +1,7 @@
 /**
  * CEL 表达式实时校验 composable（check-expression 防抖通道，T-ACCESS-175）。
- * 消费方：权限条件页表单、授权弹窗内联条件编辑器。
+ * 消费方：`ReCelConditionEditor` 高级模式的两个宿主——权限条件页表单、授权弹窗内联条件编辑器；
+ * composable 由宿主持有，校验状态经 props 传给编辑器。
  * 常量与纯展示辅助见 `@/utils/cel-condition`（零依赖，本文件承载 vue/API 依赖）。
  */
 import { ref } from "vue";
@@ -22,6 +23,9 @@ export function useExpressionCheck() {
   /** 最近一次校验因端点异常（网络错误/无查询门禁）未得出结论：调用方不应据此阻断提交，
    *  交后端保存校验（20031）兜底；任一次成功校验后复位 */
   const unavailable = ref(false);
+  /** 最近一次校验得出的可下发属性（服务端派生）：true = 只引用 request.*，可下发 Gateway 本地
+   *  评估；false = 引用主体或资源变量，需回源实时判定；null = 尚未得出结论或端点不可用 */
+  const gatewayEvaluable = ref<boolean | null>(null);
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** 已通过校验的表达式串（同串免重校验；确保 checkedExpression 与 valid 同代） */
@@ -36,11 +40,13 @@ export function useExpressionCheck() {
       checkedExpression = expression;
       unavailable.value = false;
       valid.value = resp.valid;
+      gatewayEvaluable.value = resp.valid ? resp.gatewayEvaluable : null;
       error.value = resp.valid ? null : (resp.reason ?? "条件表达式无效");
     } catch {
       if (current !== seq) return;
       checkedExpression = null;
       valid.value = false;
+      gatewayEvaluable.value = null;
       error.value = null;
       unavailable.value = true;
     } finally {
@@ -58,6 +64,7 @@ export function useExpressionCheck() {
       ++seq; // 作废在途校验，防迟到响应写回新输入的态
       checking.value = false;
       valid.value = false;
+      gatewayEvaluable.value = null;
       error.value = null;
       checkedExpression = null;
       unavailable.value = false;
@@ -102,6 +109,7 @@ export function useExpressionCheck() {
     ++seq;
     checking.value = false;
     valid.value = false;
+    gatewayEvaluable.value = null;
     error.value = null;
     checkedExpression = null;
     unavailable.value = false;
@@ -112,6 +120,7 @@ export function useExpressionCheck() {
     error,
     checking,
     unavailable,
+    gatewayEvaluable,
     scheduleCheck,
     ensureChecked,
     verdict,

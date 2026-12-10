@@ -3,6 +3,7 @@ package cn.ac.fage.accessmesh.gateway.filter;
 import tools.jackson.databind.json.JsonMapper;
 
 import static cn.ac.fage.accessmesh.gateway.support.PermissionFilterTestSupport.routedExchange;
+import static cn.ac.fage.accessmesh.gateway.support.PermissionFilterTestSupport.utcMatcher;
 
 import cn.ac.fage.accessmesh.common.cache.CacheProperties;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
@@ -59,6 +60,8 @@ import static org.mockito.Mockito.when;
  * <ul>
  *   <li>{@code gateway.perm.unreachable}（tag: source=snapshot|interface_admission）</li>
  *   <li>{@code gateway.perm.fallback}（tag: mode=closed, reason=denied|deadline_exceeded）</li>
+ *   <li>{@code gateway.perm.local-decision}（tag: decision=ALLOW|FALLBACK|DENY|CONFIG_FAULT；
+ *       本地判定四态分布，T-ACCESS-176）</li>
  * </ul>
  */
 class PermissionFilterMetricsTest {
@@ -96,7 +99,7 @@ class PermissionFilterMetricsTest {
     private PermissionFilter createFilter(Duration deadline) {
         GatewayProperties props = new GatewayProperties();
         props.getPermission().setSnapshotLoadDeadline(deadline);
-        return new PermissionFilter(permissionClient, cacheService, marker, loadRegistry,
+        return new PermissionFilter(permissionClient, utcMatcher(), cacheService, marker, loadRegistry,
             invalidator, props, objectMapper, meterRegistry);
     }
 
@@ -139,11 +142,11 @@ class PermissionFilterMetricsTest {
             List.of(new InterfaceAdmissionSnapshotResp.RouteEntry("GET", "/api/test",
                 new AdmissionRequirement("EXAMPLE", "VIEW"))),
             List.of(new InterfaceAdmissionSnapshotResp.OperationCandidateEntry(
-                "EXAMPLE", "VIEW", null, true, "ALL", null)),
-            "OPERATION_ADMISSION", true);
+                "EXAMPLE", "VIEW", null, true, "ALL", InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_UNCONDITIONAL, null)),
+            "OPERATION_ADMISSION", true, "UTC");
     }
 
-    /** FALLBACK 快照：要求命中但仅有需远端求值的条件候选（内联缺失 → 回源在线判定）。 */
+    /** FALLBACK 快照：要求命中但仅有不可下发的公共条件候选（引用主体/资源变量 → 回源在线判定）。 */
     private InterfaceAdmissionSnapshotResp fallbackSnapshot() {
         java.time.LocalDateTime now = java.time.LocalDateTime.now();
         return new InterfaceAdmissionSnapshotResp(
@@ -153,8 +156,23 @@ class PermissionFilterMetricsTest {
             List.of(new InterfaceAdmissionSnapshotResp.RouteEntry("GET", "/api/test",
                 new AdmissionRequirement("EXAMPLE", "VIEW"))),
             List.of(new InterfaceAdmissionSnapshotResp.OperationCandidateEntry(
-                "EXAMPLE", "VIEW", 5L, false, "INSTANCE", null)),
-            "OPERATION_ADMISSION", true);
+                "EXAMPLE", "VIEW", 5L, false, "INSTANCE", InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_MANAGED, null)),
+            "OPERATION_ADMISSION", true, "UTC");
+    }
+
+    /** 当前协议快照：要求命中，唯一候选是给定条件身份与条件文本的 INSTANCE 分支。 */
+    private InterfaceAdmissionSnapshotResp snapshotWithCandidate(int schemaVersion, String conditionKind,
+                                                                 String expression) {
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        return new InterfaceAdmissionSnapshotResp(
+            schemaVersion, TENANT_ID,
+            new InterfaceAdmissionSnapshotResp.Subject(SUBJECT_TYPE_CODE, String.valueOf(USER_ID)),
+            SERVICE_CODE, now, now.plusSeconds(60), 0L,
+            List.of(new InterfaceAdmissionSnapshotResp.RouteEntry("GET", "/api/test",
+                new AdmissionRequirement("EXAMPLE", "VIEW"))),
+            List.of(new InterfaceAdmissionSnapshotResp.OperationCandidateEntry(
+                "EXAMPLE", "VIEW", null, expression != null, "INSTANCE", conditionKind, expression)),
+            "OPERATION_ADMISSION", true, "UTC");
     }
 
     private void awaitCompletion(PermissionFilter filter, ServerWebExchange exchange)
@@ -234,6 +252,79 @@ class PermissionFilterMetricsTest {
             assertThat(counterValue("gateway.perm.fallback", "mode", "closed", "reason", "deadline_exceeded"))
                 .isEqualTo(1.0);
             assertThat(counterValue("gateway.perm.fallback", "mode", "closed", "reason", "denied")).isEqualTo(0.0);
+        }
+    }
+
+    // ─── 本地判定四态分布（T-ACCESS-176） ───
+
+    @Nested
+    class LocalDecisionMetrics {
+
+        private double localDecision(String decision) {
+            return counterValue("gateway.perm.local-decision", "decision", decision);
+        }
+
+        /** 把快照放进缓存后走一次判定；客户端地址固定 10.0.0.1（见 buildExchange）。 */
+        private void decideWith(InterfaceAdmissionSnapshotResp snapshot) throws InterruptedException {
+            cacheService.put(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, TENANT_ID,
+                InterfaceSnapshotCacheKeys.build(SUBJECT_TYPE_CODE, USER_ID, SERVICE_CODE), snapshot);
+            awaitCompletion(createFilter(Duration.ofSeconds(5)), buildExchange());
+        }
+
+        private void assertOnly(String decision) {
+            for (String other : List.of("ALLOW", "FALLBACK", "DENY", "CONFIG_FAULT")) {
+                assertThat(localDecision(other)).as("gateway.perm.local-decision{decision=%s}", other)
+                    .isEqualTo(other.equals(decision) ? 1.0 : 0.0);
+            }
+        }
+
+        private void assertNoOnlineAdmission() {
+            org.mockito.Mockito.verify(permissionClient, org.mockito.Mockito.never())
+                .interfaceAdmission(anyString(), anyLong(), anyString(), anyString(), anyString(), any(),
+                    anyLong());
+        }
+
+        @Test
+        void shouldCountAllow_forUnconditionalBranch() throws InterruptedException {
+            decideWith(allowSnapshot());
+            assertOnly("ALLOW");
+        }
+
+        @Test
+        void shouldCountAllow_whenPushableConditionPassesLocally() throws InterruptedException {
+            decideWith(snapshotWithCandidate(InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION,
+                InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_INLINE,
+                "cidrMatch(request.ip, ['10.0.0.0/8'])"));
+            assertOnly("ALLOW");
+            // 本地求值通过：不经过在线回源
+            assertNoOnlineAdmission();
+        }
+
+        @Test
+        void shouldCountDeny_whenPushableConditionFailsLocally() throws InterruptedException {
+            decideWith(snapshotWithCandidate(InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION,
+                InterfaceAdmissionSnapshotResp.OperationCandidateEntry.CONDITION_MANAGED,
+                "cidrMatch(request.ip, ['192.168.0.0/16'])"));
+            assertOnly("DENY");
+            // 本地求值不通过：同样不经过在线回源
+            assertNoOnlineAdmission();
+        }
+
+        @Test
+        void shouldCountFallback_whenConditionIsNotPushable() throws InterruptedException {
+            when(permissionClient.interfaceAdmission(anyString(), anyLong(), anyString(), anyString(),
+                    anyString(), anyString(), anyLong()))
+                .thenReturn(Mono.just(R.ok(InterfaceAdmissionResp.mayEnter(
+                    new AdmissionRequirement("EXAMPLE", "VIEW")))));
+            decideWith(fallbackSnapshot());
+            assertOnly("FALLBACK");
+        }
+
+        @Test
+        void shouldCountConfigFault_forUnknownSchemaVersion() throws InterruptedException {
+            decideWith(snapshotWithCandidate(99, null, null));
+            assertOnly("CONFIG_FAULT");
+            assertNoOnlineAdmission();
         }
     }
 }

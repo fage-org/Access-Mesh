@@ -412,4 +412,33 @@ class AdmissionStagesTest {
         assertThat(result.candidates().get(export)).extracting(GrantFact::permissionId).containsExactly(103L);
         verify(harness.conditionMapper, times(1)).selectValidByIds(1L, Set.of(501L, 502L, 503L));
     }
+
+    /** 候选收集随候选给出各带条件行的生效条件编译结果（准入快照据此下发可本地求值的文本）；无条件行不在表中，不产生额外读取。 */
+    @Test
+    void should_exposeCompiledConditionOfEachConditionedCandidate_whenCollectingCandidates() {
+        RoleResourcePermission unconditional = row(101, 100L, 11L);
+        RoleResourcePermission managed = row(102, 101L, 11L);
+        managed.setConditionId(501L);
+        RoleResourcePermission pushableInline = row(103, 102L, 11L);
+        pushableInline.setInlineCondition("request.hour >= 9");
+        RoleResourcePermission subjectInline = row(104, 103L, 11L);
+        subjectInline.setInlineCondition("subject.userId == 1");
+        harness.admissionCandidates.addAll(List.of(unconditional, managed, pushableInline, subjectInline));
+        when(harness.conditionMapper.selectValidByIds(eq(1L), anySet()))
+            .thenReturn(List.of(EngineTestHarness.condition(501L, true, "cidrMatch(request.ip, ['10.0.0.0/8'])")));
+
+        AdmissionCandidatesResult result = facts(VIEW);
+
+        assertThat(result.candidates().get(VIEW)).extracting(GrantFact::permissionId)
+            .containsExactly(101L, 102L, 103L, 104L);
+        assertThat(result.conditions()).containsOnlyKeys(102L, 103L, 104L);
+        assertThat(result.conditions().get(102L).normalizedExpression())
+            .isEqualTo("cidrMatch(request.ip, [\"10.0.0.0/8\"])");
+        assertThat(result.conditions().get(102L).gatewayEvaluable()).isTrue();
+        assertThat(result.conditions().get(103L).gatewayEvaluable()).isTrue();
+        assertThat(result.conditions().get(104L).gatewayEvaluable()).isFalse();
+        assertThat(result.conditions().get(103L).hash())
+            .isEqualTo("a07f701f02b3f9464bac527b64b4e793415d5af9fc05efd302fbf0d6fd167f4d");
+        verify(harness.conditionMapper, times(1)).selectValidByIds(eq(1L), anySet());
+    }
 }

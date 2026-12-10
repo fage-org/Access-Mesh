@@ -10,7 +10,7 @@
 
 | 领域 | 前缀 | 下一编号 |
 |---|---|---|
-| access-service 归并（跨服务） | `T-ACCESS` | 179 |
+| access-service 归并（跨服务） | `T-ACCESS` | 180 |
 | permission-center | `T-PERM` | 129 |
 | admin-service | `T-ADMIN` | 039 |
 | gateway | `T-GW` | 015 |
@@ -22,7 +22,7 @@
 
 ## 当前待办入口
 
-当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一全部 6 张原子任务卡（`T-ACCESS-163` ~ `T-ACCESS-168`）已完成并验收通过；阶段二 [T-ACCESS-169](T-ACCESS-169.md)、[T-ACCESS-170](T-ACCESS-170.md)、[T-ACCESS-171](T-ACCESS-171.md)、[T-ACCESS-172](T-ACCESS-172.md)、[T-ACCESS-173](T-ACCESS-173.md)、[T-ACCESS-174](T-ACCESS-174.md) 与 [T-ACCESS-175](T-ACCESS-175.md) 已完成并验收通过。
+当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一全部 6 张原子任务卡（`T-ACCESS-163` ~ `T-ACCESS-168`）已完成并验收通过；阶段二 [T-ACCESS-169](T-ACCESS-169.md)、[T-ACCESS-170](T-ACCESS-170.md)、[T-ACCESS-171](T-ACCESS-171.md)、[T-ACCESS-172](T-ACCESS-172.md)、[T-ACCESS-173](T-ACCESS-173.md)、[T-ACCESS-174](T-ACCESS-174.md) 、[T-ACCESS-175](T-ACCESS-175.md)、[T-ACCESS-176](T-ACCESS-176.md) 与 [T-ACCESS-179](T-ACCESS-179.md) 已完成并验收通过。
 
 2026-12-03 起暂停的三份既有计划（[架构边界修复与维护复杂度收敛](../archive/2026-12-04/architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](../archive/2026-12-04/example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](../archive/2026-12-04/personal-role-lifecycle-plan.md)）已于 2026-12-04 经用户确认取消剩余暂停卡并统一归档至[2026-12-04 归档批次](../archive/2026-12-04/README.md)（其中 `T-PERM-127` 纯锁等待/持锁耗时日志并入 `T-ACCESS-166`，`T-ACCESS-161` 过渡内存报表路由族清理并入重构计划阶段三）。
 
@@ -56,9 +56,10 @@
 | [T-ACCESS-173](T-ACCESS-173.md) | 共享内核与三执行器权限查询引擎重写（2B-2） | ✅ | T-ACCESS-172 |
 | [T-ACCESS-174](T-ACCESS-174.md) | preview-grant-plan 有效操作/来源链后端增强与前端操作 ID 端到端切透（2B-3，含 2B 端到端回归） | ✅ | T-ACCESS-173 |
 | [T-ACCESS-175](T-ACCESS-175.md) | Google CEL 共享运行时、授权行内联条件与互斥规则即时失效（2C-1） | ✅ | T-ACCESS-174 |
-| [T-ACCESS-176](T-ACCESS-176.md) | Gateway CEL 求值与快照显式条件身份协议及前端 CEL 编辑器（2C-2，含 2C 端到端回归） | ⚙️ | T-ACCESS-175 |
-| [T-ACCESS-177](T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ⚙️ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176、T-ACCESS-178 |
+| [T-ACCESS-176](T-ACCESS-176.md) | Gateway CEL 求值与快照显式条件身份协议及前端 CEL 编辑器（2C-2，含 2C 端到端回归） | ✅ | T-ACCESS-175 |
+| [T-ACCESS-177](T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ⚙️ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176、T-ACCESS-178、T-ACCESS-179 |
 | [T-ACCESS-178](T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ⚙️ | T-ACCESS-171 |
+| [T-ACCESS-179](T-ACCESS-179.md) | CEL 条件规范化同构校验接受同运算符右侧分组（Q-103） | ✅ | T-ACCESS-175 |
 
 ### 架构边界修复与维护复杂度收敛（已归档）
 
@@ -698,7 +699,7 @@ _当前无未终态 T-ADMIN 任务。`T-ADMIN-001~019`（用户角色代理修�
 
 > 来源：`docs/archive/2026-08-27/improvement-plan.md` §4 各 Phase 拆分（roadmap 已归档，拆分产物即各 phase plan）。Phase 1 archived（2026-07-12 归档）；Phase 3 联调九任务 2026-09-04 全部收口、2026-09-07 物理归档（[archive/2026-09-07](../archive/2026-09-07/frontend-phase3-plan.md)）；Phase 4 五任务 2026-09-12 全部收口、同日随批次归档（[archive/2026-09-12](../archive/2026-09-12/frontend-phase4-plan.md)）。页面任务 design_refs 先指后端契约，UI 设计随任务回写到 `docs/design/frontend/<page>.md`。
 
-> ⚠️ **权限授予页 v1/v2 产物废弃（2026-07-26）；T-FE-018 已于 2026-08-01 按 v3 恢复（2026-09-02 收口 done）**：因对现有交互不满意，v1（`permission-grant`）+ v2（`permission-grant-v2`）两套页面及专属代码（`PermissionSummaryCell` / `ChildPermissionInline` / `RePermissionCell` / `ReConditionPicker` / `permission-grant-types` / `api/permission-grant` / `mock/permission-grant`）已删除，4 份设计文档归档至 `archive/2026-07-26/`，两个 plan 归档至 `archive/2026-07-26/`。下表 T-FE-014 / T-FE-024~026 / T-FE-029~034 保持 ✅（历史完成事实）但产出代码已废弃；T-FE-027 / T-FE-028 / T-FE-035 标 ❌ cancelled（不再恢复）；**T-FE-018 已于 2026-08-01 按 v3 恢复、2026-09-02 收口 done（v3 设计 `design/frontend/permission-grant.md`，终态见表格行）**。注：`ReConditionEditor` / `condition-rules` 保留，仍被 `permission-condition` 页使用。
+> ⚠️ **权限授予页 v1/v2 产物废弃（2026-07-26）；T-FE-018 已于 2026-08-01 按 v3 恢复（2026-09-02 收口 done）**：因对现有交互不满意，v1（`permission-grant`）+ v2（`permission-grant-v2`）两套页面及专属代码（`PermissionSummaryCell` / `ChildPermissionInline` / `RePermissionCell` / `ReConditionPicker` / `permission-grant-types` / `api/permission-grant` / `mock/permission-grant`）已删除，4 份设计文档归档至 `archive/2026-07-26/`，两个 plan 归档至 `archive/2026-07-26/`。下表 T-FE-014 / T-FE-024~026 / T-FE-029~034 保持 ✅（历史完成事实）但产出代码已废弃；T-FE-027 / T-FE-028 / T-FE-035 标 ❌ cancelled（不再恢复）；**T-FE-018 已于 2026-08-01 按 v3 恢复、2026-09-02 收口 done（v3 设计 `design/frontend/permission-grant.md`，终态见表格行）**。注：`ReConditionEditor` / `condition-rules` 当时保留并由 `permission-condition` 页使用；T-ACCESS-175 起失去页面引用，已随 T-ACCESS-176 删除（由 CEL 双模式编辑器 `ReCelConditionEditor` 取代）。
 
 | ID | 标题 | 计划 | 设计引用 | 依赖 | 状态 | 回写 |
 |---|---|---|---|---|---|---|

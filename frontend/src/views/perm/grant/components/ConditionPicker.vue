@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 条件选择器（页面私有轻量组件，T-FE-036 内自建，§9）。
- * 只选已有条件，不编辑表达式定义（不复用 ReConditionEditor；ReConditionPicker 已随 v1/v2 删除）。
+ * 只选已有条件，不编辑表达式（表达式编辑由 ReCelConditionEditor 承担；ReConditionPicker 已随 v1/v2 删除）。
  * 搜索 + 表达式摘要 + 启用状态过滤；数据源 permission-condition/list（T-ACCESS-175：仅公共条件模板）。
  * 🔧 T-FE-040 v3.1（S4）：新选限启用中条件——停用条件灰显不可选；存量停用绑定回显标注
  * 「条件已停用」（对应后端 20042 同口径：主权限 conditionCode 新写入或变更必须 enabled=true）。

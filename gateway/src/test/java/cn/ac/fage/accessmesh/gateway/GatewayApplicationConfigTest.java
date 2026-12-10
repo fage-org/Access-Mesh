@@ -340,4 +340,15 @@ class GatewayApplicationConfigTest {
         assertTrue("127.0.0.1".equals(env.getProperty("management.server.address")),
             "management.server.address 默认 127.0.0.1（仅同机可达），实际 " + env.getProperty("management.server.address"));
     }
+
+    @Test
+    @DisplayName("T-ACCESS-176：可下发条件的网关本地求值装配——共享 CEL 运行时与匹配器（时区由快照单源下发，网关无独立时区配置）")
+    void localConditionEvaluationWiring() {
+        assertNotNull(applicationContext.getBean(cn.ac.fage.accessmesh.perm.common.cel.CelConditionRuntime.class));
+        assertNotNull(applicationContext.getBean(cn.ac.fage.accessmesh.gateway.service.InterfaceAdmissionMatcher.class));
+        assertTrue(applicationContext.getBeansOfType(java.time.ZoneId.class).isEmpty(),
+            "条件时区由 access-service 经快照单源下发，网关不独立装配 ZoneId");
+        assertTrue(applicationContext.getEnvironment().getProperty("access.condition.timezone") == null,
+            "网关默认配置不得声明独立的 access.condition.timezone，避免与 access-service 漂移");
+    }
 }

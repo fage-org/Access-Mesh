@@ -2,6 +2,7 @@ package cn.ac.fage.accessmesh.access.engine.core;
 
 import cn.ac.fage.accessmesh.access.engine.kernel.ConditionEnvironment;
 import cn.ac.fage.accessmesh.access.engine.vo.RolePermEntry;
+import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
 
 import java.util.List;
 import java.util.Set;
@@ -45,6 +46,19 @@ public interface BatchConditionEvaluator {
 
     /** 内联条件表达式的编译可用状态，零 I/O、不评当前环境；准入快照收集用于排除损坏内联条件。 */
     RuleStatus inlineStatus(String expression);
+
+    /**
+     * 已预载公共条件的编译结果（规范化文本、哈希、可下发属性），零 I/O；未预载时与 {@link #ruleStatus(Long)}
+     * 同样抛 {@link IllegalStateException}，不可用或编译失败返回 null。准入快照投影据此下发可本地求值的
+     * 公共条件文本。
+     */
+    CompiledCelCondition compiledRule(Long conditionId);
+
+    /**
+     * 内联条件表达式的编译结果，零 I/O（编译记忆请求级共享）；空白或编译失败返回 null。
+     * 准入快照投影据此下发可本地求值的内联条件文本。
+     */
+    CompiledCelCondition compiledInline(String expression);
 
     enum RuleStatus { OK, NOT_FOUND, DISABLED, INVALID }
 

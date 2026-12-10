@@ -18,6 +18,10 @@ import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDo
 import cn.ac.fage.accessmesh.access.rule.dto.req.ConditionUpdateReq;
 import cn.ac.fage.accessmesh.access.rule.service.ConditionAppService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
+import cn.ac.fage.accessmesh.perm.common.cel.CelConditionRuntime;
+import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.OperationCandidateEntry;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -113,6 +117,7 @@ class InterfaceAdmissionPgIT {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
+    @Autowired CelConditionRuntime cel;
     @MockitoBean cn.ac.fage.accessmesh.access.engine.query.QueryGate gate;
     @MockitoSpyBean ServiceConfigMapper serviceConfigMapper;
     @MockitoSpyBean InterfaceAdmissionSnapshotAssembler snapshotAssembler;
@@ -338,7 +343,8 @@ class InterfaceAdmissionPgIT {
 
         var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
 
-        assertThat(snapshot.schemaVersion()).isEqualTo(2);
+        assertThat(snapshot.schemaVersion()).isEqualTo(InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION);
+        assertThat(snapshot.conditionTimeZone()).isEqualTo("UTC");
         assertThat(snapshot.authorizationStage()).isEqualTo("OPERATION_ADMISSION");
         assertThat(snapshot.finalCheckRequired()).isTrue();
         assertThat(snapshot.serviceCode()).isEqualTo(SERVICE);
@@ -349,21 +355,104 @@ class InterfaceAdmissionPgIT {
             .containsExactlyInAnyOrder(
                 org.assertj.core.groups.Tuple.tuple("POST", "/api/demo/view"),
                 org.assertj.core.groups.Tuple.tuple("POST", "/api/demo/**"));
-        // 候选投影：VIEW 类型级无条件 ALL 分支（可本地评估）+ EXPORT 公共条件实例分支
-        // （T-ACCESS-175 过渡口径：网关暂不本地求值条件，带条件分支恒不可本地评估、不下发规则文本）
+        // 候选投影：VIEW 类型级无条件 ALL 分支 + EXPORT 公共条件实例分支。条件身份显式写入 conditionKind；
+        // 只引用 request.* 的公共条件下发规范化文本，由网关本地求值
         assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
             assertThat(candidate.resourceTypeCode()).isEqualTo(TYPE);
             assertThat(candidate.operationCode()).isEqualTo("VIEW");
             assertThat(candidate.conditionId()).isNull();
             assertThat(candidate.candidateKind()).isEqualTo("ALL");
+            assertThat(candidate.conditionKind()).isEqualTo(OperationCandidateEntry.CONDITION_UNCONDITIONAL);
+            assertThat(candidate.conditionExpression()).isNull();
             assertThat(candidate.gatewayEvaluable()).isTrue();
         });
         assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
             assertThat(candidate.operationCode()).isEqualTo("EXPORT");
             assertThat(candidate.conditionId()).isEqualTo(conditionId);
-            assertThat(candidate.gatewayEvaluable()).isFalse();
-            assertThat(candidate.conditionRules()).isNull();
+            assertThat(candidate.conditionKind()).isEqualTo(OperationCandidateEntry.CONDITION_MANAGED);
+            assertThat(candidate.conditionExpression()).isEqualTo("cidrMatch(request.ip, [\"10.0.0.0/8\"])");
+            assertThat(candidate.gatewayEvaluable()).isTrue();
         });
+    }
+
+    /** 授权行内联条件夹具：表达式取规范化文本，哈希与可下发位与写入口同源（共享 CEL 运行时编译）。 */
+    private Long grantInline(Long entityId, String operationCode, String expression) {
+        CompiledCelCondition compiled = cel.compile(expression);
+        return jdbc.queryForObject("INSERT INTO role_resource_permission "
+            + "(tenant_id, abstract_role_id, resource_entity_id, operation_permission_id, resource_type, scope_all, "
+            + "inline_condition, inline_condition_hash, inline_gateway_evaluable, grant_source) "
+            + "VALUES (1, ?, ?, ?, ?, false, ?, ?, ?, 'MANUAL') RETURNING id",
+            Long.class, roleId, entityId, OperationFixtures.operationId(jdbc, 1L, TYPE_VALUE, operationCode),
+            TYPE_VALUE, compiled.normalizedExpression(), compiled.hash(), compiled.gatewayEvaluable());
+    }
+
+    private Long insertInstance(String code) {
+        return jdbc.queryForObject("INSERT INTO resource_entity (tenant_id, resource_type, code, code_type, name, status) "
+            + "VALUES (1, ?, ?, 'default', ?, 1) RETURNING id", Long.class, TYPE_VALUE, code, code);
+    }
+
+    @Test
+    void snapshotShouldCarryExplicitConditionIdentityForEveryBranchKind() {
+        bindRole();
+        Long auditOpId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "AUDIT");
+        insertMapping(registerApi("view"), "POST", "/api/demo/view", viewOpId);
+        insertMapping(registerApi("export"), "POST", "/api/demo/export", exportOpId);
+        insertMapping(registerApi("audit"), "POST", "/api/demo/audit", auditOpId);
+        // 公共条件：引用主体变量的不可下发（即使行上 gateway_evaluable 误置为 true，也按表达式自身派生）
+        Long vipCondition = insertCondition("admit-it VIP", "subject.attrs.level == 'vip'");
+        conditionId = insertIpWhitelistCondition("10.0.0.0/8");
+        grant(null, "VIEW", true, null, null);
+        grant(insertInstance("admit-r6"), "VIEW", false, null, null);
+        grant(insertInstance("admit-r1"), "EXPORT", false, conditionId, null);
+        grant(null, "EXPORT", true, vipCondition, null);
+        grantInline(insertInstance("admit-r3"), "AUDIT", "cidrMatch(request.ip, ['192.168.0.0/16'])");
+        grantInline(insertInstance("admit-r4"), "AUDIT", "cidrMatch(request.ip, ['192.168.0.0/16'])");   // 同一表达式：按哈希归并
+        grantInline(insertInstance("admit-r5"), "AUDIT", "subject.attrs.level == 'vip'");
+
+        var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
+
+        List<OperationCandidateEntry> candidates = snapshot.operationCandidates();
+        // VIEW 要求：无条件授权类型级与实例级各一条；EXPORT 蕴含 VIEW，两条带 EXPORT 的条件授权同样是 VIEW 的候选
+        assertThat(candidates).filteredOn(c -> c.operationCode().equals("VIEW"))
+            .extracting(OperationCandidateEntry::conditionKind, OperationCandidateEntry::candidateKind,
+                OperationCandidateEntry::conditionId)
+            .containsExactlyInAnyOrder(
+                org.assertj.core.groups.Tuple.tuple(OperationCandidateEntry.CONDITION_UNCONDITIONAL, "ALL", null),
+                org.assertj.core.groups.Tuple.tuple(OperationCandidateEntry.CONDITION_UNCONDITIONAL, "INSTANCE", null),
+                org.assertj.core.groups.Tuple.tuple(OperationCandidateEntry.CONDITION_MANAGED, "INSTANCE", conditionId),
+                org.assertj.core.groups.Tuple.tuple(OperationCandidateEntry.CONDITION_MANAGED, "ALL", vipCondition));
+        // 公共条件：可下发的带规范化文本，引用主体变量的不带文本
+        assertThat(candidates).filteredOn(c -> c.operationCode().equals("EXPORT"))
+            .extracting(OperationCandidateEntry::conditionKind, OperationCandidateEntry::conditionId,
+                OperationCandidateEntry::gatewayEvaluable, OperationCandidateEntry::conditionExpression)
+            .containsExactlyInAnyOrder(
+                org.assertj.core.groups.Tuple.tuple(OperationCandidateEntry.CONDITION_MANAGED, conditionId, true,
+                    "cidrMatch(request.ip, [\"10.0.0.0/8\"])"),
+                org.assertj.core.groups.Tuple.tuple(OperationCandidateEntry.CONDITION_MANAGED, vipCondition, false, null));
+        // 内联条件：可下发按规范化文本去重，不可下发保留为回源分支
+        assertThat(candidates).filteredOn(c -> c.operationCode().equals("AUDIT"))
+            .extracting(OperationCandidateEntry::conditionKind, OperationCandidateEntry::conditionId,
+                OperationCandidateEntry::gatewayEvaluable, OperationCandidateEntry::conditionExpression)
+            .containsExactlyInAnyOrder(
+                org.assertj.core.groups.Tuple.tuple(OperationCandidateEntry.CONDITION_INLINE, null,
+                    true, "cidrMatch(request.ip, [\"192.168.0.0/16\"])"),
+                org.assertj.core.groups.Tuple.tuple(OperationCandidateEntry.CONDITION_INLINE, null,
+                    false, null));
+        // 带条件分支一律不是无条件身份
+        assertThat(candidates).filteredOn(c -> c.conditionId() != null || c.conditionExpression() != null)
+            .allSatisfy(c -> assertThat(c.conditionKind()).isNotEqualTo(OperationCandidateEntry.CONDITION_UNCONDITIONAL));
+        // 在线判定口径不变：VIEW 无条件可进入；EXPORT 与 AUDIT 的可下发条件按客户端 IP 求值，
+        // VIP 属性条件不满足
+        assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/view", null)).decision())
+            .isEqualTo("MAY_ENTER");
+        assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/export", "10.1.2.3")).decision())
+            .isEqualTo("MAY_ENTER");
+        assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/export", "192.168.1.1")).decision())
+            .isEqualTo("DENY");
+        assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/audit", "192.168.1.1")).decision())
+            .isEqualTo("MAY_ENTER");
+        assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/audit", "10.1.2.3")).decision())
+            .isEqualTo("DENY");
     }
 
     @Test
@@ -379,14 +468,19 @@ class InterfaceAdmissionPgIT {
         grant(childEntity, "VIEW", false, null, parent);             // 结构合法上下文子行
 
         var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
-        // 主授权条件分支与 CONTEXT_DEFERRED 分支（恒不可本地评估）各自独立
+        // 主授权的条件分支与 CONTEXT_DEFERRED 分支各自独立；上下文子行恒不可本地评估
         assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
             assertThat(candidate.candidateKind()).isEqualTo("CONTEXT_DEFERRED");
+            assertThat(candidate.conditionKind()).isEqualTo(OperationCandidateEntry.CONDITION_CONTEXT_DEFERRED);
             assertThat(candidate.gatewayEvaluable()).isFalse();
             assertThat(candidate.conditionId()).isNull();
+            assertThat(candidate.conditionExpression()).isNull();
         });
-        assertThat(snapshot.operationCandidates()).anySatisfy(candidate ->
-            assertThat(candidate.candidateKind()).isEqualTo("ALL"));
+        assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
+            assertThat(candidate.candidateKind()).isEqualTo("ALL");
+            assertThat(candidate.conditionKind()).isEqualTo(OperationCandidateEntry.CONDITION_MANAGED);
+            assertThat(candidate.conditionExpression()).isEqualTo("cidrMatch(request.ip, [\"10.0.0.0/8\"])");
+        });
     }
 
     @Test

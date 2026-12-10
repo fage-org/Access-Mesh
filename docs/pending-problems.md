@@ -1,7 +1,7 @@
 ---
 doc_type: problems
 title: 待解决问题清单
-counter: Q-102           # 已分配最大问题号；分配后冻结，不复用不重排
+counter: Q-103           # 已分配最大问题号；分配后冻结，不复用不重排
 last_updated: 2026-12-10
 ---
 
@@ -206,6 +206,7 @@ last_updated: 2026-12-10
 
 | Q-ID | 标题 | 收敛形态 | 关联 | 收敛日期 |
 |---|---|---|---|---|
+| <a id="q-103"></a>Q-103 | CEL 条件规范化同构校验拒绝「同运算符右侧分组」的合法表达式 | 已修复（2026-12-10 随 T-ACCESS-179 收敛）：同构校验改为直接递归比较语法树与节点引用表（不看节点编号），同运算符的 `&&`、`||` 链按操作数序列比较，`a && (b && c)` 与 `a && b && c` 是同一个条件；其余结构差异（如双重否定）照旧拒绝 | [T-ACCESS-179](tasks/T-ACCESS-179.md) | 2026-12-10 |
 | <a id="q-099"></a>Q-099 | 引擎重写后遗留的零调用领域方法（判定角色集入口、批量有效角色、关联后代闭包） | 已清理（2026-12-09 随 T-ACCESS-173 收敛）：删除 `PermissionConflictDomainService.resolveJudgementRoleIds`/`filterRoleMutex`（含去重日志包装）、`SubjectDomainService.batchResolveEffectiveRoles` 与 `ResourceAssociationDomainService.relatedDescendantClosures`（含 `ResourceEntityMapper.selectRelatedAncestorClosures` 的 `descendants` 分支），锚定用例迁移到 `computeRoleMutex` / `resolveEffectiveRoles` / `batchResolveTypeValuesCached` | [T-ACCESS-173](tasks/T-ACCESS-173.md) | 2026-12-09 |
 | <a id="q-095"></a>Q-095 | 同步通道删除外部主体后，USER 投影行、角色绑定与目标侧授权行不随之清理（含外部角色同步同款缺口） | 已修复（2026-12-08 随 T-ACCESS-171 收敛）：外部主体与外部角色的单条 `DELETE` 与全量缺失差异校准经统一投影清理，与管理入口删除同一清理结果；只有真正删除时才取 RESOURCE_ENTITY 锁 | [T-ACCESS-171](tasks/T-ACCESS-171.md) | 2026-12-08 |
 | <a id="q-094"></a>Q-094 | 默认组织树多关联收窄改根后，被移出范围留有指向默认树的关系行 | 已修复（2026-12-07 随 T-ACCESS-170 实施，拒绝并返回 11019）：默认配置改根在归属损失判定之后同受成员归属快照守卫约束，被移出范围上存在任一成员关系则拒绝 | [T-ACCESS-170](tasks/T-ACCESS-170.md) | 2026-12-07 |

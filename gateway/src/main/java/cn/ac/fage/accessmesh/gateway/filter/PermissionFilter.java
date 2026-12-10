@@ -40,7 +40,9 @@ import reactor.core.publisher.Mono;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -53,7 +55,8 @@ import java.util.concurrent.TimeoutException;
  *   <li>本地查准入快照 → 未命中回源拉取并缓存</li>
  *   <li>本地判定（{@link InterfaceAdmissionMatcher}，固定判定序）返回四态：
  *     <ul>
- *       <li>{@link Decision#ALLOW} → MAY_ENTER 放行（业务层做最终实例检查）</li>
+ *       <li>{@link Decision#ALLOW} → MAY_ENTER 放行（无条件分支，或可下发条件在网关本地求值通过；
+ *           业务层做最终实例检查）</li>
  *       <li>{@link Decision#FALLBACK} → 同步调 interface-admission 在线判定（仅传 clientIp）</li>
  *       <li>{@link Decision#DENY} → 403 拒绝（正常准入拒绝，拒绝证据记网关本地 WARN 日志）</li>
  *       <li>{@link Decision#CONFIG_FAULT} → 503 配置故障（路由歧义/未知 schema/时效失败，
@@ -86,6 +89,7 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     private static final String SUBJECT_TYPE_CODE_ATTR = "subjectTypeCode";
 
     private final PermissionClient permissionClient;
+    private final InterfaceAdmissionMatcher admissionMatcher;
     private final CacheService cacheService;
     private final InvalidationMarker invalidationMarker;
     private final InterfaceSnapshotLoadRegistry loadRegistry;
@@ -99,11 +103,15 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     private final Counter unreachableAdmissionCounter;
     private final Counter fallbackClosedDeniedCounter;
     private final Counter deadlineExceededCounter;
+    // 本地判定四态分布：可下发条件在网关本地求值（T-ACCESS-176）后 ALLOW / DENY 不再必然经过在线回源，
+    // 按 decision 标签可以看出本地判定与回源的占比
+    private final Map<Decision, Counter> localDecisionCounters;
 
     /**
      * 构造函数注入依赖
      *
      * @param permissionClient       权限校验客户端（interface-admission 族）
+     * @param admissionMatcher       准入快照本地匹配器（含共享 CEL 条件求值）
      * @param cacheService           统一缓存服务（L1_ONLY gw:interface-admission-snapshot）
      * @param invalidationMarker     失效代际标记
      * @param loadRegistry           回源去重注册表
@@ -113,6 +121,7 @@ public class PermissionFilter implements GlobalFilter, Ordered {
      * @param meterRegistry          Micrometer 指标注册表
      */
     public PermissionFilter(PermissionClient permissionClient,
+                            InterfaceAdmissionMatcher admissionMatcher,
                             CacheService cacheService,
                             InvalidationMarker invalidationMarker,
                             InterfaceSnapshotLoadRegistry loadRegistry,
@@ -121,6 +130,7 @@ public class PermissionFilter implements GlobalFilter, Ordered {
                             ObjectMapper objectMapper,
                             MeterRegistry meterRegistry) {
         this.permissionClient = permissionClient;
+        this.admissionMatcher = admissionMatcher;
         this.cacheService = cacheService;
         this.invalidationMarker = invalidationMarker;
         this.loadRegistry = loadRegistry;
@@ -146,6 +156,13 @@ public class PermissionFilter implements GlobalFilter, Ordered {
             .tag("mode", "closed").tag("reason", "deadline_exceeded")
             .description("Fail-closed: snapshot load exceeded the full-chain wall-clock deadline")
             .register(meterRegistry);
+        this.localDecisionCounters = new EnumMap<>(Decision.class);
+        for (Decision decision : Decision.values()) {
+            localDecisionCounters.put(decision, Counter.builder("gateway.perm.local-decision")
+                .tag("decision", decision.name())
+                .description("Admission decisions made by the gateway from the local snapshot")
+                .register(meterRegistry));
+        }
     }
 
     @Override
@@ -260,8 +277,9 @@ public class PermissionFilter implements GlobalFilter, Ordered {
                               InterfaceAdmissionSnapshotResp snapshot, String serviceCode, String httpMethod,
                               String path, String clientIp,
                               String subjectTypeCode, Long userId, Long tenantId) {
-        Decision decision = InterfaceAdmissionMatcher.match(snapshot, serviceCode, httpMethod,
-            path, clientIp, LocalDateTime.now());
+        Decision decision = admissionMatcher.match(snapshot, serviceCode, httpMethod, path, clientIp,
+            LocalDateTime.now());
+        localDecisionCounters.get(decision).increment();
         return switch (decision) {
             case ALLOW -> chain.filter(exchange);
             case DENY -> writeForbidden(exchange, "无接口访问权限");
@@ -272,7 +290,7 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     }
 
     /**
-     * 回退在线准入判定：条件候选不可本地评估（或 CONTEXT_DEFERRED）且无其他通过分支时
+     * 回退在线准入判定：存在不可本地评估的候选（不可下发的条件、上下文子行）且无其他通过分支时
      * 同步调 interface-admission（按相同规则与可信环境在线求值，N11）。
      * <p>
      * access-service 不可达或返回错误信封（data=null，含 20070/20071 配置故障）固定
@@ -319,7 +337,7 @@ public class PermissionFilter implements GlobalFilter, Ordered {
      * 即使清洗配置被误删，网关自评也不采信可伪造头；下游 access-service 消费
      * Gateway 重建的 XFF（值同为本观测值）。
      * </p>
-     * 用于在线回源判定上下文（过渡期网关不本地求值条件，T-ACCESS-175）。
+     * 用于网关本地 CEL 条件求值（{@code request.ip}）与在线回源判定上下文，两处取值相同。
      */
     private String resolveClientIp(ServerWebExchange exchange) {
         InetSocketAddress remote = exchange.getRequest().getRemoteAddress();

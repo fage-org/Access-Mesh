@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-10（T-ACCESS-175：§2.5 条件领域服务改 CEL 编译与求值（内联轨生命周期随内联搬行退役），§3.5 条件上下文、`cidrMatch` 与 `has()` 属性存在性口径，§4.1 预检管线正式拆四个内部组件类并去掉内联回收阶段，§5.2 失效触发面补互斥规则即时失效与内联条件随行）；此前 2026-12-09（T-ACCESS-173：§3 全节改写为共享内核＋三执行器，§1.1/§2.1/§2.4/§2.10/§5/§7/§17 的引擎入口与消费点同步）；此前 2026-12-08（T-ACCESS-172：§1.2 目录树去掉 OperationPermissionUtils，§3.3/§3.5/§3.6 准入目录核查与候选 SQL 改操作 ID 集，§4.1 按操作 ID 反查操作码，§5.2 失效触发面补蕴含边增删，§6.3 内部对象改 RolePermEntry/OperationCatalog，§8.1 业务键范围去位掩码形态）；此前 2026-12-08（T-ACCESS-171：§5.2 失效触发面补外部主体与外部角色的同步删除通道）；此前 2026-12-07（T-ACCESS-171：预检管线拆分为类内步骤方法、墓碑孪生判定带操作维度；预检阶段顺序同步）；此前 2026-12-07（T-ACCESS-171：§4.1/§4.2 apply-grant-plan 接入授权版本乐观并发控制——接口表、入参/出参示意、执行链路与「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
+last_reviewed: 2026-12-10（T-ACCESS-176：§3.1/§3.3/§3.5 候选收集随结果携带带条件行的编译结果，§3.8/§5.3 准入快照候选带显式条件身份并可下发规范化文本、网关用共享 CEL 运行时本地求值）；此前 2026-12-10（T-ACCESS-175：§2.5 条件领域服务改 CEL 编译与求值（内联轨生命周期随内联搬行退役），§3.5 条件上下文、`cidrMatch` 与 `has()` 属性存在性口径，§4.1 预检管线正式拆四个内部组件类并去掉内联回收阶段，§5.2 失效触发面补互斥规则即时失效与内联条件随行）；此前 2026-12-09（T-ACCESS-173：§3 全节改写为共享内核＋三执行器，§1.1/§2.1/§2.4/§2.10/§5/§7/§17 的引擎入口与消费点同步）；此前 2026-12-08（T-ACCESS-172：§1.2 目录树去掉 OperationPermissionUtils，§3.3/§3.5/§3.6 准入目录核查与候选 SQL 改操作 ID 集，§4.1 按操作 ID 反查操作码，§5.2 失效触发面补蕴含边增删，§6.3 内部对象改 RolePermEntry/OperationCatalog，§8.1 业务键范围去位掩码形态）；此前 2026-12-08（T-ACCESS-171：§5.2 失效触发面补外部主体与外部角色的同步删除通道）；此前 2026-12-07（T-ACCESS-171：预检管线拆分为类内步骤方法、墓碑孪生判定带操作维度；预检阶段顺序同步）；此前 2026-12-07（T-ACCESS-171：§4.1/§4.2 apply-grant-plan 接入授权版本乐观并发控制——接口表、入参/出参示意、执行链路与「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -357,7 +357,7 @@ Set<Long> deniedEntityIds = queryGate.getDeniedEntityIds(tenantId, subjectId,
 | | `queryScopes(ScopeRequest)` | 在某主资源上下文下能操作到什么范围 | 父权限判定与范围授权读同一份数据（`readMode`）；完整评估；四态分组 |
 | | `listRawFacts(RawFactsRequest)` | 主体有哪些存储形态的授权行 | `readMode` 必须显式给出；不评估、不改写 |
 | `AdmissionExecutor` | `checkAdmission(AdmissionCheckRequest)` | 主体能否进入某个操作（在线） | 候选直查库；只评估本行条件；不执行权限互斥、不做资源树闭包 |
-| | `collectCandidates(AdmissionCandidatesRequest)` | 各准入要求的候选分支（网关快照） | 候选直查库；只核条件可用状态，完整保留条件身份 |
+| | `collectCandidates(AdmissionCandidatesRequest)` | 各准入要求的候选分支（网关快照） | 候选直查库；只核条件可用状态，完整保留条件身份，并随结果携带带条件行的编译结果（供快照给出可下发属性与文本） |
 
 **消费面**：check/batchCheck（`PermissionCheckAppServiceImpl` → `DecisionExecutor`）；query-resources、
 有效权限码与菜单派生（`PermissionQueryAppServiceImpl`/`PermissionViewAppServiceImpl` →
@@ -431,7 +431,7 @@ AdmissionExecutor（准入）
     ├─ checkAdmission / collectCandidates 共用：要求解析（配置故障优先于 NO_ROLE）
     │     → ALL/实例原行一次装载 → 子行批量核父结构（无效行告警剔除）
     ├─ checkAdmission：按当前环境评估本行条件，存在通过的候选即可进入
-    └─ collectCandidates：只核公共条件可用状态，候选按条件身份完整保留
+    └─ collectCandidates：只核公共条件可用状态，候选按条件身份完整保留并带出编译结果（授权行 ID → 编译结果）
 ```
 
 **共享装载不变量**：同请求内全部目标的类型/操作解析、整类与实例 SQL、闭包 CTE、条件装载全部请求级
@@ -486,7 +486,9 @@ X∪同类型祖先链作为查询目标集（改变 allowed/denied）。
 - **读取与评估口径（入口上焊死）**：清单（`listAccessibleResources`）与范围（`queryScopes`）完整评估；
   判定（`DecisionExecutor`）逐阶段评估；原始行读取（`listRawFacts`）不评估、不互斥，保留存储形态
   （转授写校验面看原始授权行）；准入候选收集（`collectCandidates`）只核条件可用状态并保留条件身份，
-  由网关用真实请求上下文重评（T-PERM-017 C3 语义）。
+  由网关用真实请求上下文重评（T-PERM-017 C3 语义）；带条件行的编译结果随候选结果带出（`PolicyEvaluator`
+  经条件会话取 `compiledRule` / `compiledInline`，执行器不接触条件存储），装配器据此给快照候选标显式条件身份：
+  只引用 `request.*` 的条件下发规范化文本、由网关本地求值，其余带条件分支回源在线判定（T-ACCESS-176）。
 - **条目互斥（PERM_MUTEX）**：按共同候选集合判定——一个目标的子句集内两端同场按共同集合拒绝
   （D02）、同目标挂两端必须拒绝（D03）、独立目标各自判定（D01，T-PERM-095）、条件先摘互斥一端后
   不产生虚假冲突（D04——条件→互斥固定序）。
@@ -568,7 +570,7 @@ query-scopes 四态分组（T-PERM-009 契约维持）：分组在 `ScopeAndReso
 | 资源权限查询 | `POST /api/access/auth/query-resources`    | `listAccessibleResources`；树扩展=展示展开 |
 | 范围权限查询 | `POST /api/access/auth/query-scopes`       | `queryScopes`（`ReadMode.CACHED_SNAPSHOT`）；四态分组由执行器给出 |
 | 操作准入在线判定 | `POST /api/access/auth/interface-admission` | `checkAdmission`（完整路由匹配/歧义 20070/悬空 20071→唯一要求；T-ACCESS-059） |
-| 操作准入快照 | `POST /api/access/auth/interface-admission-snapshot` | 全部去重要求一次 `collectCandidates`；`InterfaceAdmissionSnapshotAssembler` 投影候选分支（T-ACCESS-175 过渡期：带条件候选一律 `gatewayEvaluable=false`、`conditionRules` 恒 null），configGeneration 构建期自一致校验（T-ACCESS-059） |
+| 操作准入快照 | `POST /api/access/auth/interface-admission-snapshot` | 全部去重要求一次 `collectCandidates`；`InterfaceAdmissionSnapshotAssembler` 投影候选分支（T-ACCESS-176：每个候选带显式条件身份 `conditionKind` / `conditionExpression`，只引用 `request.*` 的条件下发规范化文本，顶层单源携带 `conditionTimeZone`），configGeneration 构建期自一致校验（T-ACCESS-059） |
 | 权限串/菜单派生 | `POST /api/access/permission-view/effective-permission-codes`（及 `user-menu` 内部派生） | `listAccessibleResources`（保留事实＋展示投影＋有效操作投影＋描述块） |
 | 转授校验     | `PermissionGrantDomainService.checkCanGrant` | `listRawFacts`（`ReadMode.FRESH_DB`，写校验面新鲜度；操作定义装载留领域侧） |
 
@@ -858,7 +860,7 @@ API 资源删除 / 资源软删导致角色权限事实变化
 
 ### 5.3 Gateway 操作准入流程
 
-Gateway 使用已验证身份、服务编码和原始路由构建准入快照键。L1 未命中时调用 `interface-admission-snapshot`：服务端读取完整启用路由，按业务类型/操作去重后`AdmissionExecutor.collectCandidates` 一次批量收集准入候选，保留条件身份并延后业务互斥与父上下文判定（T-ACCESS-175 过渡期：带条件候选一律 `gatewayEvaluable=false`、`conditionRules` 恒 null，网关对带条件分支一律回源；显式条件身份与网关 CEL 求值归 T-ACCESS-176）；配置代次自一致及服务启停终校验通过后返回。
+Gateway 使用已验证身份、服务编码和原始路由构建准入快照键。L1 未命中时调用 `interface-admission-snapshot`：服务端读取完整启用路由，按业务类型/操作去重后`AdmissionExecutor.collectCandidates` 一次批量收集准入候选，保留条件身份并延后业务互斥与父上下文判定（T-ACCESS-176：候选结果随带条件行携带编译结果，装配器据此给出 `conditionKind` 与可下发文本——只引用 `request.*` 的条件下发规范化 CEL、由网关用同一份共享运行时本地求值，其余带条件分支与上下文子行回源；快照协议 `schemaVersion = 3`）；配置代次自一致及服务启停终校验通过后返回。
 
 网关以四态匹配（ALLOW/FALLBACK/DENY/CONFIG_FAULT）处理快照，需回源时调用同语义 `interface-admission`，不消费旧 API:ACCESS 授权。进入业务后仍执行实际目标最终鉴权。目录 `gw:interface-admission-snapshot` 为 L1_ONLY，TTL≤15s、加载截止≤5s，上游权限事实 L2≤10s，总陈旧边界≤30s。完整协议见 [契约总册 §25](../access-service-api-contract.md#operation-admission-protocol)。
 
