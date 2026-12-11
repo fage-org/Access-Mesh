@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-10（T-ACCESS-176：§3.1/§3.3/§3.5 候选收集随结果携带带条件行的编译结果，§3.8/§5.3 准入快照候选带显式条件身份并可下发规范化文本、网关用共享 CEL 运行时本地求值）；此前 2026-12-10（T-ACCESS-175：§2.5 条件领域服务改 CEL 编译与求值（内联轨生命周期随内联搬行退役），§3.5 条件上下文、`cidrMatch` 与 `has()` 属性存在性口径，§4.1 预检管线正式拆四个内部组件类并去掉内联回收阶段，§5.2 失效触发面补互斥规则即时失效与内联条件随行）；此前 2026-12-09（T-ACCESS-173：§3 全节改写为共享内核＋三执行器，§1.1/§2.1/§2.4/§2.10/§5/§7/§17 的引擎入口与消费点同步）；此前 2026-12-08（T-ACCESS-172：§1.2 目录树去掉 OperationPermissionUtils，§3.3/§3.5/§3.6 准入目录核查与候选 SQL 改操作 ID 集，§4.1 按操作 ID 反查操作码，§5.2 失效触发面补蕴含边增删，§6.3 内部对象改 RolePermEntry/OperationCatalog，§8.1 业务键范围去位掩码形态）；此前 2026-12-08（T-ACCESS-171：§5.2 失效触发面补外部主体与外部角色的同步删除通道）；此前 2026-12-07（T-ACCESS-171：预检管线拆分为类内步骤方法、墓碑孪生判定带操作维度；预检阶段顺序同步）；此前 2026-12-07（T-ACCESS-171：§4.1/§4.2 apply-grant-plan 接入授权版本乐观并发控制——接口表、入参/出参示意、执行链路与「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
+last_reviewed: 2026-12-11（T-ACCESS-177：§1.2 包结构标注 DomainConfig 三类已随 T-ACCESS-169 删除；§4.2 预检阶段顺序的墓碑孪生判定改现行操作维度表述）；此前 2026-12-10（T-ACCESS-176：§3.1/§3.3/§3.5 候选收集随结果携带带条件行的编译结果，§3.8/§5.3 准入快照候选带显式条件身份并可下发规范化文本、网关用共享 CEL 运行时本地求值）；此前 2026-12-10（T-ACCESS-175：§2.5 条件领域服务改 CEL 编译与求值（内联轨生命周期随内联搬行退役），§3.5 条件上下文、`cidrMatch` 与 `has()` 属性存在性口径，§4.1 预检管线正式拆四个内部组件类并去掉内联回收阶段，§5.2 失效触发面补互斥规则即时失效与内联条件随行）；此前 2026-12-09（T-ACCESS-173：§3 全节改写为共享内核＋三执行器，§1.1/§2.1/§2.4/§2.10/§5/§7/§17 的引擎入口与消费点同步）；此前 2026-12-08（T-ACCESS-172：§1.2 目录树去掉 OperationPermissionUtils，§3.3/§3.5/§3.6 准入目录核查与候选 SQL 改操作 ID 集，§4.1 按操作 ID 反查操作码，§5.2 失效触发面补蕴含边增删，§6.3 内部对象改 RolePermEntry/OperationCatalog，§8.1 业务键范围去位掩码形态）；此前 2026-12-08（T-ACCESS-171：§5.2 失效触发面补外部主体与外部角色的同步删除通道）；此前 2026-12-07（T-ACCESS-171：预检管线拆分为类内步骤方法、墓碑孪生判定带操作维度；预检阶段顺序同步）；此前 2026-12-07（T-ACCESS-171：§4.1/§4.2 apply-grant-plan 接入授权版本乐观并发控制——接口表、入参/出参示意、执行链路与「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -52,7 +52,7 @@ cn.ac.fage.accessmesh.permission
 │   ├── BizDomainController
 │   ├── ConditionController
 │   ├── ConflictRuleController
-│   ├── DomainConfigController
+│   ├── DomainConfigController（已随 T-ACCESS-169 删除）
 │   ├── OperationController
 │   ├── PermissionGrantController
 │   ├── PermissionViewController
@@ -75,7 +75,7 @@ cn.ac.fage.accessmesh.permission
 │   │   ├── ConditionAppServiceImpl
 │   │   ├── ConflictRuleAppServiceImpl
 │   │   ├── DependencyAppServiceImpl
-│   │   ├── DomainConfigAppServiceImpl
+│   │   ├── DomainConfigAppServiceImpl（已随 T-ACCESS-169 删除）
 │   │   ├── OperationAppServiceImpl
 │   │   ├── PermissionCheckAppServiceImpl
 │   │   ├── PermissionGrantAppServiceImpl
@@ -105,7 +105,7 @@ cn.ac.fage.accessmesh.permission
 │   ├── AbstractRoleMapper
 │   ├── AbstractUserMapper
 │   ├── BizDomainMapper
-│   ├── DomainConfigMapper
+│   ├── DomainConfigMapper（已随 T-ACCESS-169 删除）
 │   ├── OperationPermissionMapper
 │   ├── PermissionConditionMapper
 │   ├── PermissionConflictRuleMapper
@@ -766,7 +766,7 @@ public record RolePermissionItemsResp(
 
 行级属性不变量、直接授权唯一性与委托校验在 `PermissionGrantDomainService`，表达式编译与条件读取在 `PermissionConditionDomainService`（内联条件不再有独立的写与回收），子权限类型策略的唯一公开解析入口是 `PermissionGrantPlanDomainService.resolveSubPermissionPolicy`。`prepare` 是编排方法：调用四个独立包私有组件类的步骤，调用顺序即上表顺序——结构校验（只读请求本身：阶段 1）、解析装配（装载既有行、解析身份与定义、构建计划行：阶段 2 的装载与阶段 4、5、7、8）、规则守卫（对已装载事实的拒绝判定：阶段 2 的守卫与阶段 3、6）与委托校验（阶段 9）；阶段间的中间结果由单次计划内的 `GrantPlanContext` 承载。拆分不改变阶段顺序与错误码优先级（原「保持单方法」的口径已随 T-ACCESS-171 的墓碑操作维度改动取代，拆分评估见 [Q-065](../../pending-problems.md#q-065)）。
 
-墓碑孪生判定带操作维度（T-ACCESS-171）：按身份归并软删种子行的操作位，触达的非种子行操作位与之有交集才判为孪生行——同一资源上其他操作的授权行不受单个操作墓碑牵连；操作位掩码去除后改以 `operation_permission_id` 表达（T-ACCESS-172）。启动检查仍按身份分组判定，放行与拒启结论不随操作维度变化。
+墓碑孪生判定带操作维度（T-ACCESS-171）：按身份归并软删种子行的操作（以 `operation_permission_id` 表达，T-ACCESS-172 前为操作位），触达的非种子行操作与之有交集才判为孪生行——同一资源上其他操作的授权行不受单个操作墓碑牵连。启动检查仍按身份分组判定，放行与拒启结论不随操作维度变化。
 
 #### 操作定义读取
 

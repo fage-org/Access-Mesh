@@ -320,17 +320,17 @@ void shouldReturnUserRoleCount_whenQueryPermissions() {
     Long roleId = createTestRole("admin");
     assignRole(userId, roleId);
 
-    Map<Long, Set<Long>> roles = subjectDomainService.batchResolveEffectiveRoles(
+    Map<Long, Set<SubjectDomainService.RawHolding>> holdings = subjectDomainService.batchResolveRawHoldings(
         TENANT_ID, Set.of(userId)
     );
 
-    assertThat(roles.get(userId)).contains(roleId);
+    assertThat(holdings.get(userId)).extracting(SubjectDomainService.RawHolding::roleId).contains(roleId);
 }
 
 // ❌ 禁止 — 测试私有实现细节
 @Test
 void shouldCallCacheWhenQueryRoles() {
-    subjectDomainService.resolveEffectiveRoles(TENANT_ID, userId);
+    subjectDomainService.resolveEffectiveRoles(TENANT_ID, userId);  // 仅作反例；生产代码仅限 engine.kernel 调用
     verify(cacheService).get(any());  // 内部缓存实现可能改变
 }
 

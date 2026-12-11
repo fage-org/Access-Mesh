@@ -3,7 +3,7 @@ doc_type: design
 title: 默认组织树与用户生命周期设计
 status: adopted
 domain: org-user
-last_reviewed: 2026-12-07（T-ACCESS-170：sys_user_org.tree_config_id 落地、org_type 整数两值、single_assoc 按树计数、主组织默认树口径、成员归属快照守卫（默认树与非默认树同款）与菜单去投影；Q-066 随列类型收敛）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-30
+last_reviewed: 2026-12-11（T-ACCESS-177：§5.5 类型所有权声明改结构化列口径，条件投影去来源限定，投影维护范围去掉 `sys_menu`）；此前 2026-12-07（T-ACCESS-170：sys_user_org.tree_config_id 落地、org_type 整数两值、single_assoc 按树计数、主组织默认树口径、成员归属快照守卫（默认树与非默认树同款）与菜单去投影；Q-066 随列类型收敛）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-30
 ---
 
 # 默认组织树与用户生命周期设计
@@ -177,8 +177,8 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 ### 5.5 全量校准同步（仅外部业务服务）
 
 > T-ACCESS-005（2026-08-15）整改：内部同步子系统（`sys_sync_task`、Feign、调度重试）已删除，
-> access-service 对 `sys_user`/`sys_org`/`sys_user_org`/`sys_menu` 的写入由 `access.application`
-> 在同一事务内直接维护本地权限投影（见 §5.4），**不再需要也不应发起 full-sync 校准**。
+> access-service 对 `sys_user`/`sys_org`/`sys_user_org` 的写入由能力写编排层
+> 在同一事务内直接维护本地权限投影（见 §5.4；`sys_menu` 不做资源投影，T-ACCESS-170），**不再需要也不应发起 full-sync 校准**。
 > 本节的 full-sync 语义仅适用于仍通过 `/api/access/**/sync` + `sync_metadata` 同步的外部业务服务。
 
 全量同步用于修复外部业务服务单次同步漏发、重试耗尽、权限中心数据误删或多余同步事实残留，不替代单次同步。全量同步采用 permission-center 分领域校准接口：外部业务服务按强制 scope 上报该范围内完整事实，permission-center 在同一 source/scope 下对比自身同步事实，补齐缺失并清理多余数据。全量校准可以生成或执行 `UPSERT/BIND/DISABLE/DELETE/UNBIND`。
@@ -200,7 +200,7 @@ AccessMesh 支持多棵组织树，以适配企业中不同维度的组织结构
 4. `user-role/full-sync(sourceType=<外部 sourceType>&roleTypeCode={roleTypeCode}&treeRootExternalId={treeRootExternalId})`：同步外部成员关系。
 5. 其他资源按资源类型调用 `resource-entity/full-sync`。
 
-> **评审 P2（2026-08-15）**：禁止使用 `LOCAL_USER`（subject 保留键，原 ADMIN_USER 更名）/`ORG`/`POSITION`/`SYS_USER_ORG` 等 access-service 本地投影保留键（resource 侧为类型级所有权——T-PERM-052 定案 2026-09-05：类型声明 `extra.managedMode=SYNC`+`syncSourceService` 独占同步，事实链路六类型 USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION （T-PERM-048 增 CONDITION——管理页条件投影，仅 source=MANAGED）由种子声明 SYNC+access-service（T-PERM-051 增 TYPE_DEFINITION；原 ADMIN_FILE 已随 T-ACCESS-165 移除），原行级 owner 检查已收编删除）——外部 sync/full-sync 携带保留键会被以 20045（`LOCAL_PROJECTION_IMMUTABLE`）拒绝（subject/role/user_role 通道）或类型所有权门禁以 `RESOURCE_TYPE_OWNERSHIP_DENIED` 拒绝（resource 同步通道，同步拒绝响应而非 20055——20055 是管理面资源 CRUD 的拒绝码）；access-service 对 `sys_user`/`sys_org`/`sys_user_org`/`sys_menu` 的投影由 `access.application` 同事务维护（§5.4），不参与任何 full-sync。
+> **评审 P2（2026-08-15）**：禁止使用 `LOCAL_USER`（subject 保留键，原 ADMIN_USER 更名）/`ORG`/`POSITION`/`SYS_USER_ORG` 等 access-service 本地投影保留键（resource 侧为类型级所有权——T-PERM-052 定案 2026-09-05：类型声明 `managedMode=SYNC`+`syncSourceService` 独占同步（所有权声明存 `type_definition.managed_mode`/`sync_source_service` 列），事实链路六类型 USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION （T-PERM-048 增 CONDITION——公共条件模板的实例投影）由种子声明 SYNC+access-service（T-PERM-051 增 TYPE_DEFINITION；原 ADMIN_FILE 已随 T-ACCESS-165 移除），原行级 owner 检查已收编删除）——外部 sync/full-sync 携带保留键会被以 20045（`LOCAL_PROJECTION_IMMUTABLE`）拒绝（subject/role/user_role 通道）或类型所有权门禁以 `RESOURCE_TYPE_OWNERSHIP_DENIED` 拒绝（resource 同步通道，同步拒绝响应而非 20055——20055 是管理面资源 CRUD 的拒绝码）；access-service 对 `sys_user`/`sys_org`/`sys_user_org` 的投影由能力写编排层同事务维护（§5.4；`sys_menu` 不做资源投影，T-ACCESS-170），不参与任何 full-sync。
 
 外部业务服务的单次删除/禁用仍必须生成对应 `DISABLE/DELETE/UNBIND` envelope；全量校准是最终一致性兜底，不是跳过单次同步的理由。
 

@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-12-06（T-ACCESS-165：字典/通知/文件/定时任务四模块与文件存储、任务调度基础设施行随非 IAM 平台杂项剥离移除）；此前 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平台审计与本地留痕）；此前 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
+last_reviewed: 2026-12-11（T-ACCESS-177：§3.3.2 组织模型字段表去掉已随 T-ACCESS-170 删除的 path 列，org_type 行对齐权威 DDL 的两值约束，parent_id 行的根节点表述对齐列注释；§3.4 跨面写编排范围去掉菜单资源投影；§6 Q1 决策行改为菜单不做资源投影）；此前 2026-12-06（T-ACCESS-165：字典/通知/文件/定时任务四模块与文件存储、任务调度基础设施行随非 IAM 平台杂项剥离移除）；此前 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平台审计与本地留痕）；此前 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -247,11 +247,10 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 | ---------- | ------------ | ------------------------------------------- |
 | id         | BIGSERIAL    | 主键                                        |
 | tenant_id  | BIGINT       | 租户ID                                      |
-| parent_id  | BIGINT       | 父节点ID，NULL=根节点                       |
-| org_type   | VARCHAR(32)  | 组织类型：DEPT/POSITION/TEAM 等 |
+| parent_id  | BIGINT       | 父节点ID，管理面创建与初始化以0表示根节点（列可空） |
+| org_type   | SMALLINT     | 组织类型：1=组织 / 2=岗位（两值强约束）       |
 | code       | VARCHAR(64)  | 组织编码                                    |
 | name       | VARCHAR(128) | 组织名称                                    |
-| path       | VARCHAR(512) | 物化路径（如 /1/3/7/），加速树查询          |
 | level      | INT          | 层级深度                                    |
 | sort_order | INT          | 排序                                        |
 | leader_id  | BIGINT       | 负责人（关联 sys_user.id）                  |
@@ -297,7 +296,7 @@ sys_menu 的权威 DDL 见 [V1__init_schema.sql](../../access-service/src/main/r
 
 ### 3.4 与权限面的关系（同事务本地投影）
 
-管理面管理事实（`sys_user`/`sys_org`/`sys_menu`）与权限面权限事实（`abstract_user`/`abstract_role`/`resource_entity`/`user_role`）位于同一进程、同一数据库（`access_db.public`）。跨面写操作由能力写编排层（原 access.application）在同一 PostgreSQL 事务内编排：更新管理事实的同事务写入对应权限投影，任一步失败整体回滚。原跨服务 API 同步、消息通知与补偿链路（内部同步子系统）已随 T-ACCESS-005 退役。
+管理面管理事实（`sys_user`/`sys_org`/`sys_menu`）与权限面权限事实（`abstract_user`/`abstract_role`/`resource_entity`/`user_role`）位于同一进程、同一数据库（`access_db.public`）。其中 `sys_user`/`sys_org` 的跨面写操作由能力写编排层（原 access.application）在同一 PostgreSQL 事务内编排：更新管理事实的同事务写入对应权限投影，任一步失败整体回滚（`sys_menu` 不做资源投影，T-ACCESS-170）。原跨服务 API 同步、消息通知与补偿链路（内部同步子系统）已随 T-ACCESS-005 退役。
 
 - **用户投影（双事实，不可混淆）**：
   - `abstract_user` 用于主体解析，业务键为 `subjectTypeCode=LOCAL_USER + externalId=sys_user.id`（原 ADMIN_USER 更名，T-ACCESS-016）；
@@ -383,7 +382,7 @@ Gateway 自身维护操作准入与条件本地评估，空壳 perm-gateway star
 
 | #   | 事项              | 决策                                                                 |
 | --- | ----------------- | -------------------------------------------------------------------- |
-| Q1  | 菜单数据归属      | sys_menu 由 access-service 管理面维护（UI 路由元数据 + 关联资源 link）；关联资源经同事务本地投影落权限面 resource_entity |
+| Q1  | 菜单数据归属      | sys_menu 由 access-service 管理面维护（UI 路由元数据 + 关联资源 link）；菜单不做 resource_entity 投影，访问控制走类型级 MENU:* 门禁（T-ACCESS-170） |
 | Q2  | 组织-权限面映射   | 组织以 `resource_entity(ORG)` + `abstract_role(ORG/POSITION)` 双事实投影，由能力写编排层（原 access.application）同事务维护，均使用业务键定位 |
 | Q3  | 限流方案          | 首期不做，后续按需集成                                               |
 | Q4  | 任务调度          | Spring Scheduler（轻量）；access-service 动态任务设施已随 T-ACCESS-165 移除，example 的演示定时任务属演示业务 |

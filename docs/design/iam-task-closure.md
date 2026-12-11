@@ -3,7 +3,7 @@ doc_type: design
 title: IAM 核心正确性与用户任务闭环方案
 status: draft
 domain: cross-service
-last_reviewed: 2026-12-09（角色互斥共同判定语义的实施口径改共享内核主体解析，T-ACCESS-173）；此前 2026-12-07（T-ACCESS-170：存量组绑定行口径同步）；此前 2026-12-06（公告与任务底座定案补注已随 T-ACCESS-165 移除）；此前 2026-12-05（失败留痕与同步事务说明随租户旧审计移除同步）；此前 2026-11-25
+last_reviewed: 2026-12-11（T-ACCESS-177：§3.2 U003 目录过滤口径「含继承覆盖」改蕴含边覆盖措辞）；此前 2026-12-09（角色互斥共同判定语义的实施口径改共享内核主体解析，T-ACCESS-173）；此前 2026-12-07（T-ACCESS-170：存量组绑定行口径同步）；此前 2026-12-06（公告与任务底座定案补注已随 T-ACCESS-165 移除）；此前 2026-12-05（失败留痕与同步事务说明随租户旧审计移除同步）；此前 2026-11-25
 ---
 
 # IAM 核心正确性与用户任务闭环方案
@@ -111,13 +111,13 @@ A的scope=read、audience=aud-a，B的scope=other、audience=aud-b：A的合法�
 
 目录分页必须先做权限／类型／租户过滤再算total、排序和分页，不能取第一页后在Java或前端过滤导致缺页与侧漏。优先复用引擎已有批量结果／可见集合与现有查询DomainService；不得逐行N次鉴权。遇到条件、继承或大量候选，明确下推可用范围与上限，不能把“有任何权限”视为有VIEW。
 
-**U003，已拍板（2026-09-23）**：**菜单任意操作／目录 VIEW**——菜单入口=该类型有任一直接实例授权即显示（维持 v3.5 §4.1 任意操作语义，含 CREATE-only）；目录列表内容=按 VIEW（含继承覆盖）过滤，不自动创建“管理即查看”新隐含规则；CREATE-only 者入口可见，但没有可见 VIEW 实例时目录请求返回 403；以[契约目录门禁](access-service-api-contract.md)为准。service-a负责人可看a不能看b；部门成员管理员可选可见人员但不能看其他部门名单。
+**U003，已拍板（2026-09-23）**：**菜单任意操作／目录 VIEW**——菜单入口=该类型有任一直接实例授权即显示（维持 v3.5 §4.1 任意操作语义，含 CREATE-only）；目录列表内容=按 VIEW（含蕴含边覆盖）过滤，不自动创建“管理即查看”新隐含规则；CREATE-only 者入口可见，但没有可见 VIEW 实例时目录请求返回 403；以[契约目录门禁](access-service-api-contract.md)为准。service-a负责人可看a不能看b；部门成员管理员可选可见人员但不能看其他部门名单。
 
 **首次委派（U004），已拍板（2026-09-23）**：**最小集四条**——bootstrap 固定图既有行 canGrant 翻 true：SERVICE:MANAGE、SERVICE:MANAGE_API_MAPPING、ORG:MANAGE_MEMBER、USER:VIEW（USER:VIEW 为部门管理员「用户目录门票」——类型级 VIEW 门票+内容按组织可见性裁剪兜底，「门票+裁剪」同批拍板）；其余内置类型在本批交付基线中维持不可转授；原 ADMIN_FILE 可转授增补已随 T-ACCESS-165 连同文件能力移除（历史定位见[标准文件固定图目标](access-service-architecture.md#file-bootstrap-target)）。禁全局 canGrant=true 维持；存量已初始化库登记 runbook 订正语句（幂等种子 canGrant 属可变属性仅 warn 放行不重种）。
 
 先以service-a负责人、部门成员管理员完成端到端，再类推角色／类型／资源目录；发现不同资源的合理差异要列明，不能留下其他同模式页面假称支持实例委派。接口响应仍沿现有分页信封；是否扩展目录端点由实际可复用性决定，不另建全局“能力目录”服务。
 
-**实施口径（进行中）**：改造范围拍板「全量同模式目录」——SERVICE（service-config/list）+ RESOURCE（tree/list/count/detail）+ ROLE（tree/list/count/detail）+ ORG（tree/page 组织轨实例准入、org/users 补可见性校验；user/page 门票+裁剪不动）+ 菜单准入全类型生效；type-definition/list 未纳入（类型数量少且自定义类型首授已有 AUTHORITY_ROOT 机制，类推收益低）。门禁模式统一「类型级 VIEW 通过→全量；否则持任一实例 VIEW（含继承覆盖）→进入并按可见实例裁剪（树=可见节点∪祖先导航链）；零可见实例 403 fail-closed」；ROLE/RESOURCE 的 list/count 经引擎 getDenied* 批量判定得到可见集合后下推 SQL（先过滤再分页/计数）；岗位轨可见性维持 filterVisibleOrgIds 的 ORG:VIEW 判定口径（Q-034 精化另随 T-ACCESS-055 拍板）。
+**实施口径（进行中）**：改造范围拍板「全量同模式目录」——SERVICE（service-config/list）+ RESOURCE（tree/list/count/detail）+ ROLE（tree/list/count/detail）+ ORG（tree/page 组织轨实例准入、org/users 补可见性校验；user/page 门票+裁剪不动）+ 菜单准入全类型生效；type-definition/list 未纳入（类型数量少且自定义类型首授已有 AUTHORITY_ROOT 机制，类推收益低）。门禁模式统一「类型级 VIEW 通过→全量；否则持任一实例 VIEW（含蕴含边覆盖）→进入并按可见实例裁剪（树=可见节点∪祖先导航链）；零可见实例 403 fail-closed」；ROLE/RESOURCE 的 list/count 经引擎 getDenied* 批量判定得到可见集合后下推 SQL（先过滤再分页/计数）；岗位轨可见性维持 filterVisibleOrgIds 的 ORG:VIEW 判定口径（Q-034 精化另随 T-ACCESS-055 拍板）。
 
 ## 4. 管理页面生命周期
 

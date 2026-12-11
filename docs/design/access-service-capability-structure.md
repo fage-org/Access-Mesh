@@ -3,7 +3,7 @@ doc_type: design
 title: access-service 能力包结构与两域融合
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-10（T-ACCESS-175：rule 能力包 DTO 清单补条件表达式实时校验 ConditionCheckReq/ConditionCheckResp，枚举清单去已退役的 ConditionSource）；此前 2026-12-09（T-ACCESS-173：§2 引擎包说明与 §8 归位表改共享内核＋三执行器口径，引擎对 rule 域评估 DomainService 的依赖改由共享内核承载）；此前 2026-12-08（T-ACCESS-172：OperationPermissionUtils 退役（覆盖计算归 engine.query.OperationCatalog）、operation_permission 全链归 type 包）；此前 2026-12-07（T-ACCESS-171：grant/resource 包登记授权版本与统一资源删除入口类）；此前 2026-12-07（T-ACCESS-170：菜单双轨对移除，projection 包增 ProjectionCleanupDomainService）；此前 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
+last_reviewed: 2026-12-11（T-ACCESS-177：§2.1 menu 能力包说明与 §8.2 归位表 JsonValidationUtils 行去掉菜单资源投影、域配置与条件 JSON 校验的旧消费面口径；§5.1 操作码节的「本无 MANAGE 位」改「操作」）；此前 2026-12-10（T-ACCESS-175：rule 能力包 DTO 清单补条件表达式实时校验 ConditionCheckReq/ConditionCheckResp，枚举清单去已退役的 ConditionSource）；此前 2026-12-09（T-ACCESS-173：§2 引擎包说明与 §8 归位表改共享内核＋三执行器口径，引擎对 rule 域评估 DomainService 的依赖改由共享内核承载）；此前 2026-12-08（T-ACCESS-172：OperationPermissionUtils 退役（覆盖计算归 engine.query.OperationCatalog）、operation_permission 全链归 type 包）；此前 2026-12-07（T-ACCESS-171：grant/resource 包登记授权版本与统一资源删除入口类）；此前 2026-12-07（T-ACCESS-170：菜单双轨对移除，projection 包增 ProjectionCleanupDomainService）；此前 2026-12-07（T-ACCESS-169：type 增加 resource_type_relation，domain 淘汰 domain_config/DomainConfig* 改以 biz_domain_resource_type 承接分类，登记 type↔domain 经 DomainService 的包级双向边）；此前 2026-12-06（T-ACCESS-168：platform 随零消费 system_config 整包移除，JsonValidationUtils 迁至 infrastructure.util）；此前 2026-12-06（T-ACCESS-165：platform 收窄为 system_config，任务治理设施随 infrastructure.task 移除）；此前 2026-12-05（T-ACCESS-164：audit 能力包收窄为平台审计，日志三表移除）；此前 2026-11-28（T-PERM-125：收敛进度注记中 grant 的操作定义读取改为按类型集合读取，全租户读取方法退役）；此前 2026-11-23（T-PERM-122：role 归位表与跨模块同名清单标注 perm-common 份 `UserRolesResp` 删除）；此前 2026-10-22（T-ACCESS-062 退役清扫：engine 归位表 check-interface/interface-snapshot/SnapshotAssembler/CheckInterfaceResp 标注删除）；此前 2026-09-26
 ---
 
 # access-service 能力包结构与两域融合
@@ -37,7 +37,7 @@ last_reviewed: 2026-12-10（T-ACCESS-175：rule 能力包 DTO 清单补条件表
 | auth | 租户登录会话、独立平台账号与认证、OAuth2 授权及客户端管理 |
 | user | sys_user 管理、abstract_user 主体管理、USER 投影与资源投影、user 同步执行层 |
 | org | sys_org / org-tree-config / user-org 管理、ORG/POSITION 容器投影、组织可见性查询 |
-| menu | sys_menu 管理、MENU 资源投影、用户菜单派生查询 |
+| menu | sys_menu 管理、用户菜单派生查询（菜单不做资源投影，T-ACCESS-170；MENU 资源类型仅承载类型级授权） |
 | role | abstract_role 管理、user-role 持有管理、角色同步执行层、互斥守卫 |
 | grant | role_resource_permission 授权与授权视图/计划、AUTHORITY_ROOT 种子 |
 | resource | resource_entity、resource_api_mapping、resource_dependency、资源同步执行层 |
@@ -92,7 +92,7 @@ last_reviewed: 2026-12-10（T-ACCESS-175：rule 能力包 DTO 清单补条件表
 ### 5.1 操作码（唯一权限语义变更）
 
 - **常量面合一**：AdminOperationCode 与 OperationCodeConstants 并为单一操作码常量面（按资源类型分节）；补录 `API:ACCESS`（消除 bootstrap/快照装配/接口判定四处裸字符串）与 `ROLE:ASSIGN`/`ROLE:REVOKE`（DDL 种子在册、后端零代码引用——按「统一常量面=注册表镜像」收录，与既有「常量类只镜像代码引用面」口径的关系随 T-ACCESS-034 登记）。
-- **USER 轨细粒度化**：UserManageAppServiceImpl 换绑——updateUser 按字段分档（name/extra 变更查 `USER:UPDATE`；`enabled != null` 查 `USER:ENABLE`，防 UPDATE 绕过启停分权）、deleteUsers 查 `USER:DELETE`；`USER:MANAGE` 退役（无消费即删，仓库既有政策）。bootstrap 固定图 USER 段本无 MANAGE 位（空库上 perm 轨 update/remove 恒拒不可用）——换绑后由拒转放行是**预期的行为变化**（修复该死锁），非等价改写。自身豁免（两轨同款 operatorId==targetId 跳过门禁）保留；豁免**范围限定**（改自己的可变字段/动作边界）登记为已知遗留（docs/pending-problems.md Q-002）、不在本计划解决（2026-09-13 定案）【已收敛：2026-09-14 T-PERM-067 定案豁免收窄为档案字段，启停/删除不豁免，见同日 [历史定案原文](../archive/2026-09-26/decision-registry-before.md) 行】。
+- **USER 轨细粒度化**：UserManageAppServiceImpl 换绑——updateUser 按字段分档（name/extra 变更查 `USER:UPDATE`；`enabled != null` 查 `USER:ENABLE`，防 UPDATE 绕过启停分权）、deleteUsers 查 `USER:DELETE`；`USER:MANAGE` 退役（无消费即删，仓库既有政策）。bootstrap 固定图 USER 段本无 MANAGE 操作（空库上 perm 轨 update/remove 恒拒不可用）——换绑后由拒转放行是**预期的行为变化**（修复该死锁），非等价改写。自身豁免（两轨同款 operatorId==targetId 跳过门禁）保留；豁免**范围限定**（改自己的可变字段/动作边界）登记为已知遗留（docs/pending-problems.md Q-002）、不在本计划解决（2026-09-13 定案）【已收敛：2026-09-14 T-PERM-067 定案豁免收窄为档案字段，启停/删除不豁免，见同日 [历史定案原文](../archive/2026-09-26/decision-registry-before.md) 行】。
 - 粗细粒度双轨仅统一 USER 一处；ROLE / RESOURCE 等的 `MANAGE` 惯例不动。
 - SDK `DefaultOpCode`（VIEW/EDIT/DELETE）维持（SDK 自身契约）；EDIT 在服务端操作码注册表无预置，登记为已知差异。
 - 影响面：DDL 种子与 schema/表征测试（InstanceGate/UserRoleWriteProjectionPgIT 的 MANAGE 行迁细码）、注释残留清扫、契约文档；bootstrap 固定图零变更（仅加无 MANAGE 断言）；前端 user 页已用细粒度且零 abstract-user 消费、e2e 无 MANAGE 断言（均已核实，无迁移项）。
@@ -316,7 +316,7 @@ Mapper XML 随包迁移：`resources/mapper/query/*.xml` → `resources/mapper/{
 
 | 源 | 目标 | 说明 |
 |---|---|---|
-| permission.util.JsonValidationUtils | infrastructure.util（原 audit.util） | 消费面=条件/域配置/类型定义 JSON 校验，T-ACCESS-168 归位底座 `infrastructure.util` |
+| permission.util.JsonValidationUtils | infrastructure.util（原 audit.util） | 消费面=类型定义 `extra` JSON 校验（原条件规则、域配置两个消费面已分别随 T-ACCESS-175、T-ACCESS-169 退役），T-ACCESS-168 归位底座 `infrastructure.util` |
 
 表：`platform_audit_log`（独立平台审计）。原 `operation_log`、`permission_change_log`、`sys_login_log` 已随 T-ACCESS-164 移除。
 

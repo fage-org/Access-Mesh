@@ -75,7 +75,7 @@ T-ACCESS-042 起 URL 单命名空间：全部端点统一 `/api/access/<资源>/
    步骤 1 用户 M 挂步骤 3 角色）：`user_role.abstract_user_id` = M（主体 ID）。
 4. **登录会话**（`/api/access/auth/login`）：Sa-Token loginId = N；直连 `POST /api/access/role/my-info` 正常返回。
 5. **创建组织并挂载用户/菜单**（直连 `/api/access/org/create`、`/api/access/user-org/assign`、`/api/access/menu/create`）：
-   组织角色投影（ORG/POSITION）与 MENU 资源行正常生成，菜单可见性派生正常。
+   组织角色投影（ORG/POSITION）正常生成；菜单只落 `sys_menu`、不产生资源行（T-ACCESS-170），菜单可见性派生正常。
 6. **权限抽查**：对步骤 3 角色授予任一权限后（SQL 或授权链），Redis 中 `1:perm:effective-roles:M` 命中
    （主体键即 M），变更后 afterCommit 失效可见。
 

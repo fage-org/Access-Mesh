@@ -39,7 +39,7 @@ full-sync `items` 维持完整快照豁免，不套用查询的 1000 或分页�
 
 ## 2. 触发前置检查清单
 
-- [ ] **类型声明**（资源实体通道）：目标 `resourceTypeCode` 已经 `type-definition/create` 建为自有类型，且 `extra.managedMode=SYNC`、`extra.syncSourceService=<本服务>`。门禁不满足一律 `SECURITY_DENIED`/`RESOURCE_TYPE_OWNERSHIP_DENIED`（类型不存在同码 fail-closed，真实原因只在服务端日志）。事实链路六类型 `USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION` 为 access-service 内部独占，外部一律入口拒绝。
+- [ ] **类型声明**（资源实体通道）：目标 `resourceTypeCode` 已经 `type-definition/create` 建为自有类型，且 `managedMode=SYNC`、`syncSourceService=<本服务>`（类型定义接口的顶层字段，持久化于 `type_definition.managed_mode`/`sync_source_service` 列）。门禁不满足一律 `SECURITY_DENIED`/`RESOURCE_TYPE_OWNERSHIP_DENIED`（类型不存在同码 fail-closed，真实原因只在服务端日志）。事实链路六类型 `USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION` 为 access-service 内部独占，外部一律入口拒绝。
 - [ ] **主体/角色/成员通道**：`subjectTypeCode`/`roleTypeCode`/`sourceType` 均为本服务自有类型，且命中 service-config `extra.syncTypes` 三维白名单（subjectTypeCodes/roleTypeCodes/sourceTypes）；保留键 `LOCAL_USER`、`ORG|POSITION`、`SYS_USER_ORG` 一律 20045 拒绝。角色同步的 `roleTypeCode` 只能是自定义类型：预置 `BASIC_ROLE`、`PERSONAL` 入口 20022 拒绝，白名单声明不生效；成员关系同步绑定 `BASIC_ROLE` 属于例外，白名单声明后放行，绑定 `PERSONAL` 拒绝（契约 §10.6）。角色同步的父角色类型须与角色自身类型一致，跨类型父边按 `NON_RETRYABLE`/`PARENT_TYPE_MISMATCH` 返回、不推进版本。
 - [ ] **服务注册与凭证**：本服务在 service_config 注册、未软删、`status=1` 启用；服务凭证已配置并生效（身份由凭证行派生，`sourceService` 必须与凭证所属服务一致，不匹配 `SECURITY_DENIED`；自报 `X-Service-Code`/`X-Tenant-Id` 头不参与判定）。服务停用/注销 = 四个同步通道一起断。
 - [ ] **scope 规划**（full-sync）：明确 `scope`（资源实体=`sourceService+resourceTypeCode`；主体=`subjectTypeCode`；角色=`roleTypeCode+treeRootExternalId`；成员=`sourceType+roleTypeCode+treeRootExternalId`）。scope 是删除边界——**请求中缺失的同步事实会被软删/解绑**。
@@ -83,7 +83,7 @@ full-sync `items` 维持完整快照豁免，不套用查询的 1000 或分页�
 | HTTP 401/403，尚无 SyncResult | 凭证 ID/secret、停用/过期、端点是否在 M2M 白名单；身份由凭证派生 | 凭证管理与接入配置；不补自报租户头 |
 | SECURITY_DENIED + SOURCE_SERVICE_MISMATCH（四通道同措辞：sourceService mismatch with credential-derived service identity） | 请求 sourceService 与凭证所属服务是否一致 | 请求与服务凭证配对；自报 X-Service-Code/X-Tenant-Id 头不参与判定（2026-10-06 role 侧旧文本已对齐 user 侧，不再提及该头） |
 | SECURITY_DENIED + SERVICE_TYPE_NOT_ALLOWED | 服务是否注册/启用；extra.syncTypes 的 subjectTypeCodes/roleTypeCodes/sourceTypes 是否包含本次写入类型 | 服务配置白名单；资源类型不走这三维白名单 |
-| SECURITY_DENIED + RESOURCE_TYPE_OWNERSHIP_DENIED | 目标类型是否存在；有效 extra.managedMode 是否 SYNC；syncSourceService 是否等于已验证服务；服务是否注册/启用 | 类型定义与服务配置。缺失/损坏的所有权声明按 MANAGED 对外拒绝；具体分支由平台按 requestId 查内部日志 |
+| SECURITY_DENIED + RESOURCE_TYPE_OWNERSHIP_DENIED | 目标类型是否存在；有效 `managedMode` 是否 SYNC；syncSourceService 是否等于已验证服务；服务是否注册/启用 | 类型定义与服务配置。缺失/损坏的所有权声明按 MANAGED 对外拒绝；具体分支由平台按 requestId 查内部日志 |
 | 信封 20045 | LOCAL_USER、ORG/POSITION、SYS_USER_ORG 或内部来源/本地投影保护 | 调整同步对象为自有类型；不重试侵入平台事实 |
 | 管理写入 20055 / 声明变更 20056 | SYNC 类型管理面只读 / 已有资源或系统类型禁止变更声明 | 由所属来源维护；不要通过改声明绕过保护 |
 

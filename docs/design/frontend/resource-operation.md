@@ -3,7 +3,7 @@ doc_type: design
 title: 资源与操作定义 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-12-09（T-ACCESS-174：操作模型去位掩码切透——操作定义无位字段、覆盖关系经 operation_implication 蕴含边配置；§1/§3/§4/§5/§6/§8/§9 同步）
+last_reviewed: 2026-12-11（T-ACCESS-177：§2 类型定义表单分工与 §8 联动预置两条按 T-ACCESS-169、T-ACCESS-172 落地后的实现改写）；此前 2026-12-09（T-ACCESS-174：操作模型去位掩码切透——操作定义无位字段、覆盖关系经 operation_implication 蕴含边配置；§1/§3/§4/§5/§6/§8/§9 同步）
 ---
 
 # 资源与操作定义 前端设计
@@ -22,7 +22,7 @@ last_reviewed: 2026-12-09（T-ACCESS-174：操作模型去位掩码切透——�
 
 资源关系接线（T-FE-080）：保持本页布局，在选中资源信息后展示只读归属、整类引用、关联数量和维护服务。SYNC/EXCLUSIVE 实例隐藏管理编辑入口，通用 MANAGED 实例沿原权限维护；删除提示影响所有引用方，但不删除整类引用和其他实例。详情加载按业务键隔离，资源树刷新后重新获取详情，失败显示错误和重试。
 
-类型定义表单显式提供维护方、来源服务、关系性质、允许主类型四个字段（T-FE-080）。打开表单不写默认关系模式，编辑时保留所有者指针及其他扩展字段；与所有者角色、扩展属性文本框的分工见[类型定义页设计](type-definition.md) §4.3（T-FE-087）：值合法的声明经明确字段修改，不出现在文本框；EXCLUSIVE/SYNC、SHARED/MANAGED 的组合在表单提示并由后端最终校验。值不合法的声明留在文本框并给出提示，未知模式不能自动降级为普通资源，已使用类型的用途变更仍由服务端守卫决定。真实浏览器联合验收待后续完成。
+类型定义表单显式提供维护方、来源服务、关系性质、允许主类型四个字段，另含所有者角色与允许子权限类型（T-FE-080、T-FE-087 起；T-ACCESS-169 起这些系统设置是请求与响应的顶层字段，不再写入 `extra`）。与扩展属性文本框的分工见[类型定义页设计](type-definition.md) §4.3：文本框只放纯业务扩展，出现已结构化的安全键时提交前拦截；EXCLUSIVE/SYNC、SHARED/MANAGED 的组合在表单提示并由后端最终校验。未知关系模式在资源页按「不支持的关系声明」展示（`resourceDeclaration`），不降级为普通资源；已使用类型的用途变更仍由服务端守卫决定。
 
 左右两栏 Grid（对齐用户管理/角色管理范式）：
 
@@ -174,7 +174,7 @@ views/system/resource-operation/
 3. ~~**VIEW 门禁种子缺失**~~ **已收口（T-PERM-028）**：核实结论——tree 与 operation list 门禁 T-PERM-042 已补；真正缺的 `resource-entity/list`、`resource-entity/detail`、`operation-permission/detail` 三处已补类型级 VIEW（2026-08-29 用户决策全补）；种子由 DDL CRUD 预置组覆盖（2026-08-28 核实，半句不成立）。
 4. **resource-entity list 分页**：后端 `ResourceListReq` 有分页参数，本页以树为主不消费，保留契约对齐。
 5. ~~**bigint 字段 63 位精度**~~ **已随 T-ACCESS-172 去位掩码退役（原收口 T-PERM-028）**：响应 DTO 加 `@JsonSerialize(ToStringSerializer.class)`（全项目 bigint 序列化策略首例），请求侧 Long 组件由 Jackson 宽容接受十进制字符串；前端线格式全切 string，显示/运算/排序全 BigInt 无损。表单内部保留 el-input-number 数值控件、提交转字符串（2026-08-29 用户决策：安全整数内输入精确，保留增减按钮体验）；高位精度保护（2026-08-30）：编辑态位字段脏检查（未变更不重提交）+ 超精度高位值（超过安全整数上限）只读字符串精确展示，杜绝 Number 往返静默改写存储位值。
-6. ~~**resource_type 创建联动预置 operation_permission**~~ **已收口（T-PERM-028，2026-08-29 用户决策实现）**：`type-definition/create` 在 typeKey=resource_type 时同事务预置 CRUD 四操作位 CREATE(1,0)/VIEW(2,0)/UPDATE(4,2)/DELETE(8,2)（DDL 预置组模板同款，新类型位段空闲无 uk 冲突；跨域写入先例 ServiceConfig 级联）。
+6. ~~**resource_type 创建联动预置 operation_permission**~~ **已收口（T-PERM-028，2026-08-29 用户决策实现）**：`type-definition/create` 在 typeKey=resource_type 时同事务预置 CRUD 四操作行（一行一操作，无位值——T-ACCESS-172 去位掩码前为 `CREATE(1,0)/VIEW(2,0)/UPDATE(4,2)/DELETE(8,2)` 四个操作位）与向所有者角色写入的 `AUTHORITY_ROOT` 首授行（契约 §12.1）。
 
 ### ✅ 满足
 

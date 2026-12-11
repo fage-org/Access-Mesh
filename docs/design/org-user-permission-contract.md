@@ -3,7 +3,7 @@ doc_type: design
 title: 「组织与用户」融合页 · 权限契约
 status: adopted
 domain: org-user
-last_reviewed: 2026-12-08（T-ACCESS-172：可用操作权限展开口径改蕴含边传递闭包）；此前 2026-12-06（T-ACCESS-165：资源类型历史记录补注管理类型移除）；此前 2026-12-05（T-ACCESS-164：写门禁实证句去掉已移除的变更日志）；此前 2026-10-18
+last_reviewed: 2026-12-11（T-ACCESS-177：§1 调用链路的管理事实与投影写入方去掉菜单资源投影）；此前 2026-12-08（T-ACCESS-172：可用操作权限展开口径改蕴含边传递闭包）；此前 2026-12-06（T-ACCESS-165：资源类型历史记录补注管理类型移除）；此前 2026-12-05（T-ACCESS-164：写门禁实证句去掉已移除的变更日志）；此前 2026-10-18
 ---
 
 # 「组织与用户」融合页 · 权限契约
@@ -48,7 +48,7 @@ access-service（甲层后端门禁）
    ▼
 permission-center 域（被管理的权限模型，同库）
    按 资源类型 × 操作码 判定；
-   管理事实与投影由 user/org/menu 能力写编排（原 access.application）同一事务维护：
+   管理事实与投影由 user/org 能力写编排（原 access.application；菜单不做资源投影，T-ACCESS-170）同一事务维护：
    用户 → abstract_user + USER resource_entity（业务键，不回填内部 ID）；
    组织/岗位 → ORG resource_entity + abstract_role(ORG/POSITION)（业务键，不回填内部 ID）
 ```

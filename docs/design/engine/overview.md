@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 概念模型
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-09   # 2026-12-09 T-ACCESS-173：鉴权与查询入口、分层架构、角色模型与缓存节改共享内核＋三执行器口径；此前 2026-12-08   # 2026-12-08 T-ACCESS-172：Grant 存储行按操作 ID 表达；资源依赖节 source_operation_id/required_operation_ids 口径；此前 2026-12-07   # 2026-12-07 T-ACCESS-170：GROUP_ROLE 类型整体退役、PERSONAL 手工创建冻结；此前 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更日志节同步；此前 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
+last_reviewed: 2026-12-11   # 2026-12-11 T-ACCESS-177：核心对象表 Domain 行与 domainCode 条目改 biz_domain_resource_type 结构化分类口径（原 domain_config 与 DOMAIN_ONLY 已随 T-ACCESS-169 淘汰），Resource 行与建模指引去掉「菜单建模为 resource_entity」的口径（T-ACCESS-170）；此前 2026-12-09   # 2026-12-09 T-ACCESS-173：鉴权与查询入口、分层架构、角色模型与缓存节改共享内核＋三执行器口径；此前 2026-12-08   # 2026-12-08 T-ACCESS-172：Grant 存储行按操作 ID 表达；资源依赖节 source_operation_id/required_operation_ids 口径；此前 2026-12-07   # 2026-12-07 T-ACCESS-170：GROUP_ROLE 类型整体退役、PERSONAL 手工创建冻结；此前 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更日志节同步；此前 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
 ---
 
 # Permission Center 概念模型
@@ -28,10 +28,10 @@ last_reviewed: 2026-12-09   # 2026-12-09 T-ACCESS-173：鉴权与查询入口、
 | 聚合                               | 涉及实体                                                        | 说明                                                                                                                                                                                                                                                      |
 | ---------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Subject（主体）**                | `abstract_user`, `abstract_role`, `user_role`                   | 抽象用户（人员/服务）和抽象角色（ORG/POSITION/PERSONAL/BASIC_ROLE），主体与角色的多对多关系。用户通过 `user_type + external_id` 对外定位。                                                                                                     |
-| **Resource（资源）**               | `resource_entity`, `operation_permission`                       | 权限资源（菜单、按钮、接口、报表、数据范围等）建模为 `resource_entity`；操作（VIEW/MANAGE/DATA_READ/DATA_EDIT）建模为 `operation_permission`。                                                                                                            |
+| **Resource（资源）**               | `resource_entity`, `operation_permission`                       | 权限资源（接口、报表、数据范围、组织、角色、用户等）建模为 `resource_entity`（菜单不做资源投影，仅以 `MENU` 资源类型承载类型级授权，T-ACCESS-170）；操作（VIEW/MANAGE/DATA_READ/DATA_EDIT）建模为 `operation_permission`。                                                                                                            |
 | **Grant（授权）**                  | `role_resource_permission`                                      | 角色对资源操作的授权事实（每行一个操作 ID），支持条件绑定（conditionId）、子权限挂载（dependOn）、全量范围标记（scopeAll）、授权来源追踪（grantSource）。                                                                                                  |
 | **ServiceIntegration（服务集成）** | `service_config`, `resource_api_mapping`, `resource_dependency` | 接入服务的注册信息和接口清单；接口与 Gateway 路径的映射储存在 `resource_api_mapping`；资源依赖规则表 `resource_dependency` 表达"授权源资源时自动补全目标资源权限"。API 类型资源由同步自动创建，标记 `ownerServiceCode` 和 `maintainSource=SERVICE_SYNC`。 |
-| **DomainConfig（域配置）**         | `biz_domain`, `domain_config`, `type_definition`                | 业务域是管理分区而非子租户；仅用于角色、资源、操作和子权限的分类与后台管理视角隔离；域配置约束域内允许的角色、资源、操作和子权限；类型定义（type_definition）完成 code-to-value 的稳定映射。                                                              |
+| **Domain（业务域与分类）** | `biz_domain`, `biz_domain_resource_type`, `type_definition` | 业务域是管理分区而非子租户，仅用于资源类型的分类与后台管理视角隔离：`classification_declared` 标记域是否显式声明归类，`biz_domain_resource_type` 表达域与资源类型的多对多归属（T-ACCESS-169 取代原 `domain_config` 自由 JSON 配置）；类型定义（type_definition）完成 code-to-value 的稳定映射，并以结构化列承载资源类型的所有权、关联模式与所有者角色，父子类型关系存 `resource_type_relation`。 |
 | **PermissionRule（权限规则）**     | `permission_condition`, `permission_conflict_rule`              | 可复用权限条件（时间范围/IP 白名单/黑名单）和冲突规则（角色互斥/权限互斥），在权限查询引擎管线中统一评估。                                                                                                                                       |
 | **Audit（审计）** | —（`platform_audit_log` 为独立平台审计，不属于引擎） | 租户侧旧审计（`permission_change_log`、`operation_log`、`sys_login_log`）已随 T-ACCESS-164 移除，入口日志与内部动态日志机制不再存在，引擎冲突证据改为 `CONFLICT_DETECTED` 本地 WARN 日志。> **2026-06-20 审计 S-001**：`permission_version` 表与机制已决策完全删除（design-review §A'-3 + v3.5 §9.2），缓存失效改由 Redis pub/sub 主动广播 + TTL 兜底，详见 core-flows.md「缓存与一致性」。 |
 
@@ -67,12 +67,12 @@ Controller ──► AppService（调度层） ──► DomainService（领域�
 
 - 对外 API 使用 `subjectTypeCode/resourceTypeCode/roleTypeCode` 等稳定字符串编码；内部存储和计算使用 `type_definition.type_value`。
 - `type_value` 在同一租户和同一 `type_key` 内全局唯一，不随业务域重复；业务域只影响 `type_code` 解析范围和管理分区。
-- `domainCode` 是管理分区的命名空间标识：管理查询经 `DomainClassifyService` 按 ALL / GLOBAL_PLUS / DOMAIN_ONLY 三种模式分类过滤；查询管线不做按域的对象过滤（仅分类过滤资源类型）；角色/资源实体不内嵌域列，`domainCode` 不参与对象定位。（P2-2 同步，旧"传域查域+全局"语义废弃）
+- `domainCode` 是管理分区的命名空间标识：管理查询经 `DomainClassifyService` 按 ALL / GLOBAL_PLUS 两种模式分类过滤；查询管线不做按域的对象过滤（仅分类过滤资源类型）；角色/资源实体不内嵌域列，`domainCode` 不参与对象定位。（旧「传域查域+全局」语义废弃）
 - 业务域不承担数据权限载体、运行时鉴权主链或资源归属重构职责；其主要作用是降低后台管理复杂度，让不同业务管理员聚焦各自负责的角色和权限集合。
 - 资源通过 `resourceTypeCode + resourceCode + codeType` 定位（`domainCode` 不参与资源定位，仅管理查询域过滤，P2-2 同步）。
 - 操作通过 `operationCode` 定位，并必须与资源类型兼容。
 - 接口权限也是资源权限，Gateway 使用 `resource_api_mapping` 将请求路径映射到业务操作要求（T-ACCESS-059 起映射必填所引用的业务操作）；同一路径多映射经完整路由匹配与要求去重后必须唯一，歧义按配置故障拒绝（20070），未注册路由默认拒绝；准入按唯一要求的候选分支 OR 评估（任一分支通过＝MAY_ENTER，非最终许可，业务侧仍做最终检查）。判定序见 [Gateway 设计](../services/gateway.md)与契约总册 §25。
-- 业务服务如果需要查询“用户能管理哪些组织/角色/菜单”，应先把这些对象建模为 `resource_entity`。
+- 业务服务如果需要查询“用户能管理哪些组织/角色”，应先把这些对象建模为 `resource_entity`（菜单不在其列：菜单不做资源投影，T-ACCESS-170）。
 
 AccessMesh 管理端的用户与组织需要使用以下资源建模：
 

@@ -3,7 +3,7 @@ doc_type: design
 title: 项目开发规范（PROJECT RULES）
 status: adopted
 domain: common
-last_reviewed: 2026-12-10（T-ACCESS-175：perm-common 包分层举例——`util` 算法包举例去掉 ConditionEvalUtils，新增 `cel` 共享 CEL 运行时包）；此前 2026-12-09（T-ACCESS-173：§1 响应信封与引擎结果类型的举例改执行器结果模型）；此前 2026-12-08（T-ACCESS-172：§7.4 bigint 十进制字符串策略去掉位值首例、§8.4.5/§8.4.6 重复判定示例换离位运算用例、文档治理去计数化保留项去掉「63 位掩码」）；此前 2026-12-06
+last_reviewed: 2026-12-11（T-ACCESS-177：remove 请求体主键举例去掉已退役的 domain_config、提交信息示例去掉已退役的分组角色；§8.4 角色解析复用口径对齐 T-ACCESS-173——`resolveEffectiveRoles` 仅限 `engine.kernel` 调用，§8.4.2 复用表、§8.4.3 检查清单、§8.4.4 缓存示例与 §8.4.7 复用案例改为现行调用链）；此前 2026-12-10（T-ACCESS-175：perm-common 包分层举例——`util` 算法包举例去掉 ConditionEvalUtils，新增 `cel` 共享 CEL 运行时包）；此前 2026-12-09（T-ACCESS-173：§1 响应信封与引擎结果类型的举例改执行器结果模型）；此前 2026-12-08（T-ACCESS-172：§7.4 bigint 十进制字符串策略去掉位值首例、§8.4.5/§8.4.6 重复判定示例换离位运算用例、文档治理去计数化保留项去掉「63 位掩码」）；此前 2026-12-06
 ---
 
 # 项目开发规范（PROJECT RULES）
@@ -152,7 +152,7 @@ example 快照 CSV 成功响应直接返回文件字节，失败仍沿用错误�
 **permission-center 业务键与 `remove` 主键（补充）：**
 
 - 对外接口定位**用户/角色**时，使用 `subjectTypeCode + subjectExternalId`、`domainCode + roleTypeCode + roleExternalId` 等契约字段，**禁止**要求调用方传入 `abstract_user.id`、`abstract_role.id`（管理端二次查询用的 `list/detail` 返回 id 仅用于**同模块** update/remove 链路中已有说明的接口除外）。
-- `remove` 类接口请求体中的 `{ "ids": [...] }` 表示**配置表主键**（如 `domain_config.id`、`service_config.id`、`resource_api_mapping.id`），用于删除已在 `list`/`detail` 中返回过的行；与「主体/角色业务键」分层使用，互不替代。
+- `remove` 类接口请求体中的 `{ "ids": [...] }` 表示**配置表主键**（如 `biz_domain.id`、`service_config.id`、`resource_api_mapping.id`），用于删除已在 `list`/`detail` 中返回过的行；与「主体/角色业务键」分层使用，互不替代。
 
 **例外场景（允许 `@RequestParam`）：**
 
@@ -581,7 +581,7 @@ cn.ac.fage.accessmesh.{service}
 
 | 场景                     | 已有 DomainService 方法                                          | 禁止行为                      |
 | ------------------------ | ---------------------------------------------------------------- | ----------------------------- |
-| 用户角色解析（带缓存）   | `SubjectDomainService.resolveEffectiveRoles()`                   | 调度层直接查询 `user_role` 表 |
+| 用户角色解析（带缓存）   | 判定面经 `QueryGate` / 执行器（角色集由共享内核 `SubjectResolver` 解析并做互斥过滤）；写守卫用 `SubjectDomainService.resolveRawHoldings()` | 调度层直接查询 `user_role` 表，或在内核外直调 `resolveEffectiveRoles()`（T-ACCESS-173 起仅限 `engine.kernel`） |
 | 资源层级遍历             | `ResourceEntityDomainService.batchGetDescendantIds()`            | 调度层写递归遍历逻辑          |
 | 权限级联删除             | `PermissionGrantPlanDomainService.apply()`（removes 软删+级联+行数断言 20036） | 调度层写子权限删除循环        |
 | 角色关联用户缓存批量失效 | `SubjectDomainService.invalidateRoleCacheByRoles()`              | afterCommit 按角色循环逐个失效（N+1） |
@@ -606,7 +606,7 @@ cn.ac.fage.accessmesh.{service}
    - 如果调度层出现 `if/for/while` 处理业务数据，考虑下沉
 
 4. **是否有缓存可利用？**
-   - DomainService 中的缓存方法（如 `resolveEffectiveRoles()`）优先使用
+   - DomainService 中的缓存方法（如 `resolveEffectiveRoles()`——T-ACCESS-173 起该入口只允许 `engine.kernel` 调用，调度层经 `QueryGate` / 执行器间接使用）优先使用
    - 禁止在调度层绕过缓存直接查数据库
 
 #### 8.4.4 扩展性设计要求
@@ -618,7 +618,7 @@ cn.ac.fage.accessmesh.{service}
 | **参数设计**   | 预留过滤/扩展参数，使用 nullable 或默认值      | `resolveResourceId(tenantId, resourceTypeCode, resourceCode, codeType, domainCode)` |
 | **返回值设计** | 返回足够信息供调用方二次处理，不丢失上下文     | 返回 `Set<Long>` 角色 ID + `Map<Long, RoleInfo>` 角色详情                           |
 | **批量优化**   | 支持批量输入，避免 N+1 查询                    | `batchGetRolePermissions(roleIds)` 返回 `Map<Long, List<...>>`                      |
-| **缓存友好**   | 高频查询方法应集成缓存，调用方无需关心缓存细节 | `resolveEffectiveRoles()` 走 `CacheService + EFFECTIVE_ROLES`（L2_ONLY，默认 10s，无 L1 本地层） |
+| **缓存友好**   | 高频查询方法应集成缓存，调用方无需关心缓存细节 | `resolveEffectiveRoles()` 走 `CacheService + EFFECTIVE_ROLES`（L2_ONLY，默认 10s，无 L1 本地层；T-ACCESS-173 起该入口仅限 `engine.kernel` 调用，业务代码经 `QueryGate` / 执行器间接使用） |
 
 **禁止行为**：
 
@@ -658,13 +658,13 @@ cn.ac.fage.accessmesh.{service}
 
 ```
 调度层 PermissionGrantAppServiceImpl
-  └→ 调用 SubjectDomainService.resolveEffectiveRoles()（带缓存）
+  └→ 调用 SubjectDomainService.selectValidRoleById()（角色有效性校验；判定面角色解析不在调度层，经 QueryGate / 执行器由共享内核完成）
   └→ 调用 PermissionGrantPlanDomainService.prevalidate/apply（removes 软删+级联，行数断言 fail-closed）
   └→ 登记 PermissionChangeContext.markRoles()（@PermissionChange AOP afterCommit 失效 + 广播）
 
 调度层 PermissionViewAppServiceImpl
-  └→ 调用 SubjectDomainService.resolveEffectiveRoles()（角色解析+缓存）
-  └→ 调用 TypeResolutionService.resolveTypeValue() / resolveRoleId()（类型转换）
+  └→ 调用 ScopeAndResourceExecutor.listAccessibleResources()（角色解析＋互斥过滤由共享内核在执行器主体解析阶段完成）
+  └→ 调用 TypeResolutionService.resolveUserId()（主体 ID 解析）
 
 调度层 ResourceManageAppServiceImpl
   └→ 调用 ResourceEntityDomainService.batchGetDescendantIds()（层级遍历）
@@ -1210,7 +1210,7 @@ spring:
 **示例：**
 
 ```
-feat(access): 新增分组角色批量删除接口
+feat(access): 新增角色批量删除接口
 
 - 支持批量删除，子角色递归清理
 - 增加引用检查，有角色关联时拒绝删除

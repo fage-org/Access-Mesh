@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 v3.5 端到端设计（简化版）
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-09（T-ACCESS-173：§1.1 唯一鉴权入口铁律改共享内核＋三执行器口径）；此前 2026-11-09（T-ACCESS-153：§1.3 两层判定与 perm-client 默认通道口径订正——原「接入侧鉴权全在 Gateway/无默认消费者」为 T-ACCESS-061 交付前旧口径）；此前 2026-10-04
+last_reviewed: 2026-12-11（T-ACCESS-177：§2.2/§2.3 与 §8.1 的操作位字段表述改操作 ID 与蕴含边口径）；此前 2026-12-09（T-ACCESS-173：§1.1 唯一鉴权入口铁律改共享内核＋三执行器口径）；此前 2026-11-09（T-ACCESS-153：§1.3 两层判定与 perm-client 默认通道口径订正——原「接入侧鉴权全在 Gateway/无默认消费者」为 T-ACCESS-061 交付前旧口径）；此前 2026-10-04
 ---
 
 # AccessMesh 权限中心 v3.5 端到端设计（简化版）
@@ -87,7 +87,7 @@ sys_menu 表的权威 DDL 见 [V1__init_schema.sql](../../access-service/src/mai
 ```sql
 -- v3.5 不引入任何扩展字段
 -- OperationPermission 表保持 v3.3 schema：
---   code / display_name / effective_bits / resource_type 等
+--   resource_type / code / name 等（无位值列，T-ACCESS-172 去位掩码；覆盖关系经 operation_implication 蕴含边表达）
 -- v3.4 提案的 is_entry / sensitivity_level 字段不实施
 -- v3.5 初版提案的 entry_eligible 字段不引入
 ```
@@ -105,7 +105,7 @@ private Long conditionId;       // L2 数据权限：自定义条件引用
 private String grantSource;
 ```
 
-> 注：本字段清单仅列 v3.5 关心的语义字段（数据权限相关），**非完整结构**。完整 DDL 见 `V1__init_schema.sql` `role_resource_permission` 表（含 `abstract_role_id` / `resource_entity_id` / `resource_type` / `granted_bits` 等核心定位字段）。
+> 注：本字段清单仅列 v3.5 关心的语义字段（数据权限相关），**非完整结构**。完整 DDL 见 `V1__init_schema.sql` `role_resource_permission` 表（含 `abstract_role_id` / `resource_entity_id` / `resource_type` / `operation_permission_id` 等核心定位字段）。
 
 ### 2.4 删除/废弃清单
 
@@ -286,8 +286,8 @@ HTTP 与业务状态码的映射遵循 project-rules 通用报文规范；操作
 业务团队上线流程：
 
 1. 业务团队 → 治理组（工单 + schema 设计文档）
-2. 治理组在 admin 后台"操作位字典"添加 op：
-   - 添加 op (`code` / `display_name` / `effective_bits`)
+2. 治理组在管理台「操作定义」添加 op：
+   - 添加 op（`resourceTypeCode` / `code` / `name`；覆盖关系另经蕴含边配置，T-ACCESS-172）
    - **不引入 `is_entry` / `sensitivity_level` / `entry_eligible` 字段**
 
 ### 8.2 业务侧零启动耦合（沿用 IR-1.3）

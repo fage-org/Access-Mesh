@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 核心流程链路
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-10（T-ACCESS-176：§7 准入候选收集随结果带出编译结果，§9 网关对可下发条件本地 CEL 求值，步骤表与拒绝原因表按现行在线端点口径修正）；此前 2026-12-10（T-ACCESS-175：§5 CONDITION 类型说明与场景四第 3 步改 CEL 表达式、授权项内联条件随行）；此前 2026-12-09（T-ACCESS-173：§7 权限查询引擎改共享内核＋三执行器口径，§13.1 证据输出时机与 §16 一致性要求同步）；此前 2026-12-08（T-ACCESS-172：场景四授权项一行一个操作；§7 共享装载改操作目录闭包、候选查询按覆盖操作 ID 集批量读取）；此前 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
+last_reviewed: 2026-12-11（T-ACCESS-177：§3 场景一与 §8 场景五的域分类/子权限白名单步骤改 biz-domain 与 type-definition 端点，domainCode 条目改两种模式，§5 场景三的同步所有权声明改结构化列——原 domain-config 端点、DOMAIN_ONLY 与 extra 安全键已随 T-ACCESS-169 淘汰）；此前 2026-12-10（T-ACCESS-176：§7 准入候选收集随结果带出编译结果，§9 网关对可下发条件本地 CEL 求值，步骤表与拒绝原因表按现行在线端点口径修正）；此前 2026-12-10（T-ACCESS-175：§5 CONDITION 类型说明与场景四第 3 步改 CEL 表达式、授权项内联条件随行）；此前 2026-12-09（T-ACCESS-173：§7 权限查询引擎改共享内核＋三执行器口径，§13.1 证据输出时机与 §16 一致性要求同步）；此前 2026-12-08（T-ACCESS-172：场景四授权项一行一个操作；§7 共享装载改操作目录闭包、候选查询按覆盖操作 ID 集批量读取）；此前 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
 ---
 
 # Permission Center 核心流程链路
@@ -50,14 +50,15 @@ flowchart LR
 | 1    | `POST /api/access/type-definition/create`      | `typeKey + typeCode`（typeValue 服务端自动分配） | 建立用户、角色、资源类型               |
 | 2    | `POST /api/access/biz-domain/create`           | `code=admin`                                 | 建立业务域                             |
 | 3    | `POST /api/access/operation-permission/create` | `resourceTypeCode + operationCode`           | 建立 VIEW/EDIT/ACCESS/DATA_READ 等操作 |
-| 4    | `POST /api/access/domain-config/save`          | `configType=SUB_PERM/CLASSIFY`（仅此两类已实现，写入白名单校验拒绝其余值） | 约束域内允许的子权限策略与资源类型分类 |
+| 4    | `POST /api/access/biz-domain/create` / `update` | `classificationDeclared + resourceTypeCodes` | 声明该业务域归类的资源类型 |
+| 5    | `POST /api/access/type-definition/create` / `update` | `subPermChildTypeCodes`（写入 `resource_type_relation` 的 `SUB_PERM_CHILD` 关系） | 定义父资源类型允许挂载的子资源类型 |
 
 关键逻辑：
 
 - 创建 `resource_type` 时可以自动预置 CRUD 或 ACCESS 操作，具体以实现配置为准。
 - 对外使用 `typeCode`，内部存储和计算使用 `typeValue`；服务端通过 `type_definition` 缓存完成解析。
-- `domainCode` 是管理分区的命名空间标识：管理查询经 `DomainClassifyService` 按 ALL / GLOBAL_PLUS / DOMAIN_ONLY 三种模式分类过滤；查询管线不做按域的对象过滤（仅分类过滤资源类型）；角色/资源实体不内嵌域列，`domainCode` 不参与对象定位。（ P2-2 同步，旧"传域查域+全局"语义废弃）
-- `SUB_PERM` 决定哪些资源类型可以作为某类父资源的子权限。
+- `domainCode` 是管理分区的命名空间标识：管理查询经 `DomainClassifyService` 按 ALL / GLOBAL_PLUS 两种模式分类过滤；查询管线不做按域的对象过滤（仅分类过滤资源类型）；角色/资源实体不内嵌域列，`domainCode` 不参与对象定位。（旧「传域查域+全局」语义废弃）
+- `SUB_PERM` 决定哪些资源类型可以作为某类父资源的子权限：允许集 = `ASSOCIATION_PARENT` 关联子类型 ∪ `SUB_PERM_CHILD` 显式白名单，均存 `resource_type_relation` 并经类型定义接口维护（T-ACCESS-169 取代原 `domain_config(SUB_PERM)` 与通配 `*`）。
 - 这些配置是后续授权校验的基础，不直接给用户产生权限。
 
 ## 4. 场景二：接入服务并同步接口资源
@@ -98,7 +99,7 @@ flowchart LR
 - 在 AccessMesh 管理端场景中，`sys_user` 的本地投影由能力写编排层（原 access.application）同一事务维护：`abstract_user(subjectTypeCode=LOCAL_USER, subjectExternalId=sys_user.id)` + `resource_entity(resourceTypeCode=USER, resourceCode=sys_user.id)`，两类事实均使用业务键定位，不再走 sync API。
 - 对外可调用的角色建议必须有 `roleExternalId`，后续授权和分配可以不用内部角色 ID。
 - 在 AccessMesh 管理端场景中，组织既是业务树也是角色容器。能力写编排层（原 access.application）同一事务维护本地投影：`sys_org` → `resource_entity(ORG)` + `abstract_role(ORG/POSITION)`（父角色按父节点实际 orgType 解析，业务键定位，不回填内部 ID）；`sys_user_org` 成员关系同事务写入 `user_role`（POSITION 成员 `relation_id` 指向所属组织角色）。`user-role/assign` 仅用于功能角色等正式用户角色管理操作。
-- 管理端（能力写编排层，原 access.application）不再有同步任务：投影与缓存失效登记在同一事务内完成，删除用户即级联软删其全部 `user_role`（含功能角色），投影依赖缺失整体回滚（fail-closed）。外部业务服务仍通过 `/api/access/**/sync|full-sync` 维护自有类型投影（保留业务键：subject `LOCAL_USER`（原 ADMIN_USER 更名）/role `ORG|POSITION`/`SYS_USER_ORG` 20045 拒绝；角色同步只接受自定义 role_type——预置 `BASIC_ROLE`、`PERSONAL` 在入口 20022 拒绝、先于服务-类型白名单，成员关系同步对 `BASIC_ROLE` 须声明后放行、对 `PERSONAL` 拒绝（T-PERM-124）；resource 侧为**类型级所有权**（T-PERM-052 定案，2026-09-05，取代 T-ACCESS-018 的行级口径：类型声明 `extra.managedMode=SYNC`+来源服务独占同步、MANAGED 类型管理面维护；事实链路六类型 USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION （T-PERM-048 增 CONDITION——公共条件模板的投影；授权页内联条件随授权行，T-ACCESS-175）种子声明 SYNC+access-service 内部来源（T-PERM-051 增 TYPE_DEFINITION；原 ADMIN_FILE 已随 T-ACCESS-165 移除），原保留清单与行级投影防线已收编删除）。`role_resource_permission` 属于权限面授权事实，不进入管理端写入。
+- 管理端（能力写编排层，原 access.application）不再有同步任务：投影与缓存失效登记在同一事务内完成，删除用户即级联软删其全部 `user_role`（含功能角色），投影依赖缺失整体回滚（fail-closed）。外部业务服务仍通过 `/api/access/**/sync|full-sync` 维护自有类型投影（保留业务键：subject `LOCAL_USER`（原 ADMIN_USER 更名）/role `ORG|POSITION`/`SYS_USER_ORG` 20045 拒绝；角色同步只接受自定义 role_type——预置 `BASIC_ROLE`、`PERSONAL` 在入口 20022 拒绝、先于服务-类型白名单，成员关系同步对 `BASIC_ROLE` 须声明后放行、对 `PERSONAL` 拒绝（T-PERM-124）；resource 侧为**类型级所有权**（T-PERM-052 定案，2026-09-05，取代 T-ACCESS-018 的行级口径：类型声明 `managedMode=SYNC`+`syncSourceService` 来源服务独占同步（所有权声明存 `type_definition.managed_mode`/`sync_source_service` 列）、MANAGED 类型管理面维护；事实链路六类型 USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION （T-PERM-048 增 CONDITION——公共条件模板的投影；授权页内联条件随授权行，T-ACCESS-175）种子声明 SYNC+access-service 内部来源（T-PERM-051 增 TYPE_DEFINITION；原 ADMIN_FILE 已随 T-ACCESS-165 移除），原保留清单与行级投影防线已收编删除）。`role_resource_permission` 属于权限面授权事实，不进入管理端写入。
 - 外部 sync 的预期业务拒绝先于版本写入；成员依赖、归属或互斥拒绝后可用同版本重试。full-sync 返回 ItemResult 的业务失败逐项记录、成功项和缺失清理同事务提交；入口预检拒绝不进入处理，抛出的业务或技术异常整批回滚。正式错误与恢复边界见[契约总册 §19.3](../access-service-api-contract.md#193-同步接口通用响应与错误分类)。
 - 角色类型支持面：预置类型在各入口的支持面见[契约总册 §10.6](../access-service-api-contract.md#contract-section-10-6)；分组角色类型 `GROUP_ROLE` 已整体退役（T-ACCESS-170），有效角色解析与原始持有候选只计直接持有行。
 - `POSITION` 类型分配时可带组织关系字段，用于表达职位在某组织下的上下文。
@@ -185,7 +186,7 @@ EngineKernel.execute（每次调用一个运行态）
 
 | 步骤 | 接口                                                | 关键入参                                     | 结果                                       |
 | ---- | --------------------------------------------------- | -------------------------------------------- | ------------------------------------------ |
-| 1    | `POST /api/access/domain-config/save`                 | `configType=SUB_PERM`                        | 定义父资源类型允许挂载的子资源类型         |
+| 1    | `POST /api/access/type-definition/update`（或 `create` 时携带） | `subPermChildTypeCodes`                        | 定义父资源类型允许挂载的子资源类型         |
 | 2    | `POST /api/access/resource-entity/create`             | `resourceTypeCode=DATA + resourceCode`       | 创建数据范围资源                           |
 | 3    | `POST /api/access/role-resource-permission/apply-grant-plan` | `plan.creates` 主权限带 `children` 嵌套（子权限写在父权限 children 内，一次性建树） | 写入主权限 + 子权限，`depend_on=父权限 id` |
 | 4    | `POST /api/access/role-resource-permission/list`      | `includeChildren=true`                       | 查询主权限下子权限（同一 list 接口）       |

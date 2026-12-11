@@ -3,7 +3,7 @@ doc_type: design
 title: 权限条件 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-12-10
+last_reviewed: 2026-12-11（T-ACCESS-177：§8 核对清单的分页先例指针标注 domain-config 页已随 T-ACCESS-169 退役）
 ---
 
 # 3.2 权限条件 前端设计
@@ -160,7 +160,7 @@ sec 负责条件定义（与 RESOURCE/OPERATION 同源），拥有 CREATE+UPDATE
 |---|---|---|---|
 | 1 | detail 用内部主键 id | 切业务键 code | ✅ 已收口：`ConditionDetailReq{conditionCode}` 接线（DTO 早已定义未用），查不到 20006（原 data=null 宽松语义删除，对齐 resource-entity/detail 收紧定案） |
 | 2 | update/remove 用内部主键 | 切业务键 code（批量按 code 列表） | ✅ 已收口：update `{code,...}`（定位键不可改）；remove `{codes:[...]}` 批量，不存在的 code 静默跳过（幂等，对齐 resource-entity/remove）；孤儿方法 deleteCondition（单删）无调用方已删除（T-PERM-034 revokePermissions 先例） |
-| 3 | list 无分页无筛选 | 补 ConditionListReq（keyword/enabled/pageNum/pageSize） | **设计定案反转：全量不分页**——条件模板数量有界（租户内几十个量级，非流水表），与 T-PERM-026 domain-config / T-PERM-027 service-config「量小不分页」双先例一致；keyword/enabled 过滤由前端本地完成（本页已实现），后端零改动 |
+| 3 | list 无分页无筛选 | 补 ConditionListReq（keyword/enabled/pageNum/pageSize） | **设计定案反转：全量不分页**——条件模板数量有界（租户内几十个量级，非流水表），与 T-PERM-026 domain-config（该页已随 T-ACCESS-169 退役）/ T-PERM-027 service-config「量小不分页」双先例一致；keyword/enabled 过滤由前端本地完成（本页已实现），后端零改动 |
 | 4 | list/detail 无 VIEW 校验 | ~~补 CONDITION:VIEW~~ | ❌ 2026-08-08 产品确认取消（读取全租户开放），维持无门禁（见上文） |
 | 5 | ConditionResp 缺 updatedAt | 补 updatedAt 字段 | ✅ 已收口：Resp/前端类型/mock 均补齐（entity 列本就存在） |
 | 6 | api-contract §5.6 缺字段契约 | 补字段表与请求示例 | ✅ 已收口：§5.6 增 permission-condition 契约要点块（业务键/20006/门禁/gatewayEvaluable 联合校验/幂等语义） |

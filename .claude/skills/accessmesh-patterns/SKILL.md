@@ -8,7 +8,7 @@ description: >-
 origin: project
 metadata:
   project: AccessMesh
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # AccessMesh 通用开发模式
@@ -115,7 +115,7 @@ private LocalDateTime deletedAt;
 
 | 场景             | 优先入口                                                                                                      |
 | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| 用户有效角色解析 | `SubjectDomainService.resolveEffectiveRoles()`                                                                |
+| 用户角色持有写守卫 | `SubjectDomainService.resolveRawHoldings()` / `batchResolveRawHoldings()`（判定面的有效角色解析只经共享内核 `SubjectResolver`，业务代码不直调 `resolveEffectiveRoles`，T-ACCESS-173；权限判定一律用 `QueryGate`，见 permission-query-pipeline） |
 | 授权传递校验     | `PermissionGrantDomainService.checkCanGrant()`                                                                |
 | 类型批量解析     | `TypeResolutionService.batchResolveTypeValues()` / `batchResolveResourceIds()` / `batchResolveOperationIds()` |
 | 管理权限批量校验 | `QueryGate.getDeniedResourceCodes()`（业务编码）/ `getDeniedEntityIds()`（entityId 轨，T-PERM-089）              |
