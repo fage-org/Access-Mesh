@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 空库首管理员经 perm 轨主体端点由恒拒转放行（T-ACCESS-034 正向锁，真实 PG + Redis）。
  * <p>
- * bootstrap 固定图 USER 段本无 MANAGE 位（六细码）——旧实现（updateUser/deleteUsers 查
+ * bootstrap 固定图 USER 段本无 MANAGE 操作（六细码）——旧实现（updateUser/deleteUsers 查
  * USER:MANAGE）下空库首管理员经 /api/access/abstract-user/update|remove 对任何非自身用户
  * 恒拒，两入口在空库不可用（死锁）。本任务换绑 UPDATE/DELETE/ENABLE 后由拒转放行是
  * <b>预期的行为变化</b>，非等价改写：本用例在旧实现下必红（SecurityException 恒拒），
@@ -60,7 +60,7 @@ class FirstAdminUserTrackPgIT extends SharedPgItBase {
             Long.class, TENANT, BootstrapGraphDefinition.ADMIN_USERNAME);
         assertThat(adminSubjectId).isNotNull();
 
-        // 反证锁：固定图对 USER:MANAGE 零持有（操作位种子已随 T-ACCESS-034 删除，
+        // 反证锁：固定图对 USER:MANAGE 零持有（操作种子已随 T-ACCESS-034 删除，
         // 引擎对该码 fail-closed 拒绝）——放行只能来自换绑后的细码门禁，而非 MANAGE 残留
         assertThat(queryGate.hasPermissionByCode(
             TENANT, adminSubjectId, "USER", null, "MANAGE")).isFalse();

@@ -278,7 +278,7 @@ public final class BootstrapGraphDefinition {
             // （死锁，同 DOMAIN:VIEW 先例）。死锁防护=持有解锁首管理员页面读写；VIEW/SYNC_INTERFACE
             // 维持不可转授（转授链例外见 T-ACCESS-052 最小集四条），实例粒度由租户后续自行收紧
             new GrantSpec(ResourceTypeCode.SERVICE, OperationCode.VIEW, null, false),
-            // canGrant=true（T-ACCESS-052 最小集四条）：MANAGE 位覆盖 VIEW，持此可转授行即能
+            // canGrant=true（T-ACCESS-052 最小集四条）：MANAGE 经种子蕴含边覆盖 VIEW，持此可转授行即能
             // 构造「SERVICE:实例 的 VIEW/MANAGE」限定授权（service-a 负责人场景）
             new GrantSpec(ResourceTypeCode.SERVICE, OperationCode.MANAGE, null, true),
             new GrantSpec(ResourceTypeCode.SERVICE, OperationCode.SYNC_INTERFACE, null, false),

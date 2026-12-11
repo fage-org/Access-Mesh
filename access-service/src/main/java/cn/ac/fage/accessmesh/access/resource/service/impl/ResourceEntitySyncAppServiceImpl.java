@@ -117,7 +117,7 @@ public class ResourceEntitySyncAppServiceImpl implements ResourceEntitySyncAppSe
         // (resource_entity, 租户) 树写锁——move×sync / sync×sync 交叉窗口收口
         treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         // T-PERM-052 类型级所有权门禁（取代 syncTypes.resourceTypeCodes 白名单维度，2026-09-05 定案）：
-        // 目标类型必须声明 extra.managedMode=SYNC 且 syncSourceService==调用服务身份，且调用服务
+        // 目标类型必须声明 managedMode=SYNC 且 syncSourceService==调用服务身份，且调用服务
         // 在 service_config 注册并启用（评审 P1 补强：服务停用/注销即四通道一起断）；类型不存在
         // fail-closed 一并拒绝。codex 复评 P1：门禁移到树锁之后——与 type-definition 声明变更/删除
         // 的行数守卫（同持本锁）互斥，堵「门禁放行→类型翻转来源→插入」交错破坏单一所有权

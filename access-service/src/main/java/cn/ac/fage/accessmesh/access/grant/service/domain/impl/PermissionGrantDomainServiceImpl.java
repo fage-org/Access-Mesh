@@ -120,7 +120,7 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
      * <p>
      * 授权事实一次经范围与资源执行器按原始行读取（配置面口径：不评估条件与条目互斥——
      * 转授资格看原始授权行；读取来源固定直查数据库），本方法内存完成
-     * canGrant 领域判定：批量解析资源实体ID → 逐键匹配授权条目（位覆盖 covers）→
+     * canGrant 领域判定：批量解析资源实体ID → 逐键匹配授权条目（蕴含边覆盖 covers）→
      * canGrant=true 且不带条件（公共或内联；20041 同源：条件权限不可转授）。
      * 主体必须是权限域投影主体（{@code abstract_user.id}），禁止直接传 admin 域
      * （T-ORG-001 统一后操作者 ID 即主体 ID，无转换层）。
@@ -399,7 +399,7 @@ public class PermissionGrantDomainServiceImpl implements PermissionGrantDomainSe
 
     /**
      * T-PERM-062 20040 reason 细分：失败键中目标为「自定义 resource_type（is_system=false）」
-     * 且该类型在租户内不存在任一可转授覆盖行（canGrant=true + 无条件 + 范围匹配 + 位覆盖，
+     * 且该类型在租户内不存在任一可转授覆盖行（canGrant=true + 无条件 + 范围匹配 + 蕴含边覆盖，
      * 任意角色）时，reason 改判 TYPE_GRANT_ORIGIN_MISSING——区分「类型未初始化（创建未落种子/
      * 种子被直改库清除）」与「操作者持有面不够」两类 20040，供 message 归因与前端引导。
      * <p>

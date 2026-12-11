@@ -11,7 +11,7 @@ import java.util.List;
  * <p>
  * 提供业务域的CRUD操作（T-PERM-026 收口：detail/update 切业务键 code 定位、
  * list 服务端 keyword 过滤 + 分页、Resp 返回 global、删除保护——全局域不可删 +
- * 域下存在有效域配置时引用检查拒删）。
+ * 域下存在有效资源类型归类时引用检查拒删）。
  * </p>
  */
 public interface BizDomainAppService {
@@ -66,7 +66,7 @@ public interface BizDomainAppService {
     BizDomainResp updateBizDomain(Long tenantId, BizDomainUpdateReq req, Long operatorId);
 
     /**
-     * 批量删除业务域（删除保护：全局域不可删、域下存在有效域配置时拒删 20051）
+     * 批量删除业务域（删除保护：全局域不可删、域下存在有效资源类型归类时拒删 20051）
      *
      * @param tenantId   租户ID
      * @param ids        业务域ID列表

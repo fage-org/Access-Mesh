@@ -6,7 +6,7 @@ package cn.ac.fage.accessmesh.access.sync.guard;
  * <p>
  * 管理事实派生的 abstract_user / abstract_role / resource_entity / user_role
  * 统一标记 {@link #SERVICE_CODE}，只能经 LocalProjectionDomainService 写入——
- * 调用方为 user/org/menu 能力包写编排与
+ * 调用方为 user/org 能力包写编排（菜单不做资源投影，T-ACCESS-170）与
  * role/user 管理入口（T-ACCESS-019），事务由调用方 AppService 声明。
  * </p>
  * <p>
@@ -16,7 +16,7 @@ package cn.ac.fage.accessmesh.access.sync.guard;
  * </p>
  * <p>
  * resource 侧所有权（T-PERM-052，2026-09-05 内部来源统一；T-PERM-051 增 TYPE_DEFINITION、T-PERM-048 增 CONDITION、T-PERM-069 增 API）：事实链路
- * 类型（USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION）由种子声明 {@code type_definition.extra.managedMode=SYNC + syncSourceService=access-service}
+ * 类型（USER/ORG/MENU/ROLE/TYPE_DEFINITION/CONDITION；其中 MENU 自 T-ACCESS-170 起不再写入本地投影行，种子声明保留作类型级保护）由种子声明 {@code type_definition.managed_mode=SYNC + sync_source_service=access-service}
  * ——外部 sync 一律拒绝（来源不匹配）、管理面资源 CRUD 一律 20055（原类型保留清单与
  * {@code LocalProjectionGuard.rejectIfLocalResource/rejectIfForeignResource} 行级防线均已收编删除）。
  * API 类型同款种子声明（T-PERM-069，2026-09-18「仅 API 收紧」定案）：唯一事实入口=

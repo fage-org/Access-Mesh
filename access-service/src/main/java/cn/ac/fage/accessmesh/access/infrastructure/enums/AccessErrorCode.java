@@ -592,7 +592,7 @@ public enum AccessErrorCode {
 
     /**
      * 资源由外部来源维护（类型级所有权，T-PERM-052 定案 2026-09-05）：目标资源类型声明为
-     * SYNC（extra.managedMode=SYNC）时，管理面 create/update/move/remove（含级联删除的后代全集）
+     * SYNC（managedMode=SYNC）时，管理面 create/update/move/remove（含级联删除的后代全集）
      * 一律拒绝——资源事实归声明来源服务维护，请到来源系统操作。读路径不受限。
      */
     RESOURCE_EXTERNALLY_MAINTAINED(20055, "资源由外部来源维护，请到来源系统操作"),
@@ -600,7 +600,7 @@ public enum AccessErrorCode {
     /**
      * 类型所有权声明不可变更（T-PERM-052）：三种冲突面共用——①系统预置类型（is_system）
      * 所有权声明钉死（空类型翻转后事实链路照旧写入即双 writer，codex 二轮复评定案）；
-     * ②自定义类型下仍存在有效资源行时 extra.managedMode/syncSourceService 有效值变更
+     * ②自定义类型下仍存在有效资源行时 managedMode/syncSourceService 有效值变更
      * （含删除键隐式切回 MANAGED）被拒绝（无有效行才可改——防止人工行切成 SYNC 变只读
      * 孤岛、SYNC 行切成 MANAGED 被管理面误删）；③类型下存在有效资源行时类型删除被拒绝
      * （软删类型会让其行成永久孤儿）。读路径不受限。

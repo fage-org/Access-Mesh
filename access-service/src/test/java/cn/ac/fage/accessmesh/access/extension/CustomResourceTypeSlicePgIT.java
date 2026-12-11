@@ -272,7 +272,7 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
             "SELECT id FROM abstract_role WHERE tenant_id = ? AND role_type = 6 "
                 + "AND external_id = ? AND delete_flag = 0", Long.class, TENANT, NEW_OWNER_EXTERNAL_ID);
         // 声明保持不变（SYNC + 同来源，类型下已有资源行——20056 守卫只拦有效值变更），
-        // 仅变更 grantOriginRole 指针
+        // 仅变更所有者指针（grant_origin_role_id，经顶层 ownerRole* 字段）
         postAsAdmin("/api/access/type-definition/update", adminUserId,
             JSON.objectNode()
                 .put("typeId", typeId)

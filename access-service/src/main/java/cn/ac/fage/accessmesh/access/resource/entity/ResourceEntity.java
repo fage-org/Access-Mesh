@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
  * 表示系统中需要权限控制的资源对象。
  * 资源类型包括：菜单、按钮、API、数据等。
  * 支持资源层级结构（通过parentId）和资源路径定位。
- * 资源所有权由类型声明承载（type_definition.extra.managedMode，T-PERM-052）；maintainSource 为记录值。
+ * 资源所有权由类型声明承载（type_definition.managed_mode，T-PERM-052）；maintainSource 为记录值。
  * </p>
  *
  * @author AccessMesh Team

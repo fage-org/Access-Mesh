@@ -245,7 +245,7 @@ class ResourceEntitySyncAppServiceTest {
 
     // ------------------------------------------------------------------
     // T-PERM-052（2026-09-05 定案）：类型级所有权门禁取代 syncTypes.resourceTypeCodes
-    // 白名单维度——目标类型必须声明 extra.managedMode=SYNC 且 syncSourceService==调用服务，
+    // 白名单维度——目标类型必须声明 managedMode=SYNC 且 syncSourceService==调用服务，
     // 否则 SECURITY_DENIED / RESOURCE_TYPE_OWNERSHIP_DENIED。以下用例在旧实现
     // （白名单放行后直接写库）下会因 insert/update 实际发生而失败。
     // ------------------------------------------------------------------

@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>
  * 锁面：清空必须真实落库为 NULL（update(entity) 忽略 null 列——单测 mock mapper 掩盖该
  * 失效形态，必须真库断言，T-PERM-028/T-FE-016 role 域先例）；phone 多行 NULL 共存不撞
- * uk_user_phone（部分唯一索引 WHERE phone IS NOT NULL）；type extraClear 服务层拒绝；
+ * uk_user_phone（部分唯一索引 WHERE phone IS NOT NULL）；type extraClear 真实落 NULL（T-ACCESS-169）及与 extra 同传服务层拒绝；
  * service 创建分支拒清空标志。旧实现（无清空分支，xxxClear 被静默忽略）下各清空断言必红
  * （库值保持原值非 NULL）。
  * </p>

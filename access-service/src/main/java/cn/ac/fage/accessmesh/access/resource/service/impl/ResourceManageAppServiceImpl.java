@@ -478,8 +478,8 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
 
     /**
      * T-ACCESS-052 目录实例准入：类型级 RESOURCE:VIEW 通过返回 null（不过滤，类型级保留全量语义）；
-     * 否则取租户全部有效资源 ID 经引擎 getDeniedEntityIds 按 VIEW 批量判定（含继承覆盖，如
-     * MANAGE 继承 VIEW 位；菜单入口=任意操作、目录内容=VIEW，U003 拍板 2026-09-23）得到可见子集；
+     * 否则取租户全部有效资源 ID 经引擎 getDeniedEntityIds 按 VIEW 批量判定（含蕴含边覆盖，如
+     * MANAGE 蕴含 VIEW；菜单入口=任意操作、目录内容=VIEW，U003 拍板 2026-09-23）得到可见子集；
      * 子集为空抛 403（无任何可见实例，fail-closed——目录=职责范围）。租户资源量为管理面规模
      * （数百到数千），单次 IN 批量判定可接受。
      */
@@ -784,7 +784,7 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
     public List<ResourceTreeResp> getResourceTree(Long tenantId, String resourceTypeCode, String domainCode,
                                                  boolean enabledOnly) {
         // T-PERM-042：授权页资源树读门禁（architecture §14.5 终态，类型级 RESOURCE:VIEW）；
-        // T-ACCESS-052 实例准入：无类型级 VIEW 时持任一资源实例 VIEW（含继承覆盖）者可进入，
+        // T-ACCESS-052 实例准入：无类型级 VIEW 时持任一资源实例 VIEW（含蕴含边覆盖）者可进入，
         // 树内容裁剪到可见实体（含祖先导航链）；无任何可见实例仍 403（fail-closed）
         Long operatorId = OperatorContext.getOperatorId();
         Set<Long> visibleEntityIds = resolveVisibleResourceEntityIdsOrNull(tenantId, operatorId);
@@ -995,7 +995,7 @@ public class ResourceManageAppServiceImpl implements ResourceManageAppService {
 
         // T-PERM-027（§7.5）：映射列表补 SERVICE:VIEW 门禁——指定 serviceCode 按实例校验，
         // 未指定（管理全量列表）类型级通过即全量；T-ACCESS-055 实例准入：类型级不过时
-        // 持任一 SERVICE 实例 VIEW（含继承覆盖，如 MANAGE 继承 VIEW 位）者可进入，结果由
+        // 持任一 SERVICE 实例 VIEW（含蕴含边覆盖，如 MANAGE 蕴含 VIEW）者可进入，结果由
         // 下方服务维裁剪收敛到可见实例（listServiceConfigs 同款先例）；零可见实例仍 403
         // fail-closed。翻 T-ACCESS-052 收口「resource-api-mapping/list 半边维持原登记」案
         //（实例授权有限管理员的映射全量面此前整页 403，经本卡浏览器验收发现并做实）。

@@ -214,7 +214,7 @@ class UserRoleWriteProjectionPgIT {
         assertThatThrownBy(() -> userManageAppService.updateUser(
             TENANT, new AbstractUserUpdateReq(other.id(), "其他用户-改名", null, null, null)))
             .isInstanceOf(SecurityException.class);
-        // 字段分档回归锁（T-ACCESS-034）：第三用户仅授 UPDATE 位——name-only 放行、
+        // 字段分档回归锁（T-ACCESS-034）：第三用户仅授 UPDATE——name-only 放行、
         // enabled-only 拒绝（防 UPDATE 绕过启停分权），name+enabled 组合亦拒（须全过）
         insertInstanceRolePerm(managerRole, RESOURCE_TYPE_USER, "UPDATE",
             ((Number) resourceRow(RESOURCE_TYPE_USER, String.valueOf(tiered.id())).get("id")).longValue());

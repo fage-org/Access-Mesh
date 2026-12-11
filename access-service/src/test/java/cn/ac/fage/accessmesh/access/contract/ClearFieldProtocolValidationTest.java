@@ -25,8 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 拍板口径（2026-09-24）：①新值与 Clear 同传全端点拒绝（含 role/resource 既有两域——
  * 取代旧「Clear 优先于 extra」的静默丢值口径）；②目标字段空串一律拒绝（清空唯一通道
  * =xxxClear，杜绝空串入库与唯一索引空串撞车）；③false/缺省无清空作用（null=不修改维持）；
- * ④TypeUpdateReq.extraClear 不支持清空语义（服务层拒任何非 null 值，DTO 层不做冲突锁——
- * extraClear 单独出现合法交给服务层给出专门错误信息）。
+ * ④TypeUpdateReq.extraClear 清空纯业务扩展 extra（T-ACCESS-169 起；原「不支持清空、服务层拒绝」的口径
+ * 已随安全键晋升结构化列取消），与 extra 同传由本类 DTO 冲突锁拒绝（服务层拒绝与真实落库见 ExplicitClearFieldsPgIT）。
  * 本用例在旧实现（无 Clear 字段/冲突静默丢值）下不编译或必红。
  * </p>
  */
@@ -94,9 +94,10 @@ class ClearFieldProtocolValidationTest {
     }
 
     @Test
-    @DisplayName("值与 Clear 同传拒绝——type description / service 三字段 / mapping extra / abstract-user extra")
+    @DisplayName("值与 Clear 同传拒绝——type description/extra / service 三字段 / mapping extra / abstract-user extra")
     void conflictMustBeRejectedAcrossTargets() {
         assertFalse(validator.validate(new TypeUpdateReq(1L, null, "描述", null, null, true, null)).isEmpty());
+        assertFalse(validator.validate(new TypeUpdateReq(1L, null, null, null, "{\"k\":1}", null, true)).isEmpty());
         assertFalse(validator.validate(new ServiceConfigReq("svc", "名", "/api", null, null, null, true, null, null)).isEmpty());
         assertFalse(validator.validate(new ServiceConfigReq("svc", "名", null, "描述", null, null, null, true, null)).isEmpty());
         assertFalse(validator.validate(new ServiceConfigReq("svc", "名", null, null, null, "{\"k\":1}", null, null, true)).isEmpty());
@@ -149,8 +150,8 @@ class ClearFieldProtocolValidationTest {
     }
 
     @Test
-    @DisplayName("type extraClear 单独出现放行（语义拒绝在服务层给出专门错误信息，非 Bean Validation）")
-    void typeExtraClearDelegatesToServiceLayer() {
+    @DisplayName("type extraClear 单独出现放行（合法清空载荷；服务层与真实落库验证见 ExplicitClearFieldsPgIT）")
+    void typeExtraClearAloneIsValid() {
         assertTrue(validator.validate(new TypeUpdateReq(1L, null, null, null, null, null, true)).isEmpty());
     }
 
@@ -158,7 +159,7 @@ class ClearFieldProtocolValidationTest {
 
     /** 全部协议 DTO 的线格式键集合必须恰为 record 组件集（派生 @AssertTrue is-getter 泄露
      * 进线格式时，Java SDK 序列化请求会被服务端严格 mapper 以未知字段拒 400——
-     * claude 外评 P2；@JsonIgnore 先例 OperationPermission.getEffectiveBits）。 */
+     * claude 外评 P2；@JsonIgnore 先例 ApiMappingUpdateReq.isExtraConflictFree）。 */
     @Test
     @DisplayName("线格式键集==组件集且严格 mapper 往返成功（旧实现 is-getter 泄露必红）")
     void wireFormatKeysMustEqualRecordComponents() throws Exception {

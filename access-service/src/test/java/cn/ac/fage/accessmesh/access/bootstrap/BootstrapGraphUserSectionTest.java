@@ -15,9 +15,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>
  * USER 轨细粒度化的配套断言：GrantSpec 集合零变更（USER 段维持
  * CREATE/VIEW/UPDATE/DELETE/ENABLE/RESET_PASSWORD 六码、无 MANAGE 行）。
- * 固定图本无 USER:MANAGE 位——旧实现下空库 perm 轨 update/remove 恒拒不可用
+ * 固定图本无 USER:MANAGE 操作——旧实现下空库 perm 轨 update/remove 恒拒不可用
  * （死锁），换绑 UPDATE/DELETE/ENABLE 后由拒转放行为预期行为变化；本断言钉死
- * 「固定图不因换绑补 MANAGE 位」的边界（补位会静默恢复粗粒度门禁语义）。
+ * 「固定图不因换绑补 MANAGE 操作」的边界（补上会静默恢复粗粒度门禁语义）。
  * </p>
  */
 class BootstrapGraphUserSectionTest {

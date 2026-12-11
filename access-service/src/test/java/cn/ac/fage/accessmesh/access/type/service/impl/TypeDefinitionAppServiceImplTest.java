@@ -484,7 +484,7 @@ class TypeDefinitionAppServiceImplTest {
         return row;
     }
 
-    // ========== T-PERM-052：extra 所有权声明（managedMode/syncSourceService）==========
+    // ========== T-PERM-052：类型所有权声明（managedMode/syncSourceService 顶层字段，T-ACCESS-169 起落结构化列）==========
     // 以下声明校验/变更守卫用例在旧实现（不校验 extra、无变更守卫）下会因落库成功而失败。
 
     private static final String SYNC_DECLARATION =

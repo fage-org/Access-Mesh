@@ -52,7 +52,7 @@ class QuerySemanticsBaselinePgIT extends SharedPgItBase {
     // ===== check 族：单条权限校验（allowed/reason/matched 三维 golden）=====
 
     @Test
-    @DisplayName("check：直接实例授权放行——r1:VIEW 命中 VIEW+UPDATE 双行（位覆盖），r2:VIEW 命中单行")
+    @DisplayName("check：直接实例授权放行——r1:VIEW 命中 VIEW+UPDATE 双行（UPDATE 经蕴含边覆盖 VIEW），r2:VIEW 命中单行")
     void shouldAllowDirectInstanceGrantsWhenUserHoldsInstanceRole() {
         seedBaseline();
 
@@ -284,7 +284,7 @@ class QuerySemanticsBaselinePgIT extends SharedPgItBase {
     // ===== 视图族（T-PERM-091）：登录权限串 + 菜单派生资源访问事实 golden =====
 
     @Test
-    @DisplayName("视图：权限码全量聚合——位覆盖展开进码、条件摘除不进码、白名单按类型过滤")
+    @DisplayName("视图：权限码全量聚合——蕴含边覆盖展开进码、条件摘除不进码、白名单按类型过滤")
     void viewShouldAggregateEffectivePermissionCodesWithCoverageAndConditionSemantics() {
         seedBaseline();
 

@@ -119,7 +119,7 @@ public final class ResourceTypeCode {
     /**
      * 系统配置资源编码。
      * <p>
-     * 系统配置/业务域/域配置管理门禁（原 ADMIN_CONFIG 并入）。
+     * 系统配置/业务域管理门禁（原 ADMIN_CONFIG 并入；域配置已随 T-ACCESS-169 淘汰）。
      * </p>
      */
     public static final String SYSTEM_CONFIG = "SYSTEM_CONFIG";

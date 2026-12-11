@@ -434,7 +434,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
     @Override
     public List<RoleTreeResp> getRoleTree(Long tenantId, String domainCode, boolean enabledOnly) {
         // T-PERM-042 读门禁原为类型级 ROLE:VIEW；T-ACCESS-052 实例准入：无类型级 VIEW 时持任一
-        // 角色实例 VIEW（含继承覆盖，ROLE 业务码=roleId）者可进入，树内容裁剪到可见角色
+        // 角色实例 VIEW（含蕴含边覆盖，ROLE 业务码=roleId）者可进入，树内容裁剪到可见角色
         // （含祖先导航链）；无任何可见实例仍 403（fail-closed）
         Long operatorId = OperatorContext.getOperatorId();
         Set<Long> visibleRoleIds = resolveVisibleRoleIdsOrNull(tenantId, operatorId);
@@ -522,7 +522,7 @@ public class RoleManageAppServiceImpl implements RoleManageAppService {
     /**
      * T-ACCESS-052 目录实例准入：类型级 ROLE:VIEW 通过返回 null（不过滤，类型级保留全量语义）；
      * 否则取租户全部有效角色 ID（ROLE 业务码=roleId）经引擎 getDeniedResourceCodes 按 VIEW
-     * 批量判定（含继承覆盖）得到可见子集；子集为空抛 403（无任何可见实例，fail-closed）。
+     * 批量判定（含蕴含边覆盖）得到可见子集；子集为空抛 403（无任何可见实例，fail-closed）。
      */
     private Set<Long> resolveVisibleRoleIdsOrNull(Long tenantId, Long operatorId) {
         if (queryGate.hasPermissionByCode(tenantId, operatorId, ResourceTypeCode.ROLE, null, OperationCode.VIEW)) {

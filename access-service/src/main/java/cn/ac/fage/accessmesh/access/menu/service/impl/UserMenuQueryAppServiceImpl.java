@@ -197,7 +197,7 @@ public class UserMenuQueryAppServiceImpl implements UserMenuQueryAppService {
             // T-ACCESS-052 类型页菜单（resource_code 为空）实例准入：该类型有任一直接实例授权
             // 即可见——有限管理员（如 service-a 负责人持 SERVICE:a 实例授权）无需类型级
             // scopeAll 也能看到目录入口；列表内容由各目录端点按实例裁剪（目录=VIEW 过滤，
-            // 菜单=任意操作，U003 拍板 2026-09-23：仅持 CREATE 等不覆盖 VIEW 位者入口可见但目录 403）。
+            // 菜单=任意操作，U003 拍板 2026-09-23：仅持 CREATE 等不蕴含 VIEW 的操作者入口可见但目录 403）。
             // typeValue 判空前置：instanceIdsByType 为不可变 Map.of()（EffectiveResourceAccess.empty()）
             // 时 get(null) 抛 NPE，且未知类型菜单行（引用已删类型）typeValue 可为 null——先判空再查
             if (menu.resourceCode() == null) {

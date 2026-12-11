@@ -26,7 +26,7 @@ import java.util.Set;
  * </p>
  * <p>
  * T-PERM-052（2026-09-05 定案）：资源维度移出本白名单——resource-entity 通道改由
- * {@link ResourceTypeOwnershipGuard} 按类型声明（extra.managedMode=SYNC + syncSourceService）
+ * {@link ResourceTypeOwnershipGuard} 按类型声明（managedMode=SYNC + syncSourceService）
  * 判定所有权，{@code resourceTypeCodes} 不再是 syncTypes 的合法字段（保存含该字段直接拒绝，
  * 防止旧结构配置静默失效被误读为资源同步仍走白名单）。
  * </p>

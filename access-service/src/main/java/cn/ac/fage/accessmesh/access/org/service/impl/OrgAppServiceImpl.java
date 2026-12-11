@@ -490,7 +490,7 @@ public class OrgAppServiceImpl implements OrgAppService {
     /**
      * T-ACCESS-052 组织树/分页实例准入：类型级 ORG:VIEW 通过返回 null（不过滤，类型级保留
      * 全量语义）；否则取租户全部有效组织 ID 经 {@link OrgVisibilityQueryAppService} 按
-     * ORG:VIEW 批量判定（含继承覆盖）得到可见子集；子集为空抛 403（无任何可见组织，
+     * ORG:VIEW 批量判定（含蕴含边覆盖）得到可见子集；子集为空抛 403（无任何可见组织，
      * fail-closed——目录=职责范围）。岗位节点可见性同判定口径（Q-034 现状，精化另行拍板）。
      */
     private Set<Long> resolveVisibleOrgIdsOrNull(Long tenantId, Long operatorId) {

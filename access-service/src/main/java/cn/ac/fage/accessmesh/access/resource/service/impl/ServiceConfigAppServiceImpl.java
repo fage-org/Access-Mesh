@@ -240,8 +240,8 @@ public class ServiceConfigAppServiceImpl implements ServiceConfigAppService {
      * <p>
      * 查询租户下所有服务配置。
      * 类型级 SERVICE:VIEW 通过 → 全量返回（类型级保留全量语义）；
-     * 否则 T-ACCESS-052 实例准入：持任一 SERVICE 实例 VIEW（含继承覆盖，如 MANAGE
-     * 继承 VIEW 位）者可进入，结果按可见实例裁剪（listApiMappings 同款批量判定先例）；
+     * 否则 T-ACCESS-052 实例准入：持任一 SERVICE 实例 VIEW（含蕴含边覆盖，如 MANAGE
+     * 蕴含 VIEW）者可进入，结果按可见实例裁剪（listApiMappings 同款批量判定先例）；
      * 无任何可见实例仍 403（fail-closed，目录=职责范围）。
      * </p>
      *
