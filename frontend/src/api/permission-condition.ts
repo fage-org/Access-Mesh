@@ -82,7 +82,7 @@ export type ConditionCheckResp = {
 
 /** 查询条件列表（POST /api/access/permission-condition/list）。
  *  后端返回 ItemsResp<ConditionResp> 全量不分页（T-PERM-029 设计定案：条件模板数量有界，
- *  与 domain-config/service-config 同款；keyword/enabled 过滤由前端本地完成）。
+ *  与 service-config 同款；keyword/enabled 过滤由前端本地完成）。
  *  T-ACCESS-175：请求体为空对象——列表只含公共条件模板（旧 includeInline 双轨制退役，
  *  内联条件随授权行保存，经 RolePermissionItemResp.inlineCondition 回显）。 */
 export const getConditionList = async (): Promise<ItemsResp<ConditionResp>> => {

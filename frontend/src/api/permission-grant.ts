@@ -206,7 +206,7 @@ export type GrantRecordKey = {
   resourceTypeCode: string;
   resourceCode: string | null;
   codeType: string | null;
-  /** 操作码（必填非空白——MANUAL 一行只写一个操作位，契约 §11.4 validateKeyShapes；T-FE-018 收紧） */
+  /** 操作码（必填非空白——MANUAL 一行只写一个操作，契约 §11.4 validateKeyShapes；T-FE-018 收紧） */
   operationCode: string;
   scopeMode: GrantScopeMode;
   conditionCode: string | null;

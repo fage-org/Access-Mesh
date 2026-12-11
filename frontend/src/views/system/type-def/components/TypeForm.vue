@@ -438,7 +438,7 @@ defineExpose({
           />
         </el-select>
         <div v-if="isEdit" class="owner-role-hint">
-          变更所有者将同事务迁移该类型的授权根种子（旧所有者行清理、新所有者补齐全部操作位）
+          变更所有者将同事务迁移该类型的授权根种子（旧所有者行清理、新所有者补齐全部操作首授行）
         </div>
       </el-form-item>
     </template>

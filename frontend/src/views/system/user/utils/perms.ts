@@ -14,7 +14,7 @@ import { PERMISSION_CODE } from "@/constants/access";
  * - 管理员只在权限中心一处配权，前端按钮即时跟随
  *
  * 双轨：
- * - 轨道 1（菜单可见性）：`MENU:VIEW` —— 决定路由可达，不在本表登记
+ * - 轨道 1（菜单可见性）：`/api/access/auth/user-menu` 按菜单关联资源的有效操作派生（v3.5 §4.1；`MENU:VIEW` 只保护菜单配置后台）—— 决定路由可达，不在本表登记
  * - 轨道 2（按钮权限）：本表所有条目 —— 决定页面内按钮是否显示
  *
  * 详见 `docs/design/org-user-permission-contract.md` v1.4 + §4 权限矩阵。

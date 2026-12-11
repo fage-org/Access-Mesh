@@ -26,7 +26,7 @@ import type { ConditionFormData } from "./types";
  * - CONDITION:CREATE/UPDATE/DELETE 门控写操作，三档独立（非 MANAGE，对齐后端）。
  *
  * 范式对齐 type-def/utils/hook.ts（扁平表格 CRUD）。后端 list 全量不分页（T-PERM-029 定案：
- * 条件模板数量有界，与 domain-config/service-config 同款），前端本地过滤（keyword + enabled）；
+ * 条件模板数量有界，与 service-config 同款），前端本地过滤（keyword + enabled）；
  * detail/update/remove 均以业务键 code 定位（T-PERM-029）。
  */
 export function usePermissionCondition() {

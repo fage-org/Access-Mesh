@@ -10,7 +10,7 @@
  * T-PERM-030 收口（原 🔧 登记全部处置）：
  * - detail/update/remove 维持内部主键 id（评估定案：冲突规则无业务键，type+对象对+rtv 为
  *   复合语义身份，无单列 code 可切，与 resource/operation/condition 不同）。
- * - list 全量不分页（量小非流水表，对齐 condition/domain-config 定案）；后端读端点
+ * - list 全量不分页（量小非流水表，对齐 condition 定案）；后端读端点
  *   （list/detail/detect）已补类型级 CONFLICT_RULE:VIEW 门禁。
  * - Resp 已补 updatedAt；detail 查不到抛 20020（CONFLICT_RULE_NOT_FOUND）。
  * - ConflictRuleDetailReq 死代码已删除（Controller 用 IdReq{id}）。
