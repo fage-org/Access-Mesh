@@ -37,6 +37,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,6 +52,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 由受控 runbook 另行覆盖）→ ⑥ 实测 200（30 秒陈旧窗口内轮询）→ ⑦ 重启 access-service
  * 与 Gateway（无人工改 DB/Redis）后仍 200 → ⑧ 撤权后 30 秒内恢复 403（自撤权响应单调计时）。
  * 「权限服务不可用 → Gateway 503 fail-closed」与步骤⑦合并执行：停机断言 503 后重启再断言 200。
+ *
+ * <p><b>追加验收</b>（排在固定 8 步之后，不改变其顺序）：操作覆盖传播跨服务链路（T-ACCESS-172 蕴含边，
+ * T-ACCESS-174 移交）——角色仅持覆盖方授权 {@code ORG:MANAGE_MEMBER}（类型级），先将目标接口准入要求改为
+ * {@code ORG:MANAGE_MEMBER} 验证 403 → 200（证明 Gateway 已加载新授权），再改为被覆盖操作 {@code ORG:VIEW_POSITION}
+ * 验证 200 → 403（证明新快照下未加边前真实拒绝，消除与步骤⑧ 403 的不可观测区间）→ 经 {@code implication/add} 新增
+ * {@code MANAGE_MEMBER → VIEW_POSITION} 后 30 秒窗口内放行 → 经 {@code implication/remove} 移除后
+ * 30 秒窗口内恢复拒绝。放行前后角色的授权行不增不减，证明放行来自操作蕴含闭包而不是新增的授权行。
  *
  * <p><b>拓扑</b>：PG/Redis 为 Testcontainers；access-service 与 Gateway 以<b>子进程</b>（独立 JVM、
  * 固定随机端口）从本测试的 java.class.path 启动——重启即 kill 后重新 spawn，语义等同真实服务
@@ -103,6 +111,15 @@ class BasicRoleGrantVerticalSliceE2EIT {
     private static final String ROLE_TYPE = "BASIC_ROLE";
     private static final String ROLE_EXTERNAL_ID = "e2e-basic-role";
     private static final String TARGET_USERNAME = "e2e-target";
+
+    /**
+     * 操作覆盖传播用的覆盖方与被覆盖操作（同属 ORG 类型）。种子边只有写类操作 → VIEW，
+     * {@code MANAGE_MEMBER} 不覆盖 {@code VIEW_POSITION}；租户首管理员在 ORG 类型上可转授的操作
+     * 只有 {@code MANAGE_MEMBER}，覆盖方因此取它。
+     */
+    private static final String IMPLICATION_TYPE = "ORG";
+    private static final String COVERING_OPERATION = "MANAGE_MEMBER";
+    private static final String COVERED_OPERATION = "VIEW_POSITION";
 
     /** Gateway 快照 L1 TTL 上限 15s（启动校验），等待其过期以强制回源验证 fail-closed */
     private static final Duration SNAPSHOT_STALE_WAIT = Duration.ofSeconds(16);
@@ -468,6 +485,111 @@ class BasicRoleGrantVerticalSliceE2EIT {
     }
 
     // ------------------------------------------------------------------
+    // 操作覆盖传播（T-ACCESS-172 蕴含边；T-ACCESS-174 移交，排在固定 8 步之后）
+    // ------------------------------------------------------------------
+
+    @Test
+    @Order(10)
+    @DisplayName("操作覆盖传播①（蕴含边未配置）：先以 ORG:MANAGE_MEMBER 验证 403→200，再改要求为 ORG:VIEW_POSITION 验证 200→403")
+    void step10_coveringGrantOnlyDeniedBeforeImplication() throws IOException {
+        assertThat(hasImplication(COVERING_OPERATION, COVERED_OPERATION))
+            .as("加边前不得存在 %s:%s → %s 蕴含边", IMPLICATION_TYPE, COVERING_OPERATION, COVERED_OPERATION)
+            .isFalse();
+
+        // 定位目标接口映射（my-info 无服务层门禁，网关准入即全部门禁）
+        JsonNode mappings = postForData(gateway() + "/api/access/resource-api-mapping/list", adminToken,
+            JSON.createObjectNode().put("resourceId", targetApiResourceId)).path("items");
+        long mappingId = -1;
+        for (JsonNode mapping : mappings) {
+            if (TARGET_API_METHOD.equals(mapping.path("httpMethod").asText())
+                && TARGET_API_PATH.equals(mapping.path("pathPattern").asText())) {
+                mappingId = mapping.path("id").asLong();
+            }
+        }
+        assertThat(mappingId).as("目标接口映射必须存在，实际响应：%s", mappings).isPositive();
+
+        // 角色只获覆盖方授权（类型级；apply-grant-plan 同源写入口）
+        var key = JSON.createObjectNode();
+        key.put("resourceTypeCode", IMPLICATION_TYPE);
+        key.putNull("resourceCode");
+        key.putNull("codeType");
+        key.put("operationCode", COVERING_OPERATION);
+        key.put("scopeMode", "ALL");
+        key.putNull("conditionCode");
+        key.put("canGrant", false);
+        var plan = JSON.createObjectNode();
+        plan.set("creates", JSON.createArrayNode().add(JSON.createObjectNode().set("key", key)));
+        plan.putNull("updates");
+        plan.putNull("removes");
+        var req = JSON.createObjectNode();
+        req.putNull("domainCode");
+        req.put("roleTypeCode", ROLE_TYPE);
+        req.put("roleExternalId", ROLE_EXTERNAL_ID);
+        req.set("plan", plan);
+        JsonNode items = applyGrantPlan(req).path("items");
+        assertThat(items.isArray() && items.size() == 1)
+            .as("覆盖方授权计划必须产生恰好一条授权记录").isTrue();
+        assertRoleHoldsOnlyCoveringGrant("加边前");
+
+        // 先将目标接口准入要求改为覆盖方操作自身，验证 403 → 200：证明 Gateway 已加载新的 ORG:MANAGE_MEMBER 授权
+        JsonNode directRequired = postForData(gateway() + "/api/access/resource-api-mapping/update", adminToken,
+            JSON.createObjectNode()
+                .put("resourceId", targetApiResourceId)
+                .put("mappingId", mappingId)
+                .set("requiredPermission", JSON.createObjectNode()
+                    .put("resourceTypeCode", IMPLICATION_TYPE)
+                    .put("operationCode", COVERING_OPERATION)));
+        long directUpdatedAtNanos = System.nanoTime();
+        assertThat(directRequired.path("requiredPermission").path("operationCode").asText())
+            .as("目标接口准入要求必须先改为覆盖方操作，响应：%s", directRequired).isEqualTo(COVERING_OPERATION);
+        awaitTargetStatus(200, Set.of(403, 503), "覆盖方直接要求", directUpdatedAtNanos);
+
+        // 再将目标接口准入要求改为被覆盖操作，验证 200 → 403：证明 Gateway 基于新快照真实拒绝（不依赖步骤⑧的旧 403）
+        JsonNode retargeted = postForData(gateway() + "/api/access/resource-api-mapping/update", adminToken,
+            JSON.createObjectNode()
+                .put("resourceId", targetApiResourceId)
+                .put("mappingId", mappingId)
+                .set("requiredPermission", JSON.createObjectNode()
+                    .put("resourceTypeCode", IMPLICATION_TYPE)
+                    .put("operationCode", COVERED_OPERATION)));
+        long retargetedAtNanos = System.nanoTime();
+        assertThat(retargeted.path("requiredPermission").path("operationCode").asText())
+            .as("目标接口准入要求必须改为被覆盖操作，响应：%s", retargeted).isEqualTo(COVERED_OPERATION);
+        awaitTargetStatus(403, Set.of(200, 503), "改要求为被覆盖操作后（加边前）", retargetedAtNanos);
+    }
+
+    @Test
+    @Order(11)
+    @DisplayName("操作覆盖传播②（implication/add）：新增 MANAGE_MEMBER → VIEW_POSITION 后自加边响应起 30 秒内放行，授权行不增不减")
+    void step11_allowedWithinWindowAfterImplicationAdded() throws IOException {
+        JsonNode edge = postForData(gateway() + "/api/access/operation-permission/implication/add", adminToken,
+            implicationReq());
+        // 30 秒陈旧窗口自加边响应到达时刻起算（与步骤⑥授权响应同口径）
+        long addedAtNanos = System.nanoTime();
+        assertThat(edge.path("parentOperationCode").asText()).isEqualTo(COVERING_OPERATION);
+        assertThat(edge.path("impliedOperationCode").asText()).isEqualTo(COVERED_OPERATION);
+        assertThat(hasImplication(COVERING_OPERATION, COVERED_OPERATION))
+            .as("蕴含边接口返回后 list 必须能查到这条边").isTrue();
+
+        awaitTargetStatus(200, Set.of(403, 503), "加边后", addedAtNanos);
+        // 放行只来自操作蕴含闭包：角色的授权行不增不减
+        assertRoleHoldsOnlyCoveringGrant("加边后");
+    }
+
+    @Test
+    @Order(12)
+    @DisplayName("操作覆盖传播③（implication/remove）：移除蕴含边后自删边响应起 30 秒内恢复 403")
+    void step12_deniedAgainWithinWindowAfterImplicationRemoved() throws IOException {
+        postForData(gateway() + "/api/access/operation-permission/implication/remove", adminToken, implicationReq());
+        long removedAtNanos = System.nanoTime();
+        assertThat(hasImplication(COVERING_OPERATION, COVERED_OPERATION))
+            .as("蕴含边移除后 list 不得再查到这条边").isFalse();
+
+        // 等待期容忍 200（陈旧放行）与 503（失效竞争回源瞬时失败）
+        awaitTargetStatus(403, Set.of(200, 503), "删边后", removedAtNanos);
+    }
+
+    // ------------------------------------------------------------------
     // 子进程服务管理
     // ------------------------------------------------------------------
 
@@ -729,6 +851,85 @@ class BasicRoleGrantVerticalSliceE2EIT {
         return postForData(gateway() + "/api/access/role-resource-permission/list", adminToken, JSON.createObjectNode()
             .putNull("domainCode").put("roleTypeCode", ROLE_TYPE).put("roleExternalId", ROLE_EXTERNAL_ID).put("includeChildren", false))
             .path("grantVersion").asLong();
+    }
+
+    /** 蕴含边增删请求体：覆盖方 COVERING_OPERATION 覆盖被覆盖操作 COVERED_OPERATION（同属 IMPLICATION_TYPE）。 */
+    private static JsonNode implicationReq() {
+        return JSON.createObjectNode()
+            .put("resourceTypeCode", IMPLICATION_TYPE)
+            .put("parentOperationCode", COVERING_OPERATION)
+            .put("impliedOperationCode", COVERED_OPERATION);
+    }
+
+    /** ORG 类型下是否存在 parentOperationCode → impliedOperationCode 蕴含边（经 implication/list 读取）。 */
+    private static boolean hasImplication(String parentOperationCode, String impliedOperationCode) {
+        JsonNode edges = postForData(gateway() + "/api/access/operation-permission/implication/list", adminToken,
+            JSON.createObjectNode().put("resourceTypeCode", IMPLICATION_TYPE)).path("items");
+        boolean found = false;
+        for (JsonNode edge : edges) {
+            if (parentOperationCode.equals(edge.path("parentOperationCode").asText())
+                && impliedOperationCode.equals(edge.path("impliedOperationCode").asText())) {
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    /**
+     * 角色授权行必须恰好一条：类型级的手工覆盖方授权。加边前后各核一次——加边触发的 AUTO_DEP 重算
+     * 不得为该角色派生任何授权行，放行只能来自操作蕴含闭包。
+     */
+    private static void assertRoleHoldsOnlyCoveringGrant(String scene) {
+        JsonNode items = postForData(gateway() + "/api/access/role-resource-permission/list", adminToken,
+            JSON.createObjectNode().putNull("domainCode").put("roleTypeCode", ROLE_TYPE)
+                .put("roleExternalId", ROLE_EXTERNAL_ID).put("includeChildren", false))
+            .path("items");
+        assertThat(items.size()).as("%s角色授权行必须恰好一条，实际：%s", scene, items).isEqualTo(1);
+        JsonNode only = items.get(0);
+        assertThat(only.path("resourceTypeCode").asText() + ":" + only.path("operationCode").asText())
+            .as("%s唯一授权行必须是覆盖方授权，实际：%s", scene, items)
+            .isEqualTo(IMPLICATION_TYPE + ":" + COVERING_OPERATION);
+        assertThat(only.path("scopeMode").asText()).as("%s覆盖方授权必须是类型级", scene).isEqualTo("ALL");
+        assertThat(only.path("grantSource").asText())
+            .as("%s覆盖方授权必须是手工授权行（不得是派生行）", scene).isEqualTo("MANUAL");
+    }
+
+    /**
+     * 自变更时刻起在 30 秒陈旧窗口内轮询目标接口，直到返回 expected（到达时刻校验与步骤⑥同口径）。
+     * 等待期只容忍 tolerated 中的过渡状态（陈旧快照的旧结论、失效竞争回源的瞬时 503）；其他状态立即失败
+     * ——被证性质的反面（如加边前出现 200）不得被轮询吞掉。
+     */
+    private static void awaitTargetStatus(int expected, Set<Integer> tolerated, String scene, long changedAtNanos)
+            throws IOException {
+        long deadline = changedAtNanos + STALE_WINDOW.toNanos();
+        Integer lastStatus = null;
+        IOException lastError = null;
+        while (System.nanoTime() < deadline) {
+            try {
+                EnvelopeResult r = postEnvelope(gateway() + TARGET_API_PATH, targetToken);
+                lastStatus = r.status();
+                if (r.status() == expected) {
+                    assertThat(System.nanoTime())
+                        .as(scene + "目标接口的 %s 响应必须在 30 秒窗口内到达（发起在窗内不代表到达在窗内）", expected)
+                        .isLessThanOrEqualTo(deadline);
+                    if (expected == 200) {
+                        assertMyInfoSuccess(r, scene);
+                    }
+                    return;
+                }
+                assertThat(tolerated.contains(r.status()))
+                    .as(scene + "等待期出现不允许的状态 %s（只容忍 %s）", r.status(), tolerated)
+                    .isTrue();
+            } catch (IOException e) {
+                lastError = e;
+            }
+            sleepQuiet(1000);
+        }
+        Integer finalLastStatus = lastStatus;
+        IOException finalLastError = lastError;
+        throw new AssertionError(scene + "目标接口未在 30 秒陈旧窗口内返回 " + expected + "（最后状态：" + finalLastStatus
+            + "；最后错误：" + finalLastError + "；服务端快照探针：" + probeInternalSnapshot()
+            + "；DB 关键行：" + dumpGrantChainRows() + "）");
     }
 
     /** POST + JSON Body；断言 HTTP 200 + 信封 code=200，返回 data 节点（失败信息含响应体） */
