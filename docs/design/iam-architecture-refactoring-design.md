@@ -3,7 +3,7 @@ doc_type: design
 title: AccessMesh 通用 IAM 架构重构方案
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-12（T-ACCESS-178：§4.1/§5.1 资源行足迹回收（API 映射行软删与授权行回收）表述统一为共享方法 `recycleResourceFootprint`，去掉三条删除路径各自编排的描述；§5.1 调用约定写明排在资源行软删前后都不改变盘点结果）；此前 2026-12-11（T-ACCESS-177：§11.3 system_config 条目的门禁用途去掉域配置口径）；此前 2026-12-10（T-ACCESS-179 落地回写：§7.1 规范化规则补「规范化文本与原表达式同构」的判定口径——同运算符逻辑链的结合方式不参与比较，其余每个字段都参与）；此前 2026-12-10（T-ACCESS-176 落地回写：§7 落地状态补全——网关准入快照显式条件身份与网关本地 CEL 求值、前端双模式编辑器均已落地，快照协议 schemaVersion=3；§3.4 准入候选携带编译结果；§9.2 双模式编辑标注已落地）；此前 2026-12-10（T-ACCESS-175 落地回写：§3/§5 清理步骤去掉内联条件孤儿回收，§6 预检管线正式拆四个内部组件类，§7 增落地状态——运行时、内联搬行、数据库不变量与互斥即时失效已落地，网关快照显式条件身份与前端双模式编辑器归 T-ACCESS-176）；此前 2026-12-09（新增 §9.3 角色权限只读查看面与「我的权限」自助页设计，承接 Q-101 方案定案：基础角色按 discoverable 开关公开且隐去 CEL 原文、授权页树外独立只读平铺区、我的权限绑定引擎层与三档条件状态；网关 ROLE:VIEW 映射对齐提前并入 T-ACCESS-174）；此前 2026-12-09（§3 落地口径回写：共享内核＋三执行器取代单入口混批执行器、读取来源与评估口径按入口固定、query-scopes 两步同读快照，T-ACCESS-173）；此前 2026-12-08（§6.1 预览请求口径订正：写明外层信封与内层请求的现状，T-ACCESS-174 改内层为预览专用请求记录且不返回 versionStale；同日 §4.1 角色全量缺失校准补集判定与 §4.2 single_assoc 收紧守卫，T-ACCESS-171、T-ACCESS-170；§6.2 预检管线分阶段抽离，T-ACCESS-175）；此前 2026-12-08（§4.1 落地口径：角色同步删除接入统一投影清理与取锁位置、单条 DELETE 有子拒绝，Q-095 角色版；§5.1 波及集取全部树后代与同步通道守卫边界写明，T-ACCESS-171）；此前 2026-12-07（§4.1/§5.1 落地口径：同步删除的取锁位置、授权回收共用授权事实门面方法、被删资源的 API 映射行随行软删、服务删除不清理 sync_metadata，T-ACCESS-171）；此前 2026-12-07（§6.2 落地口径回写：授权计划预检管线拆分与墓碑身份操作维度，T-ACCESS-171）；此前 2026-12-07（§4.1 落地口径回写：同步通道删除外部主体接入统一投影清理，Q-095，T-ACCESS-171）；此前 2026-12-07（§5.1 落地口径回写：统一资源删除入口与调用方、写入顺序、服务删除的依赖足迹清理，T-ACCESS-171）；此前 2026-12-07（§6.1 落地口径回写：授权版本表、list 同快照读取、条件递增先于预校验与全改权入口递增点；§4.1 目标侧授权的版本递增随授权事实门面同事务完成，T-ACCESS-171）；此前 2026-12-07（§4.1 补外部主体删除入口与调用方取锁要求，§4.3 澄清持 RESOURCE_ENTITY 锁后写低序表的前提；§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
+last_reviewed: 2026-12-13（阶段三二次评审定案补录：§8.1 同意页新增只读 POST+JSON 端点凭租户会话获取 `tenantCode`/`clientName`/`scopes`；§10.2 `perm-client-core` 保留并升级两层准入快照方法、`@RequirePermission` 去掉多余 `aop.enabled` 开关仅按 `@ConditionalOnClass` 装配，缺 AspectJ 且存在注解时启动打 WARN）；此前 2026-12-12（阶段三拆卡前定案回写：§8.1 OAuth2 租户 Cookie 随 T-ACCESS-184 调整为 SameSite=Lax 且 Gateway 仅对 `/oauth2/{tenantCode}/authorize` 透传租户 Cookie、JWT 锁定 RS256 与平台级共享多 kid 环境变量/PEM 密钥对；§8.2 网关内部身份签名锁定 Ed25519；§8.4 认证限流锁定 429/10912 与 Redis 故障 fail-closed 503；§10.1 两层缓存服务配置变更联动驱逐服务路由表与该服务下用户候选；§10.2 `perm-registration-spring-boot-starter` 同步迁至 `perm-client-core` 彻底去 OpenFeign）；此前 2026-12-12（T-ACCESS-178：§4.1/§5.1 资源行足迹回收（API 映射行软删与授权行回收）表述统一为共享方法 `recycleResourceFootprint`，去掉三条删除路径各自编排的描述；§5.1 调用约定写明排在资源行软删前后都不改变盘点结果）；此前 2026-12-11（T-ACCESS-177：§11.3 system_config 条目的门禁用途去掉域配置口径）；此前 2026-12-10（T-ACCESS-179 落地回写：§7.1 规范化规则补「规范化文本与原表达式同构」的判定口径——同运算符逻辑链的结合方式不参与比较，其余每个字段都参与）；此前 2026-12-10（T-ACCESS-176 落地回写：§7 落地状态补全——网关准入快照显式条件身份与网关本地 CEL 求值、前端双模式编辑器均已落地，快照协议 schemaVersion=3；§3.4 准入候选携带编译结果；§9.2 双模式编辑标注已落地）；此前 2026-12-10（T-ACCESS-175 落地回写：§3/§5 清理步骤去掉内联条件孤儿回收，§6 预检管线正式拆四个内部组件类，§7 增落地状态——运行时、内联搬行、数据库不变量与互斥即时失效已落地，网关快照显式条件身份与前端双模式编辑器归 T-ACCESS-176）；此前 2026-12-09（新增 §9.3 角色权限只读查看面与「我的权限」自助页设计，承接 Q-101 方案定案：基础角色按 discoverable 开关公开且隐去 CEL 原文、授权页树外独立只读平铺区、我的权限绑定引擎层与三档条件状态；网关 ROLE:VIEW 映射对齐提前并入 T-ACCESS-174）；此前 2026-12-09（§3 落地口径回写：共享内核＋三执行器取代单入口混批执行器、读取来源与评估口径按入口固定、query-scopes 两步同读快照，T-ACCESS-173）；此前 2026-12-08（§6.1 预览请求口径订正：写明外层信封与内层请求的现状，T-ACCESS-174 改内层为预览专用请求记录且不返回 versionStale；同日 §4.1 角色全量缺失校准补集判定与 §4.2 single_assoc 收紧守卫，T-ACCESS-171、T-ACCESS-170；§6.2 预检管线分阶段抽离，T-ACCESS-175）；此前 2026-12-08（§4.1 落地口径：角色同步删除接入统一投影清理与取锁位置、单条 DELETE 有子拒绝，Q-095 角色版；§5.1 波及集取全部树后代与同步通道守卫边界写明，T-ACCESS-171）；此前 2026-12-07（§4.1/§5.1 落地口径：同步删除的取锁位置、授权回收共用授权事实门面方法、被删资源的 API 映射行随行软删、服务删除不清理 sync_metadata，T-ACCESS-171）；此前 2026-12-07（§6.2 落地口径回写：授权计划预检管线拆分与墓碑身份操作维度，T-ACCESS-171）；此前 2026-12-07（§4.1 落地口径回写：同步通道删除外部主体接入统一投影清理，Q-095，T-ACCESS-171）；此前 2026-12-07（§5.1 落地口径回写：统一资源删除入口与调用方、写入顺序、服务删除的依赖足迹清理，T-ACCESS-171）；此前 2026-12-07（§6.1 落地口径回写：授权版本表、list 同快照读取、条件递增先于预校验与全改权入口递增点；§4.1 目标侧授权的版本递增随授权事实门面同事务完成，T-ACCESS-171）；此前 2026-12-07（§4.1 补外部主体删除入口与调用方取锁要求，§4.3 澄清持 RESOURCE_ENTITY 锁后写低序表的前提；§4 落地口径回写：菜单去投影与 SYS_MENU 退出跨库锁序、统一投影清理、sys_user_org/sys_org/角色类型规范化，T-ACCESS-170）；此前 2026-12-06（§8.4 补门禁协议实施口径：巡检只修不一致、凭据代次比对基准与预阻断回源约束）；此前 2026-12-06（§11.3 补自动授权对账任务随任务设施删除的口径）；此前 2026-12-05
 ---
 
 # AccessMesh 通用 IAM 架构重构方案
@@ -360,12 +360,16 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
     - 协议能力：`authorization_code` + PKCE、`client_credentials`、`refresh_token` 验密轮换与撤销、OIDC `id_token`（淘汰不安全的 `password` 授权模式）；
     - RFC 6749 要求的 `GET` 与 `application/x-www-form-urlencoded` 端点显式登记为 [project-rules.md](project-rules.md)「全 POST+JSON」的协议例外。
 - **路由、SPA 与桥接集成契约**：
-  - **Gateway 与拦截器**：Gateway 新增 `/oauth2/**` 路由转发至 `access-service` 并加入白名单；前端 SPA 授权同意页路由从 `/oauth2/authorize` 迁至 `/oauth2/consent`（消除与标准授权端点的路径冲突），SAS 自定义 `consentPage` 重定向到 `/oauth2/consent`。
+  - **Gateway 与拦截器**：Gateway 新增 `/oauth2/**` 路由转发至 `access-service` 并加入白名单；前端 SPA 授权同意页路由从 `/#/oauth2/authorize` 迁至 `/#/oauth2/consent`（前端为 hash 路由模式），SAS 自定义 `consentPage` 重定向到同意页。
   - **租户上下文与客户端映射**：自定义 `RegisteredClientRepository` 从当前请求路径 `{tenantCode}` 解析 `tenantId` 后按 `(tenant_id, client_id)` 查库；`/api/access/oauth2/client/**` 客户端管理接口保留并维护 `sys_oauth2_client` 全字段到 `RegisteredClient` 的映射。
-  - **Sa-Token 桥接与 `client_credentials` 主体**：SAS 授权码交互与同意页通过轻量 Spring Security `AuthenticationFilter` 桥接当前租户浏览器 Sa-Token HttpOnly 会话（拒绝跨租户会话及未完成强制改密的会话）；`client_credentials` 令牌无终端用户主体，签发 `sub = client_id` + `subject_type = SERVICE` + `tid = tenantId`，对接对应服务主体身份参与鉴权。
+  - **Sa-Token 桥接、Cookie 通道与 `client_credentials` 主体**：
+    - 租户浏览器认证 Cookie（`__Host-am-tenant` / `am-local-tenant`）由 `SameSite=Strict` 调整为 `SameSite=Lax`（平台运营 Cookie `__Host-am-platform` / `am-local-platform` 维持 `SameSite=Strict` 不变；业务 `/api/` 写接口仍由 `POST + Origin + X-AM-Browser-Request + X-AM-Session` 完整防护）；
+    - Gateway `BrowserSessionFilter` 仅对 `/oauth2/{tenantCode}/authorize`（授权码 `GET` 入口与同意 `POST` 提交）保留并透传租户认证 Cookie 至 `access-service`（继续剥离平台 Cookie；对 `/token`、`/revoke`、`/introspect`、`/jwks`、`/userinfo` 等非交互端点照旧剥离全部认证 Cookie）；
+    - SAS 授权码交互与同意页通过轻量 Spring Security `AuthenticationFilter` 从透传的租户 Cookie 桥接当前租户浏览器 Sa-Token HttpOnly 会话（拒绝跨租户会话及未完成强制改密的会话）；同意页通过只读 POST+JSON 端点（如 `POST /api/access/auth/oauth2/consent-info`）凭当前租户浏览器会话加 `clientId`/`scopes` 获取 `{tenantCode, clientId, clientName, scopes[]}` 用于展示与拼接 `/oauth2/{tenantCode}/authorize` 提交地址；同意页 `POST` 提交经 SAS 内置 CSRF token 配合同源 `Origin` 校验防伪造；
+    - `client_credentials` 令牌无终端用户主体，签发 `sub = client_id` + `subject_type = SERVICE` + `tid = tenantId`，对接对应服务主体身份参与鉴权。
   - **SAS 持久化与生命周期安全语义**：
     - `OAuth2AuthorizationService` 与 `OAuth2AuthorizationConsentService` 持久化到 PostgreSQL/Redis（保证多实例一致及授权码/刷新令牌原子单次消费）；
-    - JWT 采用 **RS256 / ES256** 非对称签名与 JWKS `kid` 轮换，claims 含 `iss`/`sub`/`aud`/`exp`/`iat`/`jti`/`scope`/`tid`/`se`（`session_epoch`）/`cv`（`credential_version`）；
+    - JWT 采用 **`RS256`** 非对称签名与**平台级共享多 `kid` 密钥对**（私钥经环境变量或 PEM 文件注入、不落库，按多 `kid` 平滑轮换；各租户靠独立 `iss` 与 `tid` claim 严格隔离，不可跨租户串用），claims 含 `iss`/`sub`/`aud`/`exp`/`iat`/`jti`/`scope`/`tid`/`se`（`session_epoch`）/`cv`（`credential_version`）；
     - 保留**访问令牌即时撤销**（Redis `jti` 黑名单 + `/introspect` 联动）、**refresh token 链绝对期限**（自定义 `chain_iat`/`chain_exp` 校验阻止无限续期）、以及资源校验链对**用户活跃态 + 客户端活跃态 + `session_epoch` + `credential_version`** 的全量检查；
     - 租户 `sys_user` 新增 `credential_version BIGINT NOT NULL DEFAULT 1`（改密/重置密码时递增，替代截取 BCrypt 盐前缀）；原生 Sa-Token 会话同步在 `TenantSessionStamp` 与 `TenantAccessGuard` 增加 `credential_version` 校验。
   - **框架版本前置**：接入前锁定 Spring Boot 4 对应的 Spring Authorization Server 正式兼容版本与依赖坐标。
@@ -375,7 +379,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 <a id="s8-2-gateway-sign"></a>
 
 - 废弃全网共享的对称 HMAC 密钥 `ACCESSMESH_SIGNATURE_SECRET`。
-- Gateway 独占 **Ed25519（或 ES256）私钥**签发短时内部身份凭证（支持多 `kid` 公钥平滑轮换），下游业务服务与 `access-service` 仅配置对应公钥验签。
+- Gateway 独占 **`Ed25519`** 私钥签发短时内部身份凭证（支持多 `kid` 公钥平滑轮换，Java 21 原生 JCA 零重型依赖），下游业务服务与 `access-service` 仅配置对应公钥验签。
 - 签名载荷覆盖：`tenantId | userId | subjectType | targetService | httpMethod | normalizedPath | clientIp | exp`：
   - **`normalizedPath` 共享规范化函数**：在 `perm-common` 提供唯一路径规范化工具，Gateway 与全部下游服务共用同一实现（统一剥离查询串、剥离路径段矩阵参数 `;...`、折叠重复斜杠、拒绝含 `..` 穿越段、统一尾斜杠与百分号解码归一化规则），杜绝两侧验签误拒或匹配分裂；
   - **`clientIp`**：取网关可信重建后的客户端 IP（缺失时固定为空串占位参与签名）。
@@ -408,7 +412,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
      - 读路径回源不持行锁，回填受同一条件约束，同代次预阻断只由持行锁的修复替换；`access-service` 的 `TenantGateResolver` 与 Gateway 两侧均对同租户并发回源做进程内请求合并；Gateway 的 `TenantGateFilter` 遇 Redis `WRONGTYPE` 与 `access-service` 统一按 `UNAVAILABLE` 触发受控回源，其余读取故障维持 503。
      - `/internal/tenant-gate/resolve` 不在网关路由表内，只接受内部密钥的纯服务调用；网关回源超时默认 500ms（上限 5 秒）。
      - 部署基线见[部署说明](../ops/deployment.md)：承载门禁与会话的 Redis 不得自动加载旧快照后直接对外服务。
-- **认证防爆破限流**：为登录、图形验证码、OAuth2 令牌端点补充 Redis 滑动窗口限流（IP + 账号/客户端双维度），并同步修正登录锁定校验前置（先判锁再执行 BCrypt 验密，触锁刷新完整锁定 TTL）。
+- **认证防爆破限流**：为登录、图形验证码、OAuth2 令牌端点补充 Redis 滑动窗口限流（IP + 账号/客户端双维度；触发限流返回 HTTP 429 + 业务错误码 `10912 AUTH_RATE_LIMITED` + `Retry-After`；Redis 不可用时 fail-closed 返回 HTTP 503），并同步修正登录锁定校验前置（先判锁再执行 BCrypt 验密，触锁刷新完整锁定 TTL）。
 
 ---
 
@@ -467,6 +471,7 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 1. **快照拆分为两层独立本地缓存**：
    - **服务路由表缓存**：Key = `(tenantId, serviceCode)`，同服务所有用户共享 1 份；精确路径存 `HashMap` 实现 O(1) 查找，通配路径预编译为 Spring `PathPattern` 列表（配合 [§8.2](#s8-2-gateway-sign) 共享 `normalizedPath` 规范化函数，消除矩阵参数 `;` 绕过与歧义漏检），彻底消除 O(U × R) 内存膨胀与 240 KiB 单快照硬帽风险；保留配置代次构建自一致校验。
    - **用户准入候选缓存**：Key = `(tenantId, subjectType, userId, serviceCode)`，仅存该用户命中的 `(type, op)` 候选与显式条件身份/可下推 CEL 表达式（见 [§7.2](#s7-2-inline-condition)）。
+   - **两层协同失效（2026-12-12 定案）**：服务配置或接口映射变更触发失效广播时，网关同步驱逐该 `(tenantId, serviceCode)` 的服务路由表缓存及该服务下全部用户的候选缓存（防止新增路由后旧候选缓存漏新操作造成 15s 误拒，并维持契约 §25.2「网关不消费 `configGeneration`」既有拍板）；角色/授权/互斥变更仍只驱逐受影响用户的候选缓存，不驱逐服务路由表缓存。
 2. **全链响应式化与租户分片失效**：
    - `BrowserSessionFilter` 仅在请求携带浏览器 Cookie 时按需切异步线程（或直接改响应式 Redis 读取 Sa-Token），Bearer / M2M / OAuth2 / 匿名流量全程留在 Netty EventLoop。
    - `InvalidationMarker` 改为按 `tenantId` 分片（`ConcurrentHashMap<Long, TenantEpochState>` + 无锁 `AtomicLong`），消除全局 `synchronized` 锁与跨租户清空失效标记窗口。
@@ -478,8 +483,8 @@ SYS_ORG → ABSTRACT_ROLE → 主体事务锁（PG 咨询锁） → RESOURCE_ENT
 <a id="s10-2-sdk"></a>
 
 - **抽离零框架依赖的 `perm-client-core`**：
-  - 内置统一响应拆包、类型化异常、JDK `HttpClient` / Spring `RestClient` / `WebClient` 传输适配、非对称网关凭证验签过滤（显式高优先级 + 共享 `normalizedPath`）、可选 `@RequirePermission` AOP 注解鉴权，补齐 `service-config/sync-v2` 与主体/角色/成员同步接口；
-  - `perm-client-spring-boot-starter` 退化为薄自动装配层，解除对 OpenFeign 与 Servlet 栈的强绑定。
+  - 内置统一响应拆包、类型化异常、JDK `HttpClient` / Spring `RestClient` / `WebClient` 传输适配、非对称网关凭证验签过滤（显式高优先级 + 共享 `normalizedPath`）、可选 `@RequirePermission` AOP 注解鉴权，保留并升级两层准入快照读取方法，同时补齐 `service-config/sync-v2` 与主体/角色/成员同步接口；
+  - `perm-client-spring-boot-starter` 退化为薄自动装配层（`@RequirePermission` AOP 切面仅按 `@ConditionalOnClass(ProceedingJoinPoint.class)` 条件装配、不设多余开关且不向宿主传递 AspectJ；缺 AspectJ 时若检测到宿主 Bean 方法标注 `@RequirePermission` 则启动输出明确 `WARN` 提示），`perm-registration-spring-boot-starter` 同步迁至 `perm-client-core` 传输，彻底解除全仓对 OpenFeign 与 Servlet 栈的强绑定。
 - **示例服务补齐**：`example-service` 补充常规 ORM/Mapper CRUD + `@RequirePermission` 注解鉴权最小接入范例（维持单一强顺序同步协议，不额外建设第二套轻量同步协议）。
 
 ---

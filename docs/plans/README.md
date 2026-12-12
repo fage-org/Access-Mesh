@@ -8,7 +8,7 @@
 |---|---|---|
 | [AccessMesh 通用 IAM 架构重构分阶段计划](iam-architecture-refactoring-plan.md) | active | [任务看板](../tasks/README.md) |
 
-当前唯一活跃计划为 [AccessMesh 通用 IAM 架构重构分阶段计划](iam-architecture-refactoring-plan.md)（2026-12-04 定稿激活；阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169` ~ `T-ACCESS-179` 已完成并验收通过，任务卡登记于看板，阶段三至五待拆卡）。原 2026-12-03 暂停的三份既有计划已于 2026-12-04 统一归档至 [2026-12-04 归档批次](../archive/2026-12-04/README.md)。
+当前唯一活跃计划为 [AccessMesh 通用 IAM 架构重构分阶段计划](iam-architecture-refactoring-plan.md)（2026-12-04 定稿激活；阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169` ~ `T-ACCESS-179` 已完成并验收通过，阶段三 `T-ACCESS-180` ~ `T-ACCESS-188` 已拆卡待启动，阶段四至五待拆卡）。原 2026-12-03 暂停的三份既有计划已于 2026-12-04 统一归档至 [2026-12-04 归档批次](../archive/2026-12-04/README.md)。
 
 ## 已归档计划
 

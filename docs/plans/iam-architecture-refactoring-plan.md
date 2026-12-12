@@ -23,8 +23,17 @@ tasks:
   - T-ACCESS-177
   - T-ACCESS-178
   - T-ACCESS-179
+  - T-ACCESS-180
+  - T-ACCESS-181
+  - T-ACCESS-182
+  - T-ACCESS-183
+  - T-ACCESS-184
+  - T-ACCESS-185
+  - T-ACCESS-188
+  - T-ACCESS-186
+  - T-ACCESS-187
 acceptance: "阶段一至阶段五（含子里程碑）按序完成设计落地、存留非设计缺陷复核修复、新一代租户审计与权限排障体系落地、全量回归（含容器与 E2E）通过、受影响权威设计回写且索引一致后归档。"
-last_updated: 2026-12-11
+last_updated: 2026-12-12
 ---
 
 # AccessMesh 通用 IAM 架构重构分阶段计划
@@ -35,7 +44,7 @@ last_updated: 2026-12-11
 
 ## 非目标
 
-- 本计划已完成阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）与阶段二（`T-ACCESS-169` ~ `T-ACCESS-179`），阶段三至阶段五任务卡按阶段推进时拆出并回填至 `tasks:[]`。
+- 本计划已完成阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）与阶段二（`T-ACCESS-169` ~ `T-ACCESS-179`），已拆出阶段三（`T-ACCESS-180` ~ `T-ACCESS-188`）；阶段四至阶段五任务卡按阶段推进时拆出并回填至 `tasks:[]`。
 - 不建设多租户时区体系，不拆分新微服务，不引入外部消息队列，全库不使用物理外键。
 - 不承担历史生产库在线迁移兼容（项目尚未上线；首个正式版本发布前允许重写 Flyway `V1`，暂不建设老租户增量升级版本链）。
 - 不预先建设轻量同步协议、L2 缓存抖动/single-flight、新租约表或无审计承载期的 `AUDIT_ONLY` 空扩展点。
@@ -86,7 +95,7 @@ last_updated: 2026-12-11
 
 ### 阶段三：安全协议标准化、网关两层快照与 SDK 解耦
 - **设计锚点**：[§8.1 OAuth2/OIDC 与租户独立 Issuer](../design/iam-architecture-refactoring-design.md#s8-1-oauth2)、[§8.2 网关非对称签名与共享路径规范化](../design/iam-architecture-refactoring-design.md#s8-2-gateway-sign)、[§8.4 认证限流](../design/iam-architecture-refactoring-design.md#s8-4-tenant-gate)、[§10.1 Gateway 两层快照与响应式化](../design/iam-architecture-refactoring-design.md#s10-1-gateway)、[§10.2 SDK 解耦与示例](../design/iam-architecture-refactoring-design.md#s10-2-sdk)
-- **准入前置**：锁定 Spring Boot 4 对应的 Spring Authorization Server 正式兼容版本与依赖坐标。
+- **准入前置**：锁定 Spring Boot 4 对应的 Spring Authorization Server 正式兼容版本与依赖坐标（已核实：`spring-boot-dependencies:4.0.8` BOM 原生托管 `org.springframework.boot:spring-boot-starter-security-oauth2-authorization-server` 与 `Spring Security 7.0.7`）。
 - **编排范围**：落地租户路径式 SAS（`/oauth2/{tenantCode}/**` + SPA `/oauth2/consent` + Sa-Token 桥接 + `client_credentials` 主体 + 持久化/撤销/`chain_exp`/活跃态与 `session_epoch`/`credential_version` 校验）；落地非对称网关内部签名（共享 `normalizedPath`）与认证限流；落地 Gateway 共享路由表（`HashMap` + `PathPattern`）+ 单用户候选两层缓存、响应式化与租户分片 `InvalidationMarker`；抽离零 Feign 的 `perm-client-core`，补充常规 CRUD + `@RequirePermission` 示例，并一并完成 `example-service` 过渡内存报表路由族（`/api/example/report/**`）独有 SDK/E2E 证据迁出与清理（承接已归档 `example-report-probe-migration-plan`）。
 - **直接依赖**：里程碑 2C 完成。
 - **阶段准出**：标准 OAuth2/OIDC 端点与 JWKS、非对称网关凭证、两层快照匹配（含矩阵参数 `;` 负测）及跨服务垂直切片 E2E 全部通过。
@@ -118,7 +127,7 @@ last_updated: 2026-12-11
 
 ## 任务清单
 
-唯一权威任务清单与状态见[任务看板](../tasks/README.md)。阶段一（6 卡）与阶段二（里程碑 2A/2B/2C、联合验收与删除路径回收序列合并）已全部完成；阶段三至阶段五按阶段准入拆卡回填。
+唯一权威任务清单与状态见[任务看板](../tasks/README.md)。阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）与阶段二（`T-ACCESS-169` ~ `T-ACCESS-179`，里程碑 2A/2B/2C、联合验收与删除路径回收序列合并）已全部完成；阶段三（`T-ACCESS-180` ~ `T-ACCESS-188`）已拆出待启动；阶段四至阶段五按阶段准入拆卡回填。
 
 | ID | 标题 | 状态 | 直接依赖 |
 |---|---|---|---|
@@ -139,6 +148,15 @@ last_updated: 2026-12-11
 | [T-ACCESS-177](../tasks/T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ✅ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176、T-ACCESS-179 |
 | [T-ACCESS-178](../tasks/T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ✅ | T-ACCESS-171、T-ACCESS-177 |
 | [T-ACCESS-179](../tasks/T-ACCESS-179.md) | CEL 条件规范化同构校验接受同运算符右侧分组（Q-103） | ✅ | T-ACCESS-175 |
+| [T-ACCESS-180](../tasks/T-ACCESS-180.md) | 共享路径规范化与网关非对称内部身份签名（§8.2） | ⚙️ | T-ACCESS-178 |
+| [T-ACCESS-181](../tasks/T-ACCESS-181.md) | Gateway 两层准入缓存、PathPattern 路由匹配与全链响应式化（§10.1） | ⚙️ | T-ACCESS-180 |
+| [T-ACCESS-182](../tasks/T-ACCESS-182.md) | 认证防爆破滑动窗口限流与登录锁定前置加固（§8.4） | ⚙️ | T-ACCESS-178 |
+| [T-ACCESS-183](../tasks/T-ACCESS-183.md) | Spring Authorization Server 多租户协议核心与持久化底座（§8.1-1） | ⚙️ | T-ACCESS-182 |
+| [T-ACCESS-184](../tasks/T-ACCESS-184.md) | OAuth2 浏览器会话桥接、SPA 同意页迁移、资源验签切链与旧手写端点退役（§8.1-2） | ⚙️ | T-ACCESS-183、T-ACCESS-180、T-ACCESS-181 |
+| [T-ACCESS-185](../tasks/T-ACCESS-185.md) | 抽离零框架依赖的 perm-client-core 与薄自动装配 starter（§10.2-1） | ⚙️ | T-ACCESS-180、T-ACCESS-181 |
+| [T-ACCESS-188](../tasks/T-ACCESS-188.md) | @RequirePermission 注解契约定稿与条件装配 AOP 切面（§10.2-1b） | ⚙️ | T-ACCESS-185 |
+| [T-ACCESS-186](../tasks/T-ACCESS-186.md) | example-service 接入新 SDK、CRUD/@RequirePermission 范例与内存报表路由族清理（§10.2-2，承接 T-ACCESS-161） | ⚙️ | T-ACCESS-188、T-ACCESS-181 |
+| [T-ACCESS-187](../tasks/T-ACCESS-187.md) | 阶段三联合回归验收、零残留核查与权威基线回写 | ⚙️ | T-ACCESS-180、T-ACCESS-181、T-ACCESS-182、T-ACCESS-183、T-ACCESS-184、T-ACCESS-185、T-ACCESS-188、T-ACCESS-186 |
 
 ## 归档条件
 
@@ -148,5 +166,5 @@ last_updated: 2026-12-11
 
 ## 当前进度
 
-- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169` ~ `T-ACCESS-179` 已完成并验收通过，阶段二达成准出条件）。
-- **下一步**：阶段三（安全协议标准化、网关两层快照与 SDK 解耦）拆卡与启动——按「准入条件」核对受影响权威文档与架构测试，拆出原子任务卡、建立 `depends_on` 依赖链并回填至 `tasks:[]`。
+- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169` ~ `T-ACCESS-179` 已完成并验收通过；阶段三 `T-ACCESS-180` ~ `T-ACCESS-188` 已拆卡待启动）。
+- **下一步**：启动阶段三执行——优先推进基础底座 [T-ACCESS-180](../tasks/T-ACCESS-180.md)（共享路径规范化与网关非对称内部身份签名）与 [T-ACCESS-182](../tasks/T-ACCESS-182.md)（认证防爆破滑动窗口限流与登录锁定前置加固），按 `depends_on` 链依次推进网关两层快照、SAS OAuth2/OIDC 标准化、SDK 解耦与 `example-service` 改造，最后经 [T-ACCESS-187](../tasks/T-ACCESS-187.md) 联合验收。

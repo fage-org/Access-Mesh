@@ -2,7 +2,7 @@
 doc_type: problems
 title: 待解决问题清单
 counter: Q-103           # 已分配最大问题号；分配后冻结，不复用不重排
-last_updated: 2026-12-10
+last_updated: 2026-12-12
 ---
 
 # 待解决问题清单（pending problems）
@@ -80,10 +80,10 @@ last_updated: 2026-12-10
 <a id="q-090"></a>
 ## Q-090 SDK 客户端未覆盖全部凭证通道端点
 
-- **状态**：open
+- **状态**：converted（2026-12-12 随重构计划阶段三拆卡转入 `T-ACCESS-185`：抽离 `perm-client-core` 时同步补齐 `service-config/sync-v2` 与主体/角色/成员同步接口）
 - **登记**：2026-11-23
 - **来源**：[T-PERM-116](archive/2026-12-04/tasks/T-PERM-116.md) 核查盘点（原报告未列）；处理方式为登记待定，不并入其转出的实现卡 [T-PERM-122](archive/2026-12-04/tasks/T-PERM-122.md)
-- **关联**：[服务认证 §3.6](design/service-authentication.md#sdk-client-scope)、[扩展指南 §2.3](design/extension-guide.md#23-sdk-接线)
+- **关联**：[T-ACCESS-185](tasks/T-ACCESS-185.md)；[重构分阶段计划](plans/iam-architecture-refactoring-plan.md)（阶段三）；[服务认证 §3.6](design/service-authentication.md#sdk-client-scope)、[扩展指南 §2.3](design/extension-guide.md#23-sdk-接线)
 
 **现象与证据**：服务凭证白名单（`common` 的 `M2mCredentialEndpoints`）中，SDK 客户端只覆盖运行时查询、接口准入、资源同步与依赖清单发布；`/api/access/service-config/sync-v2`、`abstract-user/sync`、`abstract-user/full-sync`、`abstract-role/sync`、`abstract-role/full-sync`、`user-role/sync`、`user-role/full-sync` 没有 SDK 方法。Java 接入方调用这些端点只能自行发送 HTTP 并自造请求体；仓库 e2e 用例（`ExampleProtectedApiE2EIT`）即直接发 HTTP。
 

@@ -10,7 +10,7 @@
 
 | 领域 | 前缀 | 下一编号 |
 |---|---|---|
-| access-service 归并（跨服务） | `T-ACCESS` | 180 |
+| access-service 归并（跨服务） | `T-ACCESS` | 189 |
 | permission-center | `T-PERM` | 129 |
 | admin-service | `T-ADMIN` | 039 |
 | gateway | `T-GW` | 015 |
@@ -22,7 +22,7 @@
 
 ## 当前待办入口
 
-当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一全部 6 张原子任务卡（`T-ACCESS-163` ~ `T-ACCESS-168`）已完成并验收通过；阶段二 [T-ACCESS-169](T-ACCESS-169.md)、[T-ACCESS-170](T-ACCESS-170.md)、[T-ACCESS-171](T-ACCESS-171.md)、[T-ACCESS-172](T-ACCESS-172.md)、[T-ACCESS-173](T-ACCESS-173.md)、[T-ACCESS-174](T-ACCESS-174.md) 、[T-ACCESS-175](T-ACCESS-175.md)、[T-ACCESS-176](T-ACCESS-176.md)、[T-ACCESS-177](T-ACCESS-177.md)、[T-ACCESS-178](T-ACCESS-178.md) 与 [T-ACCESS-179](T-ACCESS-179.md) 已完成并验收通过，阶段二达成准出条件。
+当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）与阶段二（`T-ACCESS-169` ~ `T-ACCESS-179`）已完成并验收通过；阶段三任务卡（[T-ACCESS-180](T-ACCESS-180.md) ~ [T-ACCESS-188](T-ACCESS-188.md)）已拆出待启动（阶段三准入前置已核实锁定 Spring Boot `4.0.8` BOM 托管的 `spring-boot-starter-security-oauth2-authorization-server` / Spring Security `7.0.7`）。
 
 2026-12-03 起暂停的三份既有计划（[架构边界修复与维护复杂度收敛](../archive/2026-12-04/architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](../archive/2026-12-04/example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](../archive/2026-12-04/personal-role-lifecycle-plan.md)）已于 2026-12-04 经用户确认取消剩余暂停卡并统一归档至[2026-12-04 归档批次](../archive/2026-12-04/README.md)（其中 `T-PERM-127` 纯锁等待/持锁耗时日志并入 `T-ACCESS-166`，`T-ACCESS-161` 过渡内存报表路由族清理并入重构计划阶段三）。
 
@@ -60,6 +60,22 @@
 | [T-ACCESS-177](T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ✅ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176、T-ACCESS-179 |
 | [T-ACCESS-178](T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ✅ | T-ACCESS-171、T-ACCESS-177 |
 | [T-ACCESS-179](T-ACCESS-179.md) | CEL 条件规范化同构校验接受同运算符右侧分组（Q-103） | ✅ | T-ACCESS-175 |
+
+### AccessMesh 通用 IAM 架构重构（阶段三：安全协议标准化、网关两层快照与 SDK 解耦）
+
+[执行计划](../plans/iam-architecture-refactoring-plan.md) · [重构目标方案](../design/iam-architecture-refactoring-design.md)
+
+| ID | 标题 | 状态 | 直接依赖 |
+|---|---|---|---|
+| [T-ACCESS-180](T-ACCESS-180.md) | 共享路径规范化与网关非对称内部身份签名（§8.2） | ⚙️ | T-ACCESS-178 |
+| [T-ACCESS-181](T-ACCESS-181.md) | Gateway 两层准入缓存、PathPattern 路由匹配与全链响应式化（§10.1） | ⚙️ | T-ACCESS-180 |
+| [T-ACCESS-182](T-ACCESS-182.md) | 认证防爆破滑动窗口限流与登录锁定前置加固（§8.4） | ⚙️ | T-ACCESS-178 |
+| [T-ACCESS-183](T-ACCESS-183.md) | Spring Authorization Server 多租户协议核心与持久化底座（§8.1-1） | ⚙️ | T-ACCESS-182 |
+| [T-ACCESS-184](T-ACCESS-184.md) | OAuth2 浏览器会话桥接、SPA 同意页迁移、资源验签切链与旧手写端点退役（§8.1-2） | ⚙️ | T-ACCESS-183、T-ACCESS-180、T-ACCESS-181 |
+| [T-ACCESS-185](T-ACCESS-185.md) | 抽离零框架依赖的 perm-client-core 与薄自动装配 starter（§10.2-1） | ⚙️ | T-ACCESS-180、T-ACCESS-181 |
+| [T-ACCESS-188](T-ACCESS-188.md) | @RequirePermission 注解契约定稿与条件装配 AOP 切面（§10.2-1b） | ⚙️ | T-ACCESS-185 |
+| [T-ACCESS-186](T-ACCESS-186.md) | example-service 接入新 SDK、CRUD/@RequirePermission 范例与内存报表路由族清理（§10.2-2，承接 T-ACCESS-161） | ⚙️ | T-ACCESS-188、T-ACCESS-181 |
+| [T-ACCESS-187](T-ACCESS-187.md) | 阶段三联合回归验收、零残留核查与权威基线回写 | ⚙️ | T-ACCESS-180、T-ACCESS-181、T-ACCESS-182、T-ACCESS-183、T-ACCESS-184、T-ACCESS-185、T-ACCESS-188、T-ACCESS-186 |
 
 ### 架构边界修复与维护复杂度收敛（已归档）
 

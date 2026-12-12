@@ -510,7 +510,7 @@ OAuth2 授权码、刷新记录携带签发时租户代次；JWT 使用字符串
 | `/api/access/auth/browser-logout` | `{}`（EmptyReq） | null |
 | `/api/access/platform-auth/browser-logout` | `{}`（EmptyReq） | null |
 
-网页登录不返回 accessToken/refreshToken。认证值只在 HttpOnly Cookie 中：生产分别为 `__Host-am-tenant` / `__Host-am-platform`，Secure、SameSite=Strict、Path=/、不设置 Domain；回环 HTTP 使用 `am-local-tenant` / `am-local-platform`。期限取原生会话的 expiresIn，不改变服务端绝对/闲置过期及密码、租户门禁。
+网页登录不返回 accessToken/refreshToken。认证值只在 HttpOnly Cookie 中：生产分别为 `__Host-am-tenant` / `__Host-am-platform`，Secure、Path=/、不设置 Domain；回环 HTTP 使用 `am-local-tenant` / `am-local-platform`。现行实现两类 Cookie 均为 `SameSite=Strict`；按 2026-12-12 阶段三 OAuth2 授权码定案（随 `T-ACCESS-184` 落地，见[浏览器会话设计](browser-session-authentication.md)），平台 Cookie 维持 `SameSite=Strict`，租户 Cookie 调整为 `SameSite=Lax` 以支持第三方应用跨站顶层 `GET` 跳转至 `/oauth2/{tenantCode}/authorize`。期限取原生会话的 expiresIn，不改变服务端绝对/闲置过期及密码、租户门禁。
 
 网页请求显式携带 `X-AM-Browser-Request: 1`；Cookie 业务请求与注销还携带登录响应的 `X-AM-Session: <sessionId>`。sessionId 为与原生 token-session 绑定的不可预测上下文/CSRF 标记，单独不能认证或注销。登录、Cookie 认证与注销均校核受信 Origin（缺失时严格校核 Referer），允许列表由两服务同值的 `accessmesh.browser-session.allowed-origins` / `ACCESS_BROWSER_ALLOWED_ORIGINS` 提供；来源不可信、缺失或格式错误为 HTTP 403。只支持已有同源部署，本地 HTTP 仅限回环主机。
 
