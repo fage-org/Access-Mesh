@@ -9,6 +9,7 @@ import cn.ac.fage.accessmesh.access.resource.entity.ResourceApiMapping;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService;
+import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService.FootprintRecycleResult;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.junit.jupiter.api.AfterEach;
@@ -21,9 +22,11 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.LongStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -32,6 +35,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -39,9 +43,13 @@ import static org.mockito.Mockito.when;
 /**
  * 统一资源删除入口（T-ACCESS-171，重构方案 §5.1）：波及集迭代展开、先盘点后写入的顺序、
  * 授权行与子权限回收、依赖收缩与 AUTO_DEP 重算、缓存失效登记，以及服务删除的依赖足迹清理。
+ * 资源行足迹回收（映射行 → 授权行）的共享方法 {@code recycleResourceFootprint} 也在这里直接验证
+ * （T-ACCESS-178）：资源删除、投影清理与类型删除三条路径共用。
  */
 @ExtendWith(MockitoExtension.class)
 class ResourceDeletionDomainServiceImplTest {
+
+    private static final LocalDateTime AT = LocalDateTime.of(2026, 12, 11, 10, 0);
 
     @Mock private ResourceEntityDomainService resourceEntities;
     @Mock private ResourceAssociationDomainService associations;
@@ -69,6 +77,17 @@ class ResourceDeletionDomainServiceImplTest {
     private void stubLeafScope(Long resourceId) {
         when(resourceEntities.batchGetDescendantIds(1L, Set.of(resourceId))).thenReturn(Map.of());
         when(associations.expandResourceDeletion(1L, Set.of(resourceId))).thenReturn(Set.of(resourceId));
+    }
+
+    private static ResourceApiMapping mapping(Long id, String serviceCode) {
+        ResourceApiMapping mapping = new ResourceApiMapping();
+        mapping.setId(id);
+        mapping.setServiceCode(serviceCode);
+        return mapping;
+    }
+
+    private static RoleResourcePermissionDomainService.GrantRecycleResult holders(Long... roleIds) {
+        return new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(roleIds));
     }
 
     @Test
@@ -101,20 +120,21 @@ class ResourceDeletionDomainServiceImplTest {
         assertThat(service.expandDeletionScope(1L, Set.of())).isEmpty();
         assertThat(service.deleteResources(1L, null, 99L)).isEmpty();
         assertThat(service.deleteServiceDependencies(1L, Set.of())).isEmpty();
-        verifyNoInteractions(locks, resourceEntities, associations, grants, compilation, autoGrants);
+        assertThat(service.recycleResourceFootprint(1L, null, AT))
+            .isEqualTo(FootprintRecycleResult.EMPTY);
+        assertThat(service.recycleResourceFootprint(1L, List.of(), AT))
+            .isEqualTo(FootprintRecycleResult.EMPTY);
+        verifyNoInteractions(locks, resourceEntities, associations, grants, compilation, autoGrants, apiMappings);
     }
 
     @Test
-    @DisplayName("完整级联：失效范围先盘点，再依次软删资源 → 映射行 → 授权行与子权限（门面内盘点先于软删）→ 关系行 → 收缩依赖 → 重算 AUTO_DEP")
+    @DisplayName("完整级联：足迹回收（盘点映射行 → 软删映射行 → 授权行与子权限）先于资源行软删 → 关系行 → 收缩依赖 → 重算 AUTO_DEP")
     void deletesResourcesGrantsAndDependenciesInOrder() {
         when(resourceEntities.batchGetDescendantIds(1L, Set.of(1L))).thenReturn(Map.of(1L, List.of(2L)));
         when(associations.expandResourceDeletion(1L, Set.of(1L, 2L))).thenReturn(Set.of(1L, 2L));
         // 授权事实门面的回收结果：持有角色 20
-        when(grants.recycleGrantsOnResources(1L, List.of(1L, 2L)))
-            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of(20L)));
-        ResourceApiMapping mapping = new ResourceApiMapping();
-        mapping.setId(500L);
-        mapping.setServiceCode("svc-a");
+        when(grants.recycleGrantsOnResources(eq(1L), eq(List.of(1L, 2L)), any())).thenReturn(holders(20L));
+        ResourceApiMapping mapping = mapping(500L, "svc-a");
         when(apiMappings.selectByResourceEntityIds(1L, Set.of(1L, 2L))).thenReturn(List.of(mapping));
         when(compilation.resourcesDeleted(eq(1L), eq(List.of(1L, 2L)), any())).thenReturn(Set.of(5L));
         when(autoGrants.recomputeByResourceEntities(1L, Set.of(5L))).thenReturn(Set.of(30L));
@@ -127,12 +147,12 @@ class ResourceDeletionDomainServiceImplTest {
         InOrder inOrder = inOrder(locks, apiMappings, grants, resourceEntities, associations, compilation,
             autoGrants);
         inOrder.verify(locks).lockTreeWrites(1L, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
-        // 失效范围与随资源失效的映射行先于首个写入盘点；映射行软删紧随资源行，
+        // 足迹回收经共享方法完成并先于资源行软删：失效范围与随资源失效的映射行先盘点（先于首个写入），
         // 授权行的盘点与回收经授权事实门面一次完成
         inOrder.verify(apiMappings).selectByResourceEntityIds(1L, Set.of(1L, 2L));
-        inOrder.verify(resourceEntities).softDeleteBatch(eq(1L), eq(List.of(1L, 2L)), any());
         inOrder.verify(apiMappings).softDeleteWithResources(eq(1L), eq(List.of(mapping)), any());
-        inOrder.verify(grants).recycleGrantsOnResources(1L, List.of(1L, 2L));
+        inOrder.verify(grants).recycleGrantsOnResources(eq(1L), eq(List.of(1L, 2L)), any());
+        inOrder.verify(resourceEntities).softDeleteBatch(eq(1L), eq(List.of(1L, 2L)), any());
         inOrder.verify(associations).removeResourceAssociations(1L, Set.of(1L, 2L), 99L);
         inOrder.verify(compilation).resourcesDeleted(eq(1L), eq(List.of(1L, 2L)), any());
         inOrder.verify(autoGrants).recomputeByResourceEntities(1L, Set.of(5L));
@@ -145,18 +165,19 @@ class ResourceDeletionDomainServiceImplTest {
     }
 
     @Test
-    @DisplayName("授权回收被门面拒绝（盘点与软删行数不一致）→ 整体回滚，后续清理不再执行")
+    @DisplayName("授权回收被门面拒绝（盘点与软删行数不一致）→ 整体回滚，资源行与后续清理都不再执行")
     void stopsWhenGrantRecycleRejectsConcurrentChange() {
         stubLeafScope(1L);
         when(apiMappings.selectByResourceEntityIds(1L, Set.of(1L))).thenReturn(List.of());
-        when(grants.recycleGrantsOnResources(1L, List.of(1L))).thenThrow(
+        when(grants.recycleGrantsOnResources(eq(1L), eq(List.of(1L)), any())).thenThrow(
             new BizException(AccessErrorCode.PERMISSION_NOT_FOUND.getCode(), "授权行在回收期间被并发改动，请重试"));
 
         assertThatThrownBy(() -> service.deleteResources(1L, Set.of(1L), 99L))
             .isInstanceOf(BizException.class)
             .extracting(e -> ((BizException) e).getErrorCode())
             .isEqualTo(AccessErrorCode.PERMISSION_NOT_FOUND.getCode());
-        // 行数守卫失败后不得清关系行、收缩依赖与重算
+        // 行数守卫失败后不得软删资源行、清关系行、收缩依赖与重算
+        verify(resourceEntities, never()).softDeleteBatch(any(), anyList(), any());
         verify(associations, never()).removeResourceAssociations(any(), any(), any());
         verify(compilation, never()).resourcesDeleted(any(), anyList(), any());
     }
@@ -165,7 +186,7 @@ class ResourceDeletionDomainServiceImplTest {
     @DisplayName("被删资源上没有授权行：仍收缩依赖并重算 AUTO_DEP")
     void skipsGrantCascadeWhenNoGrantRows() {
         stubLeafScope(1L);
-        when(grants.recycleGrantsOnResources(1L, List.of(1L))).thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of()));
+        when(grants.recycleGrantsOnResources(eq(1L), eq(List.of(1L)), any())).thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of()));
         when(apiMappings.selectByResourceEntityIds(1L, Set.of(1L))).thenReturn(List.of());
         when(compilation.resourcesDeleted(eq(1L), eq(List.of(1L)), any())).thenReturn(Set.of(5L));
         when(autoGrants.recomputeByResourceEntities(1L, Set.of(5L))).thenReturn(Set.of(30L));
@@ -198,39 +219,116 @@ class ResourceDeletionDomainServiceImplTest {
     }
 
     @Test
-    @DisplayName("波及集超过单批时，每一批盘点到的映射行都交给映射软删（不是只有最后一批）")
+    @DisplayName("足迹回收：盘点映射行 → 软删映射行 → 经门面回收授权行；不取锁、不软删资源行、不登记失效")
+    void recyclesFootprintInOrderWithoutLockOrRegistration() {
+        ResourceApiMapping svcA = mapping(501L, "svc-a");
+        ResourceApiMapping svcB = mapping(502L, "svc-b");
+        when(apiMappings.selectByResourceEntityIds(1L, Set.of(1L, 2L))).thenReturn(List.of(svcA, svcB));
+        when(grants.recycleGrantsOnResources(1L, List.of(1L, 2L), AT)).thenReturn(holders(10L, 20L));
+
+        FootprintRecycleResult footprint =
+            service.recycleResourceFootprint(1L, List.of(1L, 2L), AT);
+
+        assertThat(footprint.roleIds()).containsExactlyInAnyOrder(10L, 20L);
+        assertThat(footprint.serviceCodes()).containsExactlyInAnyOrder("svc-a", "svc-b");
+        InOrder inOrder = inOrder(apiMappings, grants);
+        // 映射行盘点先于映射行软删（软删后 delete_flag != 0，事后盘点得到空集）；映射行软删先于授权回收
+        inOrder.verify(apiMappings).selectByResourceEntityIds(1L, Set.of(1L, 2L));
+        inOrder.verify(apiMappings).softDeleteWithResources(1L, List.of(svcA, svcB), AT);
+        inOrder.verify(grants).recycleGrantsOnResources(1L, List.of(1L, 2L), AT);
+        // 共享方法不取锁、不软删资源行、不动关系/依赖/AUTO_DEP；失效登记留给调用方
+        verifyNoInteractions(locks, resourceEntities, associations, compilation, autoGrants);
+        assertThat(PermissionChangeContext.snapshot().isEmpty()).isTrue();
+    }
+
+    @Test
+    @DisplayName("足迹回收：资源行上没有映射行时不触发映射软删，授权回收照常")
+    void skipsMappingSoftDeleteWhenResourceHasNoMappings() {
+        when(apiMappings.selectByResourceEntityIds(1L, Set.of(1L))).thenReturn(List.of());
+        when(grants.recycleGrantsOnResources(1L, List.of(1L), AT)).thenReturn(holders(20L));
+
+        FootprintRecycleResult footprint =
+            service.recycleResourceFootprint(1L, List.of(1L), AT);
+
+        verify(apiMappings, never()).softDeleteWithResources(any(), any(), any());
+        verify(grants).recycleGrantsOnResources(1L, List.of(1L), AT);
+        assertThat(footprint.roleIds()).containsExactly(20L);
+        assertThat(footprint.serviceCodes()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("足迹回收：服务编码为空的映射行照样软删（已注销的路由），只是不进服务编码返回值")
+    void softDeletesMappingsWithoutUsableServiceCodeButReportsNone() {
+        ResourceApiMapping blank = mapping(503L, "  ");
+        ResourceApiMapping unnamed = mapping(504L, null);
+        when(apiMappings.selectByResourceEntityIds(1L, Set.of(1L))).thenReturn(List.of(blank, unnamed));
+        when(grants.recycleGrantsOnResources(1L, List.of(1L), AT)).thenReturn(holders());
+
+        FootprintRecycleResult footprint =
+            service.recycleResourceFootprint(1L, List.of(1L), AT);
+
+        verify(apiMappings).softDeleteWithResources(1L, List.of(blank, unnamed), AT);
+        assertThat(footprint.serviceCodes()).isEmpty();
+        assertThat(footprint.roleIds()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("足迹回收：资源行超过单批时，每一批盘点到的映射行都交给映射软删（不是只有最后一批）")
     void handsEveryInventoriedMappingToTheSoftDelete() {
-        // 600 个叶子资源：无后代，专属展开返回自身
-        when(resourceEntities.batchGetDescendantIds(eq(1L), any())).thenReturn(Map.of());
-        when(associations.expandResourceDeletion(eq(1L), any())).thenAnswer(invocation -> invocation.getArgument(1));
-        when(grants.recycleGrantsOnResources(eq(1L), any()))
-            .thenReturn(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of()));
-        // 每个资源一条映射行：行 id = 资源 id × 10，服务编码按批内奇偶交替
+        when(grants.recycleGrantsOnResources(eq(1L), any(), eq(AT))).thenReturn(holders());
+        // 每个资源一条映射行：行 id = 资源 id × 10，服务编码按资源 id 奇偶交替
         when(apiMappings.selectByResourceEntityIds(eq(1L), any())).thenAnswer(invocation -> {
             Set<Long> batch = invocation.getArgument(1);
             List<ResourceApiMapping> rows = new java.util.ArrayList<>();
             for (Long resourceId : batch) {
-                ResourceApiMapping row = new ResourceApiMapping();
-                row.setId(resourceId * 10);
-                row.setServiceCode(resourceId % 2 == 0 ? "svc-even" : "svc-odd");
-                rows.add(row);
+                rows.add(mapping(resourceId * 10, resourceId % 2 == 0 ? "svc-even" : "svc-odd"));
             }
             return rows;
         });
-        Set<Long> targets = new java.util.LinkedHashSet<>();
-        for (long id = 1; id <= 600; id++) {
-            targets.add(id);
-        }
+        List<Long> resourceIds = LongStream.rangeClosed(1, 600).boxed().toList();
 
-        service.deleteResources(1L, targets, 99L);
+        FootprintRecycleResult footprint =
+            service.recycleResourceFootprint(1L, resourceIds, AT);
 
+        // 600 行跨两批盘点：两批的结果都进入同一次映射软删
+        verify(apiMappings, times(2)).selectByResourceEntityIds(eq(1L), any());
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ResourceApiMapping>> dead = ArgumentCaptor.forClass(List.class);
-        verify(apiMappings).softDeleteWithResources(eq(1L), dead.capture(), any());
+        verify(apiMappings).softDeleteWithResources(eq(1L), dead.capture(), eq(AT));
         assertThat(dead.getValue()).hasSize(600);
         assertThat(dead.getValue().stream().map(ResourceApiMapping::getId)).containsExactlyElementsOf(
-            targets.stream().map(id -> id * 10).toList());
-        assertThat(PermissionChangeContext.snapshot().serviceCodes()).containsExactlyInAnyOrder("svc-odd", "svc-even");
+            resourceIds.stream().map(id -> id * 10).toList());
+        assertThat(footprint.serviceCodes()).containsExactlyInAnyOrder("svc-odd", "svc-even");
+        // 授权回收拿到完整资源清单与同一删除时间戳，分批由门面自行完成
+        verify(grants).recycleGrantsOnResources(1L, resourceIds, AT);
+    }
+
+    @Test
+    @DisplayName("足迹回收：跨批重复的资源 ID 与 null 入参先去重再分批，同一映射行不被收集两次")
+    void deduplicatesResourceIdsAcrossBatchesBeforeInventory() {
+        when(grants.recycleGrantsOnResources(eq(1L), any(), eq(AT))).thenReturn(holders());
+        when(apiMappings.selectByResourceEntityIds(eq(1L), any())).thenAnswer(invocation -> {
+            Set<Long> batch = invocation.getArgument(1);
+            List<ResourceApiMapping> rows = new java.util.ArrayList<>();
+            for (Long resourceId : batch) {
+                rows.add(mapping(resourceId * 10, "svc-a"));
+            }
+            return rows;
+        });
+        // 1..500 后再附加跨 500 批边界的重复 ID 1、2 与 null：去重后恰 500 条（仅 1 批）
+        List<Long> withDuplicates = new java.util.ArrayList<>(LongStream.rangeClosed(1, 500).boxed().toList());
+        withDuplicates.add(1L);
+        withDuplicates.add(2L);
+        withDuplicates.add(null);
+
+        service.recycleResourceFootprint(1L, withDuplicates, AT);
+
+        verify(apiMappings, times(1)).selectByResourceEntityIds(eq(1L), any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ResourceApiMapping>> dead = ArgumentCaptor.forClass(List.class);
+        verify(apiMappings).softDeleteWithResources(eq(1L), dead.capture(), eq(AT));
+        assertThat(dead.getValue()).hasSize(500);
+        verify(grants).recycleGrantsOnResources(1L, LongStream.rangeClosed(1, 500).boxed().toList(), AT);
     }
 
     @Test

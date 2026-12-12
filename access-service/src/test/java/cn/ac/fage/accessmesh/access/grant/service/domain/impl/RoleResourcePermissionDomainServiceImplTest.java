@@ -127,7 +127,7 @@ class RoleResourcePermissionDomainServiceImplTest {
         verifyNoInteractions(roleResourcePermissionMapper, roleGrantVersionMapper);
     }
 
-    // ---- 资源侧授权回收（资源删除入口与投影实体删除共用）----
+    // ---- 资源侧授权回收（统一资源删除入口的共享方法专用，T-ACCESS-178）----
 
     @Test
     void recycleGrantsOnResourcesInventoriesBeforeSoftDeleteAndCoversChildren() {
@@ -140,18 +140,18 @@ class RoleResourcePermissionDomainServiceImplTest {
         // 软删时按行反查归属角色并递增版本（子权限行与其父行同属一个角色）
         when(roleResourcePermissionMapper.selectRoleIdsByPermIds(TENANT, List.of(1000L, 1001L)))
             .thenReturn(Set.of(20L, 10L));
-        when(roleResourcePermissionMapper.softDeleteBatch(eq(TENANT), eq(List.of(1000L, 1001L)), any())).thenReturn(2);
+        when(roleResourcePermissionMapper.softDeleteBatch(TENANT, List.of(1000L, 1001L), AT)).thenReturn(2);
 
         RoleResourcePermissionDomainService.GrantRecycleResult recycled =
-            service.recycleGrantsOnResources(TENANT, List.of(900L));
+            service.recycleGrantsOnResources(TENANT, List.of(900L), AT);
 
         assertThat(recycled.holderRoleIds()).containsExactly(10L, 20L);
-        // 盘点（授权行、子权限）全部先于软删；软删后递增归属角色的授权版本
+        // 盘点（授权行、子权限）全部先于软删；软删后以同一删除时间戳递增归属角色的授权版本
         InOrder order = inOrder(roleResourcePermissionMapper, roleGrantVersionMapper);
         order.verify(roleResourcePermissionMapper).selectValidPermIdsByResourceIds(TENANT, List.of(900L));
         order.verify(roleResourcePermissionMapper).selectValidChildPermIdsByDependOnIds(TENANT, List.of(1000L));
-        order.verify(roleResourcePermissionMapper).softDeleteBatch(eq(TENANT), eq(List.of(1000L, 1001L)), any());
-        verify(roleGrantVersionMapper).incrementBatch(eq(TENANT), eq(List.of(10L, 20L)), any());
+        order.verify(roleResourcePermissionMapper).softDeleteBatch(TENANT, List.of(1000L, 1001L), AT);
+        verify(roleGrantVersionMapper).incrementBatch(TENANT, List.of(10L, 20L), AT);
     }
 
     @Test
@@ -159,9 +159,9 @@ class RoleResourcePermissionDomainServiceImplTest {
         when(roleResourcePermissionMapper.selectValidPermIdsByResourceIds(TENANT, List.of(900L)))
             .thenReturn(List.of(1000L, 1001L));
         // 盘点到 2 行、软删只命中 1 行：行在盘点后被并发改动
-        when(roleResourcePermissionMapper.softDeleteBatch(eq(TENANT), eq(List.of(1000L, 1001L)), any())).thenReturn(1);
+        when(roleResourcePermissionMapper.softDeleteBatch(TENANT, List.of(1000L, 1001L), AT)).thenReturn(1);
 
-        assertThatThrownBy(() -> service.recycleGrantsOnResources(TENANT, List.of(900L)))
+        assertThatThrownBy(() -> service.recycleGrantsOnResources(TENANT, List.of(900L), AT))
             .isInstanceOf(BizException.class)
             .extracting(e -> ((BizException) e).getErrorCode())
             .isEqualTo(AccessErrorCode.PERMISSION_NOT_FOUND.getCode());
@@ -172,12 +172,13 @@ class RoleResourcePermissionDomainServiceImplTest {
         when(roleResourcePermissionMapper.selectValidPermIdsByResourceIds(TENANT, List.of(900L))).thenReturn(List.of());
 
         RoleResourcePermissionDomainService.GrantRecycleResult recycled =
-            service.recycleGrantsOnResources(TENANT, List.of(900L));
+            service.recycleGrantsOnResources(TENANT, List.of(900L), AT);
 
         assertThat(recycled.holderRoleIds()).isEmpty();
         verify(roleResourcePermissionMapper, never()).selectValidChildPermIdsByDependOnIds(any(), any());
         verify(roleResourcePermissionMapper, never()).softDeleteBatch(any(), any(), any());
         verifyNoInteractions(roleGrantVersionMapper);
-        assertThat(service.recycleGrantsOnResources(TENANT, List.of())).isEqualTo(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of()));
+        assertThat(service.recycleGrantsOnResources(TENANT, List.of(), AT))
+            .isEqualTo(new RoleResourcePermissionDomainService.GrantRecycleResult(Set.of()));
     }
 }

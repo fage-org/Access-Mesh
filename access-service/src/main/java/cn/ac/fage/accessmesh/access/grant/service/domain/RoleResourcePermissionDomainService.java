@@ -113,16 +113,21 @@ public interface RoleResourcePermissionDomainService {
     int softDeleteBatch(Long tenantId, List<Long> ids, LocalDateTime deletedAt);
 
     /**
-     * 资源侧授权回收（资源删除入口与投影实体删除共用，T-ACCESS-171）：回收指向给定资源行的全部有效授权行
-     * 及其 {@code depend_on} 子权限。盘点先于授权行软删；软删行数与盘点不一致抛
-     * {@code PERMISSION_NOT_FOUND}（并发改动，调用方事务整体回滚）。归属角色的授权版本随软删递增；
-     * 授权行上的内联条件随行软删一并失效（T-ACCESS-175）。
+     * 资源侧授权回收：回收指向给定资源行的全部有效授权行及其 {@code depend_on} 子权限。盘点先于
+     * 授权行软删；软删行数与盘点不一致抛 {@code PERMISSION_NOT_FOUND}（并发改动，调用方事务整体回滚）。
+     * 归属角色的授权版本随软删递增；授权行上的内联条件随行软删一并失效（T-ACCESS-175）。
+     * <p>
+     * 生产调用方只有统一资源删除入口的共享方法 {@code ResourceDeletionDomainService.recycleResourceFootprint}
+     * （资源删除、投影清理与类型删除的投影级联经它共用，T-ACCESS-171/T-ACCESS-178；调用方锁定见架构
+     * 测试 {@code ResourceFootprintRecycleBoundaryTest}）。
+     * </p>
      *
      * @param tenantId    租户ID
      * @param resourceIds 资源行ID列表
+     * @param deletedAt   删除时间戳（为 null 时退回当前时间）
      * @return 盘点到的持有角色（没有时为空集）
      */
-    GrantRecycleResult recycleGrantsOnResources(Long tenantId, List<Long> resourceIds);
+    GrantRecycleResult recycleGrantsOnResources(Long tenantId, List<Long> resourceIds, LocalDateTime deletedAt);
 
     /** 资源侧授权回收的盘点结果：持有角色（授权版本已递增）。 */
     record GrantRecycleResult(Set<Long> holderRoleIds) {}

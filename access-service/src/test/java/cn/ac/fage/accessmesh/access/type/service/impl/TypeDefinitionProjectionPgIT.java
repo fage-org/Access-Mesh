@@ -246,7 +246,7 @@ class TypeDefinitionProjectionPgIT {
     }
 
     @Test
-    @DisplayName("remove 批量门禁按复合键 + 删除级联：类型行/投影行/投影行下授权行同事务软删")
+    @DisplayName("remove 批量门禁按复合键 + 删除级联：类型行/投影行/投影行下授权行/投影行上 API 映射行同事务软删")
     void deleteShouldCascadeProjectionAndGrantRows() {
         Long creator = insertSubject("t051-op-del", "删除创建者");
         Long creatorRole = insertBasicRole("t051-role-del-create", "删除创建角色");
@@ -256,6 +256,13 @@ class TypeDefinitionProjectionPgIT {
         TypeDefinitionResp doomed = typeDefinitionAppService.createType(TENANT,
             new TypeCreateReq("group_type", "PGIT051_DEL_A", "待删类型", null, null, null, null, null), creator);
         long doomedProjectionId = projectionId("group_type:PGIT051_DEL_A");
+
+        // 投影行上的 API 映射行：随投影行一并回收，所属服务的准入快照配置代次同事务递增（T-ACCESS-178）
+        String serviceCode = "pgit051-type-svc";
+        jdbc.update("INSERT INTO service_config (tenant_id, service_code, name) VALUES (?, ?, '类型投影路由所属服务')",
+            TENANT, serviceCode);
+        jdbc.update("INSERT INTO resource_api_mapping (tenant_id, resource_entity_id, service_code, http_method, path_pattern) "
+                + "VALUES (?, ?, ?, 'GET', '/pgit051/del-a')", TENANT, doomedProjectionId, serviceCode);
 
         // holder 角色持有该实例的 VIEW——删除后授权行须级联软删
         Long holder = insertSubject("t051-op-holder", "持权用户");
@@ -281,6 +288,14 @@ class TypeDefinitionProjectionPgIT {
             "resource_type = 10 AND code = 'group_type:PGIT051_DEL_A' AND code_type = 'default'")).isZero();
         assertThat(countValidRows("role_resource_permission",
             "resource_entity_id = " + doomedProjectionId)).isZero();
+        // 投影行上的 API 映射行随行软删；映射事实服务为此递增一次所属服务的准入快照配置代次
+        assertThat(countValidRows("resource_api_mapping",
+            "resource_entity_id = " + doomedProjectionId)).isZero();
+        assertThat(jdbc.queryForObject(
+            "SELECT config_generation FROM service_config WHERE tenant_id = ? AND service_code = ?",
+            Long.class, TENANT, serviceCode))
+            .as("映射行随行软删一次，所属服务的准入快照配置代次递增一次")
+            .isEqualTo(1L);
         // 持权用户对已删实例的判定 fail-closed（投影行软删后编码不可解析）
         bindOperator(holder);
         assertThat(permQueryEngine.hasPermissionByCode(TENANT, holder, "TYPE_DEFINITION",

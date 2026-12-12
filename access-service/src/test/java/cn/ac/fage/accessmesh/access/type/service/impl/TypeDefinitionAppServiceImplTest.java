@@ -4,7 +4,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
+import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
+import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService;
 import cn.ac.fage.accessmesh.access.type.dto.req.TypeCreateReq;
 import cn.ac.fage.accessmesh.access.type.dto.req.TypeUpdateReq;
 import cn.ac.fage.accessmesh.access.type.dto.resp.TypeDefinitionResp;
@@ -21,6 +23,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -32,6 +35,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -61,6 +65,7 @@ class TypeDefinitionAppServiceImplTest {
     @Mock private cn.ac.fage.accessmesh.common.cache.CacheService cacheService;
     @Mock private cn.ac.fage.accessmesh.access.grant.service.domain.GrantOriginDomainService grantOriginDomainService;
     @Mock private cn.ac.fage.accessmesh.access.type.service.domain.OperationImplicationDomainService operationImplicationDomainService;
+    @Mock private ResourceDeletionDomainService resourceDeletionDomainService;
 
     private TypeDefinitionAppServiceImpl service;
 
@@ -93,13 +98,16 @@ class TypeDefinitionAppServiceImplTest {
             grantOriginDomainService, operationImplicationDomainService,
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService.class),
             org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService.class),
-            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class));
+            org.mockito.Mockito.mock(cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService.class),
+            resourceDeletionDomainService);
         AccessRequestContext.bind(RequestContext.user(1L, 100L));
+        PermissionChangeContext.bindIfAbsent();
     }
 
     @AfterEach
     void tearDown() {
         AccessRequestContext.clear();
+        PermissionChangeContext.clear();
     }
 
     @Test
@@ -1000,19 +1008,25 @@ class TypeDefinitionAppServiceImplTest {
             .thenReturn(java.util.Set.of());
         when(localProjectionDomainService.findTypeDefinitionResourceIds(1L, java.util.Set.of("resource_type:HR_ORG")))
             .thenReturn(java.util.List.of(88L));
-        when(rolePermMapper.recycleGrantsOnResources(1L, java.util.List.of(88L)))
-            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.GrantRecycleResult(java.util.Set.of(5L)));
-        when(apiMappingMapper.selectByResourceEntityIds(1L, java.util.Set.of(88L)))
-            .thenReturn(java.util.List.of());
+        // 共享方法的盘点结果：投影行授权的持有角色 5，投影行上随行软删的映射行所属服务 svc-a
+        when(resourceDeletionDomainService.recycleResourceFootprint(eq(1L), eq(java.util.List.of(88L)), any()))
+            .thenReturn(new ResourceDeletionDomainService.FootprintRecycleResult(
+                java.util.Set.of(5L), java.util.Set.of("svc-a")));
 
         service.deleteTypesByIds(1L, java.util.List.of(9L), 100L);
 
-        // 软删顺序对齐 deleteResources：类型行 → 投影行 → 统一授权回收（含 depend_on 子权限与行数守卫），同事务
+        // 软删顺序对齐 deleteResources：类型行 → 投影行足迹（API 映射行随行软删 + 统一授权回收，含
+        // depend_on 子权限与行数守卫）→ 投影行，同事务。投影行这一段只经共享方法（T-ACCESS-178）：
+        // 映射行随行软删自此有回归锁——路径不再调用共享方法时下面的顺序断言即失败
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(
-            typeDefinitionMapper, resourceEntityDomainService, rolePermMapper);
+            typeDefinitionMapper, resourceDeletionDomainService, resourceEntityDomainService);
         order.verify(typeDefinitionMapper).softDeleteBatch(eq(1L), any(), any());
+        order.verify(resourceDeletionDomainService).recycleResourceFootprint(
+            eq(1L), eq(java.util.List.of(88L)), any(LocalDateTime.class));
         order.verify(resourceEntityDomainService).softDeleteBatch(eq(1L), eq(java.util.List.of(88L)), any());
-        order.verify(rolePermMapper).recycleGrantsOnResources(1L, java.util.List.of(88L));
+        // 共享方法盘点到的角色与服务编码由类型删除登记失效（服务编码此前由本路径自行盘点）
+        assertEquals(java.util.Set.of(5L), PermissionChangeContext.snapshot().roleIds());
+        assertEquals(java.util.Set.of("svc-a"), PermissionChangeContext.snapshot().serviceCodes());
     }
 
     @Test
@@ -1105,6 +1119,8 @@ class TypeDefinitionAppServiceImplTest {
         verify(operationPermissionMapper, never()).softDeleteBatch(anyLong(), any(), any());
         verify(rolePermMapper, never()).selectRoleIdsByResourceTypes(anyLong(), any());
         verify(rolePermMapper, never()).selectValidPermIdsByResourceTypes(anyLong(), any());
+        // 没有 TYPE_DEFINITION 投影行：不进入足迹回收
+        verifyNoInteractions(resourceDeletionDomainService);
         verify(subjectDomainService, never()).findRoleTypesWithValidRows(anyLong(), any());
         verify(operationImplicationDomainService, never()).removeByResourceTypes(anyLong(), any());
     }
@@ -1127,21 +1143,21 @@ class TypeDefinitionAppServiceImplTest {
             .thenReturn(java.util.Set.of());
         when(localProjectionDomainService.findTypeDefinitionResourceIds(1L, java.util.Set.of("user_type:CONTRACTOR")))
             .thenReturn(java.util.List.of(88L));
-        when(apiMappingMapper.selectByResourceEntityIds(1L, java.util.Set.of(88L)))
-            .thenReturn(java.util.List.of());
-        when(rolePermMapper.recycleGrantsOnResources(1L, java.util.List.of(88L)))
-            .thenReturn(new cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService.GrantRecycleResult(java.util.Set.of(5L)));
+        when(resourceDeletionDomainService.recycleResourceFootprint(
+                eq(1L), eq(java.util.List.of(88L)), any(LocalDateTime.class)))
+            .thenReturn(new ResourceDeletionDomainService.FootprintRecycleResult(java.util.Set.of(5L), java.util.Set.of()));
 
         service.deleteTypesByIds(1L, java.util.List.of(9L), 100L);
 
-        // 取锁 → 类型行 → 投影行 → 统一授权回收
+        // 取锁 → 类型行 → 投影行足迹（统一授权回收在其中）→ 投影行
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(
-            treeWriteLockSupport, rolePermMapper, resourceEntityDomainService, typeDefinitionMapper);
+            treeWriteLockSupport, resourceDeletionDomainService, resourceEntityDomainService, typeDefinitionMapper);
         order.verify(treeWriteLockSupport).lockTreeWrites(1L,
             cn.ac.fage.accessmesh.access.infrastructure.TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         order.verify(typeDefinitionMapper).softDeleteBatch(eq(1L), any(), any());
+        order.verify(resourceDeletionDomainService).recycleResourceFootprint(
+            eq(1L), eq(java.util.List.of(88L)), any(LocalDateTime.class));
         order.verify(resourceEntityDomainService).softDeleteBatch(eq(1L), eq(java.util.List.of(88L)), any());
-        order.verify(rolePermMapper).recycleGrantsOnResources(1L, java.util.List.of(88L));
     }
 
     // ========== T-PERM-056：user_type/role_type 删除引用面行数守卫（2026-09-09 用户定案删除保护） ==========

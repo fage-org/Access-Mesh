@@ -136,10 +136,11 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
     }
 
     @Override
-    public GrantRecycleResult recycleGrantsOnResources(Long tenantId, List<Long> resourceIds) {
+    public GrantRecycleResult recycleGrantsOnResources(Long tenantId, List<Long> resourceIds, LocalDateTime deletedAt) {
         if (resourceIds == null || resourceIds.isEmpty()) {
             return new GrantRecycleResult(Set.of());
         }
+        LocalDateTime effectiveDeletedAt = deletedAt != null ? deletedAt : LocalDateTime.now();
         // 盘点先于授权行软删：行软删后 delete_flag != 0，事后盘点得到空集
         Set<Long> holderRoleIds = new java.util.TreeSet<>();
         Set<Long> permIds = new java.util.LinkedHashSet<>();
@@ -153,7 +154,7 @@ public class RoleResourcePermissionDomainServiceImpl implements RoleResourcePerm
             permIds.addAll(roleResourcePermissionMapper.selectValidChildPermIdsByDependOnIds(tenantId, batch)));
         List<Long> all = new java.util.ArrayList<>(permIds);
         if (!all.isEmpty()) {
-            int affected = softDeleteBatch(tenantId, all, LocalDateTime.now());
+            int affected = softDeleteBatch(tenantId, all, effectiveDeletedAt);
             if (affected != all.size()) {
                 // 盘点与软删之间行被改动：并发冲突而非参数问题，整体回滚
                 throw new BizException(AccessErrorCode.PERMISSION_NOT_FOUND.getCode(),

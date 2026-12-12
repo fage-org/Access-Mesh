@@ -2,18 +2,12 @@ package cn.ac.fage.accessmesh.access.projection;
 
 import cn.ac.fage.accessmesh.access.engine.core.SubjectDomainService;
 import cn.ac.fage.accessmesh.access.grant.service.domain.AutoGrantMaterializationDomainService;
-import cn.ac.fage.accessmesh.access.grant.service.domain.RoleResourcePermissionDomainService;
 import cn.ac.fage.accessmesh.access.infrastructure.PermissionChangeContext;
-import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
-import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
-import cn.ac.fage.accessmesh.access.resource.entity.ResourceApiMapping;
-import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService;
+import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
-import cn.ac.fage.accessmesh.common.exception.BizException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -24,7 +18,9 @@ import java.util.stream.Collectors;
  * 经同步通道删除的外部角色的 ROLE 投影行（T-ACCESS-171）。
  * <p>
  * 投影行、绑定行与授权行的写入复用各能力的既有领域入口；本类只负责把删除入口上分散的
- * 「删投影行 + 回收授权 + 登记失效」收敛为同一事务内的固定顺序。
+ * 「回收足迹 + 软删投影行 + 登记失效」收敛为同一事务内的固定顺序。目标侧足迹（指向投影行的
+ * API 映射行、授权行及其 depend_on 子权限）经统一资源删除入口的共享方法回收（T-ACCESS-178），
+ * 本类不自行编排。
  * </p>
  */
 @Service
@@ -33,19 +29,16 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
     private final LocalProjectionDomainService localProjectionDomainService;
     private final SubjectDomainService subjectDomainService;
     private final AutoGrantMaterializationDomainService autoGrantMaterializationDomainService;
-    private final RoleResourcePermissionDomainService roleResourcePermissionDomainService;
-    private final ResourceApiMappingDomainService apiMappingDomainService;
+    private final ResourceDeletionDomainService resourceDeletionDomainService;
 
     public ProjectionCleanupDomainServiceImpl(LocalProjectionDomainService localProjectionDomainService,
                                               SubjectDomainService subjectDomainService,
                                               AutoGrantMaterializationDomainService autoGrantMaterializationDomainService,
-                                              RoleResourcePermissionDomainService roleResourcePermissionDomainService,
-                                              ResourceApiMappingDomainService apiMappingDomainService) {
+                                              ResourceDeletionDomainService resourceDeletionDomainService) {
         this.localProjectionDomainService = localProjectionDomainService;
         this.subjectDomainService = subjectDomainService;
         this.autoGrantMaterializationDomainService = autoGrantMaterializationDomainService;
-        this.roleResourcePermissionDomainService = roleResourcePermissionDomainService;
-        this.apiMappingDomainService = apiMappingDomainService;
+        this.resourceDeletionDomainService = resourceDeletionDomainService;
     }
 
     @Override
@@ -53,7 +46,7 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
         if (sysUserIds == null || sysUserIds.isEmpty()) {
             return;
         }
-        recycleUserTargetGrants(tenantId, sysUserIds);
+        recycleUserProjectionFootprint(tenantId, sysUserIds);
         localProjectionDomainService.batchDeleteAdminUsers(tenantId, sysUserIds);
     }
 
@@ -62,7 +55,7 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
         if (subjectUserIds == null || subjectUserIds.isEmpty()) {
             return;
         }
-        recycleUserTargetGrants(tenantId, subjectUserIds);
+        recycleUserProjectionFootprint(tenantId, subjectUserIds);
         localProjectionDomainService.softDeleteUserResources(tenantId, subjectUserIds);
     }
 
@@ -79,7 +72,7 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
             // 永久纳入、20069 守卫被死角色引用锁死（T-PERM-072 拍板 A）
             autoGrantMaterializationDomainService.recycleRoleGrants(tenantId, Set.of(roleId));
         }
-        recycleTargetGrants(tenantId, resourceIds);
+        recycleProjectionFootprint(tenantId, resourceIds);
         localProjectionDomainService.deleteAdminOrg(tenantId, sysOrgId, orgType);
         if (roleId != null) {
             PermissionChangeContext.markRoles(tenantId, roleId);
@@ -98,49 +91,34 @@ public class ProjectionCleanupDomainServiceImpl implements ProjectionCleanupDoma
             tenantId, ResourceTypeCode.ROLE, codes(roleIds));
         subjectDomainService.softDeleteUserRolesByTargetRoleIds(tenantId, roleIds, LocalDateTime.now());
         autoGrantMaterializationDomainService.recycleRoleGrants(tenantId, roleIds);
-        recycleTargetGrants(tenantId, resourceIds);
+        recycleProjectionFootprint(tenantId, resourceIds);
         localProjectionDomainService.softDeleteRoleResources(tenantId, roleIds);
         PermissionChangeContext.markUsers(tenantId, affectedUserIds);
         PermissionChangeContext.markRoleSnapshots(tenantId, roleIds);
     }
 
     /**
-     * USER 投影行的目标侧授权级联：投影行 code 为主体 ID（本地用户 sys_user.id 与外部主体
+     * USER 投影行的目标侧足迹级联：投影行 code 为主体 ID（本地用户 sys_user.id 与外部主体
      * abstract_user.id 同值），授权行以 resource_entity.id 定位，须在投影行软删前取 id。
      */
-    private void recycleUserTargetGrants(Long tenantId, Set<Long> subjectUserIds) {
-        recycleTargetGrants(tenantId, localProjectionDomainService.findProjectionResourceIds(
+    private void recycleUserProjectionFootprint(Long tenantId, Set<Long> subjectUserIds) {
+        recycleProjectionFootprint(tenantId, localProjectionDomainService.findProjectionResourceIds(
             tenantId, ResourceTypeCode.USER, codes(subjectUserIds)));
     }
 
     /**
-     * 目标侧授权级联：软删指向投影资源行的授权行及其 depend_on 子权限（子权限可能跨资源类型，
-     * 按 depend_on 展开），并登记受影响角色与服务。
+     * 目标侧足迹级联：经统一资源删除入口的共享方法回收投影资源行的足迹——软删指向它的 API 映射行
+     * （所属服务的准入快照配置代次同事务递增）、回收授权行及其 depend_on 子权限（子权限可能跨资源类型，
+     * 按 depend_on 展开），并把盘点到的受影响角色与服务登记失效。先于投影行软删调用。
      */
-    private void recycleTargetGrants(Long tenantId, List<Long> resourceIds) {
+    private void recycleProjectionFootprint(Long tenantId, List<Long> resourceIds) {
         if (resourceIds.isEmpty()) {
             return;
         }
-        // 失效广播范围：投影行 → API 映射的服务编码，并随投影资源行一并软删映射行（与资源删除入口同口径）
-        List<ResourceApiMapping> deadMappings = new ArrayList<>();
-        Set<String> affectedServiceCodes = new LinkedHashSet<>();
-        SqlBatches.forEach(resourceIds, batch -> {
-            List<ResourceApiMapping> batchMappings =
-                apiMappingDomainService.selectByResourceEntityIds(tenantId, new LinkedHashSet<>(batch));
-            deadMappings.addAll(batchMappings);
-            batchMappings.stream()
-                .map(ResourceApiMapping::getServiceCode)
-                .filter(code -> code != null && !code.isBlank())
-                .forEach(affectedServiceCodes::add);
-        });
-        if (!deadMappings.isEmpty()) {
-            apiMappingDomainService.softDeleteWithResources(tenantId, deadMappings, LocalDateTime.now());
-        }
-        // 授权行的盘点、回收、版本递增与行数守卫由授权事实门面一次完成——与资源删除入口同一实现
-        RoleResourcePermissionDomainService.GrantRecycleResult recycled =
-            roleResourcePermissionDomainService.recycleGrantsOnResources(tenantId, resourceIds);
-        PermissionChangeContext.markRoles(tenantId, recycled.holderRoleIds());
-        PermissionChangeContext.markServiceCodes(tenantId, affectedServiceCodes);
+        ResourceDeletionDomainService.FootprintRecycleResult footprint = resourceDeletionDomainService
+            .recycleResourceFootprint(tenantId, resourceIds, LocalDateTime.now());
+        PermissionChangeContext.markRoles(tenantId, footprint.roleIds());
+        PermissionChangeContext.markServiceCodes(tenantId, footprint.serviceCodes());
     }
 
     private static Set<String> codes(Set<Long> ids) {

@@ -9,8 +9,8 @@ import java.util.Set;
 /**
  * 资源 API 映射事实领域服务（Q-009 收敛产物，T-ACCESS-045）。
  * <p>
- * 承接他能力包（type 删除级联盘点 serviceCodes）对 {@code resource_api_mapping} 的读取，以及统一资源
- * 删除入口对已删资源映射行的软删。
+ * 承接他能力包（type 能力包的操作删除引用守卫与覆盖变更失效盘点）对 {@code resource_api_mapping}
+ * 的读取，以及统一资源删除入口的足迹回收对待删资源映射行的盘点与软删。
  * 硬契约：仅依赖本包 mapper（Spring 无环）；无缓存直读；不声明独立事务（REQUIRED 跟随调用方）。
  * </p>
  */
@@ -23,7 +23,7 @@ public interface ResourceApiMappingDomainService {
     Set<String> selectServiceCodesByRequiredOperationTypes(Long tenantId, Set<Integer> resourceTypes);
 
     /**
-     * 按资源实体 ID 集合查询 API 映射行（删除级联登记 markServiceCodes 消费）。
+     * 按资源实体 ID 集合查询 API 映射行（统一资源删除入口的足迹回收盘点消费）。
      *
      * @param tenantId         租户ID
      * @param resourceEntityIds 资源实体ID集合
@@ -32,10 +32,15 @@ public interface ResourceApiMappingDomainService {
     List<ResourceApiMapping> selectByResourceEntityIds(Long tenantId, Set<Long> resourceEntityIds);
 
     /**
-     * 软删随资源行一并失效的映射行（统一资源删除入口消费）。资源行已删，其路由不再注册；映射行软删与
-     * 路由集变化对应的准入快照配置代次递增在这里一并完成（T-ACCESS-059：映射写路径一律递增，准入快照
-     * 构建以构建前后代次比对自保），调用方无需各自补递增。入参为调用方在首个写入之前盘点到的有效映射行。
-     *
+     * 软删随资源行一并失效的映射行。映射行留着，被删资源的路由就仍是注册状态，所以调用方在资源行软删
+     * 之前调用本方法；映射行软删与路由集变化对应的准入快照配置代次递增在这里一并完成（T-ACCESS-059：
+     * 映射写路径一律递增，准入快照构建以构建前后代次比对自保），调用方无需各自补递增。入参为盘点到的
+     * 有效映射行。
+     * <p>
+     * 生产调用方只有统一资源删除入口的共享方法 {@code ResourceDeletionDomainService.recycleResourceFootprint}
+     * （资源删除、投影清理与类型删除三条路径经它共用；T-ACCESS-178，调用方锁定见架构测试
+     * {@code ResourceFootprintRecycleBoundaryTest}）。
+     * </p>
      * @param tenantId   租户ID
      * @param mappings   待软删的有效映射行（按行 id 软删，服务编码取自行上）
      * @param deletedAt  删除时间

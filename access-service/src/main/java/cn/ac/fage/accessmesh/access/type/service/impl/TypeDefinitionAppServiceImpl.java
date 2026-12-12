@@ -16,13 +16,12 @@ import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.JsonValidationUtils;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorContext;
 import cn.ac.fage.accessmesh.access.infrastructure.util.OperatorUtil;
-import cn.ac.fage.accessmesh.access.infrastructure.util.SqlBatches;
 import cn.ac.fage.accessmesh.access.infrastructure.util.StringUtils;
 import cn.ac.fage.accessmesh.access.projection.LocalProjectionDomainService;
-import cn.ac.fage.accessmesh.access.resource.entity.ResourceApiMapping;
 import cn.ac.fage.accessmesh.access.resource.service.domain.DependencyCompilationDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceApiMappingDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceAssociationDomainService;
+import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceDeletionDomainService;
 import cn.ac.fage.accessmesh.access.resource.service.domain.ResourceEntityDomainService;
 import cn.ac.fage.accessmesh.access.role.entity.AbstractRole;
 import cn.ac.fage.accessmesh.access.type.dto.req.TypeCreateReq;
@@ -89,6 +88,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
     private final CacheService cacheService;
     private final GrantOriginDomainService grantOriginDomainService;
     private final OperationImplicationDomainService operationImplicationDomainService;
+    private final ResourceDeletionDomainService resourceDeletionDomainService;
 
     public TypeDefinitionAppServiceImpl(TypeDefinitionMapper typeDefinitionMapper,
                                         OperationPermissionMapper operationPermissionMapper,
@@ -108,7 +108,8 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
                                         OperationImplicationDomainService operationImplicationDomainService,
                                         DependencyCompilationDomainService compilation,
                                         AutoGrantMaterializationDomainService autoGrantMaterializationDomainService,
-                                        ResourceAssociationDomainService associations) {
+                                        ResourceAssociationDomainService associations,
+                                        ResourceDeletionDomainService resourceDeletionDomainService) {
         this.associations = associations;
         this.compilation = compilation;
         this.typeDefinitionMapper = typeDefinitionMapper;
@@ -128,6 +129,7 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
         this.cacheService = cacheService;
         this.grantOriginDomainService = grantOriginDomainService;
         this.operationImplicationDomainService = operationImplicationDomainService;
+        this.resourceDeletionDomainService = resourceDeletionDomainService;
     }
 
     @Override
@@ -594,10 +596,10 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
         if (containsRoleType) {
             treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.ABSTRACT_ROLE);
         }
-        // RESOURCE_ENTITY 对全部类型键统一持有（T-ACCESS-171）：类型删除的 TYPE_DEFINITION 投影级联会经授权
-        // 事实门面软删授权行并递增角色授权版本，隶属该锁域——此前只有含 resource_type 的批删取这把锁，
-        // 纯 user_type/role_type 删除不取，与授权写入口（apply-grant-plan）不互斥。含 role_type 时保持
-        // ABSTRACT_ROLE → RESOURCE_ENTITY 的全序；取锁后重读
+        // RESOURCE_ENTITY 对全部类型键统一持有（T-ACCESS-171）：类型删除的 TYPE_DEFINITION 投影级联会经统一
+        // 资源删除入口的共享方法软删授权行并递增角色授权版本，隶属该锁域——此前只有含 resource_type 的批删取
+        // 这把锁，纯 user_type/role_type 删除不取，与授权写入口（apply-grant-plan）不互斥。含 role_type 时
+        // 保持 ABSTRACT_ROLE → RESOURCE_ENTITY 的全序；取锁后重读
         treeWriteLockSupport.lockTreeWrites(tenantId, TreeWriteLockSupport.TreeLockTarget.RESOURCE_ENTITY);
         entities = typeDefinitionMapper.selectValidByIds(tenantId, validInputIds);
         if (entities.isEmpty()) {
@@ -646,19 +648,6 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             .collect(Collectors.toCollection(LinkedHashSet::new));
         List<Long> projectionIds = localProjectionDomainService.findTypeDefinitionResourceIds(tenantId, deletableKeys);
 
-        List<ResourceApiMapping> deadProjectionMappings = List.of();
-        if (!projectionIds.isEmpty()) {
-            deadProjectionMappings = apiMappingDomainService.selectByResourceEntityIds(
-                tenantId, new HashSet<>(projectionIds));
-            Set<String> affectedServiceCodes = deadProjectionMappings.stream()
-                .map(ResourceApiMapping::getServiceCode)
-                .filter(code -> code != null && !code.isBlank())
-                .collect(Collectors.toSet());
-            if (!affectedServiceCodes.isEmpty()) {
-                PermissionChangeContext.markServiceCodes(tenantId, affectedServiceCodes);
-            }
-        }
-
         LocalDateTime now = LocalDateTime.now();
         typeDefinitionMapper.softDeleteBatch(tenantId, new ArrayList<>(validIds), now);
         if (!deletableResourceTypeIds.isEmpty()) {
@@ -666,16 +655,13 @@ public class TypeDefinitionAppServiceImpl implements TypeDefinitionAppService {
             bizDomainResourceTypeDomainService.deleteByResourceTypeIds(tenantId, deletableResourceTypeIds);
         }
         if (!projectionIds.isEmpty()) {
-            if (!deadProjectionMappings.isEmpty()) {
-                apiMappingDomainService.softDeleteWithResources(tenantId, deadProjectionMappings, now);
-            }
+            // TYPE_DEFINITION 投影行的足迹（API 映射行 → 授权行与 depend_on 子权限）经统一资源删除入口的
+            // 共享方法回收，先于投影行软删：映射行随行软删与所属服务准入快照配置代次递增都在其中（T-ACCESS-178）
+            ResourceDeletionDomainService.FootprintRecycleResult footprint = resourceDeletionDomainService
+                .recycleResourceFootprint(tenantId, projectionIds, now);
+            PermissionChangeContext.markRoles(tenantId, footprint.roleIds());
+            PermissionChangeContext.markServiceCodes(tenantId, footprint.serviceCodes());
             resourceEntityDomainService.softDeleteBatch(tenantId, projectionIds, now);
-            // 复用授权事实门面统一回收投影行授权：含 depend_on 子权限展开、受影响角色与行数守卫
-            Set<Long> projectionGrantRoleIds = roleResourcePermissionDomainService
-                .recycleGrantsOnResources(tenantId, projectionIds).holderRoleIds();
-            if (!projectionGrantRoleIds.isEmpty()) {
-                PermissionChangeContext.markRoles(tenantId, projectionGrantRoleIds);
-            }
         }
         if (!deletableResourceTypes.isEmpty()) {
             List<Long> operationIds = operationPermissionMapper
