@@ -35,7 +35,7 @@ last_updated: 2026-12-11
 
 ## 非目标
 
-- 本计划已完成阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）并拆出阶段二（`T-ACCESS-169` ~ `T-ACCESS-179`），阶段三至阶段五任务卡按阶段推进时拆出并回填至 `tasks:[]`。
+- 本计划已完成阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）与阶段二（`T-ACCESS-169` ~ `T-ACCESS-179`），阶段三至阶段五任务卡按阶段推进时拆出并回填至 `tasks:[]`。
 - 不建设多租户时区体系，不拆分新微服务，不引入外部消息队列，全库不使用物理外键。
 - 不承担历史生产库在线迁移兼容（项目尚未上线；首个正式版本发布前允许重写 Flyway `V1`，暂不建设老租户增量升级版本链）。
 - 不预先建设轻量同步协议、L2 缓存抖动/single-flight、新租约表或无审计承载期的 `AUDIT_ONLY` 空扩展点。
@@ -118,7 +118,7 @@ last_updated: 2026-12-11
 
 ## 任务清单
 
-唯一权威任务清单与状态见[任务看板](../tasks/README.md)。阶段一（6 卡）已完成，阶段二（里程碑 2A/2B/2C 及联合验收）已拆出并登记；阶段三至阶段五按阶段准入拆卡回填。
+唯一权威任务清单与状态见[任务看板](../tasks/README.md)。阶段一（6 卡）与阶段二（里程碑 2A/2B/2C、联合验收与删除路径回收序列合并）已全部完成；阶段三至阶段五按阶段准入拆卡回填。
 
 | ID | 标题 | 状态 | 直接依赖 |
 |---|---|---|---|
@@ -137,7 +137,7 @@ last_updated: 2026-12-11
 | [T-ACCESS-175](../tasks/T-ACCESS-175.md) | Google CEL 共享运行时、授权行内联条件与互斥规则即时失效（2C-1） | ✅ | T-ACCESS-174 |
 | [T-ACCESS-176](../tasks/T-ACCESS-176.md) | Gateway CEL 求值与快照显式条件身份协议及前端 CEL 编辑器（2C-2，含 2C 端到端回归） | ✅ | T-ACCESS-175 |
 | [T-ACCESS-177](../tasks/T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ✅ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176、T-ACCESS-179 |
-| [T-ACCESS-178](../tasks/T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ⚙️ | T-ACCESS-171、T-ACCESS-177 |
+| [T-ACCESS-178](../tasks/T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ✅ | T-ACCESS-171、T-ACCESS-177 |
 | [T-ACCESS-179](../tasks/T-ACCESS-179.md) | CEL 条件规范化同构校验接受同运算符右侧分组（Q-103） | ✅ | T-ACCESS-175 |
 
 ## 归档条件
@@ -148,5 +148,5 @@ last_updated: 2026-12-11
 
 ## 当前进度
 
-- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169`、`T-ACCESS-170`、`T-ACCESS-171`、`T-ACCESS-172`、`T-ACCESS-173`、`T-ACCESS-174`、`T-ACCESS-175`、`T-ACCESS-176`、`T-ACCESS-177`、`T-ACCESS-179` 已完成并验收通过）。
-- **下一步**：推进 [T-ACCESS-178](../tasks/T-ACCESS-178.md)（删除路径回收序列合并，依赖的 `T-ACCESS-171` 与 `T-ACCESS-177` 已完成）。该卡承接阶段二的最终全量回归与准出条件，其 `done` 即解锁阶段三拆卡与启动。
+- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169` ~ `T-ACCESS-179` 已完成并验收通过，阶段二达成准出条件）。
+- **下一步**：阶段三（安全协议标准化、网关两层快照与 SDK 解耦）拆卡与启动——按「准入条件」核对受影响权威文档与架构测试，拆出原子任务卡、建立 `depends_on` 依赖链并回填至 `tasks:[]`。

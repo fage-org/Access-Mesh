@@ -13,7 +13,7 @@ origin: project
 metadata:
   project: AccessMesh
   module: access-service
-  version: "8.0.1"
+  version: "8.1.0"
 ---
 
 # 权限面（engine + 权限事实能力包）编码规范
@@ -271,9 +271,9 @@ cacheService.evict(AccessCacheCatalog.ROLE_PERM_SNAPSHOT, tenantId, roleId);
 
 **MUST** 授权行（`role_resource_permission`）的写入只出现在与授权版本联动的三类之内，新增改权路径复用这三类、不新增直写方（架构测试 `GrantRowWriteBoundaryTest` 双向锁定）：
 
-- 新增、更新手动授权行经授权计划（`PermissionGrantPlanDomainService`）；删除既有授权行一律经授权事实门面 `RoleResourcePermissionDomainService`（`softDeleteBatch`，软删前盘点归属角色并同事务递增其 `role_grant_version`；回收指向某些资源行的授权行及其子权限用 `recycleGrantsOnResources`，资源删除与投影实体删除共用这一处实现）；AUTO_DEP 行只经自动授权物化 `AutoGrantMaterializationDomainService.recompute` 增删。新增直写方而不接入版本递增，授权页会按旧版本静默覆写他人已提交的授权变更（T-ACCESS-171，[重构方案 §6.1](../../docs/design/iam-architecture-refactoring-design.md#s6-1-grant-version)）。
+- 新增、更新手动授权行经授权计划（`PermissionGrantPlanDomainService`）；删除既有授权行一律经授权事实门面 `RoleResourcePermissionDomainService`（`softDeleteBatch`，软删前盘点归属角色并同事务递增其 `role_grant_version`；回收指向某些资源行的授权行及其子权限用 `recycleGrantsOnResources`——该入口只经下一条的共享方法调用）；AUTO_DEP 行只经自动授权物化 `AutoGrantMaterializationDomainService.recompute` 增删。新增直写方而不接入版本递增，授权页会按旧版本静默覆写他人已提交的授权变更（T-ACCESS-171，[重构方案 §6.1](../../docs/design/iam-architecture-refactoring-design.md#s6-1-grant-version)）。
 - 授权版本隶属 `RESOURCE_ENTITY` 锁域：条件递增与批量递增都在调用方已持该锁的事务内完成（含类型删除的 TYPE_DEFINITION 投影级联——`deleteTypesByIds` 对全部类型键取该锁），任何持该锁的入口不得更新 `abstract_role` 行。
-- 资源行软删只经 `ResourceDeletionDomainService`（授权行、关系行、依赖收缩与 AUTO_DEP 重算随行生效，`ResourceSoftDeleteBoundaryTest` 锁定）；USER/ORG/ROLE 投影实体删除只经 `ProjectionCleanupDomainService`。两个入口内部的读取与盘点都在调用方所持的锁内完成、盘点先于首个写入（同步通道在待删集确定后才取 `RESOURCE_ENTITY` 锁；[重构方案 §4.1](../../docs/design/iam-architecture-refactoring-design.md#module-3-subject-org-role) 与 §5.1）。
+- 资源行软删只经 `ResourceDeletionDomainService`（授权行、关系行、依赖收缩与 AUTO_DEP 重算随行生效，`ResourceSoftDeleteBoundaryTest` 锁定）；USER/ORG/ROLE 投影实体删除只经 `ProjectionCleanupDomainService`。资源行足迹回收——指向资源行的 API 映射行软删、授权行及 `depend_on` 子权限回收——只经 `ResourceDeletionDomainService.recycleResourceFootprint`，资源删除、投影清理与类型删除的 TYPE_DEFINITION 投影级联共用；业务代码不得直接调用 `ResourceApiMappingDomainService.softDeleteWithResources` 与 `RoleResourcePermissionDomainService.recycleGrantsOnResources`（`ResourceFootprintRecycleBoundaryTest` 逐入口双向锁定）。共享方法不取锁、不登记失效：调用方在已持 `RESOURCE_ENTITY` 锁的事务内、资源行软删之前调用，并把返回的受影响角色与服务编码并入自己的 `PermissionChangeContext` 登记。两个入口内部的读取与盘点都在调用方所持的锁内完成、各入口的盘点先于其自身的写入（同步通道在待删集确定后才取 `RESOURCE_ENTITY` 锁；[重构方案 §4.1](../../docs/design/iam-architecture-refactoring-design.md#module-3-subject-org-role) 与 §5.1）。
 
 ## 6. 批量实体加载
 

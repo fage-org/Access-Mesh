@@ -3,7 +3,7 @@ doc_type: design
 title: 公共 Redis 事务锁与后端并发接入规范
 status: adopted
 domain: common
-last_reviewed: 2026-12-08（T-ACCESS-172：操作删除、蕴含边 add/remove 纳入 RESOURCE_ENTITY 锁内直查数据库口径，OperationImplicationMapper 读语句加 flushCache="true"）；此前 2026-12-08（T-ACCESS-171：明示例外扩到外部角色同步的删除清理；类型定义删除对全部类型键取 RESOURCE_ENTITY 锁）；此前 2026-12-07（T-ACCESS-171：登记统一资源删除入口的取锁位置，与外部主体同步删除清理「锁先于首次读取」的明示例外）；此前 2026-12-07（T-ACCESS-170：SYS_MENU 退出联合锁序；deleteRoles 的 RESOURCE_ENTITY 锁先于一切 resource_entity 写；用户删除两条路径的取锁要求）；此前 2026-12-06
+last_reviewed: 2026-12-12（T-ACCESS-178：「接入与验收」统一资源删除入口一段的盘点口径收窄——波及集与映射行/服务编码的盘点先于首个写入，授权行盘点在门面内先于授权行软删）；此前 2026-12-08（T-ACCESS-172：操作删除、蕴含边 add/remove 纳入 RESOURCE_ENTITY 锁内直查数据库口径，OperationImplicationMapper 读语句加 flushCache="true"）；此前 2026-12-08（T-ACCESS-171：明示例外扩到外部角色同步的删除清理；类型定义删除对全部类型键取 RESOURCE_ENTITY 锁）；此前 2026-12-07（T-ACCESS-171：登记统一资源删除入口的取锁位置，与外部主体同步删除清理「锁先于首次读取」的明示例外）；此前 2026-12-07（T-ACCESS-170：SYS_MENU 退出联合锁序；deleteRoles 的 RESOURCE_ENTITY 锁先于一切 resource_entity 写；用户删除两条路径的取锁要求）；此前 2026-12-06
 ---
 
 # 公共 Redis 事务锁与后端并发接入规范
@@ -80,7 +80,7 @@ public static boolean tryLock(RedissonClient client, String key);
 
 资源关系写生命周期（T-ACCESS-146）复用 RESOURCE_ENTITY 边界：资源 single/FULL、类型用途变更与删除、归属/引用应用、删除集合扩展与关系回收均在同一事务持锁；不新增锁键或另一套释放机制。关系批量读取与类型/实体锁内读取显式避开 MyBatis 会话旧值。`ResourceAssociationDomainPgIT` 使用真实提交闸门覆盖竞争绑定、未提交字段发布与主资源删除、未提交引用与类型用途修改；授权提交和失效消费由 T-ACCESS-148 接入同一边界。
 
-统一资源删除入口（`ResourceDeletionDomainService`，T-ACCESS-171）复用 RESOURCE_ENTITY 边界：管理面删除、资源 single `DELETE`、FULL 缺失差异校准、接口同步与服务删除的孤立资源清理都在入口内最先取锁，先于波及集展开的首次读取；服务删除的依赖足迹清理同样先取锁再读编译边。波及集与失效范围的盘点全部先于首个写入，授权行只经授权事实门面软删并同事务递增授权版本；调用方已持同一把可重入锁时，入口内重取不改变锁序。
+统一资源删除入口（`ResourceDeletionDomainService`，T-ACCESS-171）复用 RESOURCE_ENTITY 边界：管理面删除、资源 single `DELETE`、FULL 缺失差异校准、接口同步与服务删除的孤立资源清理都在入口内最先取锁，先于波及集展开的首次读取；服务删除的依赖足迹清理同样先取锁再读编译边。波及集与映射行/服务编码的盘点先于首个写入，授权行盘点在门面内先于授权行软删，授权行只经授权事实门面软删并同事务递增授权版本；调用方已持同一把可重入锁时，入口内重取不改变锁序。
 
 现有公共实现与树写/重置门面迁移已完成，真实 Redis 中断迟到成功、事务提交/回滚、重入和身份键隔离证据保持。新增接入须覆盖相互竞争入口是否共用锁、锁是否持续到真实提交/回滚、锁内读取是否新鲜，以及所选竞争模式和适用异常路径；公共机制已有的证据优先复用，不为每个调用方重复整套底层测试。修复并发缺陷的新增用例必须在旧实现下稳定失败；使用闩锁/提交闸门安排交错，不依靠裸 sleep。等待式接入另须覆盖等待耗尽路径：持锁方以闩锁停在事务内，等待方用短等待上限（100~300ms）取同一把锁，断言抛 `LockBusyException`、持有者的锁未被释放、持有者事务结束后锁恢复可取（先例 `TreeCycleHardeningPgIT`）。数据库行为使用既有 ItInfra，单元模拟不能代替持久化结果。
 

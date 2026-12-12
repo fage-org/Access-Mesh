@@ -22,7 +22,7 @@
 
 ## 当前待办入口
 
-当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一全部 6 张原子任务卡（`T-ACCESS-163` ~ `T-ACCESS-168`）已完成并验收通过；阶段二 [T-ACCESS-169](T-ACCESS-169.md)、[T-ACCESS-170](T-ACCESS-170.md)、[T-ACCESS-171](T-ACCESS-171.md)、[T-ACCESS-172](T-ACCESS-172.md)、[T-ACCESS-173](T-ACCESS-173.md)、[T-ACCESS-174](T-ACCESS-174.md) 、[T-ACCESS-175](T-ACCESS-175.md)、[T-ACCESS-176](T-ACCESS-176.md)、[T-ACCESS-177](T-ACCESS-177.md) 与 [T-ACCESS-179](T-ACCESS-179.md) 已完成并验收通过。
+当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一全部 6 张原子任务卡（`T-ACCESS-163` ~ `T-ACCESS-168`）已完成并验收通过；阶段二 [T-ACCESS-169](T-ACCESS-169.md)、[T-ACCESS-170](T-ACCESS-170.md)、[T-ACCESS-171](T-ACCESS-171.md)、[T-ACCESS-172](T-ACCESS-172.md)、[T-ACCESS-173](T-ACCESS-173.md)、[T-ACCESS-174](T-ACCESS-174.md) 、[T-ACCESS-175](T-ACCESS-175.md)、[T-ACCESS-176](T-ACCESS-176.md)、[T-ACCESS-177](T-ACCESS-177.md)、[T-ACCESS-178](T-ACCESS-178.md) 与 [T-ACCESS-179](T-ACCESS-179.md) 已完成并验收通过，阶段二达成准出条件。
 
 2026-12-03 起暂停的三份既有计划（[架构边界修复与维护复杂度收敛](../archive/2026-12-04/architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](../archive/2026-12-04/example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](../archive/2026-12-04/personal-role-lifecycle-plan.md)）已于 2026-12-04 经用户确认取消剩余暂停卡并统一归档至[2026-12-04 归档批次](../archive/2026-12-04/README.md)（其中 `T-PERM-127` 纯锁等待/持锁耗时日志并入 `T-ACCESS-166`，`T-ACCESS-161` 过渡内存报表路由族清理并入重构计划阶段三）。
 
@@ -58,7 +58,7 @@
 | [T-ACCESS-175](T-ACCESS-175.md) | Google CEL 共享运行时、授权行内联条件与互斥规则即时失效（2C-1） | ✅ | T-ACCESS-174 |
 | [T-ACCESS-176](T-ACCESS-176.md) | Gateway CEL 求值与快照显式条件身份协议及前端 CEL 编辑器（2C-2，含 2C 端到端回归） | ✅ | T-ACCESS-175 |
 | [T-ACCESS-177](T-ACCESS-177.md) | 阶段二联合回归验收、零残留核查与权威基线回写 | ✅ | T-ACCESS-169、T-ACCESS-170、T-ACCESS-171、T-ACCESS-172、T-ACCESS-173、T-ACCESS-174、T-ACCESS-175、T-ACCESS-176、T-ACCESS-179 |
-| [T-ACCESS-178](T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ⚙️ | T-ACCESS-171、T-ACCESS-177 |
+| [T-ACCESS-178](T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ✅ | T-ACCESS-171、T-ACCESS-177 |
 | [T-ACCESS-179](T-ACCESS-179.md) | CEL 条件规范化同构校验接受同运算符右侧分组（Q-103） | ✅ | T-ACCESS-175 |
 
 ### 架构边界修复与维护复杂度收敛（已归档）
