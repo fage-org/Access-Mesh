@@ -19,7 +19,7 @@ acceptance:
 design_writeback:
   required: true
   status: done
-last_updated: 2026-12-11
+last_updated: 2026-12-12
 ---
 
 ## 背景
@@ -69,9 +69,9 @@ last_updated: 2026-12-11
   - T-ACCESS-176 批次里的 `InterfaceAdmissionSnapshotProjectionTest.should_mergeInlineCandidatesByExpressionHash_withinRequirementAndCandidateKind` 断言依赖 `Map.of` 的遍历顺序（每次 JVM 启动都可能不同），改为只比较归并结果的集合；归并行为本身不变。
 - **文档回写**：[重构方案](../design/iam-architecture-refactoring-design.md#s7-1-cel) §7（落地状态与规范化规则）、[契约总册](../design/access-service-api-contract.md#contract-section-15-1) §15.1、`CHANGELOG.md`（Fixed）、[T-ACCESS-176](T-ACCESS-176.md) 遗留条目、[待解决问题清单](../pending-problems.md)（Q-103 收敛进索引）、看板与计划卡。技能与规则里没有描述同构判定的条文，未改。
 
-回归证据（2026-12-10 至 2026-12-11，基线 `3c4350ade` 加未提交工作区）：
+回归证据（2026-12-10 至 2026-12-12，基线 `3c4350ade` 加未提交工作区）：
 
 - **红跑**：先落用例、后落实现。旧实现下 `CelConditionRuntimeCompileTest` 为 `Tests run: 20, Errors: 2`（`sameOperatorGroupingIsSameExpressionAsFlatChain`、`sameOperatorGroupingEvaluatesAsWritten`，报「规范化后的表达式与原表达式不一致」；`isomorphismGuardStillRejectsStructuralDrift` 通过），`ConditionAppServiceImplTest` 为 `Tests run: 33, Failures: 1, Errors: 1`（`shouldPersistFlatChain_whenSameOperatorGroupedOnTheRight`、`shouldAcceptSameOperatorRightGrouping_andReturnFlatText`）。落实现后两类分别为 20 项与 33 项全绿。
 - **形态探针**（一次性探针，直接调 `CelConditionRuntime.compile`，56 种写法）：改动前 51 种通过、4 种被 `NOT_NORMALIZABLE` 拒绝，另有 1 种是探针自身的笔误、按无效表达式拒绝；改动后 54 种通过（最终实现上复跑，输出逐行相同），通过者的规范化文本逐条不变且再次编译幂等，被拒的只剩双重否定 `!(!(request.hour >= 9)) && request.dayOfWeek in [1, 2]`。
-- **回归**：本卡最初的实现（文本编码的结构指纹）上，`mvn clean install -DskipTests` 后 `mvn test -T 1C -Dtest.useLocalInfra=true`（收口形态：含 e2e 与 heavy，不带跳过开关）BUILD SUCCESS：3453 项 0 失败 0 错误 0 跳过（耗时 12 分 57 秒）——access-service 2718、common 143、gateway 202、example-service 176、e2e 42、perm-sdk 167（perm-common 118、registration starter 19、client starter 30）、sdk-host-probe 5；heavy 组与四条跨服务 E2E 全部执行，运行前后工作区内容未变。改为直接递归比较后的最终工作区另跑过一次（2026-12-11 00:20 至 00:25）：2705 项 0 失败 0 错误 0 跳过——access-service 2100、common 143、gateway 202、example-service 91、e2e 12（`ExampleProtectedApiE2EIT`）、perm-sdk 152（perm-common 103、registration starter 19、client starter 30）、sdk-host-probe 5。heavy 组（`InterfaceAdmissionHeavyPgIT`、`ResourcePublicationHeavyPgIT`）、`DualInstanceContainerTest` 与其余三条跨服务 E2E（`BasicRoleGrantVerticalSliceE2EIT`、`ExampleBusinessFinalCheckE2EIT`、`E2eProcessSupportTest`）没有在这次执行，最终工作区上的完整全量尚未重跑。计数取自 surefire XML 的 `testcase` 条目。
+- **回归**：本卡最初的实现（文本编码的结构指纹）上，`mvn clean install -DskipTests` 后 `mvn test -T 1C -Dtest.useLocalInfra=true`（收口形态：含 e2e 与 heavy，不带跳过开关）BUILD SUCCESS：3453 项 0 失败 0 错误 0 跳过（耗时 12 分 57 秒）——access-service 2718、common 143、gateway 202、example-service 176、e2e 42、perm-sdk 167（perm-common 118、registration starter 19、client starter 30）、sdk-host-probe 5；heavy 组与四条跨服务 E2E 全部执行，运行前后工作区内容未变。改为直接递归比较后的最终工作区另跑过一次（2026-12-11 00:20 至 00:25）：2705 项 0 失败 0 错误 0 跳过——access-service 2100、common 143、gateway 202、example-service 91、e2e 12（`ExampleProtectedApiE2EIT`）、perm-sdk 152（perm-common 103、registration starter 19、client starter 30）、sdk-host-probe 5。heavy 组（`InterfaceAdmissionHeavyPgIT`、`ResourcePublicationHeavyPgIT`）、`DualInstanceContainerTest` 与其余三条跨服务 E2E（`BasicRoleGrantVerticalSliceE2EIT`、`ExampleBusinessFinalCheckE2EIT`、`E2eProcessSupportTest`）没有在这次执行。最终代码随 [T-ACCESS-178](T-ACCESS-178.md) 的阶段二终验收在 2026-12-12 跑完整全量：`mvn test -T 1C -De2e.forkCount=1`（含 e2e 与 heavy，不带跳过开关）3447 项 0 失败 0 错误 0 跳过，上述 heavy 组、`DualInstanceContainerTest` 与跨服务 E2E 均实跑。计数取自 surefire XML 的 `testcase` 条目。
 - **未实测项**：没有在条件页与授权弹窗的真实页面上手写 `A && (B && C)` 做浏览器验证，依据是服务层单测（真实领域服务加真实运行时）与前端高级模式原样提交表达式、前端未改；跨服务 E2E 没有扩展同运算符分组形态，网关求值的是落库后的规范化文本（平铺形式），与改动前相同。

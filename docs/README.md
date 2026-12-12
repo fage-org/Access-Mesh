@@ -106,7 +106,7 @@ docs/
 
 ## 执行计划
 
-[AccessMesh 通用 IAM 架构重构分阶段计划](plans/iam-architecture-refactoring-plan.md)状态 active（2026-12-04 定稿，阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 已拆卡入板），配套[重构目标方案](design/iam-architecture-refactoring-design.md)（adopted）。
+[AccessMesh 通用 IAM 架构重构分阶段计划](plans/iam-architecture-refactoring-plan.md)状态 active（2026-12-04 定稿；阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169` ~ `T-ACCESS-179` 已完成并验收通过，阶段三至五待拆卡），配套[重构目标方案](design/iam-architecture-refactoring-design.md)（adopted）。
 
 原 2026-12-03 暂停的三份计划（[架构边界修复与维护复杂度收敛](archive/2026-12-04/architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](archive/2026-12-04/example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](archive/2026-12-04/personal-role-lifecycle-plan.md)）已于 2026-12-04 统一归档至[归档批次](archive/2026-12-04/README.md)；28 张已完成卡保持 `done` 历史交付事实，其余暂停卡已取消（其中 `T-PERM-127` 纯锁耗时日志并入 `T-ACCESS-166`，`T-ACCESS-161` 过渡路由族清理并入重构计划阶段三）。
 
