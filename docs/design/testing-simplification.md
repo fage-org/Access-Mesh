@@ -3,7 +3,7 @@ doc_type: design
 title: 测试证据精简与维护成本优化
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-05
+last_reviewed: 2026-12-13（T-ACCESS-180：§4 Java 表达行的测试 HMAC 表述改为测试用网关身份凭证签发）；此前 2026-12-05
 ---
 
 # 测试证据精简与维护成本优化
@@ -37,7 +37,7 @@ last_reviewed: 2026-12-05
 
 | 主题 | 当前处置与证据 |
 |---|---|
-| Java 表达/支持 | OAuth2 与退役路由同结构参数化；Gateway exchange、测试 HMAC 无状态复用；身份头、Bearer、请求、审计/烧码及核心断言留在消费者。QueryStages、TTL 时钟、响应线格式等独有信号保留。[071](../archive/2026-10-04/tasks/evidence/T-ACCESS-071/java-fixture-evidence.md) |
+| Java 表达/支持 | OAuth2 与退役路由同结构参数化；Gateway exchange、测试用网关身份凭证签发无状态复用；身份头、Bearer、请求、审计/烧码及核心断言留在消费者。QueryStages、TTL 时钟、响应线格式等独有信号保留。[071](../archive/2026-10-04/tasks/evidence/T-ACCESS-071/java-fixture-evidence.md) |
 | Schema | 原样 PG 接替 H2 的全部有效主张；负例按保存点恢复并断言 SQLSTATE/目标约束，合法准备不包入预期异常。删除 H2 schema 适配和有真实业务接替的连接烟测。[072](../archive/2026-10-04/tasks/evidence/T-ACCESS-072/schema-evidence.md) |
 | XML | 按 statement 和实际 MyBatis BoundSql 检查，真实 PG 补充租户/有效期/LEFT JOIN/空集合；生产 SQL 不变。[074](../archive/2026-10-04/tasks/evidence/T-ACCESS-074/query-mapper-evidence.md) |
 | E2E | 只复用进程机械操作，业务数据、拓扑、就绪探针、身份与生命周期独立；中断/失败就绪时清理未交回的子进程。[075](../archive/2026-10-04/tasks/evidence/T-ACCESS-075/e2e-evidence.md) |

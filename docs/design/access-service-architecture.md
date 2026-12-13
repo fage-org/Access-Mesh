@@ -4,7 +4,7 @@ title: access-service 目标架构与归并约束
 status: adopted
 domain: cross-service
 supersedes: docs/archive/2026-08-15/admin-permission-sync.md
-last_reviewed: 2026-12-11（T-ACCESS-178：投影软删级联统一入口的目标侧回收改经共享方法 `recycleResourceFootprint`）；此前 2026-12-11（T-ACCESS-177：§4.3 类型所有权声明改 managed_mode/sync_source_service 结构化列口径，§13.4 业务域分类条目改 biz_domain_resource_type 口径）；此前 2026-12-10（T-ACCESS-175：投影软删级联与同步解绑清理去内联条件回收，CONDITION 实例投影口径去 source=MANAGED 限定）；此前 2026-12-09（T-ACCESS-173：§3 引擎包说明与依赖边界、§7 查询观测摘要落点改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§13.3 bit 终值表标注为历史记录、覆盖关系改蕴含边口径；§14.4/§14.5 固定图与授权页门禁改「经蕴含边覆盖」）；此前 2026-12-08（T-ACCESS-171：同步通道删除外部主体与外部角色接入统一投影清理，调用方与取锁位置登记，同步入口失效登记口径订正）；此前 2026-12-07（T-ACCESS-170：外部主体删除接入统一投影清理与调用方取锁要求；菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
+last_reviewed: 2026-12-13（T-ACCESS-180：§6.1 拦截器表与配置段的身份头验签改为只持 Gateway 公钥的内部身份凭证验签，补验签配置键与匿名公开路径判定仍按原始 URI 的边界；有效期上限改为协议常量）；此前 2026-12-11（T-ACCESS-178：投影软删级联统一入口的目标侧回收改经共享方法 `recycleResourceFootprint`）；此前 2026-12-11（T-ACCESS-177：§4.3 类型所有权声明改 managed_mode/sync_source_service 结构化列口径，§13.4 业务域分类条目改 biz_domain_resource_type 口径）；此前 2026-12-10（T-ACCESS-175：投影软删级联与同步解绑清理去内联条件回收，CONDITION 实例投影口径去 source=MANAGED 限定）；此前 2026-12-09（T-ACCESS-173：§3 引擎包说明与依赖边界、§7 查询观测摘要落点改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§13.3 bit 终值表标注为历史记录、覆盖关系改蕴含边口径；§14.4/§14.5 固定图与授权页门禁改「经蕴含边覆盖」）；此前 2026-12-08（T-ACCESS-171：同步通道删除外部主体与外部角色接入统一投影清理，调用方与取锁位置登记，同步入口失效登记口径订正）；此前 2026-12-07（T-ACCESS-170：外部主体删除接入统一投影清理与调用方取锁要求；菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
 ---
 
 # access-service 目标架构与归并约束
@@ -217,7 +217,7 @@ T-ACCESS-148 的实现把目录适用性放入资源领域，将其交给现有�
 | order | 拦截器 | 覆盖 | 职责 |
 |---|---|---|---|
 | 1 | `ServiceAuthArbiter`（T-PERM-070 重构，前 InternalApiSecretInterceptor） | `/api/access/**`（豁免会话入口族） | 服务认证仲裁双策略：凭证头（X-Credential-Id/Secret）验证 → `SERVICE_PRINCIPAL` + M2M 白名单强制（白名单外 403 禁止降级）；无凭证头回落旧密钥（X-Internal-Secret）验证，通过写 `INTERNAL_AUTHENTICATED` attribute |
-| 2 | `HeaderSignatureInterceptor` | `/api/**`、`/internal/**` | X-User-Id 头恒需验签（内部凭证路径不再无条件信任用户头；凭证路径 SERVICE_PRINCIPAL 放行不采信用户头），通过写 `SIGNATURE_VERIFIED` attribute |
+| 2 | `HeaderSignatureInterceptor` | `/api/access/**`、`/internal/**` | X-User-Id 头恒需验签（内部凭证路径不再无条件信任用户头；凭证路径 SERVICE_PRINCIPAL 放行不采信用户头），通过写 `SIGNATURE_VERIFIED` attribute。验签只持 Gateway 公钥（Ed25519 内部身份凭证，签名域含本服务标识、HTTP 方法、规范化路径与客户端 IP，T-ACCESS-180；协议见 [Gateway 服务设计](services/gateway.md#gateway-identity-credential)） |
 | 3 | `RequestContextInterceptor` | `/**` | 唯一上下文绑定入口：安全策略矩阵决策 + MDC 注入 + afterCompletion 清理；/error ERROR dispatch 放行（防真实错误被 401 掩蔽） |
 
 操作者绑定规则（T-ACCESS-004 落地；T-ACCESS-013 扩展 OAuth2 JWT 资源服务器）：`operatorId` 只在 Sa-Token 会话、签名验证通过或 OAuth2 JWT 验签通过后绑定（JWT 来源：`OAuth2JwtSupport`（Nimbus JOSE + JWT） HS256 + loginType + 超时校验 + `oauth2:blacklist:<jti>` 撤销检查）；内部凭证单独不授予操作者身份（SERVICE 调用 operatorId=null，管理接口权限判定 fail-closed）。服务身份绑定规则：内部凭证验证通过后 `X-Service-Code` 视为凭证持有者声明的服务身份（防无凭证外部伪造）；凭证持有者互冒充为已知限制，T-ACCESS-005/010 服务白名单收敛。**主体 ID 语义（§12 定稿）**：统一后 `operatorId` 承载的即主体 ID（`abstract_user.id` = `sys_user.id`），会话 `loginId` 与审计操作者同源，无需转换。
@@ -241,7 +241,7 @@ OAuth2 资源服务器与开放路径清单（T-ACCESS-013 落地，2026-08-22 �
 
 OAuth2 客户端令牌继续使用各客户端注册配置的有效期，不套用租户用户会话的 2 小时/30 分钟口径。`perm-sdk`、外部 `sync/full-sync` 和注册业务服务调用属于服务身份认证，不复用租户用户 Sa-Token 会话，继续按权限 API 契约使用签名或内部服务凭证建立 `callerType=SERVICE` 的可信上下文。
 
-会话参数与 Gateway 的共有配置由 `SaTokenConfigParityTest` 对解析后有效值检查；access-service 的 `is-read-header` 保持 Sa-Token 默认 true，Gateway 显式 true，另有专用断言。JWT 密钥仅在 access-service 声明，签名验签窗口与 example-service 的窗口各自独立。
+会话参数与 Gateway 的共有配置由 `SaTokenConfigParityTest` 对解析后有效值检查；access-service 的 `is-read-header` 保持 Sa-Token 默认 true，Gateway 显式 true，另有专用断言。JWT 密钥仅在 access-service 声明；网关内部身份凭证的验签公钥清单（`perm.signature.public-keys`，环境变量 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`，`kid=<公钥>` 逗号分隔）与 example-service 等 Starter 接入方配同一份，本服务标识 `perm.signature.target-service=access-service`；可接受的有效期上限是协议常量 300 秒（`GatewayIdentityCredential.MAX_TIME_TO_LIVE_SECONDS`），与 Starter 接入方同值、不提供配置；公钥清单或本服务标识缺失时启动失败。验签对请求路径做规范化后比对；匿名公开路径判定（`RequestContextInterceptor.isPublicPath`）仍按原始请求 URI，二者口径未统一——经 Gateway 放行的编码变体在这里回 401（fail-closed；改用共享 `normalizedPath` 归 [T-ACCESS-181](../tasks/T-ACCESS-181.md)）。
 
 ### 6.2 安全策略矩阵
 

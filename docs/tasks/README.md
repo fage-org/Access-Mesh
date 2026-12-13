@@ -22,7 +22,7 @@
 
 ## 当前待办入口
 
-当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）与阶段二（`T-ACCESS-169` ~ `T-ACCESS-179`）已完成并验收通过；阶段三任务卡（[T-ACCESS-180](T-ACCESS-180.md) ~ [T-ACCESS-188](T-ACCESS-188.md)）已拆出待启动（阶段三准入前置已核实锁定 Spring Boot `4.0.8` BOM 托管的 `spring-boot-starter-security-oauth2-authorization-server` / Spring Security `7.0.7`）。
+当前唯一活跃执行计划为[AccessMesh 通用 IAM 架构重构分阶段计划](../plans/iam-architecture-refactoring-plan.md)（`status: active`，2026-12-04 定稿），配套[重构目标方案](../design/iam-architecture-refactoring-design.md)（`adopted`）。阶段一（`T-ACCESS-163` ~ `T-ACCESS-168`）与阶段二（`T-ACCESS-169` ~ `T-ACCESS-179`）已完成并验收通过；阶段三任务卡（[T-ACCESS-180](T-ACCESS-180.md) ~ [T-ACCESS-188](T-ACCESS-188.md)）已拆出并启动（`T-ACCESS-180` 已完成；阶段三准入前置已核实锁定 Spring Boot `4.0.8` BOM 托管的 `spring-boot-starter-security-oauth2-authorization-server` / Spring Security `7.0.7`）。
 
 2026-12-03 起暂停的三份既有计划（[架构边界修复与维护复杂度收敛](../archive/2026-12-04/architecture-boundary-remediation-plan.md)、[example 内存报表路由族证据迁出](../archive/2026-12-04/example-report-probe-migration-plan.md)、[个人角色随用户创建的生命周期](../archive/2026-12-04/personal-role-lifecycle-plan.md)）已于 2026-12-04 经用户确认取消剩余暂停卡并统一归档至[2026-12-04 归档批次](../archive/2026-12-04/README.md)（其中 `T-PERM-127` 纯锁等待/持锁耗时日志并入 `T-ACCESS-166`，`T-ACCESS-161` 过渡内存报表路由族清理并入重构计划阶段三）。
 
@@ -67,7 +67,7 @@
 
 | ID | 标题 | 状态 | 直接依赖 |
 |---|---|---|---|
-| [T-ACCESS-180](T-ACCESS-180.md) | 共享路径规范化与网关非对称内部身份签名（§8.2） | ⚙️ | T-ACCESS-178 |
+| [T-ACCESS-180](T-ACCESS-180.md) | 共享路径规范化与网关非对称内部身份签名（§8.2） | ✅ | T-ACCESS-178 |
 | [T-ACCESS-181](T-ACCESS-181.md) | Gateway 两层准入缓存、PathPattern 路由匹配与全链响应式化（§10.1） | ⚙️ | T-ACCESS-180 |
 | [T-ACCESS-182](T-ACCESS-182.md) | 认证防爆破滑动窗口限流与登录锁定前置加固（§8.4） | ⚙️ | T-ACCESS-178 |
 | [T-ACCESS-183](T-ACCESS-183.md) | Spring Authorization Server 多租户协议核心与持久化底座（§8.1-1） | ⚙️ | T-ACCESS-182 |

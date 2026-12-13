@@ -1,8 +1,8 @@
 ---
 doc_type: problems
 title: 待解决问题清单
-counter: Q-103           # 已分配最大问题号；分配后冻结，不复用不重排
-last_updated: 2026-12-12
+counter: Q-106           # 已分配最大问题号；分配后冻结，不复用不重排
+last_updated: 2026-12-13
 ---
 
 # 待解决问题清单（pending problems）
@@ -200,12 +200,39 @@ last_updated: 2026-12-12
 
 **设想方向（未定案）**：上线前在最大的依赖图上实测单角色 `ROLE_PERM_SNAPSHOT` 载荷字节数与 `role-resource-permission/list` 响应体积，定一个阈值。超过阈值时把载荷改成「条目只带 `inlineConditionHash`，表达式按哈希存一份映射」，派生行多的角色受益最大；不超阈值则维持现状。
 
-## 已收敛（含合并索引；详情在关联问题/任务或历史来源）
+<a id="q-104"></a>
+## Q-104 网关另三处按路径放行的匹配未消费规范化路径
+
+- **状态**：converted（2026-12-13 并入 `T-ACCESS-181`：三处与 `PermissionFilter` 的准入路由匹配一并改用共享 `normalizedPath`）
+- **登记**：2026-12-13
+- **来源**：T-ACCESS-180 本地评审；[T-ACCESS-180](tasks/T-ACCESS-180.md)「非目标 / 遗留」
+- **关联**：[T-ACCESS-181](tasks/T-ACCESS-181.md)（并入该卡，与准入路由匹配一并实施）；[Gateway 服务设计](design/services/gateway.md#gateway-identity-credential)
+
+**现象与证据**：T-ACCESS-180 之后，白名单、OAuth2 透传与凭证签发经 `PathNormalizationFilter.normalizedPath(exchange)` 取规范化路径（`WhitelistFilter.java:49`、`OAuth2PassthroughFilter.java:58`、`SignatureEnrichFilter.java:98`）。网关里仍不经 `normalizedPath` 做放行判断的还有三处：浏览器会话入口分类 `BrowserSessionFilter.java:34` 与 M2M 凭证通道端点匹配 `M2mCredentialFilter.java:40` 读**解码后的请求路径**，强制改密期放行路径 `TenantGateFilter.java:56` 读**原始请求路径**，三处都是与固定清单精确比较。第四处 `PermissionFilter.java:197` 的准入路由匹配由 T-ACCESS-181 改为共享 `normalizedPath`。与规范化口径的差别：尾斜杠、重复斜杠、`.` 段与矩阵参数的写法在解码路径和原始路径里都原样保留，三处都与白名单的结论不同；非保留字符的编码变体（如 `/api/access/auth/%63aptcha`）解码后等于规范写法，前两处与白名单结论相同，读原始路径的第三处不同。
+
+**影响与边界**：默认配置下 Sa-Token 防火墙（Q-106）在过滤器链之前已拒绝 `..` 与 `.` 段、`;`、`//`、`%2F` 等写法，能走到这三处的只剩非保留字符的编码变体与尾斜杠。按代码核对的一处：M2M 端点带尾斜杠时不命中凭证通道，回落用户认证链被拒——方向是多拒不是多放。浏览器会话入口分类与强制改密放行两处对这类写法的具体结果未逐项验证。防火墙被关闭或规则收窄后，三处的匹配会与白名单、签名的规范化口径出现实质分歧。
+
+**转出**：三处并入 [T-ACCESS-181](tasks/T-ACCESS-181.md)，改为经 `PathNormalizationFilter.normalizedPath(exchange)` 取路径；实施口径见该卡。
+
+<a id="q-105"></a>
+## Q-105 access-service 匿名公开路径判定按原始请求 URI，与网关白名单的规范化口径未统一
+
+- **状态**：converted（2026-12-13 并入 `T-ACCESS-181`：`isPublicPath` 改用共享 `normalizedPath`）
+- **登记**：2026-12-13
+- **来源**：T-ACCESS-180 本地评审；[T-ACCESS-180](tasks/T-ACCESS-180.md)「非目标 / 遗留」
+- **关联**：[T-ACCESS-181](tasks/T-ACCESS-181.md)（并入该卡）；[Gateway 服务设计](design/services/gateway.md#gateway-identity-credential)；[access-service 服务架构 §6.1](design/access-service-architecture.md#61-唯一请求上下文)
+
+**现象与证据**：网关白名单按规范化路径匹配（`WhitelistFilter.java:49`）；access-service 判定匿名公开路径用原始请求 URI（`RequestContextInterceptor.java:135` 取值、`:145` 调用 `isPublicPath`，实现见 `:393`）。真实链路上，匿名 `POST /api/access/auth/%63aptcha` 经网关白名单放行并转发，到 access-service 因原始 URI 不等于 `/api/access/auth/captcha` 而走已认证分支，回 401（规范写法回 200）。已登录请求的编码变体不受影响：E2E `ExampleProtectedApiE2EIT.step13_gatewayCredentialIsBoundToTheSignedRequest` 里 `/api/example/demo/%68ello` 经网关返回 200。
+
+**影响与边界**：公开端点的非规范写法在网关被放行、在下游被拒，同一个端点两种写法结果不同（200 与 401）。现在没出事：前端只发规范写法，且分歧方向是多拒不是多放。将来若统一下游判定，必须与网关同口径、同一实现（`RequestPathUtil.normalizedPath`），不能让下游比网关更宽。
+
+**转出**：并入 [T-ACCESS-181](tasks/T-ACCESS-181.md)，`isPublicPath` 改为对 `RequestPathUtil.normalizedPath(request.getRequestURI())` 的结果匹配；实施口径见该卡。
 
 > closed（合并）只关闭旧登记编号，实际问题由关联 open 条目继续承载；修复、重复与合并分别注明，不回收编号。合并依据为 2026-09-30 本次“重复或类似问题精练合并”要求，原证据见 [合并前快照](archive/2026-09-30/pending-problems-before-consolidation.md)。
 
 | Q-ID | 标题 | 收敛形态 | 关联 | 收敛日期 |
 |---|---|---|---|---|
+| <a id="q-106"></a>Q-106 | Sa-Token 1.46 防火墙按框架默认生效：网关入口对路径变体的拒绝是 HTTP 200 文本并回显原始路径 | closed（2026-12-13 用户定案接受为边界，不另行配置）：防火墙默认开启，先行拒绝含 `..`、`;`、`//` 与编码分隔符的路径（HTTP 200 + 文本「非法请求」，不转发下游），网关的路径规范化过滤器（HTTP 400）是其后第二层；口径见 [Gateway 服务设计](design/services/gateway.md#gateway-identity-credential)，[T-ACCESS-180](tasks/T-ACCESS-180.md) 验收 ② 按此改写 | [T-ACCESS-180](tasks/T-ACCESS-180.md) | 2026-12-13 |
 | <a id="q-103"></a>Q-103 | CEL 条件规范化同构校验拒绝「同运算符右侧分组」的合法表达式 | 已修复（2026-12-10 随 T-ACCESS-179 收敛）：同构校验改为直接递归比较语法树与节点引用表（不看节点编号），同运算符的 `&&`、`||` 链按操作数序列比较，`a && (b && c)` 与 `a && b && c` 是同一个条件；其余结构差异（如双重否定）照旧拒绝 | [T-ACCESS-179](tasks/T-ACCESS-179.md) | 2026-12-10 |
 | <a id="q-099"></a>Q-099 | 引擎重写后遗留的零调用领域方法（判定角色集入口、批量有效角色、关联后代闭包） | 已清理（2026-12-09 随 T-ACCESS-173 收敛）：删除 `PermissionConflictDomainService.resolveJudgementRoleIds`/`filterRoleMutex`（含去重日志包装）、`SubjectDomainService.batchResolveEffectiveRoles` 与 `ResourceAssociationDomainService.relatedDescendantClosures`（含 `ResourceEntityMapper.selectRelatedAncestorClosures` 的 `descendants` 分支），锚定用例迁移到 `computeRoleMutex` / `resolveEffectiveRoles` / `batchResolveTypeValuesCached` | [T-ACCESS-173](tasks/T-ACCESS-173.md) | 2026-12-09 |
 | <a id="q-095"></a>Q-095 | 同步通道删除外部主体后，USER 投影行、角色绑定与目标侧授权行不随之清理（含外部角色同步同款缺口） | 已修复（2026-12-08 随 T-ACCESS-171 收敛）：外部主体与外部角色的单条 `DELETE` 与全量缺失差异校准经统一投影清理，与管理入口删除同一清理结果；只有真正删除时才取 RESOURCE_ENTITY 锁 | [T-ACCESS-171](tasks/T-ACCESS-171.md) | 2026-12-08 |

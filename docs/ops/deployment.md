@@ -3,7 +3,7 @@ doc_type: ops
 title: 生产部署基线
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-10（T-ACCESS-176：§6 准入快照协议提版至 schemaVersion 3 后的升级与回滚口径、条件时区由 access-service 经快照单源下发给 gateway；§7 本地判定四态计数）；此前 2026-12-10（T-ACCESS-175：§6 条件切 CEL 的升级与回滚顺序、部署级条件时区）；此前 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
+last_reviewed: 2026-12-13（T-ACCESS-180：§2 与 §11 的用户身份签名密钥改为 Gateway 独占私钥 + 下游多 kid 公钥清单，轮换改为不停入口的四步；§6 网关内部身份凭证协议切换——不支持新旧版本混跑，整批切换、整批回滚）；此前 2026-12-10（T-ACCESS-176：§6 准入快照协议提版至 schemaVersion 3 后的升级与回滚口径、条件时区由 access-service 经快照单源下发给 gateway；§7 本地判定四态计数）；此前 2026-12-10（T-ACCESS-175：§6 条件切 CEL 的升级与回滚顺序、部署级条件时区）；此前 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
 ---
 
 # 生产部署基线（Deployment Baseline）
@@ -34,7 +34,8 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 | 密钥 | 作用 | 约束 |
 |------|------|------|
 | `JWT_SECRET_KEY` | Sa-Token JWT 签名 | ≥32 字符；缺失 access-service 启动失败 |
-| `ACCESSMESH_SIGNATURE_SECRET` | 用户身份头 HMAC 签名 | gateway 与下游服务**同值**；不一致时经 Gateway 的请求一律拒绝（信封 30003） |
+| `ACCESSMESH_SIGNATURE_ACTIVE_KID` + `ACCESSMESH_SIGNATURE_PRIVATE_KEY` | Gateway 签发内部身份凭证的 Ed25519 密钥标识与私钥 | **仅 Gateway**；缺失或非法时 Gateway 启动失败。私钥不分发给任何下游 |
+| `ACCESSMESH_SIGNATURE_PUBLIC_KEYS` | 下游验签的公钥清单（`kid=<公钥>` 逗号分隔） | Gateway 的全部下游（access-service、example-service 及其他身份头校验方）配同一份；须含与 Gateway 当前私钥配对的条目——缺失时 access-service 启动失败、其他下游对携带身份头的请求一律拒绝（信封 30003）；不成对时经 Gateway 的用户请求全部被拒。生成命令见 `.env.example` |
 | `PERM_INTERNAL_SECRET` | Gateway→access-service 内部密钥 | 与 access-service 同值 |
 | `ACCESS_PLATFORM_ADMIN_PASSWORD` | 平台初始管理员密码 | 仅空账号表创建；重启不覆盖。租户从运营界面开通 |
 
@@ -98,6 +99,16 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 - 升级后已有的租户原生会话失效：旧令牌会话缺少凭据代次标记，按会话失效处理（HTTP 401），用户重新登录。旧协议的门禁键（`{tenantId}:access:tenant-gate:state`）与现行键名不同，新协议不读取它们，不影响访问判定，也不需要为此清 Redis；旧键没有过期时间，要清理时用 `SCAN` 匹配 `*:access:tenant-gate:state`（Cluster 逐节点执行）。
 - 自助改密保留当前设备的会话，该账号在其它设备上的会话失效；管理员重置密码与强制改密登出该账号全部会话。
 - 配置：access-service `access.tenant.gate.ttl`（默认 20 秒，限定 15～30 秒，超限启动失败）；Gateway `gateway.permission.tenant-gate-resolve-timeout`（默认 500ms，上限 5 秒，超时按 503/11113 拒绝）；回源端点固定为 `/internal/tenant-gate/resolve`（不在网关路由表内）。
+
+### 网关内部身份凭证协议切换（T-ACCESS-180）
+
+本版把 Gateway 发给下游的用户身份签名，从「全网共享一把对称密钥的签名 + 时间戳头」换成短时凭证：Gateway 用独占的 Ed25519 私钥签发，下游只持公钥验签，并新增主体类型头 `X-User-Type` 与密钥标识、过期时刻两枚头。**新旧版本不兼容，不支持混跑。**旧版 access-service 必须收到时间戳头，新网关不再发送；新版 access-service 与新版 starter 必须收到 `X-User-Type` 和两枚新头并按 Ed25519 验签，旧网关不发这些头、也仍用旧算法；旧版 starter 按旧算法复算，对新头必然失败。混跑期间经网关的已登录请求全部被拒（access-service 回 HTTP 403，业务服务回信封 30003）。
+
+- 升级与回滚：用维护窗口停止入口流量，把 gateway、access-service 与全部接入 perm-client starter 的业务服务（如 example-service）作为一批切换，全部运行新版后再放流量；回滚同样整批、在同一窗口内完成。§6 开头「条件切 CEL 的升级顺序」及其反向回滚顺序只适用于条件切 CEL 与准入快照协议提版（T-ACCESS-175 / T-ACCESS-176），不得套用到本切换。
+- 切换前备好新配置。Gateway：`ACCESSMESH_SIGNATURE_PRIVATE_KEY`（私钥）与 `ACCESSMESH_SIGNATURE_ACTIVE_KID`（标识）。每个下游：`ACCESSMESH_SIGNATURE_PUBLIC_KEYS`（含该标识对应公钥的清单）；接入 starter 的业务服务另配本服务标识 `perm.client.signature.target-service`，取值与 Gateway 路由元数据 `serviceCode` 一致（access-service 已有默认值）。新版 Gateway 缺私钥或标识、新版 access-service 缺公钥清单都启动失败；starter 未配公钥清单时能启动，但携带身份头的请求全部被拒，启动日志有 ERROR。
+- 旧版网关签名用的共享密钥，新版不再读取。回滚到旧版时它仍然必需，回滚前确认旧配置还在。
+- 本切换不改表结构，不改会话内容，也不需要清理 Redis：凭证由 Gateway 按请求现签、下游只凭公钥验签，用户不需要重新登录。
+- 自有业务服务的部署方：SDK starter 须随本批一起升级，不能停留在旧版。
 
 ## 7. 监控与告警
 
@@ -208,12 +219,12 @@ COMMIT;
 
 **服务删除与历史凭证（T-ACCESS-111）**：新版删除服务登记会同事务永久软删除其全部旧凭证；服务停用/恢复仍保留凭证。升级不会扫描或自动清理旧版本删除留下的孤立凭证，也不会在同码新建登记时补清。若要重用旧 serviceCode，先在该租户的服务凭证管理页选择“全部服务”（已删除服务不在筛选候选中），按列表里的服务编码核对并删除全部遗留凭证（包含停用/过期项），确认列表无旧凭证后再登记服务、签发和分发新凭证；“停用”可重新启用，不能代替此处的“删除”。不能从页面处理时，部署方在维护窗口按 tenant_id、service_code 核准目标并执行受审计的软删除，禁止跨租户清理。未先清理则旧钥匙可能随同码登记复活，这是明确保留的人工升级前提。
 
-本仓不支持 JWT 多签名键并行验证或双 HMAC 密钥过渡，使用维护窗口协调切换，禁止部分实例长期混用新旧值。
+本仓不支持 JWT 多签名键并行验证，使用维护窗口协调切换，禁止部分实例长期混用新旧值。网关内部身份凭证的密钥支持多 `kid` 并存，按下表轮换，不需要停入口。轮换的前提是 Gateway 与全部下游都已运行在现行凭证协议上；从旧协议版本升级到本版不是轮换，按 §6「网关内部身份凭证协议切换」整批切换，多 `kid` 并存解决不了新旧版本混跑。
 
 | 密钥 | 执行与影响 | 验收 |
 |---|---|---|
 | `JWT_SECRET_KEY` | 停入口与 access-service；注入新的至少 32 字符随机密钥到全部 access-service，清理平台专用 Redis 后重启。清理会使平台会话、授权码、刷新链同时失效；仅换 JWT 键不能撤销 Redis 中的旧刷新令牌 | 旧 JWT/刷新令牌拒绝，新登录授权成功 |
-| `ACCESSMESH_SIGNATURE_SECRET` | 停 Gateway 入口；同时更新 gateway/access-service/example-service 和其他身份头校验方，先起下游再起 Gateway。用户会话可保留，旧签名请求拒绝 | 新链请求成功、旧签名拒绝，核对三处配置版本 |
+| `ACCESSMESH_SIGNATURE_*`（网关内部身份凭证密钥对） | 轮换私钥：① 生成新密钥对与新 `kid`；② 把新公钥**追加**到全部下游的 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`（新旧条目并存），逐个重启下游；③ 把 Gateway 的 `ACCESSMESH_SIGNATURE_ACTIVE_KID` / `ACCESSMESH_SIGNATURE_PRIVATE_KEY` 切到新密钥并重启 Gateway；④ 确认流量正常后从下游清单删除旧条目并重启下游——旧私钥签发的凭证随即失效（凭证有效期默认 60 秒，轮换期间用户会话不受影响）。私钥泄露时同样四步立即连续执行、不等「确认流量正常」：旧 `kid` 从下游清单删除并重启下游之后，泄露的私钥签出的凭据才失效，此前仍被接受。要让它更早失效，可把②改成「旧公钥直接换成新公钥」并重启下游，再做③——代价是两步之间经 Gateway 的用户请求全部被拒 | 新密钥签发的请求成功；撤销旧 `kid` 后旧凭证被下游拒绝（信封 30003 / HTTP 403） |
 | `PERM_INTERNAL_SECRET` | 仅在内部消费者与 access-service 协调切换，步骤见 §2；不分发给业务服务 | Gateway 查询成功、旧内部密钥拒绝 |
 | 服务凭证 secret | 在所属租户签发新凭证，替换各消费方并验证，再停用旧凭证；泄露时先立即停旧再恢复服务 | 新凭证成功、旧凭证拒绝，跨租户和不在白名单端点拒绝 |
 

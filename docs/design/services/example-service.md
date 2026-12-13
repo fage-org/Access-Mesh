@@ -3,7 +3,7 @@ doc_type: design
 title: Example Service 设计
 status: adopted
 domain: example-service
-last_reviewed: 2026-11-24（T-ACCESS-156：新增「内存报表路由族的过渡定位」，路由族改为过渡保留并写明迁出范围与完成条件；此前 T-ACCESS-153：演示场景表「报表范围权限」「条件权限」由「规划」订正为已交付——与持久化演示已交付事实对齐；「菜单/按钮权限」保留规划并注明无承接任务）
+last_reviewed: 2026-12-13（T-ACCESS-180：GatewaySignatureFilter 切 Ed25519 公钥验签——凭证绑定目标服务、方法、规范化路径与客户端 IP；配置改为公钥清单 + 本服务标识，有效期上限为协议常量）；此前 2026-11-24（T-ACCESS-156：新增「内存报表路由族的过渡定位」，路由族改为过渡保留并写明迁出范围与完成条件；此前 T-ACCESS-153：演示场景表「报表范围权限」「条件权限」由「规划」订正为已交付——与持久化演示已交付事实对齐；「菜单/按钮权限」保留规划并注明无承接任务）
 ---
 
 # Example Service 设计
@@ -50,7 +50,7 @@ T-ACCESS-135 在相同冻结镜像上完成源栈/恢复栈普通用户允许、
 - 依赖形态（T-ACCESS-061 用户拍板修订）：POM 重新引入 `perm-client-spring-boot-starter`（Feign——业务最终检查调用 `auth/check` 族端点；服务认证=per-service 凭证；共享实例按网关验签租户从 `example.permission.tenant-credentials` 选择独立凭证并显式传入 SDK；无映射拒绝 30004，不回落固定凭证，异步执行沿捕获租户重查；原租户发头 ThreadLocal 已退役）；T-ACCESS-137 接入 MyBatis-Flex/PostgreSQL；仍无缓存消费（`accessmesh.cache.enabled=false`），不引入 perm-data、Redis、MapStruct 或 JSqlParser。
 - 报表范围权限与条件权限演示已随持久化演示交付（见下方演示场景表）；菜单/按钮权限演示仍为规划，暂无承接任务。
 - 错误码子段约定：30001-30099 为演示接口相关历史编号；30003 随验签迁至 SDK 的 PermClientErrorCode，保留兼容编号，其余由 ExampleErrorCode 定义，30001+ 段位分配随新资源扩展时在代码枚举中登记。
-- **身份签名校验（perm-client starter 的 `GatewaySignatureFilter`）**：复算 Gateway `SignatureEnrichFilter` 注入的 `X-User-Signature`（HMAC-SHA256(secret, userId|tenantId|timestamp)，常量时间比较），时效窗 `perm.client.signature.valid-seconds`（默认 300s，本服务验签窗口，与 access-service `perm.signature.valid-seconds` 独立；两者均须覆盖各自时钟偏差与传输延迟）；携带身份头但签名缺失/不匹配/超窗的请求拒绝信封 **30003**。密钥经 `perm.client.signature.secret`（默认取环境变量 `ACCESSMESH_SIGNATURE_SECRET`，须与 Gateway 同源）——未配置时 fail-closed（凡携带身份头的请求一律拒绝，启动日志 ERROR 提示）。信任边界的根本保障仍是网络隔离（业务服务仅 Gateway 可达），签名校验是纵深防御/直连自证示例。
+- **身份凭证验签（perm-client starter 的 `GatewaySignatureFilter`）**：只持 Gateway 的公钥，验证 Gateway `SignatureEnrichFilter` 签发的内部身份凭证（`X-User-Signature` / `X-Signature-Expires-At` / `X-Signature-Key-Id`；Ed25519，协议见 [Gateway 服务设计](gateway.md#gateway-identity-credential)）。签名域含目标服务、HTTP 方法、规范化路径与客户端 IP：凭据只能用于签发时那次请求的形态，改身份头、挪到别的路径或方法、过期、密钥标识未登记，一律拒绝信封 **30003**。配置：公钥清单 `perm.client.signature.public-keys`（默认取环境变量 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`，`kid=<公钥>` 逗号分隔，支持多 `kid` 轮换）、本服务标识 `perm.client.signature.target-service`（`example-service`，与 Gateway 路由元数据 `serviceCode` 一致，application.yml 已固定）；可接受的有效期上限是协议常量 300 秒，不提供配置（Gateway 的 `gateway.signature.time-to-live` 须短于它）。未配置公钥时 fail-closed（凡携带身份头的请求一律拒绝，启动日志 ERROR 提示）；配置了公钥却缺本服务标识时启动失败。信任边界的根本保障仍是网络隔离（业务服务仅 Gateway 可达），验签是纵深防御/直连自证示例。真实链路锁：E2E `ExampleProtectedApiE2EIT`（编码路径变体经 Gateway 验签一致、直连凭据只对签发路径有效、密钥标识未登记即拒）。
 
 ## 已完成导出产物领取
 

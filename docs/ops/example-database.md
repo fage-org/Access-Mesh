@@ -27,7 +27,7 @@ pwsh -File tools/init-example-db.ps1
 | EXAMPLE_DB_USERNAME | example_app |
 | EXAMPLE_DB_PASSWORD | 必填，与初始化时的业务密码一致 |
 
-本机 Maven/Java 进程不会自动读取根 `.env`，应显式注入这些环境变量。Compose 的 example-service 已接入上述固定库与账号。签名密钥及各租户服务凭证继续按[快速开始](../quickstart.md)配置，不与数据库密码混用。
+本机 Maven/Java 进程不会自动读取根 `.env`，应显式注入这些环境变量。Compose 的 example-service 已接入上述固定库与账号。网关身份凭证密钥对及各租户服务凭证继续按[快速开始](../quickstart.md)配置，不与数据库密码混用。
 
 ```powershell
 # 已完成初始化、配置签名与租户凭证后：

@@ -3,7 +3,7 @@ doc_type: design
 title: Gateway 服务设计
 status: adopted
 domain: gateway
-last_reviewed: 2026-12-10（T-ACCESS-176：快照协议提版至 schemaVersion 3、候选带显式条件身份、条件时区由快照单源下发，网关用共享 CEL 运行时本地求值可下发条件与本地判定四态计数，旧版快照 1、2 兼容接收）；此前 2026-12-10（T-ACCESS-175：本地判定序过渡期——带条件候选一律回源、无条件分支判据须同时看 gatewayEvaluable，部署与回滚顺序（不得单独回滚 gateway）；删除 JSON 规则本地求值与 `ConditionEvalUtils`/`GatewayPushableRules`；主动失效补互斥规则变更的 tenantWide 形态）；此前 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需回源，会话校验凭据代次）；此前 2026-12-06（T-ACCESS-165：公告自服务两端点随通知能力移出匿名白名单）；此前 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
+last_reviewed: 2026-12-13（T-ACCESS-180：前置路径规范化 PathNormalizationFilter、SignatureEnrichFilter 切 Ed25519 内部身份凭证签发并带密钥标识与过期时刻头、HeaderEnrichFilter 注入主体类型头、清洗清单增签名附属头；路径两侧相同的硬约束、身份头名与下游有效期上限改为协议常量、时钟偏差的可接受窗口、`X-User-Name` 不在签名域内、防火墙默认行为作为已接受边界）；此前 2026-12-10（T-ACCESS-176：快照协议提版至 schemaVersion 3、候选带显式条件身份、条件时区由快照单源下发，网关用共享 CEL 运行时本地求值可下发条件与本地判定四态计数，旧版快照 1、2 兼容接收）；此前 2026-12-10（T-ACCESS-175：本地判定序过渡期——带条件候选一律回源、无条件分支判据须同时看 gatewayEvaluable，部署与回滚顺序（不得单独回滚 gateway）；删除 JSON 规则本地求值与 `ConditionEvalUtils`/`GatewayPushableRules`；主动失效补互斥规则变更的 tenantWide 形态）；此前 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需回源，会话校验凭据代次）；此前 2026-12-06（T-ACCESS-165：公告自服务两端点随通知能力移出匿名白名单）；此前 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
 ---
 
 # Gateway 服务设计
@@ -20,9 +20,9 @@ last_reviewed: 2026-12-10（T-ACCESS-176：快照协议提版至 schemaVersion 3
 
 ## 核心链路
 
-1. 接收客户端请求并匹配白名单（会话入口族精确清单——T-ACCESS-042 收窄后不整族放行 `/api/access/auth/**`：`/api/access/auth/{captcha,login,logout,userinfo,user-menu}`、`/api/access/auth/oauth2/**`、`/api/access/user/reset-password`（T-GW-009 自助改密通道；原公告自服务两端点 `notice/my-notices`、`notice/read` 已随 T-ACCESS-165 移出白名单）；运行时鉴权六端点不放行，无 `/actuator/**`——actuator 经独立管理端口提供，T-GW-007）。注意：白名单为 Spring 列表配置——Nacos 远端 `gateway.yml` 携带同键列表时**整体替换**本地清单（非合并）；自建远端配置须与本地清单同步维护，否则已从本地清理的路径会在远端旧清单下继续免鉴权放行（2026-10-06 拍板补提示，与 CORS/管理端口「远端优先+校验器」口径对齐——白名单无启动校验器，靠本提示与部署纪律兜底）。
+1. 接收客户端请求，先经入口路径处理（Sa-Token 防火墙 + `PathNormalizationFilter` -88，见「路径规范化与内部身份凭证」），再按规范化路径匹配白名单（会话入口族精确清单——T-ACCESS-042 收窄后不整族放行 `/api/access/auth/**`：`/api/access/auth/{captcha,login,logout,userinfo,user-menu}`、`/api/access/auth/oauth2/**`、`/api/access/user/reset-password`（T-GW-009 自助改密通道；原公告自服务两端点 `notice/my-notices`、`notice/read` 已随 T-ACCESS-165 移出白名单）；运行时鉴权六端点不放行，无 `/actuator/**`——actuator 经独立管理端口提供，T-GW-007）。注意：白名单为 Spring 列表配置——Nacos 远端 `gateway.yml` 携带同键列表时**整体替换**本地清单（非合并）；自建远端配置须与本地清单同步维护，否则已从本地清理的路径会在远端旧清单下继续免鉴权放行（2026-10-06 拍板补提示，与 CORS/管理端口「远端优先+校验器」口径对齐——白名单无启动校验器，靠本提示与部署纪律兜底）。
 2. `AuthTokenFilter`（-70）验证租户原生 Sa-Token，读取单令牌会话保存的租户代次、凭据代次与强制改密标记，并从账号会话读取当前凭据代次（任一缺失或令牌凭据代次与账号当前值不一致时直接 401，先于 `updateLastActiveToNow` 校验，杜绝旧令牌触发活跃续期；T-ACCESS-167 / T-ACCESS-168）。独立平台端点按 `PlatformEndpoints` 精确 POST 清单透传，由后端独立平台认证域校验；OAuth2/M2M 继续走各自透传终验链。
-3. 清洗客户端伪造的安全 Header（含 IP 转发头，见下节 T-GW-008），再注入可信 `X-Tenant-Id`、`X-Request-Id`、`traceId`、主体标识等上下文。
+3. 清洗客户端伪造的安全 Header（含 IP 转发头，见下节 T-GW-008），再注入可信 `X-Tenant-Id`、`X-Request-Id`、`traceId`、主体标识等上下文，并为用户请求签发内部身份凭证（见「路径规范化与内部身份凭证」）。
 4. **租户即时门禁（T-ACCESS-167 / T-ACCESS-168）**：`TenantGateFilter`（-65）在查询权限快照前对共享门禁做单键 `GET`（无 Lua、无正向 L1）。键缺失、格式非法、类型不符（`WRONGTYPE`）或处于预阻断（`BLOCKED`）时经 `TenantGateResolver` 调用 access-service 的 `POST /internal/tenant-gate/resolve` 回源（内部密钥直连、同租户并发请求进程内合并、不缓存结果），不直连数据库。判定顺序：除 `WRONGTYPE` 外的 Redis 读取故障，或回源失败、超时、没有返回可信事实 → 503/11113（非 `WRONGTYPE` 读取故障不回源）；租户停用 → 403/11112；租户代次或凭据代次落后 → 401；强制改密用户不能进入业务链。已透传的会话自助、OAuth2、M2M 入口由后端执行同一门禁；协议权威见[租户生命周期](../tenant-lifecycle.md#redis-gate)。
 5. **准入快照鉴权**（T-ACCESS-059）：按 `(tenantId, subjectTypeCode, userId, serviceCode)` 查本地准入快照缓存——命中则本地四态判定；未命中在 5 秒全链路硬截止内回源拉取 `interface-admission-snapshot` 快照后缓存再判定。
 6. 允许时转发到目标服务；权限拒绝为统一 403，认证和门禁故障分别保留其状态码。拒绝时在网关本地输出一条 `GATEWAY_DENY` WARN 结构化日志（requestId 与 403 响应体同值，另有 tenantId/userId/serviceCode/method/path/reason/clientIp，身份不可解析时为 null；T-ACCESS-164），不再同步调用下游审计接口，拒绝响应不因日志而延迟。
@@ -41,7 +41,7 @@ last_reviewed: 2026-12-10（T-ACCESS-176：快照协议提版至 schemaVersion 3
 | 平台端点 | `PlatformEndpoints` 精确 POST 清单 | WhitelistFilter（-80）识别并置 skipAuth 透传 | 平台身份不进入租户维护链路（见下文平台边界）；独立于租户会话域 | access-service 平台认证域（platform-operator 独立会话） |
 | 登录即可辅助端点 | Bearer 会话链上路径命中 `gateway.permission.authenticated-only-paths` 精确清单（T-ACCESS-175：`/api/access/permission-condition/check-expression`） | AuthTokenFilter（-70）与 TenantGateFilter（-65）照常校验，PermissionFilter（-60）跳过操作准入快照直接转发 | 未登录 401、租户停用 403 不变；不进匿名白名单、不占固定图；清单外路径仍走快照准入 | access-service 服务层（该端点为纯无状态校验，无额外门禁） |
 
-> 通道互斥由过滤器序与 skipAuth 约定承载：头清洗（-90）先于全部通道过滤器；白名单（-80）先于透传类过滤器（-79/-75）；透传类只认自身凭证形态，未命中者回落会话校验链（-70）。Cookie 适配完成后即 Bearer 会话链，不存在双通道并存判定。
+> 通道互斥由过滤器序与 skipAuth 约定承载：请求 ID（-100）→ 头清洗（-90）→ 路径规范化（-88）先于全部通道过滤器；白名单（-80）先于透传类过滤器（-79/-75）；透传类只认自身凭证形态，未命中者回落会话校验链（-70）。Cookie 适配完成后即 Bearer 会话链，不存在双通道并存判定。
 
 ## 请求头清洗与客户端 IP 重建（T-GW-008，2026-09-10）
 
@@ -53,6 +53,57 @@ last_reviewed: 2026-12-10（T-ACCESS-176：快照协议提版至 schemaVersion 3
 - **网关自身提取客户端 IP 直用 remoteAddr**（`PermissionFilter.resolveClientIp`）：不读任何请求头——即使清洗配置被误删，网关侧传给在线准入与本地 CEL 求值的 `clientIp` 也不采信可伪造头；下游消费重建 XFF（值同为该观测值）。
 - **实现约束（存量缺陷修复）**：清洗必须走 `headers(h -> h.remove(...))` 显式删除，**禁止**「构建干净头副本再 `putAll`」——`ServerHttpRequest.Builder#headers` 的 consumer 收到的是原请求头的可写视图，`putAll` 为叠加语义，清洗项不会被移除（归并起旧实现即因此从未真正删除过头，仅靠下游注入 filter 的 set 覆盖兜底；T-GW-008 实测修正并以回归锁钉住）。重建用 `set`（替换）——清洗配置误删时外部任意 XFF 值/多值也被覆盖为单值观测值。
 - **部署前提（多层 LB / nginx / CDN 拓扑）**：Gateway 观测到的是**代理出口 IP**，按真实客户端 IP 的黑白名单在此类拓扑下不工作（所有客户端同呈一个代理 IP）。要么接受白名单只配到代理出口段（粒度变粗），要么把 IP 过滤上移到能看见真实客户端 IP 的最外层可信设施（nginx/WAF）；如需 Gateway 层精确采信真实客户端 IP，须重新评估已弃的 trusted-proxies 方向（另立项）。详见 `.claude/rules/security-standards.md` §7 与 `access-service-rebuild-runbook.md`。
+
+<a id="gateway-identity-credential"></a>
+## 路径规范化与内部身份凭证（T-ACCESS-180，2026-12-13）
+
+Gateway 向下游注入的用户身份头里，`X-Tenant-Id`、`X-User-Id`、`X-User-Type` 三枚由一份**内部身份凭证**背书：Gateway 用独占的 Ed25519 私钥签发，下游只持公钥验签。`X-User-Name` 不在签名域内：网关会清洗并覆盖客户端自带的同名头，但下游无法凭签名确认它没有被改动。它取自会话、只供展示，仓库内的下游服务都不读取它，不要用于授权判断或审计留痕的身份取值。签发、验签与路径规范化的实现都在 `perm-common`（`RequestPathUtil`、`GatewayIdentitySigner` / `GatewayIdentityVerifier`、`GatewayIdentityCredential`），全仓唯一实现；设计依据见[重构方案 §8.2](../iam-architecture-refactoring-design.md#s8-2-gateway-sign)。
+
+### 前置路径规范化（`PathNormalizationFilter`，order -88）
+
+**入口有两层**。第一层是 Sa-Token 1.46 的防火墙（`SaFirewallCheckFilterForReactor`，WebFilter，先于网关全部 GlobalFilter，未显式配置、按默认规则开启）：按原始路径检查，含 `..` 或 `.` 段、`;`（含 `%3B`）、`//`、`\`、`%2E`、`%2F`、`%5C`、`%25`、控制字符的请求直接以 HTTP 200 + `text/plain`「非法请求：<原始路径>」结束，不进入白名单、会话、门禁、准入，也不转发下游；Host、HTTP 方法、请求头与参数另有同类钩子。防火墙按框架默认生效，仓库不另行配置——这是已接受的边界：这类拒绝的状态码是 200、响应体是纯文本，不进 JSON 信封，按状态码统计的监控看不到它。能穿过这一层的只有无害变体——非保留字符的百分号编码（如 `%63aptcha`）、尾斜杠、查询串。
+
+第二层是 `PathNormalizationFilter`：在请求 ID 生成（-100）与请求头清洗（-90）之后、全部通道过滤器之前，对原始请求路径 `request.getURI().getRawPath()` 调 `RequestPathUtil.normalizedPath`，结果写入 exchange attribute（`PathNormalizationFilter.NORMALIZED_PATH_ATTRIBUTE`）。规则以 `RequestPathUtil` 的 Javadoc 为准，要点：
+
+- 查询串与片段不属路径；按原始 `/` 切段，每段丢弃首个原始 `;` 起的矩阵参数；空段（重复斜杠、尾斜杠）与 `.` 段丢弃。
+- 百分号编码归一：只解码非保留字符 `A-Z a-z 0-9 - . _ ~`，其余（含 `%2F`、`%3B`、非 ASCII、空格）不解码并统一输出为大写十六进制转义——`%2F`、`%3B` 不会升格为分隔符。
+- 段为 `..`（含解码后为 `..` 的 `%2E%2E`）、路径不以 `/` 开头、转义或编码非法 → **HTTP 400**（信封 message「请求路径非法」，带 requestId；日志 `GATEWAY_REJECT reason=invalid-request-path`，不回显原始路径），后续过滤器都不执行。默认配置下这类请求已被第一层拒绝，本层是防火墙被关闭或规则未覆盖时的第二道拦截。
+- 含 `|`、`\`、畸形 `%`、裸非 ASCII 字节的请求在进入过滤器链之前已被 Reactor Netty 拒绝，不属本过滤器。
+
+消费者：`WhitelistFilter`、`OAuth2PassthroughFilter`、`SignatureEnrichFilter` 经 `PathNormalizationFilter.normalizedPath(exchange)` 取规范化路径——`/api/access/auth/%63aptcha` 因此与 `/api/access/auth/captcha` 同样命中白名单（按原始路径匹配时前者不命中，匿名请求 401）；已登录请求的编码变体经网关按规范化路径签发、下游收到原始路径后各自规范化，验签一致（E2E `ExampleProtectedApiE2EIT`）。注意转发之后：access-service 判定匿名公开路径仍按原始请求 URI（`RequestContextInterceptor.isPublicPath`），编码变体在那里回 401——fail-closed，改用共享 `normalizedPath` 归 [T-ACCESS-181](../../tasks/T-ACCESS-181.md)。**尚未切换**：`PermissionFilter` 的准入路由匹配、`BrowserSessionFilter` 的入口分类与 `M2mCredentialFilter` 的端点匹配读解码后的请求路径，`TenantGateFilter` 的强制改密放行读原始请求路径——这四处改为共享 `normalizedPath` 同样归 [T-ACCESS-181](../../tasks/T-ACCESS-181.md)。
+
+### 签发（`HeaderEnrichFilter` order -50、`SignatureEnrichFilter` order -35）
+
+对未置 skipAuth 且解析出租户与用户的请求：`HeaderEnrichFilter` 注入 `X-Tenant-Id`、`X-User-Id`、`X-User-Type`（主体类型码，取自会话）与 `X-User-Name`（取自会话，仅供展示，不在签名域内），`SignatureEnrichFilter` 随后签发凭证并写入三枚签名头（同名头一律覆盖）：
+
+| 头 | 取值 |
+|---|---|
+| `X-User-Signature` | Ed25519 签名，Base64URL 无填充 |
+| `X-Signature-Expires-At` | 过期时刻（秒级 Unix 时间）= 签发时刻 + `gateway.signature.time-to-live` |
+| `X-Signature-Key-Id` | 签发私钥的标识（`kid`），下游据此选公钥 |
+
+**签名域**：域前缀 `accessmesh-gateway-identity-v1` 与八个字段依次按「UTF-8 字节长度:字节」成帧拼接——`tenantId | userId | subjectType | targetService | httpMethod | normalizedPath | clientIp | exp`。长度前缀使字段边界不依赖任何分隔符（路径、IP 等取值受请求方影响，用分隔符拼接可以被构造成字段串位）。取值来源：`targetService` = 路由元数据 `serviceCode`（未声明或空白时取 route id），下游的本服务标识配置须与之一致；`httpMethod` = 请求方法；`normalizedPath` = exchange attribute；`clientIp` = Gateway 观测的 socket 对端地址（与 T-GW-008 重建的 `X-Forwarded-For` 同值），对端地址不可得时以空串参与签名；直连下游时 `X-Forwarded-For` 由连接方自报，客户端 IP 一项只约束经 Gateway 的重放。凭据因此只对「同一租户、同一用户、发往同一服务的同一方法同一路径」有效：改写任一字段、挪到别的路径或服务、过期、`kid` 未登记，下游一律拒绝。
+
+**路径两侧必须相同（硬约束）**：凭证绑定的是 Gateway 看到的外部规范化路径，下游按自己读到的请求 URI 重建，两者规范化后不相等就全部拒绝。仓库内的写法是路由不改写路径（不配 `StripPrefix`、`RewritePath`、`SetPath`），下游不配置 `server.servlet.context-path`（确需配置时只能等于路由的外部前缀）。新增路由时带路径改写，该服务的全部已登录请求都会验签失败（access-service 回 HTTP 403，starter 接入方回信封 30003）。网关没有针对路由配置的启动校验，这条约束靠配置评审保证；接入写法见[接入指南 §2.1](../extension-guide.md#21-接入步骤)。
+
+**不签发的情形**：skipAuth（匿名白名单、平台端点、OAuth2 透传、M2M 透传——这些通道不注入身份头，下游对「有身份头无凭证」拒绝）；会话属性缺用户或租户。目标服务取自路由元数据——Spring Cloud Gateway 只在路由命中后才进入过滤器链，不设「无路由」分支。会话属性有用户却缺主体类型码属装配错误，直接抛出，不签一份缺字段的凭证。
+
+**清洗**：`gateway.header.clean` 含上表三枚签名头与四枚身份头——客户端自带的同名头（大小写不敏感）在签发前已删除，下游收到的身份头与签名头只能来自 Gateway。
+
+### 下游验签与配置
+
+- **验签**：access-service（`SignatureVerifier` / `HeaderSignatureInterceptor`）与 perm-client starter（`GatewaySignatureFilter`）只持公钥清单，用本次请求的方法、原始请求 URI、转发 IP 头首段重建签名域后验签。协议与接入方配置见[接入指南 §2.3](../extension-guide.md#23-sdk-接线)，access-service 侧配置见 [access-service-architecture](../access-service-architecture.md)。
+- **配置项**：
+
+| 配置键 | 默认值 | 说明 |
+|---|---|---|
+| `gateway.signature.active-kid` | 无（环境变量 `ACCESSMESH_SIGNATURE_ACTIVE_KID`） | 当前签发私钥的标识，`[A-Za-z0-9._-]{1,64}`；缺失或非法启动失败 |
+| `gateway.signature.private-key` | 无（环境变量 `ACCESSMESH_SIGNATURE_PRIVATE_KEY`） | Ed25519 私钥，PKCS#8 DER 的 Base64（容忍 PEM 首尾行与换行）；缺失或不是 Ed25519 启动失败。私钥只配 Gateway，不分发给任何下游 |
+| `gateway.signature.time-to-live` | `60s` | 凭据有效期，自签发时刻起算；须至少 1 秒且短于下游的可接受上限——它是协议常量 300 秒（`GatewayIdentityCredential.MAX_TIME_TO_LIVE_SECONDS`），不提供配置（Gateway 启动时校验 `1s <= ttl < 300s`，越界即启动失败）；超过时下游按「有效期超上限」拒绝。时钟：下游与 Gateway 的时钟偏差须落在「下游领先不足一个有效期，且落后不超过有效期上限减有效期」之内（默认即领先不足 60 秒、落后不超过 240 秒）——下游快于 Gateway 达一个有效期，全部凭证按「已过期」拒绝；下游慢于 Gateway 超过有效期上限减有效期，全部凭证按「有效期超上限」拒绝。网关有效期越接近 300 秒上限，能容忍的下游落后越小；全链路保持 NTP 同步 |
+
+身份头名是协议常量：租户、用户、主体类型三枚身份头的头名取 `GatewayIdentityCredential` 常量，网关与下游经由同一组常量读写，不提供配置项（`gateway.header.enrich` 只保留请求 ID 与用户名两个头名）。头名一旦可配，改动配置就会让下游按固定头名读不到身份，全部已登录请求验签失败。
+
+密钥对生成、多 `kid` 轮换与撤销见[部署基线 §11](../../ops/deployment.md#11-密钥轮换)。回归锁：perm-common `RequestPathUtilTest` / `GatewayIdentityVerifierTest`；gateway `PathNormalizationFilterTest` / `SignatureEnrichFilterTest` / `WhitelistFilterTest` / `HeaderEnrichFilterTest` / `HeaderCleanFilterTest` / `GatewayApplicationConfigTest`；下游适配层 `HeaderSignatureInterceptorTest`（access-service）、`GatewaySignatureFilterTest`（starter）；真实链路 E2E `BasicRoleGrantVerticalSliceE2EIT`、`ExampleProtectedApiE2EIT`。
 
 ## M2M 凭证放行链（T-PERM-070，2026-09-20）
 

@@ -6,7 +6,7 @@ domain: common
 design_refs:
   - docs/design/architecture.md
   - docs/design/access-service-api-contract.md
-last_reviewed: 2026-12-10（T-ACCESS-175：§5.1 条件改 CEL 表达式口径——变量、`cidrMatch` 与只开放的标准宏 `has()`、公共条件模板与授权行内联条件）；此前 2026-12-09（T-ACCESS-173：§1 架构原则的判定入口改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§3.2/§3.3/§3.5 操作创建与追加去位掩码、错误码 20069 改 OPERATION_REFERENCED 全引用守卫）；此前 2026-12-08（T-ACCESS-171：角色同步单条 DELETE 有子拒绝）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役）；此前 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
+last_reviewed: 2026-12-13（T-ACCESS-180：§2.1 服务侧防直调与 §2.3 Starter 验签配置改为公钥清单 + 本服务标识（有效期上限是协议常量）；§2.1 路由不得改写路径的硬约束，客户端 IP 只约束经网关的重放）；此前 2026-12-10（T-ACCESS-175：§5.1 条件改 CEL 表达式口径——变量、`cidrMatch` 与只开放的标准宏 `has()`、公共条件模板与授权行内联条件）；此前 2026-12-09（T-ACCESS-173：§1 架构原则的判定入口改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§3.2/§3.3/§3.5 操作创建与追加去位掩码、错误码 20069 改 OPERATION_REFERENCED 全引用守卫）；此前 2026-12-08（T-ACCESS-171：角色同步单条 DELETE 有子拒绝）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役）；此前 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
 ---
 
 # AccessMesh 扩展指南（接入与二次开发全景）
@@ -61,7 +61,7 @@ last_reviewed: 2026-12-10（T-ACCESS-175：§5.1 条件改 CEL 表达式口径�
 2. **声明接口**：`POST /api/access/service-config/sync-v2`（FULL 模式）上报接口清单，每个 ApiItem 必填 `requiredPermission`（如 REPORT:VIEW，业务类型及操作须先存在）——一步创建 **API 资源**与 **接口操作准入映射**（`pathPattern = basePath + path`，行归属标记 `maintainSource=SERVICE_SYNC`）。API 类型由系统种子声明 SYNC+access-service（T-PERM-069），本通道与 bootstrap 固定图即唯一事实入口——**不要**走 `resource-entity/sync` 通道（外部来源不匹配，会被 `RESOURCE_TYPE_OWNERSHIP_DENIED` 拒绝；资源管理面手工 CRUD 亦 20055）。
 3. **授权**：经管理台授权页对目标角色授予路由要求对应的业务资源权限（例如 REPORT 实例的 VIEW）。API 类型仅用于接口登记，不单独授权。授权写入口仍须用户身份与 ROLE:MANAGE，不收服务身份。
 4. **请求链路**：业务前端持平台会话令牌（`Authorization: Bearer <token>`，sa-token）经 **Gateway (8080)** 访问业务接口；Gateway 做**操作准入快照本地判定**（T-ACCESS-059：路由要求→候选分支，条件不可本地评估回源 `interface-admission` 在线判定）并对可下发条件做本地重评。准入 MAY_ENTER 不等于允许——业务服务必须以实际目标做完整实例鉴权；授权生效受 Gateway 快照刷新窗口约束（上界 30s）。
-5. **服务侧防直调**：Servlet 业务服务引入 perm-client starter 即自动装配 GatewaySignatureFilter；携带用户/租户身份头而签名缺失、错误、超窗或密钥未配置时拒绝（HTTP 200 + 30003）。无身份头的请求仍由业务入口身份检查与实际对象鉴权拒绝；验签不替代这些检查或网络隔离。
+5. **服务侧防直调**：Servlet 业务服务引入 perm-client starter 即自动装配 GatewaySignatureFilter，用 Gateway 公钥验证内部身份凭证；携带用户/租户身份头而凭证缺失、过期、密钥标识未登记，或与本次请求（目标服务、HTTP 方法、路径）不符时拒绝（HTTP 200 + 30003）。客户端 IP 也参与签名，但只约束经 Gateway 的重放——Gateway 按直连对端重建转发 IP 头，直连业务服务时这个头由连接方自报，这一项不构成约束。所以防直调的根本保障是网络隔离（业务服务仅 Gateway 可达）。无身份头的请求仍由业务入口身份检查与实际对象鉴权拒绝；验签不替代这些检查或网络隔离。
 6. **撤销与恢复**（T-ACCESS-053 补全，与授权同源）：撤销=授权页删除该条授权行（唯一删除语义 `apply-grant-plan` 的 `removes` 段；旧 `revoke` 端点已物理删除）——撤权生效受与授权相同的 30 秒陈旧窗口约束，窗口内接口回到 403；恢复=对同一业务资源重授对应操作（撤销为软删，重授即新建行），同样 30 秒内生效。回归锁：`ExampleProtectedApiE2EIT` 第⑧步（撤销→403→重授→200）。
 
 #### 显式配置 Gateway 转发路由
@@ -85,7 +85,7 @@ spring:
                 serviceCode: example-service
 ```
 
-Path 覆盖登记的 basePath；metadata.serviceCode 与登记的 serviceCode 一致，供准入按服务定位。uri 指向实际目的服务，此处 `lb://` 要求服务发现中存在同名实例；固定地址部署可使用对应服务根地址。没有 StripPrefix，服务收到的路径与外部路径相同。接入新服务时完成接口登记、显式转发路由与服务可达性配置，才能进行授权后的调用验收。
+Path 覆盖登记的 basePath；metadata.serviceCode 与登记的 serviceCode 一致，供准入按服务定位。uri 指向实际目的服务，此处 `lb://` 要求服务发现中存在同名实例；固定地址部署可使用对应服务根地址。没有 StripPrefix，服务收到的路径与外部路径相同。**这是内部身份凭证的硬约束，不只是现状描述**：凭证绑定 Gateway 看到的外部规范化路径，下游按自己读到的请求 URI 验签，两者不同就全部拒绝（30003）。所以路由不得配置改写路径的过滤器（`StripPrefix`、`RewritePath`、`SetPath` 等），下游服务不配置 `server.servlet.context-path`（确需配置时只能等于路由的外部前缀，如上例的 `/api/example`）。网关不校验路由配置——带路径改写的路由照样能转发，但该服务全部已登录请求都会被拒。接入新服务时完成接口登记、显式转发路由与服务可达性配置，才能进行授权后的调用验收。
 
 ### 2.2 服务身份：业务凭证与平台内部互信
 
@@ -102,7 +102,7 @@ Path 覆盖登记的 basePath；metadata.serviceCode 与登记的 serviceCode �
 - Gateway 的准入过滤器在 gateway 服务中维护；空壳 perm-gateway starter 已删除。可选 registration starter 只负责依赖发布，只做显式发布，不启动后台扫描或重试。
 - SDK 默认操作码为 VIEW/UPDATE/DELETE，原 EDIT 已退役。旧 PermContext/PermCheckReq/PermCheckResp 无消费者，已删除；运行时请求使用当前 AuthCheckReq/BatchAuthCheckReq 等 DTO。
 
-`perm.client.enabled` 默认 true：类路径引入 starter 即启用 Feign 客户端，Servlet 应用同时获得验签过滤器；设 false 会同时关闭这两部分，不能把关闭开关当作保留验签的方式。非 Servlet 应用不注册 Servlet 过滤器。签名配置为 `perm.client.signature.secret`（缺省从 ACCESSMESH_SIGNATURE_SECRET 获取，必须与 Gateway 同源）和 `perm.client.signature.valid-seconds`（默认 300，验签时钟偏差窗口）；原 example.signature 配置名随收编退役。
+`perm.client.enabled` 默认 true：类路径引入 starter 即启用 Feign 客户端，Servlet 应用同时获得验签过滤器；设 false 会同时关闭这两部分，不能把关闭开关当作保留验签的方式。非 Servlet 应用不注册 Servlet 过滤器。验签配置为 `perm.client.signature.public-keys`（缺省从 ACCESSMESH_SIGNATURE_PUBLIC_KEYS 获取；`kid=<公钥>` 逗号分隔的 Ed25519 公钥清单，须含与 Gateway 当前私钥配对的条目）、`perm.client.signature.target-service`（本服务编码，须与 Gateway 路由元数据 serviceCode 一致）。可接受的凭证有效期上限是协议常量 300 秒，不提供配置，Gateway 的 `gateway.signature.time-to-live` 须短于它。未配置公钥时 fail-closed（携带身份头的请求一律拒绝）；配置了公钥却缺本服务标识时启动失败。协议与轮换见 [Gateway 服务设计](services/gateway.md#gateway-identity-credential)与[部署基线 §11](../ops/deployment.md#11-密钥轮换)；`perm.client.signature.secret`、`valid-seconds` 与 example.signature 配置名均已退役。
 
 默认 `PermissionFeignClient` 使用服务发现名 access-service。启用发现模式时，消费方需有 loadbalancer 与可用发现客户端（本仓为 Nacos），并配置相同注册中心/命名空间；starter 不私自为接入方指定注册中心。没有服务发现的环境直接使用 Spring Cloud OpenFeign URL 配置：
 
@@ -117,7 +117,10 @@ spring:
 perm:
   client:
     signature:
-      secret: ${ACCESSMESH_SIGNATURE_SECRET}
+      # kid=<公钥> 逗号分隔；须含与 Gateway 当前私钥（ACCESSMESH_SIGNATURE_ACTIVE_KID）配对的条目
+      public-keys: ${ACCESSMESH_SIGNATURE_PUBLIC_KEYS}
+      # 本服务编码，与 Gateway 路由元数据 serviceCode 一致
+      target-service: example-service
   credential-id: ${SERVICE_CREDENTIAL_ID}
   credential-secret: ${SERVICE_CREDENTIAL_SECRET}
   allow-insecure: false

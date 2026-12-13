@@ -28,7 +28,7 @@ cp .env.example .env
 docker compose --profile app up -d --build frontend gateway access-service
 ```
 
-`.env` 必填项：`DB_PASSWORD`、`REDIS_PASSWORD`（仅基建也必填）、`ACCESS_PLATFORM_ADMIN_PASSWORD`（平台初始管理员密码）、`JWT_SECRET_KEY`（≥32 字符）、`ACCESSMESH_SIGNATURE_SECRET`（gateway/access-service/example-service 三处同值）、`PERM_INTERNAL_SECRET`（仅 gateway 与 access-service 同值）——分发范围详见模板注释。
+`.env` 必填项：`DB_PASSWORD`、`REDIS_PASSWORD`（仅基建也必填）、`ACCESS_PLATFORM_ADMIN_PASSWORD`（平台初始管理员密码）、`JWT_SECRET_KEY`（≥32 字符）、网关身份凭证密钥对 `ACCESSMESH_SIGNATURE_ACTIVE_KID` / `ACCESSMESH_SIGNATURE_PRIVATE_KEY`（仅 gateway）与 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`（gateway 的全部下游同一份，须含与私钥配对的条目）、`PERM_INTERNAL_SECRET`（仅 gateway 与 access-service 同值）——分发范围详见模板注释。
 
 首次启动时 access-service 连接空库 `access_db`，由 Flyway 自动执行唯一权威迁移建成全部表结构（PostgreSQL 容器本身只提供空库，不挂载初始化脚本）；access-service 仅初始化平台账号 `admin`（密码=你填的值，已有账号时重启不重置），不会自动创建租户。
 
@@ -79,16 +79,16 @@ docker compose up -d
 # 2. 本机 Java 不自动读取 .env；先显式 export DB_PASSWORD 和 REDIS_PASSWORD（同 .env）
 # access-service 首启再注入密钥与平台初始管理员密码（幂等，重复启动 no-op）
 ACCESS_PLATFORM_BOOTSTRAP_ENABLED=true ACCESS_PLATFORM_ADMIN_PASSWORD=<密码> \
-  JWT_SECRET_KEY=<密钥> ACCESSMESH_SIGNATURE_SECRET=<签名密钥> PERM_INTERNAL_SECRET=<内部密钥> \
+  JWT_SECRET_KEY=<密钥> ACCESSMESH_SIGNATURE_PUBLIC_KEYS='<kid>=<公钥 Base64>' PERM_INTERNAL_SECRET=<内部密钥> \
   mvn spring-boot:run -pl access-service
 
 # 3. Gateway（另开终端）
-ACCESSMESH_SIGNATURE_SECRET=<与上同值> PERM_INTERNAL_SECRET=<与上同值> \
+ACCESSMESH_SIGNATURE_ACTIVE_KID=<kid> ACCESSMESH_SIGNATURE_PRIVATE_KEY='<私钥 Base64>' PERM_INTERNAL_SECRET=<与上同值> \
   mvn spring-boot:run -pl gateway
 
 # 4. example-service（先按 ops/example-database.md 初始化独立业务库，另开终端）
 # 本机进程另需注入 EXAMPLE_DB_PASSWORD，不自动读取 .env
-ACCESSMESH_SIGNATURE_SECRET=<与上同值> \
+ACCESSMESH_SIGNATURE_PUBLIC_KEYS='<与 access-service 同值>' \
   SPRING_APPLICATION_JSON='<与 .env 模板相同结构的凭证映射 JSON>' \
   mvn spring-boot:run -pl example-service
 
@@ -103,7 +103,8 @@ cd frontend && pnpm install && pnpm dev
 | 现象 | 归因 | 处置 |
 |------|------|------|
 | access-service 容器反复重启 | `.env` 密钥缺失（服务 fail-fast 并打印缺失项） | `docker compose logs access-service` 看启动失败原因并补齐 `.env` |
-| 经 Gateway 的 example 请求全部返回信封 30003 | `ACCESSMESH_SIGNATURE_SECRET` 在 gateway/example-service 两处不同值（身份签名校验失败） | 两处改同值后重启 |
+| 经 Gateway 的请求全部返回信封 30003（example）或 403（access 接口） | example-service / access-service 的 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS` 不含与 Gateway 当前私钥配对的条目（`kid` 不一致或公钥不成对，网关身份凭证验签失败）；未配置公钥清单时同样如此 | 按 `.env.example` 生成并配对密钥对后重启 |
+| gateway 或 access-service 容器反复重启，日志提示网关身份凭证配置缺失 | 未配置 `ACCESSMESH_SIGNATURE_*` 密钥对（启动 fail-fast） | 按 `.env.example` 生成密钥对并填写后重启 |
 | example 启动时数据库认证失败或找不到 demo_dataset | 独立业务库未初始化，或 EXAMPLE_DB_* 配置不一致 | 按[业务库说明](ops/example-database.md)核对账号/库/密码，非空库不重复初始化或清库 |
 | 403，响应体无 JSON 信封，Console 报 CORS 错误 | 请求**已到 Gateway**，但页面 Origin 不在 CORS 白名单（不要归因为「未走 Gateway」） | 用四个默认形态之一访问（`localhost`/`127.0.0.1` × 8848/8890）；自定义端口/域名时设 `GATEWAY_CORS_ALLOWED_ORIGINS` 放行该 Origin（设值=整体替换默认四条，需保留其他形态时全列出） |
 | 404，JSON 信封 `code=404`（message 为 `No static resource` 类路由文案，无 `requestId`） | 路径或路由不对（`/api` 前缀被改写、`VITE_PROXY_TARGET` 指错目标） | 核对请求路径（应为 `/api/<服务命名空间>/**`）与代理目标（Gateway 8080） |

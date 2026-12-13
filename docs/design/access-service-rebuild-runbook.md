@@ -21,7 +21,7 @@
 > - 服务启动密钥环境变量（T-FE-016 实操确认的完整清单；Nacos 配置中心为空不托管，均须启动时注入）：
 >   `ACCESS_PLATFORM_BOOTSTRAP_ENABLED=true` + `ACCESS_PLATFORM_ADMIN_PASSWORD`（平台初始账号）、
 >   `JWT_SECRET_KEY`（access-service OAuth2 域，HS256 **必须 ≥32 字符**——缺失或过短 access-service 启动 fail-fast，release-preview 起 @PostConstruct 强制校验）、
->   `ACCESSMESH_SIGNATURE_SECRET`（Gateway 与 access-service **必须同值**——内部请求头验签）、
+>   `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`（access-service 验签的网关公钥清单，`kid=<公钥>`——须含与 Gateway 私钥配对的条目；Gateway 侧另需 `ACCESSMESH_SIGNATURE_ACTIVE_KID` / `ACCESSMESH_SIGNATURE_PRIVATE_KEY`，缺失时对应服务启动 fail-fast）、
 >   `PERM_INTERNAL_SECRET`（两侧同值，内部管理 API 防护）；Gateway CORS 默认白名单已含四个环回 dev 形态（localhost/127.0.0.1 × 8848/8890，T-GW-010 起）dev 联调无需另配，仅自定义端口/域名时设 `GATEWAY_CORS_ALLOWED_ORIGINS`；另 Gateway dev 启动须 `mvn spring-boot:run`——直接 java -cp 起动因依赖清单混入 spring-webmvc 触发 reactive/servlet 冲突（T-FE-017 实操确认）。
 
 ## 1. 重建步骤
