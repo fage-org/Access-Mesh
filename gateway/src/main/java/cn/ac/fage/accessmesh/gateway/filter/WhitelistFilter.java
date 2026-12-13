@@ -17,6 +17,8 @@ import java.util.List;
  * <p>
  * 匹配请求路径与白名单配置。如果匹配成功，设置skipAuth=true，
  * 跳过后续的认证和权限校验过滤器。
+ * 按{@link PathNormalizationFilter#normalizedPath}的规范化路径匹配（T-ACCESS-180）：
+ * 同一资源的矩阵参数、重复斜杠、尾斜杠等写法与规范路径结论一致，保留字符的转义不升格为分隔符。
  * 执行顺序：-80
  * </p>
  */
@@ -44,7 +46,7 @@ public class WhitelistFilter implements GlobalFilter, Ordered {
      */
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        String path = exchange.getRequest().getURI().getPath();
+        String path = PathNormalizationFilter.normalizedPath(exchange);
         if (PlatformEndpoints.matches(exchange.getRequest().getMethod().name(), path)) {
             // 精确平台入口交给下游独立认证域验证。
             exchange.getAttributes().put(SKIP_AUTH_ATTR, true);

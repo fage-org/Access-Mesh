@@ -57,6 +57,10 @@ accessmesh:
 perm:
   client:
     enabled: true
+    signature:
+      # 本服务编码：须与 Gateway 路由元数据 serviceCode 一致（内部身份凭证的签名域含目标服务）。
+      # 验签公钥清单（kid=<公钥> 逗号分隔）取环境变量 ACCESSMESH_SIGNATURE_PUBLIC_KEYS，不落配置文件。
+      target-service: example-service
 
 example:
   export:

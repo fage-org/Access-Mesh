@@ -61,6 +61,7 @@ import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 
 /**
  * T-ACCESS-170 统一投影清理（{@code ProjectionCleanupDomainService}）的真实级联回归锁
@@ -104,7 +105,7 @@ import static org.mockito.Mockito.verify;
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-projection-cleanup",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-projection-cleanup",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-projection-cleanup"
 })
 class ProjectionCleanupPgIT {

@@ -154,7 +154,9 @@ gateway:
       - X-User-Type
       - X-Internal-Secret
       - X-User-Signature
-      - X-Signature-Timestamp
+      # T-ACCESS-180：内部身份凭证的过期时刻与密钥标识头随签名头一并清洗（外部伪造值不得到达下游）
+      - X-Signature-Expires-At
+      - X-Signature-Key-Id
       - X-Forwarded-For
       - X-Real-IP
       - X-Forwarded-Host
@@ -164,10 +166,9 @@ gateway:
       - Forwarded
     enrich:
       request-id: X-Request-Id
-      tenant-id: X-Tenant-Id
-      user-id: X-User-Id
       user-name: X-User-Name
-      user-type: X-User-Type
+      # 租户、用户、主体类型三枚身份头的头名是内部身份凭证协议常量（perm-common GatewayIdentityCredential），
+      # 不提供配置：下游按固定头名读取，改头名会让全部已登录请求在下游验签失败。
 
   permission:
     # T-ACCESS-010：目标统一为 access-service
@@ -186,16 +187,18 @@ gateway:
     authenticated-only-paths:
       - /api/access/permission-condition/check-expression
 
-  # Header signature configuration
-  # Signs user identity headers (X-User-Id, X-Tenant-Id) to prevent tampering
-  # FIX #5: removed enabled config - signature generation is always enforced in code
+  # Internal identity credential signing (T-ACCESS-180)
+  # Gateway 独占 Ed25519 私钥，为已认证请求签发短时内部身份凭证；access-service 与下游业务服务
+  # 只持公钥验签（ACCESSMESH_SIGNATURE_PUBLIC_KEYS）。签名域绑定租户/用户/主体类型/目标服务/方法/规范化路径/客户端 IP。
+  # 私钥或密钥标识缺失、非法时启动失败；下游只拒绝、不放行无凭证的身份头。
   signature:
-    # Secret key for HMAC-SHA256 signing
-    # MUST be configured via environment variable: ACCESSMESH_SIGNATURE_SECRET
-    # Must match perm.signature.secret in access-service
-    secret: ${ACCESSMESH_SIGNATURE_SECRET:}
-    header-name: X-User-Signature
-    timestamp-header-name: X-Signature-Timestamp
+    # 当前私钥的密钥标识，随凭证下发，下游据此选公钥（环境变量：ACCESSMESH_SIGNATURE_ACTIVE_KID）
+    # 轮换：下游公钥清单先登记新标识 → 切换本值与私钥 → 撤销旧标识
+    active-kid: ${ACCESSMESH_SIGNATURE_ACTIVE_KID:}
+    # PKCS#8 DER 的 Base64（或 PEM），环境变量：ACCESSMESH_SIGNATURE_PRIVATE_KEY；全仓仅 Gateway 持有私钥
+    private-key: ${ACCESSMESH_SIGNATURE_PRIVATE_KEY:}
+    # 凭证有效期（短时）；下游的有效期上限固定为 300 秒（协议常量），本值须短于它
+    time-to-live: 60s
 
 # T-GW-004：Actuator + Prometheus 端点
 # T-GW-007：actuator 与主端口分离——health/info/prometheus/metrics 全部仅经独立管理端口提供，

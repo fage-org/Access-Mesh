@@ -2,7 +2,7 @@ package cn.ac.fage.accessmesh.access.auth.service;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 
 import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition;
@@ -50,7 +50,6 @@ class Oauth2ClientBootstrapReachabilityPgIT extends SharedPgItBase {
     private static final Long TENANT = 1L;
     private static final String ADMIN_PASSWORD = "Ext@2026";
     private static final String INTERNAL_SECRET = TEST_INTERNAL_SECRET;
-    private static final String SIGN_SECRET = TEST_SIGNATURE_SECRET;
 
     @Autowired
     private MockMvc mockMvc;
@@ -136,21 +135,19 @@ class Oauth2ClientBootstrapReachabilityPgIT extends SharedPgItBase {
     }
 
     private String performRaw(String path, long operatorUserId, ObjectNode body) throws Exception {
-        long ts = System.currentTimeMillis() / 1000;
         String userId = String.valueOf(operatorUserId);
         var request = post(path).contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(body));
-        commonHeaders(userId, ts).forEach(request::header);
+        commonHeaders(userId).forEach(request::header);
+        request.with(signedByGateway(userId, String.valueOf(TENANT)));
         MvcResult result = mockMvc.perform(request).andReturn();
         return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 
-    private Map<String, String> commonHeaders(String userId, long ts) throws Exception {
+    private Map<String, String> commonHeaders(String userId) {
         return Map.of(
             "X-Internal-Secret", INTERNAL_SECRET,
             "X-Tenant-Id", String.valueOf(TENANT),
-            "X-User-Id", userId,
-            "X-User-Signature", hmac(SIGN_SECRET, userId, String.valueOf(TENANT), ts),
-            "X-Signature-Timestamp", String.valueOf(ts));
+            "X-User-Id", userId);
     }
 }

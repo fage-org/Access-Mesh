@@ -46,6 +46,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 
 /**
  * 登录临时锁定语义单测（T-ADMIN-022：计数键即锁，不落库）。
@@ -79,7 +80,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-login-lock-0123456789",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-login-lock",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-login-lock",
     "sa-token.timeout=300",
     "sa-token.active-timeout=300"

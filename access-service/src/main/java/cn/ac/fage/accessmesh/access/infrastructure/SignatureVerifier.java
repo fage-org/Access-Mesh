@@ -1,5 +1,10 @@
 package cn.ac.fage.accessmesh.access.infrastructure;
 
+import cn.ac.fage.accessmesh.perm.common.security.Ed25519Keys;
+import cn.ac.fage.accessmesh.perm.common.security.GatewayIdentityCredential;
+import cn.ac.fage.accessmesh.perm.common.security.GatewayIdentityVerifier;
+import cn.ac.fage.accessmesh.perm.common.security.GatewayIdentityVerifier.Outcome;
+import cn.ac.fage.accessmesh.perm.common.security.GatewayIdentityVerifier.Presentation;
 import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -7,182 +12,108 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
-import java.security.InvalidKeyException;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import java.security.PublicKey;
+import java.time.Clock;
+import java.util.Map;
 
 /**
- * 请求头 HMAC-SHA256 签名验证服务（T-ACCESS-004 抽取）。
+ * 网关内部身份凭证验签服务（T-ACCESS-004 抽取；T-ACCESS-180 由全网共享的对称 HMAC
+ * 切换为 Ed25519 公钥验签）。
  * <p>
- * 验证 Gateway 注入的用户身份请求头（X-User-Id / X-Tenant-Id / X-User-Signature /
- * X-Signature-Timestamp）未被篡改，防止请求头注入攻击。签名验证是强制性的——
- * 密钥未配置时应用无法启动。签名 payload 格式：
- * {@code userId + "|" + tenantId + "|" + timestamp}。
+ * 验证 Gateway 注入的用户身份请求头（X-User-Id / X-Tenant-Id / X-User-Type）未被篡改，防止请求头注入攻击。
+ * 本服务只持 Gateway 的公钥，不持任何私钥：签名域覆盖
+ * {@code tenantId | userId | subjectType | targetService | httpMethod | normalizedPath | clientIp | exp}，
+ * 下游按本次请求的事实重建签名域后验签——凭据只能用于发往本服务的同一方法同一路径，
+ * 改写任一字段、过期、密钥标识未登记一律拒绝。验签是强制性的——公钥或本服务标识未配置时应用无法启动。
  * </p>
  * <p>
- * 使用 ThreadLocal 缓存 Mac 实例保证线程安全；每次验证后清理，防止池线程复用残留。
- * 常量时间比较防时序攻击。
+ * 路径经 {@code RequestPathUtil#normalizedPath} 规范化后进入签名域，与 Gateway 签发侧同一实现；
+ * 客户端 IP 取 Gateway 重建的转发 IP 头首段（T-GW-008：值=Gateway 观测的直连对端），头缺失即空串占位
+ * （{@link GatewayIdentityCredential#clientIp}）。
  * </p>
  */
 @Component
 public class SignatureVerifier {
 
     private static final Logger log = LoggerFactory.getLogger(SignatureVerifier.class);
-    private static final String HMAC_SHA256 = "HmacSHA256";
 
     /** 用户 ID 请求头（Gateway 注入）。 */
-    public static final String HEADER_USER_ID = "X-User-Id";
+    public static final String HEADER_USER_ID = GatewayIdentityCredential.HEADER_USER_ID;
     /** 租户 ID 请求头（Gateway 注入）。 */
-    public static final String HEADER_TENANT_ID = "X-Tenant-Id";
-    /** HMAC 签名请求头。 */
-    public static final String HEADER_SIGNATURE = "X-User-Signature";
-    /** 签名时间戳请求头（秒级 Unix 时间）。 */
-    public static final String HEADER_TIMESTAMP = "X-Signature-Timestamp";
+    public static final String HEADER_TENANT_ID = GatewayIdentityCredential.HEADER_TENANT_ID;
+    /** 网关内部身份凭证签名请求头。 */
+    public static final String HEADER_SIGNATURE = GatewayIdentityCredential.HEADER_SIGNATURE;
 
-    @Value("${perm.signature.secret:}")
-    private String signatureSecret;
+    /** 已登记的公钥清单：{@code kid=<公钥 Base64>,...}（环境变量 ACCESSMESH_SIGNATURE_PUBLIC_KEYS）。 */
+    @Value("${perm.signature.public-keys:}")
+    private String publicKeys;
 
-    @Value("${perm.signature.valid-seconds:300}")
-    private int signatureValidSeconds;
+    /** 本服务编码，须与 Gateway 路由元数据 serviceCode 一致。 */
+    @Value("${perm.signature.target-service:}")
+    private String targetService;
 
-    private ThreadLocal<Mac> macThreadLocal;
+    private GatewayIdentityVerifier verifier;
 
     /**
-     * 验证配置并初始化 Mac 实例；签名密钥缺失时启动失败（强制）。
+     * 校验配置并初始化验签器；公钥清单为空、条目非法或本服务标识缺失时启动失败（强制）。
      */
     @PostConstruct
     public void validateConfiguration() {
-        if (signatureSecret == null || signatureSecret.isBlank()) {
-            throw new IllegalStateException("请求头签名密钥未配置。应用无法在缺少签名配置的情况下启动。");
+        Map<String, PublicKey> registeredKeys = Ed25519Keys.parsePublicKeys(publicKeys);
+        if (registeredKeys.isEmpty()) {
+            throw new IllegalStateException("网关内部身份凭证的验签公钥未配置。应用无法在缺少验签配置的情况下启动。");
         }
-        try {
-            Mac macTemplate = Mac.getInstance(HMAC_SHA256);
-            SecretKeySpec keySpec = new SecretKeySpec(
-                signatureSecret.getBytes(StandardCharsets.UTF_8), HMAC_SHA256);
-            macTemplate.init(keySpec);
-            macThreadLocal = ThreadLocal.withInitial(() -> {
-                try {
-                    return (Mac) macTemplate.clone();
-                } catch (Exception e) {
-                    throw new RuntimeException("克隆Mac实例失败", e);
-                }
-            });
-            log.info("请求头签名验证已初始化。有效窗口: {} 秒", signatureValidSeconds);
-        } catch (NoSuchAlgorithmException | InvalidKeyException e) {
-            throw new IllegalStateException("初始化HMAC-SHA256失败: " + e.getMessage(), e);
+        if (targetService == null || targetService.isBlank()) {
+            throw new IllegalStateException("网关内部身份凭证验签的本服务标识未配置。应用无法在缺少验签配置的情况下启动。");
         }
+        this.verifier = new GatewayIdentityVerifier(registeredKeys, targetService,
+            GatewayIdentityCredential.MAX_TIME_TO_LIVE_SECONDS, Clock.systemUTC());
+        log.info("网关内部身份凭证验签已初始化。已登记公钥 {} 把，本服务 {}，可接受有效期上限 {} 秒",
+            registeredKeys.size(), targetService, GatewayIdentityCredential.MAX_TIME_TO_LIVE_SECONDS);
     }
 
     /**
-     * 完整验签：X-User-Id / X-User-Signature / X-Signature-Timestamp 均存在、
-     * 时间戳在有效窗口内、HMAC 匹配。
+     * 验证随请求到达的网关身份凭证。
      *
      * @param request HTTP 请求
-     * @return true=验签通过；false=缺头 / 时间戳过期 / 签名不匹配
+     * @return {@link Outcome#ACCEPTED} 表示凭据有效；其余取值即拒绝原因
      */
-    public boolean verify(HttpServletRequest request) {
-        String userId = request.getHeader(HEADER_USER_ID);
-        String tenantId = request.getHeader(HEADER_TENANT_ID);
-        String providedSignature = request.getHeader(HEADER_SIGNATURE);
-        String timestampStr = request.getHeader(HEADER_TIMESTAMP);
-
-        if (userId == null || userId.isBlank() || tenantId == null || tenantId.isBlank()
-            || providedSignature == null || providedSignature.isBlank()
-            || timestampStr == null || timestampStr.isBlank()) {
-            return false;
-        }
-
-        long timestamp;
-        try {
-            timestamp = Long.parseLong(timestampStr);
-        } catch (NumberFormatException e) {
-            return false;
-        }
-
-        // 时间戳窗口校验
-        long currentTime = System.currentTimeMillis() / 1000;
-        if (Math.abs(currentTime - timestamp) > signatureValidSeconds) {
-            return false;
-        }
-
-        // 计算并比较签名（常量时间）
-        String expectedSignature = computeSignature(userId, tenantId, timestamp);
-        return expectedSignature != null
-            && constantTimeEquals(expectedSignature, providedSignature);
-    }
-
-    /**
-     * 签名时间戳有效窗口（秒），供拦截器做错误细分。
-     */
-    public int validSeconds() {
-        return signatureValidSeconds;
+    public Outcome verify(HttpServletRequest request) {
+        return verifier.verify(new Presentation(
+            request.getHeader(HEADER_TENANT_ID),
+            request.getHeader(HEADER_USER_ID),
+            request.getHeader(GatewayIdentityCredential.HEADER_SUBJECT_TYPE),
+            request.getHeader(GatewayIdentityCredential.HEADER_KEY_ID),
+            request.getHeader(GatewayIdentityCredential.HEADER_EXPIRES_AT),
+            request.getHeader(HEADER_SIGNATURE),
+            request.getMethod(),
+            request.getRequestURI(),
+            GatewayIdentityCredential.clientIp(
+                request.getHeader(GatewayIdentityCredential.FORWARDED_FOR_HEADER))));
     }
 
     /**
      * 解析 X-User-Id 头为 Long；缺失或格式无效返回 null。
      */
     public Long parseUserId(HttpServletRequest request) {
-        String userId = request.getHeader(HEADER_USER_ID);
-        if (userId == null || userId.isBlank()) {
-            return null;
-        }
-        try {
-            return Long.parseLong(userId.trim());
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        return parseId(request.getHeader(HEADER_USER_ID));
     }
 
     /**
      * 解析 X-Tenant-Id 头为 Long；缺失或格式无效返回 null。
      */
     public Long parseTenantId(HttpServletRequest request) {
-        String tenantId = request.getHeader(HEADER_TENANT_ID);
-        if (tenantId == null || tenantId.isBlank()) {
+        return parseId(request.getHeader(HEADER_TENANT_ID));
+    }
+
+    private static Long parseId(String value) {
+        if (value == null || value.isBlank()) {
             return null;
         }
         try {
-            return Long.parseLong(tenantId.trim());
+            return Long.parseLong(value.trim());
         } catch (NumberFormatException e) {
             return null;
         }
-    }
-
-    /**
-     * 计算 HMAC-SHA256 签名（payload = userId|tenantId|timestamp）。
-     *
-     * @return 十六进制签名字符串；计算失败返回 null
-     */
-    private String computeSignature(String userId, String tenantId, long timestamp) {
-        try {
-            Mac mac = macThreadLocal.get();
-            mac.reset();
-            String payload = userId + "|" + tenantId + "|" + timestamp;
-            byte[] signatureBytes = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(signatureBytes);
-        } catch (Exception e) {
-            log.error("签名计算错误: {}", e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * 常量时间字符串比较（防时序攻击）；长度不等时仍遍历避免提前退出。
-     */
-    private static boolean constantTimeEquals(String a, String b) {
-        if (a == null || b == null) {
-            return a == b;
-        }
-        if (a.length() != b.length()) {
-            return false;
-        }
-        int result = 0;
-        for (int i = 0; i < a.length(); i++) {
-            result |= a.charAt(i) ^ b.charAt(i);
-        }
-        return result == 0;
     }
 }

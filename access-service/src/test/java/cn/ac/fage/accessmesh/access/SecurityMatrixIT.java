@@ -3,7 +3,10 @@ package cn.ac.fage.accessmesh.access;
 import cn.ac.fage.accessmesh.access.infrastructure.OAuth2JwtSupport;
 
 import cn.ac.fage.accessmesh.access.support.OAuth2CredentialFixtures;
-import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.carrying;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.issue;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 
 import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.CallerType;
@@ -43,6 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *   <tr><td>外部 sync/full-sync</td><td>无内部凭证</td><td>403</td></tr>
  *   <tr><td>权限管理</td><td>内部凭证 + 伪造 X-User-Id 无签名</td><td>403（G1）</td></tr>
  *   <tr><td>权限管理</td><td>内部凭证 + X-User-Id 有效签名</td><td>200 USER（验签才绑定操作者）</td></tr>
+ *   <tr><td>权限管理</td><td>内部凭证 + X-User-Id 签给另一条路径的凭证</td><td>403（T-ACCESS-180）</td></tr>
  *   <tr><td>跨请求</td><td>租户串扰</td><td>请求间上下文隔离</td></tr>
  * </table>
  */
@@ -64,7 +68,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-security-matrix",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-security-matrix",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-security-matrix"
 })
 class SecurityMatrixIT {
@@ -72,7 +76,6 @@ class SecurityMatrixIT {
     private cn.ac.fage.accessmesh.access.tenant.service.TenantAccessGuard tenantAccess;
 
 
-    private static final String SIGN_SECRET = "test-signature-secret-for-security-matrix";
     private static final String INTERNAL_SECRET = "test-internal-secret-for-security-matrix";
     /** OAuth2 JWT 签发/验签密钥（= 测试属性 JWT_SECRET_KEY，拦截器 @Value 注入同值）。 */
     private static final String JWT_SECRET = "test-jwt-secret-for-security-matrix";
@@ -361,19 +364,27 @@ class SecurityMatrixIT {
     @Test
     @DisplayName("权限管理：内部凭证 + X-User-Id 有效签名 → 身份层放行（验签才绑定操作者）")
     void permManage_withInternalSecretAndVerifiedUserId_allowed() throws Exception {
-        long ts = System.currentTimeMillis() / 1000;
-        String sig = hmac(SIGN_SECRET, "100", "1", ts);
         mockMvc.perform(post("/api/access/biz-domain/list")
-                .header("X-Tenant-Id", "1")
                 .header("X-Internal-Secret", INTERNAL_SECRET)
-                .header("X-User-Id", "100")
-                .header("X-User-Signature", sig)
-                .header("X-Signature-Timestamp", String.valueOf(ts))
+                .with(signedByGateway("100", "1"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{}"))
             .andExpect(status().isOk());
         // 上下文绑定语义（验签才绑定操作者）由 RequestContextInterceptorTest 单元覆盖；
         // perform 返回后 afterCompletion 已清理
+        assertThat(AccessRequestContext.get()).isNull();
+    }
+
+    @Test
+    @DisplayName("权限管理：内部凭证 + X-User-Id 签给另一条路径的凭证 → 403（凭证绑定路径，T-ACCESS-180）")
+    void permManage_withInternalSecretAndCredentialForAnotherPath_rejected403() throws Exception {
+        // 凭证签给用户分页端点，拿到业务域列表端点重放
+        mockMvc.perform(post("/api/access/biz-domain/list")
+                .header("X-Internal-Secret", INTERNAL_SECRET)
+                .with(carrying("100", "1", issue("100", "1", "POST", "/api/access/user/page")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+            .andExpect(status().isForbidden());
         assertThat(AccessRequestContext.get()).isNull();
     }
 

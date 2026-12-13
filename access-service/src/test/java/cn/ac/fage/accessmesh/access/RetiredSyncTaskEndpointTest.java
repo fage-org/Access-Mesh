@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 
 /**
  * 退役接口运行时负向验收（T-ACCESS-011 验收 5）。
@@ -54,7 +55,7 @@ import static org.assertj.core.api.Assertions.assertThat;
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-retired-endpoint",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-retired-endpoint",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-retired-endpoint"
 })
 class RetiredSyncTaskEndpointTest {

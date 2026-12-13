@@ -37,6 +37,7 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 
 /**
  * T-ACCESS-005 验收「故障注入证明管理事实与权限投影任一步失败都会整体回滚」
@@ -64,7 +65,7 @@ import static org.mockito.Mockito.verify;
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-fault-injection",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-fault-injection",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-fault-injection"
 })
 class UserWriteAppServiceFaultInjectionIT {

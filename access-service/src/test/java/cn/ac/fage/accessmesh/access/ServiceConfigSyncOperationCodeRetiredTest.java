@@ -22,6 +22,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -60,7 +62,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-sync-operation-code-retired",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-sync-operation-code-retired",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-sync-operation-code-retired"
 })
 class ServiceConfigSyncOperationCodeRetiredTest {
@@ -69,20 +71,6 @@ class ServiceConfigSyncOperationCodeRetiredTest {
 
 
     private static final String INTERNAL_SECRET = "test-internal-secret-for-sync-operation-code-retired";
-
-    private static org.springframework.http.HttpHeaders signedUserHeaders() throws Exception {
-        long timestamp = System.currentTimeMillis() / 1000;
-        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
-        mac.init(new javax.crypto.spec.SecretKeySpec("test-signature-secret-for-sync-operation-code-retired"
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
-        String signature = java.util.HexFormat.of().formatHex(mac.doFinal(("100|1|" + timestamp)
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        var headers = new org.springframework.http.HttpHeaders();
-        headers.add("X-User-Id", "100");
-        headers.add("X-User-Signature", signature);
-        headers.add("X-Signature-Timestamp", String.valueOf(timestamp));
-        return headers;
-    }
 
     /** 唯一活跃调用方为管理前端服务接口配置页；此处以 SERVICE 凭证身份直达端点（业务层 mock）。 */
     @Autowired
@@ -119,9 +107,9 @@ class ServiceConfigSyncOperationCodeRetiredTest {
             }
             """;
         mockMvc.perform(post("/api/access/service-config/sync-v2")
-                .headers(signedUserHeaders())
                 .header("X-Tenant-Id", "1")
                 .header("X-Internal-Secret", INTERNAL_SECRET)
+                .with(signedByGateway("100", "1"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
             .andExpect(status().isOk())
@@ -164,9 +152,9 @@ class ServiceConfigSyncOperationCodeRetiredTest {
             }
             """;
         mockMvc.perform(post("/api/access/service-config/sync-v2")
-                .headers(signedUserHeaders())
                 .header("X-Tenant-Id", "1")
                 .header("X-Internal-Secret", INTERNAL_SECRET)
+                .with(signedByGateway("100", "1"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
             // 信封码断言锁定 400 + 90001 形态（HttpMessageNotReadable 通道；负向载荷

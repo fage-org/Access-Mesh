@@ -19,9 +19,11 @@ public class PermClientServletSecurityAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(GatewaySignatureFilter.class)
     public GatewaySignatureFilter gatewaySignatureFilter(
-            @Value("${perm.client.signature.secret:${ACCESSMESH_SIGNATURE_SECRET:}}") String secret,
-            @Value("${perm.client.signature.valid-seconds:300}") long validSeconds,
+            // public-keys：kid=<公钥> 逗号分隔的公钥清单，与 Gateway 的私钥配对；
+            // target-service：本服务编码，须与 Gateway 路由元数据 serviceCode 一致（公钥已配置时必填）
+            @Value("${perm.client.signature.public-keys:${ACCESSMESH_SIGNATURE_PUBLIC_KEYS:}}") String publicKeys,
+            @Value("${perm.client.signature.target-service:}") String targetService,
             ObjectMapper objectMapper) {
-        return new GatewaySignatureFilter(secret, validSeconds, objectMapper);
+        return new GatewaySignatureFilter(publicKeys, targetService, objectMapper);
     }
 }

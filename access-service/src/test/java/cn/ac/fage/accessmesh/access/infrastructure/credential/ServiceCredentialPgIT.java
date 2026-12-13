@@ -21,6 +21,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.time.LocalDateTime;
 
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -55,7 +56,6 @@ class ServiceCredentialPgIT extends SharedPgItBase {
 
     @Autowired private org.springframework.test.web.servlet.MockMvc mvc;
     @org.springframework.beans.factory.annotation.Value("${perm.internal-secret}") private String internalSecret;
-    @org.springframework.beans.factory.annotation.Value("${perm.signature.secret}") private String signatureSecret;
 
     @Test
     void deniedCredentialCreateRollsBackWithoutCredentialRow() throws Exception {
@@ -67,14 +67,10 @@ class ServiceCredentialPgIT extends SharedPgItBase {
         cn.ac.fage.accessmesh.access.it.TenantTestSupport.stampSession(token,tenantFixtureRedis,1L);
         cn.dev33.satoken.stp.StpUtil.getSessionByLoginId(user).set("tenantId", TENANT).set("operatorName", "audit-user");
         String requestId = "t085-" + java.util.UUID.randomUUID();
-        long timestamp = System.currentTimeMillis() / 1000;
-        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
-        mac.init(new javax.crypto.spec.SecretKeySpec(signatureSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
-        String signature = java.util.HexFormat.of().formatHex(mac.doFinal((user + "|1|" + timestamp).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         try {
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/access/service-credential/create")
                     .header("X-Internal-Secret", internalSecret).header("X-User-Id", user).header("X-Tenant-Id", "1")
-                    .header("X-User-Signature", signature).header("X-Signature-Timestamp", timestamp)
+                    .with(signedByGateway(String.valueOf(user), "1"))
                     .header("Authorization", "Bearer " + token).header("X-Request-Id", requestId)
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"serviceCode\":\"t070-example\"}"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());

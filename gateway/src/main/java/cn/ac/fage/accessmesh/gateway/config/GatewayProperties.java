@@ -104,7 +104,9 @@ public class GatewayProperties {
             "X-User-Type",
             "X-Internal-Secret",
             "X-User-Signature",
-            "X-Signature-Timestamp",
+            // T-ACCESS-180：内部身份凭证的过期时刻与密钥标识头随签名头一并清洗（外部伪造值不得到达下游）
+            "X-Signature-Expires-At",
+            "X-Signature-Key-Id",
             // T-GW-008：IP 条件信任面收口——外部传入的转发 IP 头一律删除，
             // 由 HeaderCleanFilter 以 Gateway 自身观测的 remoteAddr 重建 XFF 写回下游；
             // X-Forwarded-Host/Port/Proto/Prefix 与 Forwarded 同属外部可伪造的转发声明
@@ -123,16 +125,16 @@ public class GatewayProperties {
          * 请求头增强
          * <p>
          * 配置从token中提取并添加到下游请求的请求头名称。
+         * T-ACCESS-180：租户、用户、主体类型三枚身份头的头名是内部身份凭证协议的一部分，取
+         * {@code perm-common} 的 {@code GatewayIdentityCredential} 常量，不在此配置——下游按固定头名读取，
+         * 头名一旦可配，改动配置就会让全部已登录请求在下游验签失败。
          * </p>
          */
         @Getter
         @Setter
         public static class Enrich {
             private String requestId = "X-Request-Id";
-            private String tenantId = "X-Tenant-Id";
-            private String userId = "X-User-Id";
             private String userName = "X-User-Name";
-            private String userType = "X-User-Type";
         }
     }
 
@@ -190,31 +192,37 @@ public class GatewayProperties {
     /**
      * 签名配置
      * <p>
-     * 用于防止网关和下游服务之间的请求头篡改。
-     * 使用HMAC-SHA256签名验证请求头的完整性。
-     * 签名功能始终启用（安全原因，移除enabled字段）。
+     * 内部身份凭证签发配置（T-ACCESS-180）。Gateway 独占 Ed25519 私钥签发短时凭证，
+     * 下游服务与 access-service 只持公钥验签；签名功能始终启用，不设开关。
+     * 请求头名是签发侧与验签侧的共同协议，取 {@code perm-common} 的
+     * {@code GatewayIdentityCredential} 常量，不在此处配置。
      * </p>
      */
     @Getter
     @Setter
     public static class Signature {
         /**
-         * HMAC-SHA256签名密钥
+         * 当前签名私钥的密钥标识
          * <p>
-         * 应通过环境变量配置以确保安全。
-         * 必须：如未配置，应用启动将失败。
+         * 随凭证下发，下游据此选择公钥。应通过环境变量 ACCESSMESH_SIGNATURE_ACTIVE_KID 配置；
+         * 轮换时先在下游公钥清单登记新标识，再切换本值，最后撤销旧标识。
+         * 未配置或非法时应用启动失败。
          * </p>
          */
-        private String secret;
+        private String activeKid;
 
         /**
-         * 签名值请求头名称
+         * Ed25519 签名私钥
+         * <p>
+         * PKCS#8 DER 的 Base64，或 PEM 文本。应通过环境变量 ACCESSMESH_SIGNATURE_PRIVATE_KEY 配置；
+         * 全网只此一处持有私钥。未配置或非法时应用启动失败。
+         * </p>
          */
-        private String headerName = "X-User-Signature";
+        private String privateKey;
 
         /**
-         * 签名时间戳请求头名称
+         * 凭证有效期（短时）。过期时刻随凭证下发；下游按协议固定的有效期上限（300 秒）拒绝更长的凭证，本值须短于它。
          */
-        private String timestampHeaderName = "X-Signature-Timestamp";
+        private Duration timeToLive = Duration.ofSeconds(60);
     }
 }

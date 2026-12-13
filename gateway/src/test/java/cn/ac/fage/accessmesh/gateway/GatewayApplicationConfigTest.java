@@ -2,6 +2,9 @@ package cn.ac.fage.accessmesh.gateway;
 
 import cn.ac.fage.accessmesh.gateway.cache.PermInvalidationSubscriber;
 import cn.ac.fage.accessmesh.gateway.filter.HeaderCleanFilter;
+import cn.ac.fage.accessmesh.gateway.filter.PathNormalizationFilter;
+import cn.ac.fage.accessmesh.gateway.filter.SignatureEnrichFilter;
+import cn.ac.fage.accessmesh.gateway.support.TestSigningKeys;
 import org.springframework.cloud.gateway.filter.headers.HttpHeadersFilter;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -18,6 +21,8 @@ import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.cloud.gateway.route.RouteDefinitionLocator;
 import org.springframework.context.ApplicationContext;
@@ -70,10 +75,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     // 类本身随 common 常在，仅 Redisson 类存在时激活，排除持续有效
     "spring.autoconfigure.exclude=org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration,org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration,org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration,com.alibaba.cloud.nacos.NacosConfigAutoConfiguration,com.alibaba.cloud.nacos.NacosDiscoveryAutoConfiguration,com.alibaba.cloud.nacos.discovery.NacosDiscoveryClientConfiguration,org.redisson.spring.starter.RedissonAutoConfigurationV4,cn.ac.fage.accessmesh.common.cache.RedissonCacheAutoConfiguration,cn.dev33.satoken.spring.SaTokenContextRegister,org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration",
     "logging.level.cn.ac.fage.accessmesh=WARN",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-gateway-test",
     "PERM_INTERNAL_SECRET=test-internal-secret-for-gateway-test"
 })
 class GatewayApplicationConfigTest {
+
+    /** T-ACCESS-180：签名私钥运行期生成，经动态属性注入（application.yml 的占位符从环境解析）。 */
+    private static final TestSigningKeys SIGNING_KEYS = TestSigningKeys.generate();
+
+    @DynamicPropertySource
+    static void gatewaySigningKey(DynamicPropertyRegistry registry) {
+        registry.add("ACCESSMESH_SIGNATURE_ACTIVE_KID", () -> SIGNING_KEYS.keyId);
+        registry.add("ACCESSMESH_SIGNATURE_PRIVATE_KEY", SIGNING_KEYS::privateKey);
+    }
 
     @Autowired
     private ApplicationContext applicationContext;
@@ -339,6 +352,37 @@ class GatewayApplicationConfigTest {
             "management.server.port 默认 8081（独立管理端口），实际 " + env.getProperty("management.server.port"));
         assertTrue("127.0.0.1".equals(env.getProperty("management.server.address")),
             "management.server.address 默认 127.0.0.1（仅同机可达），实际 " + env.getProperty("management.server.address"));
+    }
+
+    @Test
+    @DisplayName("T-ACCESS-180：内部身份凭证签名配置加载——密钥标识与 Ed25519 私钥经环境变量注入，短时有效期默认 60s")
+    void gatewaySignaturePropertiesLoad() {
+        GatewayProperties.Signature signature = applicationContext.getBean(GatewayProperties.class).getSignature();
+
+        assertThat(signature.getActiveKid()).isEqualTo(SIGNING_KEYS.keyId);
+        assertThat(signature.getPrivateKey()).isEqualTo(SIGNING_KEYS.privateKey());
+        assertThat(signature.getTimeToLive()).isEqualTo(java.time.Duration.ofSeconds(60));
+        // 私钥可解析且与测试公钥配对；装配出的签发过滤器即用这把私钥
+        var keyPair = SIGNING_KEYS.keyPair;
+        assertThat(cn.ac.fage.accessmesh.perm.common.security.Ed25519Keys.parsePrivateKey(signature.getPrivateKey()))
+            .isEqualTo(keyPair.getPrivate());
+        assertNotNull(applicationContext.getBean(SignatureEnrichFilter.class));
+        assertNotNull(applicationContext.getBean(PathNormalizationFilter.class));
+        // 对称签名密钥与可配置请求头名已随协议切换移除
+        assertThat(applicationContext.getEnvironment().containsProperty("gateway.signature.secret")).isFalse();
+        assertThat(applicationContext.getEnvironment().containsProperty("gateway.signature.timestamp-header-name")).isFalse();
+    }
+
+    @Test
+    @DisplayName("T-ACCESS-180：清洗清单（yml 与 Java 默认值同源）含凭证头，不再含旧时间戳头")
+    void headerCleanListCoversIdentityCredential() {
+        assertThat(applicationContext.getBean(GatewayProperties.class).getHeader().getClean())
+            .contains("X-User-Id", "X-Tenant-Id", "X-User-Type", "X-User-Signature",
+                "X-Signature-Expires-At", "X-Signature-Key-Id")
+            .doesNotContain("X-Signature-Timestamp");
+        assertThat(new GatewayProperties().getHeader().getClean())
+            .contains("X-User-Type", "X-User-Signature", "X-Signature-Expires-At", "X-Signature-Key-Id")
+            .doesNotContain("X-Signature-Timestamp");
     }
 
     @Test

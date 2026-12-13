@@ -1,6 +1,7 @@
 package cn.ac.fage.accessmesh.gateway.filter;
 
 import cn.ac.fage.accessmesh.gateway.config.GatewayProperties;
+import cn.ac.fage.accessmesh.perm.common.security.GatewayIdentityCredential;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -13,7 +14,8 @@ import reactor.core.publisher.Mono;
  * 请求头增强过滤器
  * <p>
  * 将标准化的请求头（X-Request-Id、X-User-Id、X-Tenant-Id等）注入到下游请求中，
- * 供后端服务使用。
+ * 供后端服务使用。租户、用户、主体类型三枚身份头的头名取协议常量（{@link GatewayIdentityCredential}），
+ * 不经配置——下游按固定头名读取并验签。
  * 执行顺序：-50
  * </p>
  */
@@ -25,6 +27,7 @@ public class HeaderEnrichFilter implements GlobalFilter, Ordered {
     private static final String USER_ID_ATTR = "userId";
     private static final String TENANT_ID_ATTR = "tenantId";
     private static final String USER_NAME_ATTR = "userName";
+    private static final String SUBJECT_TYPE_CODE_ATTR = "subjectTypeCode";
 
     private final GatewayProperties.Header.Enrich headerConfig;
 
@@ -62,17 +65,23 @@ public class HeaderEnrichFilter implements GlobalFilter, Ordered {
                 // 从交换属性注入用户相关请求头
                 Object userId = exchange.getAttribute(USER_ID_ATTR);
                 if (userId != null) {
-                    headers.set(headerConfig.getUserId(), userId.toString());
+                    headers.set(GatewayIdentityCredential.HEADER_USER_ID, userId.toString());
                 }
 
                 Object tenantId = exchange.getAttribute(TENANT_ID_ATTR);
                 if (tenantId != null) {
-                    headers.set(headerConfig.getTenantId(), tenantId.toString());
+                    headers.set(GatewayIdentityCredential.HEADER_TENANT_ID, tenantId.toString());
                 }
 
                 Object userName = exchange.getAttribute(USER_NAME_ATTR);
                 if (userName != null) {
                     headers.set(headerConfig.getUserName(), userName.toString());
+                }
+
+                // 主体类型码（AuthTokenFilter 自会话读出）：身份头的一部分，随身份头签名后由下游验签
+                Object subjectTypeCode = exchange.getAttribute(SUBJECT_TYPE_CODE_ATTR);
+                if (subjectTypeCode != null) {
+                    headers.set(GatewayIdentityCredential.HEADER_SUBJECT_TYPE, subjectTypeCode.toString());
                 }
             })
             .build();

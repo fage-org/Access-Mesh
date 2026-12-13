@@ -3,7 +3,7 @@ package cn.ac.fage.accessmesh.access.characterization;
 import cn.ac.fage.accessmesh.access.support.OperationFixtures;
 import tools.jackson.databind.json.JsonMapper;
 
-import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 
 import cn.ac.fage.accessmesh.access.it.ItInfra;
 import tools.jackson.databind.JsonNode;
@@ -82,19 +82,14 @@ class OrgTreeIncludePositionsPgIT {
     private static final Long TENANT = 1L;
     private static final String PASSWORD = "Pass@123";
     private static final String INTERNAL_SECRET = "test-internal-secret-for-access-service";
-    private static final String SIGN_SECRET = "test-signature-secret-for-access-service";
 
 
     /** Gateway 转发形态身份头（T-ACCESS-042：/api/access/** 统一内部密钥边界，MockMvc 直连按 Gateway 注入形态模拟）。 */
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder gatewayHeaders(
             org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder builder, long userId) throws Exception {
-        long ts = System.currentTimeMillis() / 1000;
-        return builder
+return builder
             .header("X-Internal-Secret", INTERNAL_SECRET)
-            .header("X-Tenant-Id", String.valueOf(TENANT))
-            .header("X-User-Id", String.valueOf(userId))
-            .header("X-User-Signature", hmac(SIGN_SECRET, String.valueOf(userId), String.valueOf(TENANT), ts))
-            .header("X-Signature-Timestamp", String.valueOf(ts));
+            .with(signedByGateway(String.valueOf(userId), String.valueOf(TENANT)));
     }
 
     /** ORG 资源类型值（操作码经基线种子按业务键解析：CREATE / VIEW 预置，VIEW_POSITION 扩展码） */

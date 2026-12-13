@@ -36,6 +36,7 @@ import java.util.List;
  * 委托令牌流量"，默认清单为空（无业务路径默认开放）；/auth/** 前缀已由白名单
  * 覆盖（userinfo 等端点无需重复配置）。路径为 Gateway 外部口径
  * （T-ACCESS-042 起外部=服务路径无 StripPrefix，如 /api/example/**，下游按同形路径匹配开放路径门禁）。
+ * 按{@link PathNormalizationFilter#normalizedPath}的规范化路径匹配（T-ACCESS-180），与白名单同一份路径口径。
  * 执行顺序：-79（白名单之后、认证过滤器之前）。
  * </p>
  */
@@ -54,7 +55,7 @@ public class OAuth2PassthroughFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        String path = exchange.getRequest().getURI().getPath();
+        String path = PathNormalizationFilter.normalizedPath(exchange);
         if (isOAuth2JwtBearerRequest(exchange)) {
             for (String pattern : passthroughPaths) {
                 if (pathMatcher.match(pattern, path)) {

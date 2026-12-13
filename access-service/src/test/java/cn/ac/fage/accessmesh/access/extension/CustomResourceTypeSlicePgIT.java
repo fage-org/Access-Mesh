@@ -2,7 +2,7 @@ package cn.ac.fage.accessmesh.access.extension;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 
 import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition;
@@ -63,7 +63,6 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
     private static final Long TENANT = 1L;
     private static final String ADMIN_PASSWORD = "Ext@2026";
     private static final String INTERNAL_SECRET = TEST_INTERNAL_SECRET;
-    private static final String SIGN_SECRET = TEST_SIGNATURE_SECRET;
 
     /** 接入方服务与自有类型/资源/操作的业务键（与固定图种子无碰撞） */
     private static final String SOURCE_SERVICE = "e2e-order-service";
@@ -461,42 +460,34 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
             .put("operationCode", OP_EXPORT);
     }
 
-    /** 管理员操作请求，断言业务信封 200 并返回 data 节点（Gateway 转发形态：内部凭证 + HMAC 验签 X-User-Id → USER 上下文）。 */
+    /** 管理员操作请求，断言业务信封 200 并返回 data 节点（Gateway 转发形态：内部凭证 + 网关身份凭证验签 X-User-Id → USER 上下文）。 */
     private JsonNode postAsAdmin(String path, long operatorUserId, ObjectNode body) throws Exception {
-        long ts = System.currentTimeMillis() / 1000;
         String userId = String.valueOf(operatorUserId);
         return performAndUnwrap(path, body, Map.of(
             "X-Internal-Secret", INTERNAL_SECRET,
             "X-Tenant-Id", String.valueOf(TENANT),
-            "X-User-Id", userId,
-            "X-User-Signature", hmac(SIGN_SECRET, userId, String.valueOf(TENANT), ts),
-            "X-Signature-Timestamp", String.valueOf(ts)), 200);
+            "X-User-Id", userId), 200);
     }
 
     /** 管理员操作请求，断言业务信封为指定错误码（负向锁）。 */
     private void performExpectCode(String path, long operatorUserId, ObjectNode body, int expectedCode) throws Exception {
-        long ts = System.currentTimeMillis() / 1000;
         String userId = String.valueOf(operatorUserId);
         performAndUnwrap(path, body, Map.of(
             "X-Internal-Secret", INTERNAL_SECRET,
             "X-Tenant-Id", String.valueOf(TENANT),
-            "X-User-Id", userId,
-            "X-User-Signature", hmac(SIGN_SECRET, userId, String.valueOf(TENANT), ts),
-            "X-Signature-Timestamp", String.valueOf(ts)), expectedCode);
+            "X-User-Id", userId), expectedCode);
     }
 
     /** 管理员操作请求，返回原始响应串（message/reason 级断言用，不断言信封码）。 */
     private String performRaw(String path, long operatorUserId, ObjectNode body) throws Exception {
-        long ts = System.currentTimeMillis() / 1000;
         String userId = String.valueOf(operatorUserId);
         var request = post(path).contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(body));
         Map.of(
             "X-Internal-Secret", INTERNAL_SECRET,
             "X-Tenant-Id", String.valueOf(TENANT),
-            "X-User-Id", userId,
-            "X-User-Signature", hmac(SIGN_SECRET, userId, String.valueOf(TENANT), ts),
-            "X-Signature-Timestamp", String.valueOf(ts)).forEach(request::header);
+            "X-User-Id", userId).forEach(request::header);
+        request.with(signedByGateway(userId, String.valueOf(TENANT)));
         MvcResult result = mockMvc.perform(request).andReturn();
         return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
@@ -515,6 +506,7 @@ class CustomResourceTypeSlicePgIT extends SharedPgItBase {
         var request = post(path).contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(body));
         headers.forEach(request::header);
+        request.with(signedByGateway(headers.get("X-User-Id"), headers.get("X-Tenant-Id")));
         MvcResult result = mockMvc.perform(request).andReturn();
         String raw = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
         JsonNode envelope = mapper.readTree(raw);

@@ -39,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 
 /**
  * 平台用户会话生命周期测试——登录签发、身份绑定、绝对失效、注销（T-ACCESS-011 验收 8）。
@@ -74,7 +75,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-session-lifecycle",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-session-lifecycle",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-session-lifecycle",
     // 缩短配置（用户决策）：4 秒绝对失效；active-timeout 放宽到 10s 隔离绝对语义
     "sa-token.timeout=4",

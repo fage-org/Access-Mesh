@@ -26,6 +26,8 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -64,7 +66,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-resource-sort-order-retired",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-resource-sort-order-retired",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-resource-sort-order-retired"
 })
 class ResourceSortOrderRetiredTest {
@@ -94,16 +96,10 @@ class ResourceSortOrderRetiredTest {
                 new cn.ac.fage.accessmesh.access.infrastructure.ServicePrincipal(1L, SERVICE_CODE, "sc-test")));
     }
 
-    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder adminRequest(String path) throws Exception {
-        long timestamp = System.currentTimeMillis() / 1000;
-        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
-        mac.init(new javax.crypto.spec.SecretKeySpec(
-            "test-signature-secret-for-resource-sort-order-retired".getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
-        String signature = java.util.HexFormat.of().formatHex(mac.doFinal(
-            ("100|1|" + timestamp).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder adminRequest(String path) {
         return post(path).header("X-Tenant-Id", "1").header("X-User-Id", "100")
-            .header("X-Internal-Secret", INTERNAL_SECRET).header("X-User-Signature", signature)
-            .header("X-Signature-Timestamp", timestamp);
+            .header("X-Internal-Secret", INTERNAL_SECRET)
+            .with(signedByGateway("100", "1"));
     }
 
     @Test

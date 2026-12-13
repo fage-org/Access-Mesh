@@ -39,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 
 /**
  * access-service Spring Context 启动验证测试。
@@ -64,7 +65,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-context-test-only",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-context-test-only",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-context-test-only"
 })
 class AccessServiceApplicationTest {

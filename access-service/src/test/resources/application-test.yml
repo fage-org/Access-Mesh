@@ -13,9 +13,10 @@ spring:
     redis:
       timeout: 2s
 
-# OAuth2/签名/内部同步密钥的测试默认值（2026-08-22，用户决策中心化）：
+# OAuth2/网关身份凭证验签公钥/内部同步密钥的测试默认值（2026-08-22，用户决策中心化）：
 # 主配置以 ${JWT_SECRET_KEY} 等占位符注入且无默认值，测试上下文必须提供；
 # 仅 test profile 生效，生产由环境变量注入。已有逐类 @TestPropertySource 的测试优先级更高。
 JWT_SECRET_KEY: test-jwt-secret-for-access-service
-ACCESSMESH_SIGNATURE_SECRET: test-signature-secret-for-access-service
+# 网关内部身份凭证的验签公钥（T-ACCESS-180）：与 GatewayTestSignatures 的测试私钥配对，仅测试上下文
+ACCESSMESH_SIGNATURE_PUBLIC_KEYS: "access-service-test-kid=MCowBQYDK2VwAyEAzDD0SGgXyaE3LOlqi4fGOtEUjToouWJtQwK9EBxZSG8="
 PERM_INTERNAL_SECRET: test-internal-secret-for-access-service

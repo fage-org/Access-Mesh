@@ -2,7 +2,7 @@ package cn.ac.fage.accessmesh.access.rule.service.impl;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 
 import cn.ac.fage.accessmesh.access.bootstrap.AccessBootstrapInitializer;
 import cn.ac.fage.accessmesh.access.bootstrap.BootstrapGraphDefinition;
@@ -56,7 +56,6 @@ class ConditionChangeEffectPgIT extends SharedPgItBase {
     private static final Long TENANT = 1L;
     private static final String ADMIN_PASSWORD = "Ext@2026";
     private static final String INTERNAL_SECRET = TEST_INTERNAL_SECRET;
-    private static final String SIGN_SECRET = TEST_SIGNATURE_SECRET;
 
     /** 白名单改写前命中的来源 IP（10.0.0.0/8 段内）。 */
     private static final String IP_IN_FIRST_WHITELIST = "10.20.30.40";
@@ -194,14 +193,11 @@ class ConditionChangeEffectPgIT extends SharedPgItBase {
     // ===== 请求辅助（DelegatedDirectoryClosurePgIT 模式） =====
 
     private JsonNode postAsAdmin(String path, long operatorUserId, ObjectNode body) throws Exception {
-        long ts = System.currentTimeMillis() / 1000;
         String userId = String.valueOf(operatorUserId);
         return performAndUnwrap(path, body, new java.util.LinkedHashMap<>(Map.of(
             "X-Internal-Secret", INTERNAL_SECRET,
             "X-Tenant-Id", String.valueOf(TENANT),
-            "X-User-Id", userId,
-            "X-User-Signature", hmac(SIGN_SECRET, userId, String.valueOf(TENANT), ts),
-            "X-Signature-Timestamp", String.valueOf(ts))), 200);
+            "X-User-Id", userId)), 200);
     }
 
     private JsonNode performAndUnwrap(String path, ObjectNode body, Map<String, String> headers,
@@ -209,6 +205,7 @@ class ConditionChangeEffectPgIT extends SharedPgItBase {
         var request = post(path).contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(body));
         headers.forEach(request::header);
+        request.with(signedByGateway(headers.get("X-User-Id"), headers.get("X-Tenant-Id")));
         MvcResult result = mockMvc.perform(request).andReturn();
         String raw = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
         JsonNode envelope = mapper.readTree(raw);

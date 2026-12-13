@@ -47,7 +47,6 @@ public abstract class SharedPgItBase {
 
     /** Matches {@code application-test.yml} defaults so MockMvc tests share one Spring context. */
     protected static final String TEST_JWT_SECRET = "test-jwt-secret-for-access-service";
-    protected static final String TEST_SIGNATURE_SECRET = "test-signature-secret-for-access-service";
     protected static final String TEST_INTERNAL_SECRET = "test-internal-secret-for-access-service";
 
     @DynamicPropertySource

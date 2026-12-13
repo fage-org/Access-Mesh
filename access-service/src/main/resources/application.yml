@@ -152,9 +152,18 @@ management:
 
 perm:
   internal-secret: ${PERM_INTERNAL_SECRET:}
+  # 网关内部身份凭证验签（T-ACCESS-180）：本服务只持 Gateway 公钥，不持任何私钥。
+  # Gateway 独占 Ed25519 私钥签发短时凭证；本服务按请求事实（方法、原始路径规范化后的路径、
+  # Gateway 重建的客户端 IP）重建签名域后验签，改写任一字段、过期或密钥标识未登记一律拒绝。
+  # 公钥清单或本服务标识缺失时启动失败。
   signature:
-    secret: ${ACCESSMESH_SIGNATURE_SECRET:}
-    valid-seconds: 300
+    # 公钥清单 kid=<公钥 Base64>，逗号分隔多把；环境变量：ACCESSMESH_SIGNATURE_PUBLIC_KEYS。
+    # 轮换：先登记新 kid → 切换 Gateway 当前 kid → 撤销旧 kid
+    public-keys: ${ACCESSMESH_SIGNATURE_PUBLIC_KEYS:}
+    # 本服务编码，与 Gateway 路由元数据 serviceCode 一致
+    target-service: access-service
+    # 可接受的有效期上限是协议常量 300 秒（perm-common GatewayIdentityCredential.MAX_TIME_TO_LIVE_SECONDS），
+    # 不提供配置；Gateway 签发的有效期（默认 60s）须短于它
   # T-ACCESS-008：原 perm.cache.l1/l2（expire-minutes/ttl-minutes）为无绑定死配置，已删除。
   # 缓存 TTL 唯一来源为各 CacheCatalog 代码声明；运维覆盖统一走
   # accessmesh.cache.default-config.* / accessmesh.cache.catalogs."<catalog>"（Duration 文法，如 10s/5m）。

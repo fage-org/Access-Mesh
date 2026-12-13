@@ -13,7 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
-import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -31,7 +31,6 @@ class SyncStatusPgIT extends SharedPgItBase {
     @Autowired JdbcTemplate jdbc;
     @Autowired AccessBootstrapInitializer bootstrap;
     @Value("${perm.internal-secret}") String internalSecret;
-    @Value("${perm.signature.secret}") String signatureSecret;
 
     @Test
     void emptyAppliedResourceFullIsVisibleAndOtherTenantIsExcluded() throws Exception {
@@ -44,12 +43,11 @@ class SyncStatusPgIT extends SharedPgItBase {
         String token = StpUtil.getStpLogic().createLoginSession(admin);
         cn.ac.fage.accessmesh.access.it.TenantTestSupport.stampSession(token,tenantFixtureRedis,1L);
         StpUtil.getSessionByLoginId(admin).set("tenantId", 1L);
-        long now = System.currentTimeMillis() / 1000;
         try {
             var response = mvc.perform(post("/api/access/sync-status/list")
                     .header("Authorization", "Bearer " + token).header("X-Internal-Secret", internalSecret)
                     .header("X-User-Id", admin).header("X-Tenant-Id", "1")
-                    .header("X-Signature-Timestamp", now).header("X-User-Signature", hmac(signatureSecret, String.valueOf(admin), "1", now))
+                    .with(signedByGateway(String.valueOf(admin), "1"))
                     .contentType(MediaType.APPLICATION_JSON).content("{\"sourceService\":\"t65\",\"pageNum\":1,\"pageSize\":20}"))
                 .andExpect(status().isOk()).andReturn().getResponse();
             var data = JsonMapper.builder().configureForJackson2().build().readTree(response.getContentAsString()).path("data");
@@ -88,12 +86,11 @@ class SyncStatusPgIT extends SharedPgItBase {
         String token = StpUtil.getStpLogic().createLoginSession(user);
         cn.ac.fage.accessmesh.access.it.TenantTestSupport.stampSession(token,tenantFixtureRedis,1L);
         StpUtil.getSessionByLoginId(user).set("tenantId", 1L);
-        long now = System.currentTimeMillis() / 1000;
         try {
             var response = mvc.perform(post("/api/access/sync-status/list")
                     .header("Authorization", "Bearer " + token).header("X-Internal-Secret", internalSecret)
                     .header("X-User-Id", user).header("X-Tenant-Id", "1")
-                    .header("X-Signature-Timestamp", now).header("X-User-Signature", hmac(signatureSecret, String.valueOf(user), "1", now))
+                    .with(signedByGateway(String.valueOf(user), "1"))
                     .contentType(MediaType.APPLICATION_JSON).content("{\"sourceService\":\"" + source + "\",\"pageNum\":1,\"pageSize\":20}"))
                 .andExpect(status().is(expectedStatus)).andReturn().getResponse();
             return JsonMapper.builder().configureForJackson2().build().readTree(response.getContentAsString());

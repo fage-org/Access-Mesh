@@ -131,6 +131,31 @@ class OAuth2PassthroughFilterTest {
     }
 
     @Test
+    @DisplayName("T-ACCESS-180：按规范化路径匹配——矩阵参数、重复斜杠、尾斜杠写法与规范路径结论一致，保留字符转义不升格为分隔符")
+    void matchesNormalizedPath() {
+        OAuth2PassthroughFilter filter = filterWith(List.of("/api/example/resource/action"));
+        for (String matched : List.of("/api/example/resource/action;x=1", "/api/example//resource/action",
+                "/api/example/resource/action/", "/api/example/resource/./actio%6E")) {
+            assertThat(skipAuthOf(filter, matched)).as(matched).isEqualTo(Boolean.TRUE);
+        }
+        for (String unmatched : List.of("/api/example/resource/action/child", "/api/example/resource%2Faction",
+                "/api/example/resource/actions")) {
+            assertThat(skipAuthOf(filter, unmatched)).as(unmatched).isNull();
+        }
+    }
+
+    private static Boolean skipAuthOf(OAuth2PassthroughFilter filter, String rawPath) {
+        GatewayFilterChain chain = mock(GatewayFilterChain.class);
+        when(chain.filter(any())).thenReturn(Mono.empty());
+        MockServerWebExchange exchange = MockServerWebExchange.from(
+            MockServerHttpRequest.method(org.springframework.http.HttpMethod.POST,
+                java.net.URI.create("http://localhost" + rawPath))
+                .header("Authorization", OAUTH2_JWT).build());
+        filter.filter(exchange, chain).block();
+        return exchange.getAttribute("skipAuth");
+    }
+
+    @Test
     @DisplayName("过滤器顺序 -79（白名单 -80 之后、会话校验 -70 之前）")
     void orderIsBetweenWhitelistAndAuth() {
         OAuth2PassthroughFilter filter = filterWith(List.of());

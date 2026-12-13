@@ -49,6 +49,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 
 /**
  * 四棵树 move 并发成环窗口与递归 CTE 遇环收敛统一加固的真实 PostgreSQL 验证
@@ -85,7 +86,7 @@ import static org.assertj.core.api.Assertions.assertThat;
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-tree-cycle-0123456789",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-tree-cycle",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-tree-cycle"
 })
 class TreeCycleHardeningPgIT {

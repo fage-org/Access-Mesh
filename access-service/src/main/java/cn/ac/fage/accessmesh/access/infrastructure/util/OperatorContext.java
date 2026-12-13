@@ -6,7 +6,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
  * 操作者上下文工具类（T-ACCESS-004 重构：不再直接读 HTTP 请求头）。
  * <p>
  * 操作者身份由统一安全入口（RequestContextInterceptor）在验证后绑定到
- * {@link AccessRequestContext}：Sa-Token 会话（admin 域）或 HMAC 签名验证通过的
+ * {@link AccessRequestContext}：Sa-Token 会话（admin 域）或网关身份凭证验签通过的
  * X-User-Id 代理主体（/api/access/** 域）。本类只读上下文，杜绝绕过验证
  * 直接读取未验证请求头的路径（修复 G1——内部凭证持有者无法再伪造 X-User-Id 冒充操作者）。
  * </p>

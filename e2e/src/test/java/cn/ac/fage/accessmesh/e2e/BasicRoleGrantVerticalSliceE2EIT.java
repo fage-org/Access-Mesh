@@ -94,7 +94,8 @@ class BasicRoleGrantVerticalSliceE2EIT {
         Path.of("..", "access-service", "target", "classes").toAbsolutePath().toString();
     private static final String BOOTSTRAP_ADMIN_PASSWORD = "E2E-Bootstrap-Admin-2026!";
     private static final String JWT_SECRET = "e2e-jwt-secret-0123456789abcdef0123456789abcdef";
-    private static final String SIGNATURE_SECRET = "e2e-signature-secret-0123456789abcdef";
+    /** 网关内部身份凭证密钥对（T-ACCESS-180）：私钥给 Gateway 子进程，公钥清单给下游子进程。 */
+    private static final E2eGatewayIdentityKeys IDENTITY_KEYS = E2eGatewayIdentityKeys.generate();
     private static final String INTERNAL_SECRET = "e2e-internal-secret-0123456789abcdef";
 
     private static final String TENANT_ID = "1";
@@ -589,6 +590,23 @@ class BasicRoleGrantVerticalSliceE2EIT {
         awaitTargetStatus(403, Set.of(200, 503), "删边后", removedAtNanos);
     }
 
+    @Test
+    @Order(13)
+    @DisplayName("T-ACCESS-180 网关入口路径处理：上跳段在入口即被拒，不进白名单")
+    void step13_gatewayRejectsParentSegmentAtEntry() throws IOException {
+        // 上跳段（字面量与百分号编码）：目标是白名单端点也不放行。拒绝发生在入口的 Sa-Token 防火墙
+        //    （WebFilter，先于网关过滤器链）：HTTP 200 + text/plain「非法请求：…」，不转发下游；
+        //    PathNormalizationFilter 的 400 是其后的第二层，防火墙关闭时才可达（单测锁定）。
+        //    注：能穿过防火墙的编码变体（如 %63aptcha）经网关白名单放行后，access-service 的匿名公开路径
+        //    判定仍按原始请求 URI，回 401（fail-closed）——不在本用例断言范围
+        for (String rawPath : List.of("/api/access/user/../auth/captcha",
+            "/api/access/user/%2E%2E/auth/captcha")) {
+            EnvelopeResult rejected = postEnvelope(gateway() + rawPath, null);
+            assertThat(rejected.status()).as("路径 %s", rawPath).isEqualTo(200);
+            assertThat(rejected.rawBody()).as("路径 %s", rawPath).startsWith("非法请求：");
+        }
+    }
+
     // ------------------------------------------------------------------
     // 子进程服务管理
     // ------------------------------------------------------------------
@@ -636,7 +654,7 @@ class BasicRoleGrantVerticalSliceE2EIT {
             "ACCESS_PLATFORM_BOOTSTRAP_ENABLED", "true",
             "ACCESS_PLATFORM_ADMIN_PASSWORD", BOOTSTRAP_ADMIN_PASSWORD,
             "JWT_SECRET_KEY", JWT_SECRET,
-            "ACCESSMESH_SIGNATURE_SECRET", SIGNATURE_SECRET,
+            "ACCESSMESH_SIGNATURE_PUBLIC_KEYS", IDENTITY_KEYS.publicKeys(),
             "PERM_INTERNAL_SECRET", INTERNAL_SECRET);
     }
 
@@ -674,7 +692,8 @@ class BasicRoleGrantVerticalSliceE2EIT {
 
     private static Map<String, String> gatewayEnv() {
         return Map.of(
-            "ACCESSMESH_SIGNATURE_SECRET", SIGNATURE_SECRET,
+            "ACCESSMESH_SIGNATURE_ACTIVE_KID", IDENTITY_KEYS.keyId,
+            "ACCESSMESH_SIGNATURE_PRIVATE_KEY", IDENTITY_KEYS.privateKey(),
             "PERM_INTERNAL_SECRET", INTERNAL_SECRET);
     }
 

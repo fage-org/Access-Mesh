@@ -98,7 +98,9 @@ services:
       # 条件时区（部署级，缺省 UTC；见 docs/ops/deployment.md §6）
       ACCESS_CONDITION_TIMEZONE: ${ACCESS_CONDITION_TIMEZONE:-UTC}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
-      ACCESSMESH_SIGNATURE_SECRET: ${ACCESSMESH_SIGNATURE_SECRET:-}
+      # 网关内部身份凭证的验签公钥清单（kid=<公钥> 逗号分隔）：下游只持公钥，私钥仅 Gateway 持有；
+      # 须含与 Gateway 当前私钥配对的条目。缺失时 access-service 启动失败
+      ACCESSMESH_SIGNATURE_PUBLIC_KEYS: ${ACCESSMESH_SIGNATURE_PUBLIC_KEYS:-}
       PERM_INTERNAL_SECRET: ${PERM_INTERNAL_SECRET:-}
       ACCESS_BROWSER_ALLOWED_ORIGINS: ${ACCESS_BROWSER_ALLOWED_ORIGINS:-http://localhost:8848,http://127.0.0.1:8848,http://localhost:8890,http://127.0.0.1:8890,http://127.0.0.1}
     ports:
@@ -132,7 +134,10 @@ services:
       # `:-` 会把「显式置空」也吞成默认值，文档承诺的「置空字符串=禁用 CORS」将到不了容器（claude 外评 P3 实证）
       # T-GW-010：默认白名单扩为四个环回 dev 形态（与 gateway application.yml 同源同步）
       GATEWAY_CORS_ALLOWED_ORIGINS: ${GATEWAY_CORS_ALLOWED_ORIGINS-http://localhost:8848,http://localhost:8890,http://127.0.0.1:8848,http://127.0.0.1:8890}
-      ACCESSMESH_SIGNATURE_SECRET: ${ACCESSMESH_SIGNATURE_SECRET:-}
+      # 网关内部身份凭证的签发密钥（Ed25519）：私钥仅 Gateway 持有，ACCESSMESH_SIGNATURE_ACTIVE_KID 标识当前私钥。
+      # 缺失时 Gateway 启动失败；标识不在下游公钥清单（ACCESSMESH_SIGNATURE_PUBLIC_KEYS）里时下游拒绝全部用户请求
+      ACCESSMESH_SIGNATURE_ACTIVE_KID: ${ACCESSMESH_SIGNATURE_ACTIVE_KID:-}
+      ACCESSMESH_SIGNATURE_PRIVATE_KEY: ${ACCESSMESH_SIGNATURE_PRIVATE_KEY:-}
       PERM_INTERNAL_SECRET: ${PERM_INTERNAL_SECRET:-}
       ACCESS_BROWSER_ALLOWED_ORIGINS: ${ACCESS_BROWSER_ALLOWED_ORIGINS:-http://localhost:8848,http://127.0.0.1:8848,http://localhost:8890,http://127.0.0.1:8890,http://127.0.0.1}
     ports:
@@ -165,8 +170,9 @@ services:
       EXAMPLE_DB_NAME: example_db
       EXAMPLE_DB_USERNAME: example_app
       EXAMPLE_DB_PASSWORD: ${EXAMPLE_DB_PASSWORD:-}
-      # 身份签名校验：须与 Gateway 同值（不一致时经 Gateway 的请求一律信封 30003）
-      ACCESSMESH_SIGNATURE_SECRET: ${ACCESSMESH_SIGNATURE_SECRET:-}
+      # 网关内部身份凭证的验签公钥清单：与 access-service 配同一份，须含与 Gateway 当前私钥配对的条目
+      # （不成对时经 Gateway 的请求一律信封 30003）
+      ACCESSMESH_SIGNATURE_PUBLIC_KEYS: ${ACCESSMESH_SIGNATURE_PUBLIC_KEYS:-}
       # 共享实例按可信租户选择凭证，JSON 经 Spring Boot 原生绑定，不注入全局默认凭证。
       SPRING_APPLICATION_JSON: ${EXAMPLE_PERMISSION_CONFIG_JSON:-}
     ports:

@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 
 /**
  * 菜单 CRUD 写链路真实 PostgreSQL 验证（T-ACCESS-015，Testcontainers，
@@ -69,7 +70,7 @@ import static org.mockito.Mockito.doReturn;
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-menu-write-0123456789",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-menu-write",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-menu-write"
 })
 class MenuWritePostgresIT {

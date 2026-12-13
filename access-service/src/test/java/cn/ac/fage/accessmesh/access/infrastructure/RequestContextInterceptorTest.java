@@ -3,6 +3,7 @@ package cn.ac.fage.accessmesh.access.infrastructure;
 import cn.ac.fage.accessmesh.access.support.OAuth2CredentialFixtures;
 import cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client;
 import cn.ac.fage.accessmesh.access.auth.service.domain.OAuth2ClientDomainService;
+import cn.ac.fage.accessmesh.access.it.GatewayTestSignatures;
 import cn.dev33.satoken.session.SaSession;
 import cn.dev33.satoken.stp.StpUtil;
 import org.junit.jupiter.api.AfterEach;
@@ -15,12 +16,8 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -41,8 +38,6 @@ import static org.mockito.Mockito.when;
  */
 class RequestContextInterceptorTest {
 
-    private static final String SECRET = "test-secret-key-for-interceptor-0123456789";
-    private static final int VALID_SECONDS = 300;
     private static final String JWT_SECRET = "test-jwt-secret-for-interceptor-0123456789";
     private static final String CLIENT_ID = "admin-web";
 
@@ -54,10 +49,7 @@ class RequestContextInterceptorTest {
 
     @BeforeEach
     void setUp() {
-        SignatureVerifier verifier = new SignatureVerifier();
-        ReflectionTestUtils.setField(verifier, "signatureSecret", SECRET);
-        ReflectionTestUtils.setField(verifier, "signatureValidSeconds", VALID_SECONDS);
-        verifier.validateConfiguration();
+        SignatureVerifier verifier = GatewayTestSignatures.verifier();
         // T-ACCESS-004 评审 P1：拦截器新增 OAuth2 JWT 认证分支（注入 Redis 黑名单检查）；
         // T-ACCESS-013：注入开放路径配置（默认仅 /auth/oauth2/userinfo）+ 客户端域服务（启用校验）
         stringRedisTemplate = mock(org.springframework.data.redis.core.StringRedisTemplate.class);
@@ -675,11 +667,7 @@ class RequestContextInterceptorTest {
     void shouldBindUser_whenInternalWithVerifiedUserId() throws Exception {
         MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/access/biz-domain/list");
         MockHttpServletResponse resp = new MockHttpServletResponse();
-        long ts = System.currentTimeMillis() / 1000;
-        req.addHeader("X-User-Id", "100");
-        req.addHeader("X-Tenant-Id", "1");
-        req.addHeader("X-User-Signature", sign("100", "1", ts));
-        req.addHeader("X-Signature-Timestamp", String.valueOf(ts));
+        GatewayTestSignatures.sign(req, "100", "1");
         req.setAttribute(SecurityAttributes.ATTR_INTERNAL_AUTHENTICATED, Boolean.TRUE);
         req.setAttribute(SecurityAttributes.ATTR_SIGNATURE_VERIFIED, Boolean.TRUE);
 
@@ -732,11 +720,7 @@ class RequestContextInterceptorTest {
 
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/access/auth/check");
             MockHttpServletResponse resp = new MockHttpServletResponse();
-            long ts = System.currentTimeMillis() / 1000;
-            req.addHeader("X-User-Id", "100");
-            req.addHeader("X-Tenant-Id", "1");
-            req.addHeader("X-User-Signature", sign("100", "1", ts));
-            req.addHeader("X-Signature-Timestamp", String.valueOf(ts));
+            GatewayTestSignatures.sign(req, "100", "1");
             req.setAttribute(SecurityAttributes.ATTR_SIGNATURE_VERIFIED, Boolean.TRUE);
 
             boolean result = interceptor.preHandle(req, resp, new Object());
@@ -981,14 +965,6 @@ class RequestContextInterceptorTest {
 
         assertThat(result).isTrue();
         assertThat(AccessRequestContext.getRequestId()).hasSize(64);
-    }
-
-    /** 与生产相同算法生成 HMAC-SHA256（payload = userId|tenantId|timestamp）。 */
-    private static String sign(String userId, String tenantId, long timestamp) throws Exception {
-        Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-        String payload = userId + "|" + tenantId + "|" + timestamp;
-        return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
     }
 
     /** OAuth2 JWT 标准测试载荷（tenant_id/jti/client_id + 可选 scope/aud）。 */

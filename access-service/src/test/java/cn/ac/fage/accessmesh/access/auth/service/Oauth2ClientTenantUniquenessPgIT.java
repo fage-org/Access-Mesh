@@ -4,7 +4,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.infrastructure.OAuth2JwtSupport;
 
-import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -48,10 +48,8 @@ import cn.dev33.satoken.secure.BCrypt;
  * </p>
  */
 class Oauth2ClientTenantUniquenessPgIT extends SharedPgItBase {
-
     private static final String JWT_SECRET = TEST_JWT_SECRET;
     private static final String INTERNAL_SECRET = TEST_INTERNAL_SECRET;
-    private static final String SIGN_SECRET = TEST_SIGNATURE_SECRET;
     private static final String ADMIN_PASSWORD = "Ext@2026";
     private static final long TENANT_1 = 1L;
     private static final long TENANT_2 = 2L;
@@ -233,21 +231,19 @@ class Oauth2ClientTenantUniquenessPgIT extends SharedPgItBase {
     }
 
     private String performRaw(String path, long operatorUserId, ObjectNode body) throws Exception {
-        long ts = System.currentTimeMillis() / 1000;
         String userId = String.valueOf(operatorUserId);
         var request = post(path).contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(body));
-        commonHeaders(userId, ts).forEach(request::header);
+        commonHeaders(userId).forEach(request::header);
+        request.with(signedByGateway(userId, String.valueOf(TENANT_1)));
         MvcResult result = mockMvc.perform(request).andReturn();
         return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 
-    private Map<String, String> commonHeaders(String userId, long ts) throws Exception {
+    private Map<String, String> commonHeaders(String userId) {
         return Map.of(
             "X-Internal-Secret", INTERNAL_SECRET,
             "X-Tenant-Id", String.valueOf(TENANT_1),
-            "X-User-Id", userId,
-            "X-User-Signature", hmac(SIGN_SECRET, userId, String.valueOf(TENANT_1), ts),
-            "X-Signature-Timestamp", String.valueOf(ts));
+            "X-User-Id", userId);
     }
 }

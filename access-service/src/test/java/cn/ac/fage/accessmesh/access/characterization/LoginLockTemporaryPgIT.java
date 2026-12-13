@@ -2,7 +2,7 @@ package cn.ac.fage.accessmesh.access.characterization;
 
 import tools.jackson.databind.json.JsonMapper;
 
-import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.hmac;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 
 import cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl;
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
@@ -45,19 +45,14 @@ class LoginLockTemporaryPgIT extends SharedPgItBase {
 
     private static final Long TENANT = 1L;
     private static final String INTERNAL_SECRET = TEST_INTERNAL_SECRET;
-    private static final String SIGN_SECRET = TEST_SIGNATURE_SECRET;
 
 
     /** Gateway 转发形态身份头（T-ACCESS-042：/api/access/** 统一内部密钥边界，MockMvc 直连按 Gateway 注入形态模拟）。 */
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder gatewayHeaders(
             org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder builder, long userId) throws Exception {
-        long ts = System.currentTimeMillis() / 1000;
-        return builder
+return builder
             .header("X-Internal-Secret", INTERNAL_SECRET)
-            .header("X-Tenant-Id", String.valueOf(TENANT))
-            .header("X-User-Id", String.valueOf(userId))
-            .header("X-User-Signature", hmac(SIGN_SECRET, String.valueOf(userId), String.valueOf(TENANT), ts))
-            .header("X-Signature-Timestamp", String.valueOf(ts));
+            .with(signedByGateway(String.valueOf(userId), String.valueOf(TENANT)));
     }
     private static final String PASSWORD = "Pass@123";
     /** 每用例独立用户名（UUID），避免 Redis 失败计数与租户内唯一约束跨用例冲突 */

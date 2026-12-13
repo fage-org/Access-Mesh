@@ -57,6 +57,7 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -250,19 +251,11 @@ class InterfaceAdmissionPgIT {
 
     private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder operationRequest(
             String action, Map<String, String> body) throws Exception {
-        String timestamp = String.valueOf(System.currentTimeMillis() / 1000);
-        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
-        mac.init(new javax.crypto.spec.SecretKeySpec("test-signature-secret-for-access-service"
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
-        String signature = java.util.HexFormat.of().formatHex(mac.doFinal(
-            (subjectId + "|1|" + timestamp).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         return post("/api/access/operation-permission/" + action)
             .contentType(MediaType.APPLICATION_JSON)
             .header("X-Internal-Secret", "test-internal-secret-for-access-service")
-            .header("X-Tenant-Id", "1")
             .header("X-User-Id", subjectId)
-            .header("X-User-Signature", signature)
-            .header("X-Signature-Timestamp", timestamp)
+            .with(signedByGateway(String.valueOf(subjectId), "1"))
             .content(json.writeValueAsString(body));
     }
 

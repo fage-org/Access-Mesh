@@ -120,6 +120,26 @@ class HeaderCleanFilterTest {
     }
 
     @Test
+    @DisplayName("内部身份凭证头（签名、过期时刻、密钥标识、主体类型，含小写变体）删除不透传")
+    void identityCredentialHeadersRemoved() {
+        ServerWebExchange exchange = exchangeWithRemote(MockServerHttpRequest.post("/api/access/user/page")
+            .header("X-User-Signature", "forged-signature")
+            .header("x-signature-expires-at", "9999999999")
+            .header("X-Signature-Key-Id", "forged-kid")
+            .header("x-user-type", "SERVICE")
+            .header("X-User-Signature-Key-Id", "another-variant"));
+
+        runFilter(exchange);
+
+        HttpHeaders downstreamHeaders = downstream.get().getHeaders();
+        for (String name : java.util.List.of("X-User-Signature", "x-signature-expires-at", "X-Signature-Key-Id",
+                "x-user-type")) {
+            assertThat(downstreamHeaders.containsHeader(name)).as(name).isFalse();
+        }
+        assertThat(downstream.get().getHeaders().getFirst("X-Forwarded-For")).isEqualTo(GATEWAY_OBSERVED_IP);
+    }
+
+    @Test
     @DisplayName("其余转发声明头（X-Forwarded-Host/Port/Proto/Prefix/Forwarded，含小写变体）删除不透传")
     void forwardedVariantHeadersRemoved() {
         ServerWebExchange exchange = exchangeWithRemote(MockServerHttpRequest.post("/api/access/user/page")

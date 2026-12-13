@@ -78,7 +78,8 @@ class ExampleBusinessFinalCheckE2EIT {
         Path.of("..", "example-service", "target", "classes").toAbsolutePath().toString();
     private static final String BOOTSTRAP_ADMIN_PASSWORD = "E2E-Bootstrap-Admin-2026!";
     private static final String JWT_SECRET = "e2e-jwt-secret-0123456789abcdef0123456789abcdef";
-    private static final String SIGNATURE_SECRET = "e2e-signature-secret-0123456789abcdef";
+    /** 网关内部身份凭证密钥对（T-ACCESS-180）：私钥给 Gateway 子进程，公钥清单给下游子进程。 */
+    private static final E2eGatewayIdentityKeys IDENTITY_KEYS = E2eGatewayIdentityKeys.generate();
     private static final String INTERNAL_SECRET = "e2e-internal-secret-0123456789abcdef";
 
     private static final String TENANT_ID = "1";
@@ -161,7 +162,7 @@ class ExampleBusinessFinalCheckE2EIT {
         int examplePort = freePort();
 
         exampleEnvironment=exampleDatabase.environment(Map.of("JWT_SECRET_KEY", JWT_SECRET,
-                "ACCESSMESH_SIGNATURE_SECRET", SIGNATURE_SECRET,
+                "ACCESSMESH_SIGNATURE_PUBLIC_KEYS", IDENTITY_KEYS.publicKeys(),
                 "SPRING_APPLICATION_JSON", JSON.writeValueAsString(Map.of("example", Map.of("permission", Map.of(
                     "allow-insecure", true,
                     "tenant-credentials", Map.of(
@@ -681,18 +682,19 @@ class ExampleBusinessFinalCheckE2EIT {
             st.executeUpdate("INSERT INTO role_resource_permission(tenant_id,abstract_role_id,resource_type,operation_permission_id,scope_all,grant_source) "
                 + "VALUES (2," + role + "," + type + "," + view + ",true,'MANUAL')");
         }
-        String url = "http://localhost:" + exampleService.port() + "/api/example/report/view";
+        String path = "/api/example/report/view";
+        String url = "http://localhost:" + exampleService.port() + path;
         String body = "{\"reportCode\":\"report-1\"}";
-        var allowed = parseEnvelope(postEnvelope(url, null, body, signedExampleIdentity("2", secondUser)));
+        var allowed = parseEnvelope(postEnvelope(url, null, body, signedExampleIdentity("2", secondUser, path)));
         assertThat(allowed.path("code").asInt()).as(allowed.toString()).isEqualTo(200);
         assertThat(allowed.path("data").path("reportCode").asText()).isEqualTo("report-1");
-        assertThat(parseEnvelope(postEnvelope(url, null, body, signedExampleIdentity("1", secondUser))).path("code").asInt()).isEqualTo(30004);
-        assertThat(parseEnvelope(postEnvelope(url, null, body, signedExampleIdentity("3", secondUser))).path("code").asInt()).isEqualTo(30004);
+        assertThat(parseEnvelope(postEnvelope(url, null, body, signedExampleIdentity("1", secondUser, path))).path("code").asInt()).isEqualTo(30004);
+        assertThat(parseEnvelope(postEnvelope(url, null, body, signedExampleIdentity("3", secondUser, path))).path("code").asInt()).isEqualTo(30004);
         try (var conn = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
              var st = conn.createStatement()) {
             st.executeUpdate("UPDATE service_credential SET status=0 WHERE tenant_id=2");
         }
-        assertThat(parseEnvelope(postEnvelope(url, null, body, signedExampleIdentity("2", secondUser))).path("code").asInt()).isEqualTo(30005);
+        assertThat(parseEnvelope(postEnvelope(url, null, body, signedExampleIdentity("2", secondUser, path))).path("code").asInt()).isEqualTo(30005);
     }
 
     @Test
@@ -1511,14 +1513,10 @@ class ExampleBusinessFinalCheckE2EIT {
         });
     }
 
-    private static Map<String, String> signedExampleIdentity(String tenant, long user) throws Exception {
-        long timestamp = System.currentTimeMillis() / 1000;
-        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
-        mac.init(new javax.crypto.spec.SecretKeySpec(SIGNATURE_SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-        String signature = java.util.HexFormat.of().formatHex(mac.doFinal(
-            (user + "|" + tenant + "|" + timestamp).getBytes(StandardCharsets.UTF_8)));
-        return Map.of("X-User-Id", Long.toString(user), "X-Tenant-Id", tenant,
-            "X-User-Signature", signature, "X-Signature-Timestamp", Long.toString(timestamp));
+    /** 模拟 Gateway 直连 example-service 注入的身份头：凭据绑定 POST 与请求路径（T-ACCESS-180）。 */
+    private static Map<String, String> signedExampleIdentity(String tenant, long user, String path) {
+        return IDENTITY_KEYS.signedHeaders(E2eGatewayIdentityKeys.EXAMPLE_SERVICE,
+            Long.toString(user), tenant, "POST", path);
     }
 
     private static int typeValue() throws Exception {
@@ -1652,7 +1650,7 @@ class ExampleBusinessFinalCheckE2EIT {
             "ACCESS_PLATFORM_BOOTSTRAP_ENABLED", "true",
             "ACCESS_PLATFORM_ADMIN_PASSWORD", BOOTSTRAP_ADMIN_PASSWORD,
             "JWT_SECRET_KEY", JWT_SECRET,
-            "ACCESSMESH_SIGNATURE_SECRET", SIGNATURE_SECRET,
+            "ACCESSMESH_SIGNATURE_PUBLIC_KEYS", IDENTITY_KEYS.publicKeys(),
             "PERM_INTERNAL_SECRET", INTERNAL_SECRET);
     }
 
@@ -1718,7 +1716,8 @@ class ExampleBusinessFinalCheckE2EIT {
 
     private static Map<String, String> gatewayEnv() {
         return Map.of(
-            "ACCESSMESH_SIGNATURE_SECRET", SIGNATURE_SECRET,
+            "ACCESSMESH_SIGNATURE_ACTIVE_KID", IDENTITY_KEYS.keyId,
+            "ACCESSMESH_SIGNATURE_PRIVATE_KEY", IDENTITY_KEYS.privateKey(),
             "PERM_INTERNAL_SECRET", INTERNAL_SECRET);
     }
 

@@ -8,7 +8,7 @@
 - 管理写入使用租户管理员的用户身份。先请求 `POST /api/access/auth/captcha`（`{}`），再向 `POST /api/access/auth/login` 提交 `tenantCode/username/password/captchaId/captchaCode`；使用返回的 `data.accessToken`。普通用户另行登录取得自己的 token。
 - 网页登录使用 HttpOnly Cookie/CSRF，不从浏览器存储提取 Bearer。以下为独立的原生 API 调用；不要记录密码、Authorization 或服务 secret。
 - 已部署 Gateway/access-service/Nacos。Gateway 显式路由 `Path=/api/example/**`、`uri=lb://example-service`、`metadata.serviceCode=example-service`，不使用 StripPrefix；sync-v2 不创建转发路由。
-- example-service 使用同一注册中心，签名密钥与 Gateway 同源。先准备租户凭证映射，再启动示例；业务端口只在隔离网络内开放。
+- example-service 使用同一注册中心；验签公钥清单 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS` 须含与 Gateway 当前私钥配对的条目，本服务标识 `perm.client.signature.target-service=example-service`（application.yml 已固定）。先准备租户凭证映射，再启动示例；业务端口只在隔离网络内开放。
 
 ## 管理员准备服务、类型和资源
 
@@ -98,7 +98,7 @@ Post-Access '/api/example/report/list' @{pageNum=1;pageSize=20} $readerHeaders
 - 租户 B 建立同码 EXAMPLE 资源与接口，但先不给示例配置 B 凭证：B 管理员调用报表应为 200/30004。补齐 B 独立映射、重建示例容器后重验。
 - `LOCAL_USER` 的 subjectExternalId 是本地用户数值 id 的字符串，不是 username。凭证查询仅解析其租户：另一租户的主体 id 返回 `allowed=false/USER_NOT_FOUND`；伪造租户头不能改变凭证身份。
 - 暂停 A 的服务凭证：`service-credential/update {id,status:0}`；M2M 查询为 403/20067，示例最终检查为 200/30005（依赖拒绝，失败关闭）。B 不受影响；`status:1` 后 A 恢复。管理写接口不能改用服务凭证。
-- Gateway 外部伪造 `X-User-Id/X-Tenant-Id/X-User-Signature/X-Signature-Timestamp` 不能覆盖用户会话。隔离网络内直连示例：hello 无身份头返回 200/30002；有身份但缺签名或错误签名返回 200/30003。错误签名探针应带当前秒级 `X-Signature-Timestamp`，避免把缺时间戳拒绝误当成签名比较证据。
+- Gateway 外部伪造 `X-User-Id/X-Tenant-Id/X-User-Type/X-User-Signature/X-Signature-Expires-At/X-Signature-Key-Id` 不能覆盖用户会话。隔离网络内直连示例：hello 无身份头返回 200/30002；有身份但缺凭证、凭证签给了别的方法或路径、密钥标识未登记、过期或签名错误，均返回 200/30003。错误签名探针应带合法的 `X-Signature-Key-Id` 与未过期的 `X-Signature-Expires-At`，避免把缺头拒绝误当成签名比较证据。
 - 报表目标已授权但业务对象在当前租户不存在时返回 200/30001；这与 30004 权限拒绝不同。可在 A 创建一条内存报表，在两租户分别登记其同码权限资源：A 读取成功、B 仍不存在，验证业务数据按租户分区。
 
 以上步骤已由代理在固定候选隔离环境走查；不代表独立新人已完成接入。其中授权计划的版本读取步骤随 T-ACCESS-171 改写（请求新增必填 `expectedGrantVersion`），对应链路由 E2E `ExampleProtectedApiE2EIT` 覆盖，PowerShell 片段本身未重新走查。版本、原始响应、授权前提及实际边界见 [T-ACCESS-133 验收证据](../../docs/archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-133/verification.md)。

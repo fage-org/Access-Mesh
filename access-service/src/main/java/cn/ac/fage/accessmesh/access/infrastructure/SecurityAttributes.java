@@ -10,7 +10,7 @@ package cn.ac.fage.accessmesh.access.infrastructure;
  *   <li>{@link #ATTR_INTERNAL_AUTHENTICATED}：仅 {@code ServiceAuthArbiter}（T-PERM-070 前为
  *       InternalApiSecretInterceptor）写入，表示内部密钥（X-Internal-Secret）验证通过。</li>
  *   <li>{@link #ATTR_SIGNATURE_VERIFIED}：仅 {@code HeaderSignatureInterceptor} 写入，
- *       表示 X-User-Id 等用户身份头的 HMAC 签名验证通过。</li>
+ *       表示 X-User-Id 等用户身份头的网关内部身份凭证验签通过。</li>
  * </ul>
  */
 public final class SecurityAttributes {
@@ -19,7 +19,7 @@ public final class SecurityAttributes {
     public static final String ATTR_INTERNAL_AUTHENTICATED =
         "cn.ac.fage.accessmesh.access.security.INTERNAL_AUTHENTICATED";
 
-    /** 用户身份头签名已验证标志（HMAC 验签通过后写入）。 */
+    /** 用户身份头签名已验证标志（网关内部身份凭证验签通过后写入）。 */
     public static final String ATTR_SIGNATURE_VERIFIED =
         "cn.ac.fage.accessmesh.access.security.SIGNATURE_VERIFIED";
 

@@ -44,6 +44,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
+import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 
 /**
  * 默认树身份目录守卫容器验收（T-ORG-002，真实 PostgreSQL；F001 隔离库动态证据的回归锁）。
@@ -74,7 +75,7 @@ import static org.mockito.Mockito.verify;
     "mybatis-flex.configuration.map-underscore-to-camel-case=true",
     "logging.level.cn.ac.fage.accessmesh=WARN",
     "JWT_SECRET_KEY=test-jwt-secret-for-default-tree-guard",
-    "ACCESSMESH_SIGNATURE_SECRET=test-signature-secret-for-default-tree-guard",
+    "ACCESSMESH_SIGNATURE_PUBLIC_KEYS=" + PUBLIC_KEYS,
     "PERM_INTERNAL_SECRET=test-internal-secret-for-default-tree-guard"
 })
 class DefaultTreeDirectoryGuardPgIT {
