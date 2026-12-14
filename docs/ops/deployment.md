@@ -3,7 +3,7 @@ doc_type: ops
 title: 生产部署基线
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-14（T-ACCESS-181：§6 准入快照两层切换——协议 schemaVersion 4 且只认 4、整批切换整批回滚，取代「先网关后 access-service」的过渡顺序；新增升级前存量映射路径模式自查；缓存覆盖键改为两层目录名）；此前 2026-12-13（T-ACCESS-180：§2 与 §11 的用户身份签名密钥改为 Gateway 独占私钥 + 下游多 kid 公钥清单，轮换改为不停入口的四步；§6 网关内部身份凭证协议切换——不支持新旧版本混跑，整批切换、整批回滚）；此前 2026-12-10（T-ACCESS-176：§6 准入快照协议提版至 schemaVersion 3 后的升级与回滚口径、条件时区由 access-service 经快照单源下发给 gateway；§7 本地判定四态计数）；此前 2026-12-10（T-ACCESS-175：§6 条件切 CEL 的升级与回滚顺序、部署级条件时区）；此前 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
+last_reviewed: 2026-12-14（T-ACCESS-182：§6 新增认证入口防爆破限流——配置键、默认配额、启动校验与代理拓扑下的 IP 维度说明；§7 增限流拒绝与故障日志）；此前 2026-12-14（T-ACCESS-181：§6 准入快照两层切换——协议 schemaVersion 4 且只认 4、整批切换整批回滚，取代「先网关后 access-service」的过渡顺序；新增升级前存量映射路径模式自查；缓存覆盖键改为两层目录名）；此前 2026-12-13（T-ACCESS-180：§2 与 §11 的用户身份签名密钥改为 Gateway 独占私钥 + 下游多 kid 公钥清单，轮换改为不停入口的四步；§6 网关内部身份凭证协议切换——不支持新旧版本混跑，整批切换、整批回滚）；此前 2026-12-10（T-ACCESS-176：§6 准入快照协议提版至 schemaVersion 3 后的升级与回滚口径、条件时区由 access-service 经快照单源下发给 gateway；§7 本地判定四态计数）；此前 2026-12-10（T-ACCESS-175：§6 条件切 CEL 的升级与回滚顺序、部署级条件时区）；此前 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
 ---
 
 # 生产部署基线（Deployment Baseline）
@@ -120,6 +120,31 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 - 配置：缓存目录的运维覆盖键随目录名变化——原 `accessmesh.cache.catalogs."[gw:interface-admission-snapshot]".*` 作废，改为 `."[gw:interface-admission-routes]".*`（默认 15s / 4096 条）与 `."[gw:interface-admission-candidates]".*`（默认 15s / 50000 条）；Nacos 远端若留着旧键不会报错，只是不再生效。拉取端点的两个路径键为 `gateway.permission.interface-admission-routes-path` 与 `interface-admission-candidates-path`（默认即服务路径，一般无需配置）。
 - 本切换不改表结构，不改会话内容，不需要清理 Redis：网关的两层快照只在网关进程内存里，全节点替换会连同旧目录一起丢弃。用户不需要重新登录。
 
+<a id="auth-rate-limit"></a>
+### 认证入口防爆破限流（T-ACCESS-182）
+
+本版起租户登录、平台登录与图形验证码入口按滑动窗口限流：超限返回 HTTP 429，限流器无法判定时返回 HTTP 503（不放行）。不涉及表结构、会话或协议切换，不需要清理 Redis，用户不需要重新登录；升级后立即生效。
+
+- 前提：限流状态存在承载会话的同一 Redis。Redis 不可用时这些入口全部返回 503——登录本就依赖 Redis，这里只是不留「限流读不到就放行」的分支。
+- 配置（access-service）：登录与令牌场景 `access.auth.rate-limit.<场景>.<ip|subject>.<limit|window>`；图形验证码只有 IP 一个维度，键里没有维度段——`access.auth.rate-limit.captcha.<limit|window>`。`limit` 是窗口内放行次数，`window` 是窗口长度；未覆盖的叶子取默认值，只覆盖一个叶子不会删掉其他维度或场景。被拒请求不计入窗口。
+
+| 场景 | 维度 | 默认 `limit` | 默认 `window` |
+|---|---|---|---|
+| `captcha`（租户与平台验证码端点共用） | IP（键里不带维度段） | 600 | 60s |
+| `tenant-login` | `ip` | 300 | 60s |
+| `tenant-login` | `subject`（租户编码 + 用户名） | 20 | 60s |
+| `platform-login` | `ip` | 60 | 60s |
+| `platform-login` | `subject`（平台账号名） | 20 | 60s |
+| `oauth2-token` | `ip` | 300 | 60s |
+| `oauth2-token` | `subject`（租户编码 + 客户端标识） | 600 | 60s |
+
+默认值以 `AuthRateLimitProperties` 为准；`oauth2-token` 场景尚无端点调用，随 `/oauth2/{tenantCode}/token` 接入。
+
+- 取值约束：`limit` 取 1～20,000、`window` 取 1 秒～24 小时（窗口上限拦住笔误；配额上限按「每次放行写一个有序集合元素」的成本定，20,000 次的单键约 2.5 MB），须带单位书写（`60s`、`10m`；裸数字按毫秒绑定，`60` 即 60ms，低于下限同样启动失败）；键名必须精确——`access.auth.rate-limit` 下出现未知键（包括 Nacos 远端残留）或取值越界时 access-service 启动失败。
+- 提示里的等待秒数：429 响应带 `Retry-After`。同源部署（前端容器 nginx 反代到 Gateway）下浏览器能读到，页面提示带等待秒数（「登录尝试过于频繁，请在 N 秒后重试」）；跨域部署时须在网关 CORS 配置里把该头暴露给浏览器，否则读不到，页面退回不带秒数的「登录尝试过于频繁，请稍后重试」，限流本身不受影响。
+- IP 维度按网关观测到的对端地址计数（见 §4）。客户端经同一层代理或出口 NAT 进入时共用一个 IP 配额：按出口规模调大 IP 维度的配额（验证码是 `access.auth.rate-limit.captcha.limit`，其余场景是 `<场景>.ip.limit`），账号维度的配额保持收紧。
+- 排查：超限输出 `AUTH_RATE_LIMITED`、限流器无法判定输出 `AUTH_RATE_LIMIT_UNAVAILABLE`（§7）。限流键 `access:auth-rate:*` 随窗口自动过期，不需要清理；要立即解除限流可按该前缀 `SCAN` 删除（Cluster 逐节点执行）。
+
 ## 7. 监控与告警
 
 - Gateway 暴露 health/info/prometheus/metrics（管理端口）；告警规则示例见 [gateway 设计 §监控](../design/services/gateway.md)。
@@ -129,6 +154,7 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 - 三服务日志为 stdout JSON，由容器日志驱动/集中采集负责轮转与保留；仓库不承诺本地日志文件。生产配置轮转容量与保留期，避免 Docker 默认 json-file 无限增长。
 - 权限快照链路有 30 秒撤权安全边界（授权 L2 ≤10s + 回源截止 5s + Gateway L1 ≤15s）；缓存失效失败有 `cache.invalidate.failures` 指标兜底观察点。准入判定的本地／回源分布看 Gateway 的 `gateway.perm.local-decision{decision=ALLOW|FALLBACK|DENY|CONFIG_FAULT}`（T-ACCESS-176）：可下发条件已在网关本地求值，`FALLBACK` 占比对应引用主体或资源变量的条件分支与上下文子行；`CONFIG_FAULT` 增长表示路由歧义、未知协议版本或快照时效校验失败。
 - 租户门禁收敛窗口：门禁记录带过期时间（`access.tenant.gate.ttl`，默认 20 秒），主从异步复制丢失最近一次停用写入时旧状态最多存活一个过期时间。Gateway 回源超时 `gateway.permission.tenant-gate-resolve-timeout` 默认 500ms，超时或回源失败按 503/11113 拒绝；access-service 的 `Tenant gate repair unavailable` 与 Gateway 的 `Tenant gate resolve failed` WARN 日志是回源与修复失败的排查入口。
+- 认证入口限流：access-service 的 `AUTH_RATE_LIMITED`（限流拒绝，HTTP 429；字段 `scene, dimension, identity, retryAfterSeconds`）与 `AUTH_RATE_LIMIT_UNAVAILABLE`（限流器无法判定、请求按 503 拒绝；字段 `scene, cause`）WARN 日志，按来源每实例每分钟至多一条。前者持续出现说明有来源在冲击登录或验证码入口，后者出现说明 Redis 不可用、认证入口整体 503。字段口径见[API 契约 §16.2](../design/access-service-api-contract.md#contract-section-16-2)。
 
 ### 拒绝尝试取证（T-ACCESS-164）
 

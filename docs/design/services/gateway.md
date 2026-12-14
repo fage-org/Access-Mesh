@@ -3,7 +3,7 @@ doc_type: design
 title: Gateway 服务设计
 status: adopted
 domain: gateway
-last_reviewed: 2026-12-14（T-ACCESS-181：准入快照拆为服务路由表与用户准入候选两层——路由表按服务共享一份、写入缓存时编译为精确路径表加预编译 PathPattern 列表，匹配输入改为共享 normalizedPath；两层协议 schemaVersion 4 且网关只认 4，与 access-service 整批切换不留兼容期；准入路由的路径模式只接受精确路径或前缀加 /**；InvalidationMarker 按租户×层分片且全程无锁，回源登记随最后一个等待者取消上游，失效标记的清理约定补全为四条（按快照删除、代际发号、两次读取的次序）；本地判定序补 tenantId 回显校验；BrowserSessionFilter 仅在请求携带 Cookie 时切线程；网关与 access-service 同款的按路径放行判定统一读规范化路径；旧合并快照目录、端点与版本 1 至 3 的兼容接收全部下线）；此前 2026-12-13（T-ACCESS-180：前置路径规范化 PathNormalizationFilter、SignatureEnrichFilter 切 Ed25519 内部身份凭证签发并带密钥标识与过期时刻头、HeaderEnrichFilter 注入主体类型头、清洗清单增签名附属头；路径两侧相同的硬约束、身份头名与下游有效期上限改为协议常量、时钟偏差的可接受窗口、`X-User-Name` 不在签名域内、防火墙默认行为作为已接受边界）；此前 2026-12-10（T-ACCESS-176：快照协议提版至 schemaVersion 3、候选带显式条件身份、条件时区由快照单源下发，网关用共享 CEL 运行时本地求值可下发条件与本地判定四态计数，旧版快照 1、2 兼容接收）；此前 2026-12-10（T-ACCESS-175：本地判定序过渡期——带条件候选一律回源、无条件分支判据须同时看 gatewayEvaluable，部署与回滚顺序（不得单独回滚 gateway）；删除 JSON 规则本地求值与 `ConditionEvalUtils`/`GatewayPushableRules`；主动失效补互斥规则变更的 tenantWide 形态）；此前 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需回源，会话校验凭据代次）；此前 2026-12-06（T-ACCESS-165：公告自服务两端点随通知能力移出匿名白名单）；此前 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
+last_reviewed: 2026-12-14（T-ACCESS-182：「与权限中心的约定」限流表述改为网关层限流未建设、登录与验证码入口的防爆破限流在 access-service）；此前 2026-12-14（T-ACCESS-181：准入快照拆为服务路由表与用户准入候选两层——路由表按服务共享一份、写入缓存时编译为精确路径表加预编译 PathPattern 列表，匹配输入改为共享 normalizedPath；两层协议 schemaVersion 4 且网关只认 4，与 access-service 整批切换不留兼容期；准入路由的路径模式只接受精确路径或前缀加 /**；InvalidationMarker 按租户×层分片且全程无锁，回源登记随最后一个等待者取消上游，失效标记的清理约定补全为四条（按快照删除、代际发号、两次读取的次序）；本地判定序补 tenantId 回显校验；BrowserSessionFilter 仅在请求携带 Cookie 时切线程；网关与 access-service 同款的按路径放行判定统一读规范化路径；旧合并快照目录、端点与版本 1 至 3 的兼容接收全部下线）；此前 2026-12-13（T-ACCESS-180：前置路径规范化 PathNormalizationFilter、SignatureEnrichFilter 切 Ed25519 内部身份凭证签发并带密钥标识与过期时刻头、HeaderEnrichFilter 注入主体类型头、清洗清单增签名附属头；路径两侧相同的硬约束、身份头名与下游有效期上限改为协议常量、时钟偏差的可接受窗口、`X-User-Name` 不在签名域内、防火墙默认行为作为已接受边界）；此前 2026-12-10（T-ACCESS-176：快照协议提版至 schemaVersion 3、候选带显式条件身份、条件时区由快照单源下发，网关用共享 CEL 运行时本地求值可下发条件与本地判定四态计数，旧版快照 1、2 兼容接收）；此前 2026-12-10（T-ACCESS-175：本地判定序过渡期——带条件候选一律回源、无条件分支判据须同时看 gatewayEvaluable，部署与回滚顺序（不得单独回滚 gateway）；删除 JSON 规则本地求值与 `ConditionEvalUtils`/`GatewayPushableRules`；主动失效补互斥规则变更的 tenantWide 形态）；此前 2026-12-06（T-ACCESS-167：租户门禁改单键读取与按需回源，会话校验凭据代次）；此前 2026-12-06（T-ACCESS-165：公告自服务两端点随通知能力移出匿名白名单）；此前 2026-12-05（T-ACCESS-164：403 拒绝由同步下游审计改为网关本地日志）；此前 2026-11-17
 ---
 
 # Gateway 服务设计
@@ -288,7 +288,7 @@ Gateway 通过 Micrometer 暴露 Prometheus 指标。依赖 `spring-boot-starter
 ## 与权限中心的约定
 
 - 接口级鉴权契约以 `../access-service-api-contract.md`（契约总册）为准（§25 interface-admission 与两层准入快照 interface-admission-routes / interface-admission-candidates）。
-- 请求体大小按网关配置实现（`WebFluxConfig` codec `maxInMemorySize` 10MB）；限流首期不做（[架构已确认决策 Q3](../architecture.md)，后续按需集成，仓内无限流代码/依赖）；安全响应头在 TLS 终止层配置、Gateway/服务侧不重复注入（[部署基线 §3](../../ops/deployment.md)）；CORS 见上文「CORS 配置终态」段。
+- 请求体大小按网关配置实现（`WebFluxConfig` codec `maxInMemorySize` 10MB）；网关层限流未建设（[架构已确认决策 Q3](../architecture.md)，后续按需集成，网关内无限流代码/依赖；登录与图形验证码入口的防爆破限流在 access-service，T-ACCESS-182）；安全响应头在 TLS 终止层配置、Gateway/服务侧不重复注入（[部署基线 §3](../../ops/deployment.md)）；CORS 见上文「CORS 配置终态」段。
 
 ## 测试域与 E2E IT（T-ACCESS-021 建链，T-ACCESS-031 分轨）
 

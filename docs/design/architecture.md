@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-12-13（T-ACCESS-181：§1.4 服务间交互矩阵、§2.3 鉴权流程图与 §2.4 缓存策略表的准入快照改为两层——服务路由表按服务共享、用户准入候选按主体缓存，端点 interface-admission-routes / interface-admission-candidates）；此前 2026-12-13（T-ACCESS-180：§4.2 演示模块表、§4.4 Starter 行与 §4.5.1 GatewaySignatureFilter 组件行的身份签名校验改为内部身份凭证公钥验签口径）；此前 2026-12-11（T-ACCESS-177：§3.3.2 组织模型字段表去掉已随 T-ACCESS-170 删除的 path 列，org_type 行对齐权威 DDL 的两值约束，parent_id 行的根节点表述对齐列注释；§3.4 跨面写编排范围去掉菜单资源投影；§6 Q1 决策行改为菜单不做资源投影）；此前 2026-12-06（T-ACCESS-165：字典/通知/文件/定时任务四模块与文件存储、任务调度基础设施行随非 IAM 平台杂项剥离移除）；此前 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平台审计与本地留痕）；此前 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
+last_reviewed: 2026-12-14（T-ACCESS-182：§6 已确认决策 Q3 的限流表述改为——网关层通用限流未建设，认证入口防爆破限流由 access-service 落地）；此前 2026-12-13（T-ACCESS-181：§1.4 服务间交互矩阵、§2.3 鉴权流程图与 §2.4 缓存策略表的准入快照改为两层——服务路由表按服务共享、用户准入候选按主体缓存，端点 interface-admission-routes / interface-admission-candidates）；此前 2026-12-13（T-ACCESS-180：§4.2 演示模块表、§4.4 Starter 行与 §4.5.1 GatewaySignatureFilter 组件行的身份签名校验改为内部身份凭证公钥验签口径）；此前 2026-12-11（T-ACCESS-177：§3.3.2 组织模型字段表去掉已随 T-ACCESS-170 删除的 path 列，org_type 行对齐权威 DDL 的两值约束，parent_id 行的根节点表述对齐列注释；§3.4 跨面写编排范围去掉菜单资源投影；§6 Q1 决策行改为菜单不做资源投影）；此前 2026-12-06（T-ACCESS-165：字典/通知/文件/定时任务四模块与文件存储、任务调度基础设施行随非 IAM 平台杂项剥离移除）；此前 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平台审计与本地留痕）；此前 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -386,7 +386,7 @@ Gateway 自身维护操作准入与条件本地评估，空壳 perm-gateway star
 | --- | ----------------- | -------------------------------------------------------------------- |
 | Q1  | 菜单数据归属      | sys_menu 由 access-service 管理面维护（UI 路由元数据 + 关联资源 link）；菜单不做 resource_entity 投影，访问控制走类型级 MENU:* 门禁（T-ACCESS-170） |
 | Q2  | 组织-权限面映射   | 组织以 `resource_entity(ORG)` + `abstract_role(ORG/POSITION)` 双事实投影，由能力写编排层（原 access.application）同事务维护，均使用业务键定位 |
-| Q3  | 限流方案          | 首期不做，后续按需集成                                               |
+| Q3  | 限流方案 | 网关层通用限流未建设，后续按需集成；登录与图形验证码入口的防爆破限流由 access-service 落地（T-ACCESS-182，[契约 §6](access-service-api-contract.md#contract-section-6)） |
 | Q4  | 任务调度          | Spring Scheduler（轻量）；access-service 动态任务设施已随 T-ACCESS-165 移除，example 的演示定时任务属演示业务 |
 | Q5  | 前端技术栈        | Vue 3 + Element Plus                                                 |
 | Q6  | 前端菜单路由      | 动态路由：登录后拉取用户有权菜单，动态注册 Vue Router 路由           |

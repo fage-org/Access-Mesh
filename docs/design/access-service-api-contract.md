@@ -6,7 +6,7 @@ domain: cross-service
 supersedes:
   - docs/design/permission-center/api-contract.md
   - docs/design/services/admin-service-api-contract.md
-last_reviewed: 2026-12-14（T-ACCESS-181：§25 章定位补两层协议与路径模式；§25.2 准入快照协议拆为两层——`interface-admission-routes` 与 `interface-admission-candidates` 取代 `interface-admission-snapshot`，合并快照 DTO 删除，schemaVersion 提版至 4 且只认 4、不留兼容期整批切换；§25.1 与 §12.2 映射路径模式限定为精确路径或前缀加 /**，其余写法（含只改为停用的行）保存入口 20071 拒绝；§25.2 本地判定序补两层 tenantId 回显校验；§24.1 凭证白名单与 §18.4 同步；§25.4 两层失效面、§25.5 共享路由表匹配、§25.6 词表与快照容量的计量口径；§24.1 白名单匹配按共享 normalizedPath 的两侧同口径）；此前 2026-12-11（T-ACCESS-177：类型所有权声明与条件实例投影的旧口径清理——`extra.managedMode` 改结构化列、去 source=MANAGED 限定；§12.1 前端位掩码过渡句改终态；§1.2 管理配置 API 的资源列举、§15.2 分页定先例与 §18.5/§18.6 去掉域配置与菜单资源投影口径——主操作与范围操作之间没有名称映射，范围格按类型×操作匹配；§5 与 §19.1/§21.2 的类型所有权声明登记结构化列；§19.1、§19.4、§19.5 的本地投影写入方去掉菜单资源投影口径）；此前 2026-12-10（T-ACCESS-179：§15.1 写明规范化文本与原表达式的等价判定——同运算符的冗余分组与平铺写法是同一个条件）；此前 2026-12-10（T-ACCESS-176：§25 准入快照协议提版至 schemaVersion=3——候选带显式条件身份 conditionKind / conditionExpression、去 conditionRules，顶层单源携带 conditionTimeZone；网关按 conditionKind 分流，可下发条件用共享 CEL 运行时本地求值、其余回源，旧版快照 1、2 兼容接收；§25.8 验收分配补 176）；此前 2026-12-10（T-ACCESS-175：条件切 CEL——§15.1 条件模板改 expression、去客户端 gatewayEvaluable 与 INLINE 双轨制、新增 check-expression 表达式实时校验端点；§11.4 内联条件随授权行（三列、无孤儿回收）与 20031；§11.4.1 ConditionRef 改 INLINE 哈希身份（PREVIEW_INLINE 与负数合成 ID 退役）；§12.3.1 explain 目标新增 inlineConditionHash；§15.2 PERM_MUTEX 资源类型作用域与互斥规则即时失效；§25.2/§25.3 快照过渡期形态（带条件候选一律 gatewayEvaluable=false、部署顺序先网关后服务）；§20.3 索引 20060 退役）；此前 2026-12-09（T-ACCESS-174：§11.4.1 预览请求解耦为 GrantPlanPreviewRequest（无版本字段）+ 分档门禁（空 plan 放行 ROLE:VIEW）+ 生效集合段（effective/effectiveTotal/effectiveTruncated），§11.1 端点清单同步）；此前 2026-12-09（T-ACCESS-173：§15 运行时共同判定语义的消费点、§16.2 冲突证据输出点、§25.2 响应来源与 §25.3/§25.4 准入候选及读取来源表述改共享内核与执行器口径）；此前 2026-12-08（T-ACCESS-172：操作模型去位掩码——§11 授权条目以 operationPermissionId 取代 grantedBits，§12.1 操作定义模型/蕴含边增删查接口/操作删除全引用守卫/传递覆盖语义，§12.3 编译边与依赖响应改操作 ID，§19.10 声明落库形态，§25.4 准入目录核查收窄，§20.3 索引 20069 更名 OPERATION_REFERENCED 并新增 20083/20084）；此前 2026-12-08（T-ACCESS-171：外部角色同步删除接入统一投影清理与 DELETE 有子拒绝、类型删除共持 RESOURCE_ENTITY 锁、资源删除波及集与同步通道守卫边界；§12.1/§13/§19 导言/§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口软删被删资源的 API 映射行并递增准入快照配置代次、`service-config/remove` 不清理 `sync_metadata`；§12.1/§25.2 同步）；此前 2026-12-07（T-ACCESS-171：20075 墓碑孪生判定带操作维度）；此前 2026-12-07（T-ACCESS-171：外部主体同步删除接入统一投影清理；§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口——各通道删除同一资源得到同一业务结果、服务删除清理依赖发布足迹；§12.1/§12.2/§19.1/§19.8 同步）；此前 2026-12-07（T-ACCESS-171：授权版本乐观并发控制——list 与 apply-grant-plan 响应携带 grantVersion、请求必填 expectedGrantVersion、新增 20082 GRANT_VERSION_CONFLICT；§11.1/§11.2/§11.4/§11.4.1/§22.1 同步）；此前 2026-12-07（T-ACCESS-170：abstract-user/remove 同事务回收目标侧授权；菜单去投影与写接口门禁改类型级、成员关系 tree_config_id/single_assoc/主组织口径、GROUP_ROLE 退役与 PERSONAL 创建冻结、用户停用删除吊销会话）；此前 2026-12-07（T-ACCESS-169：类型强约束列、resource_type_relation、biz_domain_resource_type 与去物理外键，含停用来源非所有权更新放行、biz-domain update 成对校验与 type extraClear 允许清空定案）；此前 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
+last_reviewed: 2026-12-14（T-ACCESS-182：§6 登录校验顺序改为先判锁再验密，登记认证入口防爆破限流——超限 HTTP 429 + 10912 + Retry-After、限流器无法判定 HTTP 503；§6.4 / §6.5 入口说明补限流与校验顺序；§16.2 增限流拒绝与故障日志标记；§20.3 索引补 10912；§26.1 / §26.3 平台入口限流与判锁口径）；此前 2026-12-14（T-ACCESS-181：§25 章定位补两层协议与路径模式；§25.2 准入快照协议拆为两层——`interface-admission-routes` 与 `interface-admission-candidates` 取代 `interface-admission-snapshot`，合并快照 DTO 删除，schemaVersion 提版至 4 且只认 4、不留兼容期整批切换；§25.1 与 §12.2 映射路径模式限定为精确路径或前缀加 /**，其余写法（含只改为停用的行）保存入口 20071 拒绝；§25.2 本地判定序补两层 tenantId 回显校验；§24.1 凭证白名单与 §18.4 同步；§25.4 两层失效面、§25.5 共享路由表匹配、§25.6 词表与快照容量的计量口径；§24.1 白名单匹配按共享 normalizedPath 的两侧同口径）；此前 2026-12-11（T-ACCESS-177：类型所有权声明与条件实例投影的旧口径清理——`extra.managedMode` 改结构化列、去 source=MANAGED 限定；§12.1 前端位掩码过渡句改终态；§1.2 管理配置 API 的资源列举、§15.2 分页定先例与 §18.5/§18.6 去掉域配置与菜单资源投影口径——主操作与范围操作之间没有名称映射，范围格按类型×操作匹配；§5 与 §19.1/§21.2 的类型所有权声明登记结构化列；§19.1、§19.4、§19.5 的本地投影写入方去掉菜单资源投影口径）；此前 2026-12-10（T-ACCESS-179：§15.1 写明规范化文本与原表达式的等价判定——同运算符的冗余分组与平铺写法是同一个条件）；此前 2026-12-10（T-ACCESS-176：§25 准入快照协议提版至 schemaVersion=3——候选带显式条件身份 conditionKind / conditionExpression、去 conditionRules，顶层单源携带 conditionTimeZone；网关按 conditionKind 分流，可下发条件用共享 CEL 运行时本地求值、其余回源，旧版快照 1、2 兼容接收；§25.8 验收分配补 176）；此前 2026-12-10（T-ACCESS-175：条件切 CEL——§15.1 条件模板改 expression、去客户端 gatewayEvaluable 与 INLINE 双轨制、新增 check-expression 表达式实时校验端点；§11.4 内联条件随授权行（三列、无孤儿回收）与 20031；§11.4.1 ConditionRef 改 INLINE 哈希身份（PREVIEW_INLINE 与负数合成 ID 退役）；§12.3.1 explain 目标新增 inlineConditionHash；§15.2 PERM_MUTEX 资源类型作用域与互斥规则即时失效；§25.2/§25.3 快照过渡期形态（带条件候选一律 gatewayEvaluable=false、部署顺序先网关后服务）；§20.3 索引 20060 退役）；此前 2026-12-09（T-ACCESS-174：§11.4.1 预览请求解耦为 GrantPlanPreviewRequest（无版本字段）+ 分档门禁（空 plan 放行 ROLE:VIEW）+ 生效集合段（effective/effectiveTotal/effectiveTruncated），§11.1 端点清单同步）；此前 2026-12-09（T-ACCESS-173：§15 运行时共同判定语义的消费点、§16.2 冲突证据输出点、§25.2 响应来源与 §25.3/§25.4 准入候选及读取来源表述改共享内核与执行器口径）；此前 2026-12-08（T-ACCESS-172：操作模型去位掩码——§11 授权条目以 operationPermissionId 取代 grantedBits，§12.1 操作定义模型/蕴含边增删查接口/操作删除全引用守卫/传递覆盖语义，§12.3 编译边与依赖响应改操作 ID，§19.10 声明落库形态，§25.4 准入目录核查收窄，§20.3 索引 20069 更名 OPERATION_REFERENCED 并新增 20083/20084）；此前 2026-12-08（T-ACCESS-171：外部角色同步删除接入统一投影清理与 DELETE 有子拒绝、类型删除共持 RESOURCE_ENTITY 锁、资源删除波及集与同步通道守卫边界；§12.1/§13/§19 导言/§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口软删被删资源的 API 映射行并递增准入快照配置代次、`service-config/remove` 不清理 `sync_metadata`；§12.1/§25.2 同步）；此前 2026-12-07（T-ACCESS-171：20075 墓碑孪生判定带操作维度）；此前 2026-12-07（T-ACCESS-171：外部主体同步删除接入统一投影清理；§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口——各通道删除同一资源得到同一业务结果、服务删除清理依赖发布足迹；§12.1/§12.2/§19.1/§19.8 同步）；此前 2026-12-07（T-ACCESS-171：授权版本乐观并发控制——list 与 apply-grant-plan 响应携带 grantVersion、请求必填 expectedGrantVersion、新增 20082 GRANT_VERSION_CONFLICT；§11.1/§11.2/§11.4/§11.4.1/§22.1 同步）；此前 2026-12-07（T-ACCESS-170：abstract-user/remove 同事务回收目标侧授权；菜单去投影与写接口门禁改类型级、成员关系 tree_config_id/single_assoc/主组织口径、GROUP_ROLE 退役与 PERSONAL 创建冻结、用户停用删除吊销会话）；此前 2026-12-07（T-ACCESS-169：类型强约束列、resource_type_relation、biz_domain_resource_type 与去物理外键，含停用来源非所有权更新放行、biz-domain update 成对校验与 type extraClear 允许清空定案）；此前 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
 ---
 
 # access-service API 契约总册
@@ -355,9 +355,29 @@ boolean hasTypeLevel(String resourceTypeCode, String operationCode);
 
 > OAuth2 端点此前仅存在于归档设计（`docs/archive/2026-04-28/admin-service-design.full.md` §1.5-1.6），本章按当前实现登记为活跃契约（T-ACCESS-013 补记）。授权链路语义（JWT 载荷、audience、开放路径门禁）以 `access-service-architecture.md` §6 为权威。
 
-**租户登录收紧（T-ACCESS-083）**：密码登录的用户不存在/密码错误统一 code=10005、message="账号或密码错误"；失败计数与锁定阈值不因用户是否存在而分叉。停用（10003）与临时锁定（10004）提示只在**密码正确后**披露（2026-10-06 拍板移序：停用检查先于密码校验会按错误码差异枚举用户名存在性；正确密码路径上停用提示仍优先于锁定提示；锁定期内错误密码照常推进计数）。图形验证码失败不推进临时失败计数、仅记录失败日志（2026-10-06 拍板修正：计数键无 IP 维度，验证码失败计数使免验证码请求可零成本定向锁定任意已知账号——验证码一次性消费，攻击者无需获取验证码即可推动计数；推翻 T-ACCESS-083「验证码失败也计数」口径），技术性 Redis 故障不冒充验证码错误。短信登录端点已删除，无兼容入口；将来恢复短信能力须同时交付签发、限流与失败锁定。
+**租户登录收紧（T-ACCESS-083）**：密码登录的用户不存在/密码错误统一 code=10005、message="账号或密码错误"；失败计数与锁定阈值不因用户是否存在而分叉。**先判锁再验密（T-ACCESS-182，取代原 2026-10-06「停用与锁定提示只在密码正确后披露」口径）**：验证码通过后先检查临时锁定，已锁定直接返回 10004，不加载用户、不执行密码比对；停用（10003）提示仍只在**密码正确后**披露（停用检查先于密码校验会按错误码差异枚举用户名存在性）。计数键不区分账号是否存在，锁定期内无论密码对错一律 10004，不新增账号存在性泄露通道（租户编码是否已开通不在此承诺内：已开通租户连续失败达到阈值后返回 10004，不存在的租户不计数也不判锁、恒返回 10005；租户编码按半公开信息对待）；被前置拦截的请求不再推进失败计数；账号既停用又锁定时，锁定期内返回 10004。失败次数达到锁定阈值时计数键的过期时间重置为完整的锁定窗口（时长与阈值以 `LoginFailureStore` 常量为准），不再出现「窗口末尾触锁、片刻即解锁」；锁定期内的拦截不延长锁定。租户 `/auth/login`、`/auth/browser-login` 与平台 `platform-auth/login`、`platform-auth/browser-login` 同序。图形验证码失败不推进临时失败计数、仅记录失败日志（2026-10-06 拍板修正：计数键无 IP 维度，验证码失败计数使免验证码请求可零成本定向锁定任意已知账号——验证码一次性消费，攻击者无需获取验证码即可推动计数；推翻 T-ACCESS-083「验证码失败也计数」口径），技术性 Redis 故障不冒充验证码错误。短信登录端点已删除，无兼容入口；将来恢复短信能力须同时交付签发、限流与失败锁定。
 
 **未知账号等成本比对（T-PERM-110）**：账号不存在或无密码哈希的登录分支对预生成 dummy 哈希执行一次与真实验密同档（strength 10）的 BCrypt 比对后仍按 10005 拒绝——消除未知账号（~0.5ms）与错误密码（~60-80ms）的响应时间差异对账号存在性的泄露；错误码、失败计数与失败留痕行为不变（留痕为 `LOGIN_FAILED` 日志，T-ACCESS-164）。租户 `/auth/login` 与平台 `/platform/login` 同口径。
+
+**认证入口防爆破限流（T-ACCESS-182）**：租户登录（`/auth/login`、`/auth/browser-login`）、平台登录（`/platform-auth/login`、`/platform-auth/browser-login`）与图形验证码（`/auth/captcha`、`/platform-auth/captcha`）先经 Redis 滑动窗口限流，再进入各自的业务处理（验证码签发与消费、账号加载、密码比对）。每个维度一个键，窗口内至多放行配置的次数；被拒请求不计入窗口，键随最后一次放行按窗口长度过期。
+
+| 场景 | 维度 | 主体标识 | 配置键（`limit` / `window`） |
+|---|---|---|---|
+| 图形验证码（租户与平台端点共用） | 客户端 IP | — | `access.auth.rate-limit.captcha` |
+| 租户登录 | 客户端 IP | — | `access.auth.rate-limit.tenant-login.ip` |
+| 租户登录 | 租户 + 用户名 | `{tenantCode}:{username}` | `access.auth.rate-limit.tenant-login.subject` |
+| 平台登录 | 客户端 IP | — | `access.auth.rate-limit.platform-login.ip` |
+| 平台登录 | 平台账号名 | `{username}` | `access.auth.rate-limit.platform-login.subject` |
+| OAuth2 令牌端点 | 客户端 IP | — | `access.auth.rate-limit.oauth2-token.ip` |
+| OAuth2 令牌端点 | 租户 + 客户端标识 | `{tenantCode}:{clientId}` | `access.auth.rate-limit.oauth2-token.subject` |
+
+每个键下的 `limit`（窗口内放行次数）与 `window`（窗口长度）分别可覆盖，未覆盖的叶子取默认值（默认值与取值约束见[部署基线](../ops/deployment.md#auth-rate-limit)）；客户端 IP 取网关重建的可信地址。响应形态：
+
+- **超限**：HTTP 429 + `Retry-After`（秒；距窗口内最早一次放行滑出窗口的剩余时间，不小于 1）+ 信封 `code=10912`（`AUTH_RATE_LIMITED`，固定文案）。响应不披露阈值与命中的维度（`Retry-After` 只给出建议等待的秒数，取值上限即窗口长度）。双维度场景按「IP 维度只读预检 → 主体维度 → IP 维度记录放行」判定：IP 预检已超限时直接拒绝，不为主体建键；被主体维度拒绝的请求不占用 IP 配额——同一出口（企业 NAT）下单个账号的重试冲击不连坐该出口的其他用户；预检与记录之间配额被并发占满时，以记录放行那一次的原子结果为准。
+- **限流器无法判定**（Redis 不可用、脚本结果缺失或非法）：HTTP 503 + 信封 `code=503`、message「认证服务暂不可用，请稍后重试」——fail-closed，不放行。
+- 被这两种响应拒绝的请求不进入业务处理：不签发或消费验证码、不推进失败计数，也不写 `LOGIN_FAILED` 与平台失败审计；留痕是限流器的 `AUTH_RATE_LIMITED` / `AUTH_RATE_LIMIT_UNAVAILABLE` 日志（[§16.2](#contract-section-16-2)）。两项状态码经 Gateway 原样透传，登录页按[登录页设计](frontend/login.md)给出专门提示。
+
+OAuth2 令牌端点场景的配额与限流器入口已就绪，但当前没有端点调用：`/oauth2/{tenantCode}/token` 由 [T-ACCESS-183](../tasks/T-ACCESS-183.md) 实现时接入；现行 `/auth/oauth2/token`、`/auth/oauth2/refresh` 不限流。
 
 <a id="contract-section-6-1"></a>
 ### 6.1 授权端点（/auth/oauth2/*）
@@ -478,6 +498,8 @@ OAuth2 委托令牌访问业务 API 由显式配置的路径白名单 + 三重�
 
 验证码替代通道继续暂缓，当前无法读图用户的限制与重启边界见[登录页设计](frontend/login.md#captcha-accessibility-status)（2026-10-17 确认，Q-068）。
 
+入口限流与校验顺序（T-ACCESS-182，详见[§6](#contract-section-6)）：`captcha` 与两个登录端点先限流——超限 HTTP 429 + `10912` + `Retry-After`，限流器无法判定 HTTP 503，被拒请求不进入业务处理。登录的校验顺序为租户解析 → 验证码 → 临时锁定 → 加载用户并验密 → 租户门禁 → 停用检查 → 签发会话。
+
 | POST 路径 | 请求 | 响应 data |
 |---|---|---|
 | `/api/access/auth/captcha` | `{}` | `{captchaId,image}` |
@@ -502,6 +524,8 @@ OAuth2 授权码、刷新记录携带签发时租户代次；JWT 使用字符串
 ### 6.5 网页 HttpOnly 会话（T-ACCESS-109）
 
 原 `/api/access/auth/login` 与 `/api/access/platform-auth/login` 继续返回 Bearer 令牌，供工具和既有调用方使用。自带网页改用下列专用入口；全部 POST + JSON，响应沿用 R 信封。
+
+两个网页登录入口与 Bearer 入口共用同一限流场景、配额与校验顺序（[§6](#contract-section-6)，T-ACCESS-182），HTTP 429 / 503 同样适用。
 
 | 路径 | 请求 DTO | 响应 data |
 |---|---|---|
@@ -2133,7 +2157,7 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 <a id="contract-section-16-2"></a>
 ### 16.2 失败尝试与冲突证据的本地 WARN 日志
 
-原落租户审计表的失败尝试改为服务本地结构化 WARN 日志。它们是排障线索而非审计记录：不提供查询或导出接口，不承诺留存期限（由部署方的日志采集与轮转策略决定）。日志按尽力而为输出：`CONFLICT_DETECTED` 的输出点（引擎证据收集器——T-ACCESS-173 起判定链路上的角色互斥命中也经它输出，与 PERM 规则冲突同一证据行格式）隔离日志后端异常；`LOGIN_FAILED`、`OAUTH2_FAILED`、`GATEWAY_DENY` 的输出调用，以及平台审计切面在审计写入失败后的告警，不做异常隔离，依赖日志框架默认吞掉 appender 自身的异常（三个服务的 `log4j2-spring.xml` 均为未设置 `ignoreExceptions` 的 Console appender）。把 appender 配置为抛异常时，这几处的日志故障会随当次业务请求返回。
+原落租户审计表的失败尝试改为服务本地结构化 WARN 日志。它们是排障线索而非审计记录：不提供查询或导出接口，不承诺留存期限（由部署方的日志采集与轮转策略决定）。日志按尽力而为输出：`CONFLICT_DETECTED` 的输出点（引擎证据收集器——T-ACCESS-173 起判定链路上的角色互斥命中也经它输出，与 PERM 规则冲突同一证据行格式）隔离日志后端异常；`LOGIN_FAILED`、`OAUTH2_FAILED`、`GATEWAY_DENY` 与认证限流的 `AUTH_RATE_LIMITED` / `AUTH_RATE_LIMIT_UNAVAILABLE` 的输出调用，以及平台审计切面在审计写入失败后的告警，不做异常隔离，依赖日志框架默认吞掉 appender 自身的异常（三个服务的 `log4j2-spring.xml` 均为未设置 `ignoreExceptions` 的 Console appender）。把 appender 配置为抛异常时，这几处的日志故障会随当次业务请求返回。
 
 | 标记 | 输出位置 | 触发 | 字段 |
 |---|---|---|---|
@@ -2141,10 +2165,13 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 | `OAUTH2_FAILED` | access-service | OAuth2 令牌兑换/刷新被拒：client 未知或停用、secret 不匹配、授权码或刷新令牌无效/不匹配、redirect 或 PKCE 校验失败、凭据一次性消费后的租户门禁拒绝（原因记 `tenant gate rejected (<异常类名>)`：租户停用、会话代次失效或门禁不可用）等 | `tenantId, clientId, reason, clientIp, userAgent` |
 | `CONFLICT_DETECTED` | access-service | 查询引擎运行时互斥命中（PERM 规则冲突证据、角色互斥双删） | 证据行：`tenantId`、判定阶段、判定主体（`subjectUserId=<id>` 或 `subject=ROLES`）、规则对与受影响项摘要（角色互斥与 PERM 规则冲突同一证据行格式） |
 | `GATEWAY_DENY` | gateway | 准入拒绝返回 403 | `requestId, tenantId, userId, serviceCode, method, path, reason, clientIp` |
+| `AUTH_RATE_LIMITED` | access-service | 认证入口限流拒绝（HTTP 429）：租户登录、平台登录、图形验证码 | `scene, dimension, identity, retryAfterSeconds`；按「场景 × 维度 × 标识」每 JVM 每分钟至多一条 |
+| `AUTH_RATE_LIMIT_UNAVAILABLE` | access-service | 认证入口限流器无法判定、请求按 fail-closed 拒绝（HTTP 503） | `scene, cause`；按场景每 JVM 每分钟至多一条，不含堆栈 |
 
 口径：
 
 - 登录与令牌端点的**成功不输出**。日志不含密码、验证码、令牌、授权码或客户端 secret；`username` 与 `clientId` 压成单行并截断到 128 字符，`OAUTH2_FAILED` 的 `reason` 含签发方 clientId 时同样压成单行（截断到 256 字符）；`tenantId` 只取已登记的可信上下文——未知租户、未知 clientId 的尝试记 `null`，不按 clientId 反查租户。OAuth2 的 `tenantId` 在授权码或刷新令牌预读后即为对应租户，更早的失败为 `null`。
+- 认证入口被限流拒绝（HTTP 429 / 503）的请求没有到达业务失败点，不输出 `LOGIN_FAILED`，也不写平台失败审计；留痕是上表两个限流标记，其 `identity` 同样压成单行并截断到 128 字符。两者的限频去重在 JVM 内记账（多实例各自计数），能看到哪个场景、哪个来源在被冲击，不保证逐请求一行。
 - `CONFLICT_DETECTED` 每条证据一行，摘要沿用原审计行文案并截断到 512 字符。角色对按「租户×用户×角色对」每 JVM 1 小时至多一条（Caffeine 有界去重，多实例独立记账），PERM 规则证据不去重；输出失败回滚该条去重标记（窗口内允许重试），日志后端自身故障吞掉，不覆盖主查询结果。
 - `GATEWAY_DENY` 的 `requestId` 与 403 响应体同值；网关不再同步调用下游写审计接口，拒绝响应不因日志而延迟。身份不可解析时 `tenantId`/`userId` 为 `null`。
 - 检索方式：按标记前缀过滤日志（如 `LOGIN_FAILED tenantId=1 `、`GATEWAY_DENY requestId=`）；需要长期留存的部署方把这些行纳入日志采集。
@@ -3103,6 +3130,7 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 | `10909` | OAUTH2_SCOPE_INVALID | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `10910` | OAUTH2_MISSING_CLIENT | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `10911` | OAUTH2_RESPONSE_TYPE_INVALID | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
+| `10912` | AUTH_RATE_LIMITED | [§6](#contract-section-6)、[§6.4](#contract-section-6-4)、[§6.5](#contract-section-6-5)、[§16.2](#contract-section-16-2)、[§26](#contract-section-26) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `11001` | ORG_TREE_CONFIG_NOT_FOUND | [§8.1](#contract-section-8-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `11002` | ORG_TREE_ROOT_NOT_RESOLVED | [§8.1](#contract-section-8-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
 | `11003` | ORG_TREE_ROOT_OVERLAP | [§20.1](#contract-section-20-1) | [源码](../../access-service/src/main/java/cn/ac/fage/accessmesh/access/infrastructure/enums/AccessErrorCode.java) |
@@ -3674,6 +3702,8 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 
 `PlatformAccountResp={id,username,name,status,forceResetPwd,createdAt,updatedAt}`。账号名最多 64 字符，名称最多 128 字符。新账号及重置密码使用随机初始密码，仅本次响应返回，强制改密；强制标记账号仅可访问自身认证／改密端点。新密码 8–32 位且含字母、数字，UTF-8 字节长度不超过 72（超限 `10013 PASSWORD_TOO_LONG`，T-PERM-110），强制改密还要求与当前密码不同。停用、重置和自助改密使旧平台令牌代次失效；最后一个启用的平台管理员不能被停用；保护只按数据库启用状态计数，临时登录失败锁定不计入。重置在数据库与审计提交后解除该账号临时登录失败锁定。
 
+平台验证码与登录入口先经限流，登录先判锁再验密（[§6](#contract-section-6)，T-ACCESS-182）：超限 HTTP 429 + `10912` + `Retry-After`，限流器无法判定 HTTP 503，被拒请求不消费验证码、不写平台失败审计。校验顺序为验证码 → 临时锁定 → 加载账号并验密 → 停用检查：锁定期内无论密码对错返回 `10004`，不加载账号、不比对密码，也不再推进失败计数；停用（`10003`）仍只在密码正确后披露。失败次数达到锁定阈值时，计数键的过期时间重置为完整的锁定窗口。
+
 平台账号重置的并发拒绝与交付边界见[重置并发契约](#password-reset-concurrency)。
 
 ### 26.2 租户运营
@@ -3695,7 +3725,7 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 
 `platform-audit/page` 请求 `{pageNum?,pageSize?,targetTenantId?}`，返回 `PageResp<PlatformAuditResp>`；响应字段为 `{id,operatorId,operatorName,targetTenantId,targetType,targetId,action,outcome,summary,requestId,ipAddress,createdAt}`。平台审计独立存储，成功关键数据库写入与审计同事务。进入管理编排的失败尝试在主事务结束后经平台专用切面独立记录（`@OperationLog` 自 T-ACCESS-164 起只标注三个平台写入口，租户侧操作日志已移除）；门禁结果未确认记 PENDING，明确失败记 FAILURE，审计不可用不覆盖原拒绝原因。密码、哈希、密钥与完整请求体不入日志。
 
-分页默认 20，最大 200，沿用 `{items,total,pageNum,pageSize,hasNext}`。业务错误仍使用统一信封；认证失败 HTTP 401，强制改密和租户停用 HTTP 403，门禁未知或故障 HTTP 503。
+分页默认 20，最大 200，沿用 `{items,total,pageNum,pageSize,hasNext}`。业务错误仍使用统一信封；认证失败 HTTP 401，强制改密和租户停用 HTTP 403，门禁未知或故障 HTTP 503；平台验证码与登录入口限流超限 HTTP 429（`10912` + `Retry-After`）、限流器无法判定 HTTP 503（[§6](#contract-section-6)）。
 
 | code | 含义 |
 |---|---|
@@ -3709,6 +3739,7 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 | 11112 | 租户已停用 |
 | 11113 | 租户门禁未就绪或不可用 |
 | 11114 | 数据正在被其他请求处理：事务锁等待超时（HTTP 409，见 §2.6 事务锁并发繁忙） |
+| 10912 | 认证入口限流：平台验证码或登录超限（HTTP 429 + `Retry-After`，见 §6） |
 
 <a id="contract-section-26-4"></a>
 ### 26.4 租户门禁回源（内部端点）

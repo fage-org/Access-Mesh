@@ -3,7 +3,7 @@ doc_type: design
 title: 项目开发规范（PROJECT RULES）
 status: adopted
 domain: common
-last_reviewed: 2026-12-11（T-ACCESS-177：remove 请求体主键举例去掉已退役的 domain_config、提交信息示例去掉已退役的分组角色；§8.4 角色解析复用口径对齐 T-ACCESS-173——`resolveEffectiveRoles` 仅限 `engine.kernel` 调用，§8.4.2 复用表、§8.4.3 检查清单、§8.4.4 缓存示例与 §8.4.7 复用案例改为现行调用链）；此前 2026-12-10（T-ACCESS-175：perm-common 包分层举例——`util` 算法包举例去掉 ConditionEvalUtils，新增 `cel` 共享 CEL 运行时包）；此前 2026-12-09（T-ACCESS-173：§1 响应信封与引擎结果类型的举例改执行器结果模型）；此前 2026-12-08（T-ACCESS-172：§7.4 bigint 十进制字符串策略去掉位值首例、§8.4.5/§8.4.6 重复判定示例换离位运算用例、文档治理去计数化保留项去掉「63 位掩码」）；此前 2026-12-06
+last_reviewed: 2026-12-14（T-ACCESS-182：§3.3 登记 access-service 认证限流拒绝的真实 HTTP 状态映射——超限 429 + 10912 + Retry-After、限流器不可用 503 fail-closed）；此前 2026-12-11（T-ACCESS-177：remove 请求体主键举例去掉已退役的 domain_config、提交信息示例去掉已退役的分组角色；§8.4 角色解析复用口径对齐 T-ACCESS-173——`resolveEffectiveRoles` 仅限 `engine.kernel` 调用，§8.4.2 复用表、§8.4.3 检查清单、§8.4.4 缓存示例与 §8.4.7 复用案例改为现行调用链）；此前 2026-12-10（T-ACCESS-175：perm-common 包分层举例——`util` 算法包举例去掉 ConditionEvalUtils，新增 `cel` 共享 CEL 运行时包）；此前 2026-12-09（T-ACCESS-173：§1 响应信封与引擎结果类型的举例改执行器结果模型）；此前 2026-12-08（T-ACCESS-172：§7.4 bigint 十进制字符串策略去掉位值首例、§8.4.5/§8.4.6 重复判定示例换离位运算用例、文档治理去计数化保留项去掉「63 位掩码」）；此前 2026-12-06
 ---
 
 # 项目开发规范（PROJECT RULES）
@@ -235,20 +235,24 @@ RuntimeException
 ### 3.3 全局 ExceptionHandler 处理顺序
 
 > 表值与 `common` 模块 `GlobalExceptionHandler` 实际实现一致（2026-08-29 双轨评审收口：原表「统一 200」与代码的 400/403/500 长期分歧，按代码对齐）。
+>
+> 表中 `AuthRateLimit*Exception` 两行（T-ACCESS-182）仅 access-service：由 `AuthRateLimitExceptionHandler`（`@Order(0)`，先于 common 的 `Exception` 兜底）映射；日志在限流器抛出前输出并限频（超限按「场景 × 维度 × 来源」、不可用按场景，每 JVM 每分钟至多一条），handler 本身不记日志、不输出堆栈。行为契约见[契约总册 §6](access-service-api-contract.md#contract-section-6)。其它服务专用处理器（如 access-service 的事务锁 409、租户门禁 403/503）不在此表，见[公共锁规范](redis-transaction-locks.md)与[契约总册 §26](access-service-api-contract.md#contract-section-26)。
 
-| 异常类型                          | HTTP 状态码 | code       | 日志级别 | 堆栈 |
-| --------------------------------- | ----------- | ---------- | -------- | ---- |
-| `BizException`                    | 200         | 业务错误码 | WARN     | 否   |
-| `SystemException`                 | 200         | 系统错误码 | ERROR    | 是   |
-| `SecurityException`               | 403         | `403`      | WARN     | 否   |
-| `MethodArgumentNotValidException` | 400         | `90001`    | WARN     | 否   |
-| `ConstraintViolationException`    | 400         | `90001`    | WARN     | 否   |
-| `IllegalArgumentException`        | 400         | `400`      | WARN     | 否   |
-| `HttpMessageNotReadableException` | 400         | `90001`    | WARN     | 否   |
-| `Exception`（兜底）               | 500         | `99999`    | ERROR    | 是   |
+| 异常类型                            | HTTP 状态码 | code       | 日志级别 | 堆栈 |
+| ----------------------------------- | ----------- | ---------- | -------- | ---- |
+| `BizException`                      | 200         | 业务错误码 | WARN     | 否   |
+| `SystemException`                   | 200         | 系统错误码 | ERROR    | 是   |
+| `SecurityException`                 | 403         | `403`      | WARN     | 否   |
+| `AuthRateLimitedException`          | 429         | `10912`    | WARN     | 否   |
+| `AuthRateLimitUnavailableException` | 503         | `503`      | WARN     | 否   |
+| `MethodArgumentNotValidException`   | 400         | `90001`    | WARN     | 否   |
+| `ConstraintViolationException`      | 400         | `90001`    | WARN     | 否   |
+| `IllegalArgumentException`          | 400         | `400`      | WARN     | 否   |
+| `HttpMessageNotReadableException`   | 400         | `90001`    | WARN     | 否   |
+| `Exception`（兜底）                 | 500         | `99999`    | ERROR    | 是   |
 
 > 业务异常（`BizException`/`SystemException`）HTTP 200，由 `success` + `code` 区分业务成功与失败；
-> 安全拒绝与参数/请求体类错误使用语义化真实状态码（403/400），兜底异常 500——不向客户端暴露堆栈。
+> 安全拒绝、参数/请求体类错误与认证限流拒绝使用语义化真实状态码（403/400、429/503），兜底异常 500——不向客户端暴露堆栈；限流器无法判定时按 503 拒绝，没有「限流状态读不到就放行」的分支。
 >
 > **Gateway 对外响应**使用真实 HTTP 状态码（401 未认证、403 鉴权拒绝、502 上游异常、503 服务不可用等），
 > 前端需根据 HTTP 状态码做差异化处理。内部服务间调用（OpenFeign）业务语义仍以 body `code` 为准。

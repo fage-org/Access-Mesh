@@ -105,9 +105,13 @@ public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
 ## 4. API 限流
 
-> **当前边界（已确认决策 Q3，[架构 §6](../../docs/design/architecture.md)：限流方案首期不做，后续按需集成）**：仓内 Gateway 无限流代码与 Resilience4j 依赖。本节 MUST 适用于后续按需集成引入限流之时；下述示例与阈值为引入时参考，非现役配置。
+> **当前边界（已确认决策 Q3，[架构 §6](../../docs/design/architecture.md)）**：网关层通用 API 限流未建设——仓内 Gateway 无限流代码与 Resilience4j 依赖，下方 Resilience4j 示例与阈值表仅为引入时的参考，非现役配置。
+>
+> **认证防爆破限流已由 access-service 落地（T-ACCESS-182）**：登录与图形验证码入口先经 Redis 滑动窗口限流（IP + 账号双维度、单键原子 Lua、配额可配置），超限返回 HTTP 429 + `10912` + `Retry-After`，不披露阈值与命中的维度；限流器无法判定时 HTTP 503 fail-closed，不放行。行为契约见[契约总册 §6](../../docs/design/access-service-api-contract.md#contract-section-6)，配置键与默认值见[部署基线](../../docs/ops/deployment.md#auth-rate-limit)。
+>
+> 现役硬约束（新增认证类入口时同样适用）：入口的第一步是 `AuthRateLimiter.check`，先于验证码签发/消费、账号加载与密码比对；不得在调用方自拼限流键或绕过限流器读写计数；不得把限流失败降级为放行；被限流拒绝的请求不得进入业务处理。客户端 IP 只取网关重建的可信地址（§7）。
 
-**MUST**（限流引入时）在 Gateway 层配置限流策略。
+**MUST**（网关通用限流引入时）在 Gateway 层配置限流策略。
 
 ```yaml
 # Resilience4j 限流配置
@@ -123,7 +127,7 @@ resilience4j:
         limitRefreshPeriod: 1m
 ```
 
-关键接口限流建议：
+关键接口限流建议（网关通用限流引入时的参考阈值；认证入口的现役配额是 access-service 的 `access.auth.rate-limit.*`——IP 维度放宽、账号维度收紧，以兼容企业出口 NAT，见部署基线）：
 
 | 接口类型 | 限流阈值 |
 |---------|---------|
@@ -218,4 +222,4 @@ XML 规则限定内嵌路径和 CVE，`tools/security/check-maven-audit.mjs` 从
 
 ---
 
-**记住**: 环境变量管理密钥 → HTTPS 强制 → CSRF 按类型配置 → Gateway 限流 → 安全响应头 → CI 依赖扫描 → XFF 清洗重建不采信外部 IP 头 + forward-headers-strategy 护栏拒启。
+**记住**: 环境变量管理密钥 → HTTPS 强制 → CSRF 按类型配置 → 认证入口限流先于业务处理、失败不放行（网关通用限流未建设）→ 安全响应头 → CI 依赖扫描 → XFF 清洗重建不采信外部 IP 头 + forward-headers-strategy 护栏拒启。

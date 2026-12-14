@@ -3,7 +3,7 @@ doc_type: design
 title: 登录页 前端设计
 status: adopted
 domain: frontend
-last_reviewed: 2026-12-06（T-ACCESS-167：租户会话不再绑定 Redis 进程）；此前 2026-12-05（clientId 说明改为登录失败留痕标签）；此前 2026-11-24
+last_reviewed: 2026-12-14（T-ACCESS-182：「交互流程」步骤 1 与 2 的验证码、登录失败提示改为经 authEntryErrorMessage 给出限流与不可用文案，「API 依赖」captcha 行补入口限流，「组件结构」新增 api/_envelope.ts 的 authEntryErrorMessage，「会话生命周期与错误处理」补 429 / 503 的页面归属，先判锁后验密下的 10004 提示口径）；此前 2026-12-06（T-ACCESS-167：租户会话不再绑定 Redis 进程）；此前 2026-12-05（clientId 说明改为登录失败留痕标签）；此前 2026-11-24
 ---
 
 # 登录页 前端设计（T-FE-041 真实登录链路）
@@ -35,8 +35,8 @@ pure-admin 模板登录布局不变（背景插画 + 右侧登录框 + 主题切
 
 ## 交互流程
 
-1. **页面加载**（onMounted）→ `POST /api/access/auth/captcha` → 展示图片（base64 已含 `data:image/png;base64,` 前缀）、记录 captchaId；失败弹"验证码获取失败"，可点击图片/占位重试。
-2. **提交** → `loginByUsername` → 成功：`initRouter()`（纯静态路由）→ 跳 `getTopMenu()`（里程碑 A 即 `/welcome`；`forceResetPwd=true` 时该跳转被路由守卫阻断改投 `/change-password`，见「强制改密闭环」节）→ **登录提示按菜单状态两态（T-FE-049，`resolveLoginMessages` 唯一出口，非阻断进系统）**：菜单已加载（menus 非空）=「登录成功」success；**半成功**（menus 为空且最近一次 user-menu 拉取失败，含 initRouter 隐式重试仍失败）=一条 warning「登录成功，但菜单与权限加载失败，进入系统后请点击侧栏占位项重试」（「进入系统后」限定：强制改密阻断人群登录后停在 /change-password 全屏页无侧栏，指引动作在改密进入系统后才可达，claude 外评 P3 处置 2026-09-20）；**拉取成功但账号无菜单**（零权限，如建号未配角色）=warning「登录成功，当前账号无可用菜单，请联系管理员分配权限」。`forceResetPwd` 登录页不再提示（T-FE-046 起由阻断流程取代，标记写入 userKey 由守卫消费）；失败（业务 code/网络异常，经 `unwrap` 抛 `RequestError`）：展示后端 message → **无条件刷新验证码**（旧码已被后端消费；刷新 promise 纳入按钮 loading——期间不可重复提交，旧 captchaId/输入即刻失效，新码到达后恢复）。登录失败提示经 message 透传天然区分：**10003 停用**（管理员手工启停，需管理员恢复）与 **10004 临时锁定**（失败计数键剩余 TTL 自动恢复，文案含 30 分钟指引）——T-ADMIN-022 口径，`sys_user.status` 仅 0/1，临时锁定不落库。
+1. **页面加载**（onMounted）→ `POST /api/access/auth/captcha` → 展示图片（base64 已含 `data:image/png;base64,` 前缀）、记录 captchaId；失败提示取 `authEntryErrorMessage(error, "captcha", …)`——验证码入口按 IP 限流（HTTP 429）弹「验证码获取过于频繁，请在 N 秒后重试」（读不到 `Retry-After` 时省略秒数），认证服务不可用（HTTP 503）弹「认证服务暂不可用，请稍后重试」，其余弹后端 message 或页面兜底文案（租户登录页「验证码获取失败，请检查服务后点击图片重试」、平台登录页「验证码获取失败」）；可点击图片/占位重试，拉取失败时清空旧图片、回到可点击的占位（旧图对应的 captchaId 已失效，不留「看着有图、提交却无效」的状态）。
+2. **提交** → `loginByUsername` → 成功：`initRouter()`（纯静态路由）→ 跳 `getTopMenu()`（里程碑 A 即 `/welcome`；`forceResetPwd=true` 时该跳转被路由守卫阻断改投 `/change-password`，见「强制改密闭环」节）→ **登录提示按菜单状态两态（T-FE-049，`resolveLoginMessages` 唯一出口，非阻断进系统）**：菜单已加载（menus 非空）=「登录成功」success；**半成功**（menus 为空且最近一次 user-menu 拉取失败，含 initRouter 隐式重试仍失败）=一条 warning「登录成功，但菜单与权限加载失败，进入系统后请点击侧栏占位项重试」（「进入系统后」限定：强制改密阻断人群登录后停在 /change-password 全屏页无侧栏，指引动作在改密进入系统后才可达，claude 外评 P3 处置 2026-09-20）；**拉取成功但账号无菜单**（零权限，如建号未配角色）=warning「登录成功，当前账号无可用菜单，请联系管理员分配权限」。`forceResetPwd` 登录页不再提示（T-FE-046 起由阻断流程取代，标记写入 userKey 由守卫消费）；失败（业务 code/网络异常，经 `unwrap` 抛 `RequestError`；HTTP 429 / 503 由公共 HTTP 层原样交给页面）：展示 `authEntryErrorMessage(error, "login", "登录失败")` 的文案——限流（HTTP 429 或业务码 10912）弹「登录尝试过于频繁，请在 N 秒后重试」，认证服务不可用（HTTP 503）弹「认证服务暂不可用，请稍后重试」，其余展示后端 message → **刷新验证码**（旧码已被后端消费；刷新 promise 纳入按钮 loading——期间不可重复提交，旧 captchaId/输入即刻失效，新码到达后恢复）。限流拒绝不刷新：HTTP 429 超限与限流器不可用的 HTTP 503（信封 `code=503`）发生在业务处理之前、后端没有消费验证码，页面保留当前验证码不重拉（`isRateLimitRejection` 判定；重拉只会白耗验证码配额，验证码入口同样被拒时还会叠弹第二条报错）；其余 503（如租户门禁暂不可用）与网络错误按「验证码已消费或无法确定」照常刷新。登录失败提示经 message 透传天然区分：**10003 停用**（管理员手工启停，需管理员恢复）与 **10004 临时锁定**（失败计数键剩余 TTL 自动恢复，文案含 30 分钟指引）——T-ADMIN-022 口径，`sys_user.status` 仅 0/1，临时锁定不落库。后端先判锁再验密（T-ACCESS-182）：锁定期内密码对错都是 10004 提示；账号既停用又锁定时先看到 10004，停用提示要等锁定到期且密码正确后才出现。页面不按这两个码做额外分流，只透出后端文案。
 3. **验证码点击刷新**：任何时刻点击图片重新拉取（发起即失效旧验证码 + 清空输入）。
 
 验证码有效期 5 分钟、一次性；后端运行时强制校验（无开关）。
@@ -46,7 +46,7 @@ pure-admin 模板登录布局不变（背景插画 + 右侧登录框 + 主题切
 
 ## API 依赖（链接后端契约章节）
 
-- `POST /api/access/auth/captcha` → `R<CaptchaResp{captchaId, image}>`（契约来源：后端 `AdminAuthController`/`CaptchaResp`——租户登录端点族已在契约总册 §6.4 登记）
+- `POST /api/access/auth/captcha` → `R<CaptchaResp{captchaId, image}>`（契约来源：后端 `AdminAuthController`/`CaptchaResp`——租户登录端点族已在契约总册 §6.4 登记；按客户端 IP 限流，超限 HTTP 429 + `Retry-After`、限流器不可用 HTTP 503，T-ACCESS-182）
 - `POST /api/access/auth/browser-login` → `R<BrowserLoginResp>`（仅 sessionId/用户元数据，认证值只经 HttpOnly Cookie）；请求复用 LoginReq，详见[网页会话契约](../access-service-api-contract.md#browser-session-contract)。原 Bearer 登录入口继续供工具使用。
 - `POST /api/access/auth/user-menu` → `R<UserMenuData{menus, roles, permissions}>`（拉取时机（T-FE-048 起）：登录（loginByUsername 直调）、会话恢复（initRouter 拉取分支，F5/启动）、403 自动刷新、顶栏手动入口、授予页重试（retryLoadDeps）、menu-retry 重试（reloadSessionMenus，T-FE-056 起）——登录外各路均收敛到「会话权限热刷新」节的能力刷新入口，登录路径复用 loginByUsername 已拉取结果不重复请求；HTTP 401 会话失效不降级 rethrow，其余异常仅 console.warn 不阻断登录；后端聚合读取〔角色、权限码、有效资源访问、类型与资源解析、组织关系〕失败同样使本请求失败并进入上述失败分支（[T-ADMIN-038](../../archive/2026-12-04/tasks/T-ADMIN-038.md)））
 - 路径经 Gateway 统一路由（`/api/access/**` 单命名空间，无 StripPrefix——T-ACCESS-042）；开发环境由 vite proxy 单条 `/api` 同路径转发（`VITE_PROXY_TARGET`）
@@ -58,6 +58,7 @@ pure-admin 模板登录布局不变（背景插画 + 右侧登录框 + 主题切
 - `views/login/utils/messages.ts`：`resolveLoginMessages` 登录成功提示语义唯一出口（T-FE-049 两态；forceResetPwd 提示分支已随 T-FE-046 阻断流程删除）
 - `views/change-password/index.vue` + `utils/rules.ts`：强制改密页（T-FE-046，见「强制改密闭环」节）
 - `api/auth.ts`：`getCaptcha`/`login`/`logout`（后两者 `unwrap` 解包）/`getUserMenu`
+- `api/_envelope.ts`：`authEntryErrorMessage` 认证入口失败文案出口（T-ACCESS-182：HTTP 429 / 业务码 10912 的限流提示读取 `Retry-After` 给出等待秒数，HTTP 503 给出不可用提示，其余沿 `toErrorMessage`；租户登录页与平台登录页的登录、验证码入口共用；回归锁 `api/auth-entry-error.spec.ts`）
 - `store/modules/user.ts`：登录保存会话元数据并加载菜单；refreshUserMenu 维护 menuLoadFailed，并以 sessionId 校核响应归属；logOut 创建原会话的注销请求后立即清理本地状态。无刷新令牌链路。
 - `utils/session-expired.ts`：会话已过期统一提示（`notifySessionExpiredOnce` 10s 去重窗口）与 `SessionExpiredError` 信号（initRouter 会话终结分支抛出，T-FE-054；独立小模块：去重状态放 http 会与既有边成环、放 router/utils 属职责错位）
 - `router/gate.ts`：路由级 UX 门禁判定纯函数（`isPublicRoute` 公共白名单 / `collectMenuPaths` menus 树 path 集 / `isRouteAllowed` 三源判定，T-FE-056——见「路由级 UX 门禁」节；独立小模块同 session-expired 先例：守卫消费、可单测）
@@ -70,7 +71,7 @@ pure-admin 模板登录布局不变（背景插画 + 右侧登录框 + 主题切
 
 - expiresIn 转为绝对时间，`setTenantSession` 保存非认证的 sessionId 与用户元数据。原生令牌仅由服务器签入 HttpOnly Cookie；前端不读 Cookie 认证值，不将其放入 Authorization。
 - `isSessionTerminated` 统一判断活动元数据缺失、标记缺失或本地 expires 已到期。请求短路时提示“会话已过期，请重新登录”（10 秒去重），立即 logOut 清理并抛 SessionExpiredError；不发出已知无效的业务请求。登录、验证码与注销进入各自窄分支，注销显式使用请求创建时的原标记。
-- 401 只终结对应的当前会话：先检查请求代际，再比较 X-AM-Session 与当前 sessionId；主动退出后迟到 401 不重复弹过期提示，旧会话响应不得注销新身份。403 维持原能力刷新去重规则，503 等错误由页面处理。
+- 401 只终结对应的当前会话：先检查请求代际，再比较 X-AM-Session 与当前 sessionId；主动退出后迟到 401 不重复弹过期提示，旧会话响应不得注销新身份。403 维持原能力刷新去重规则，429 / 503 等其余状态码由页面处理——登录页与平台登录页的登录、验证码入口经 `authEntryErrorMessage` 给出限流与不可用提示（T-ACCESS-182）。
 - HTTP 409 + code=90002 表示 Cookie 与页面上下文不一致；只在请求仍属于当前页会话时清除对应活动元数据并阻断旧界面，确认重新载入后进入登录页。此分支不调用注销新 Cookie、不重放写请求、不触发权限刷新。
 
 JSON 类型的 Blob 错误响应同样经过公共 HTTP 层的会话处置；异步读取响应体后重新校核请求所属会话，旧响应不得清除或阻断新身份。CSV 导出不另设会话例外（T-FE-074）。mock 登录的菜单查询使用同一 `X-AM-Session` 头传递测试身份（T-FE-075）。

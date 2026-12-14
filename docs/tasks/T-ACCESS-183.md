@@ -23,7 +23,7 @@ acceptance:
 design_writeback:
   required: true
   status: pending
-last_updated: 2026-12-12
+last_updated: 2026-12-14
 ---
 
 ## 背景
@@ -52,6 +52,7 @@ last_updated: 2026-12-12
 - **授权码测试边界**：本卡禁用 Spring Security 默认表单登录，且 Sa-Token 浏览器会话桥接在 [T-ACCESS-184](T-ACCESS-184.md) 落地；本卡容器测试中 `authorization_code`+PKCE、`id_token`、`userinfo` 统一通过测试专用 `Authentication` 注入验证协议核心、PG 持久化与令牌声明，真实浏览器会话桥接流转在 [T-ACCESS-184](T-ACCESS-184.md) 端到端验收。
 - **OIDC 签名密钥方案（2026-12-12 定案）**：锁定 **`RS256`** 算法 + **平台级共享多 `kid` 密钥对** + **环境变量 / PEM 文件注入**（不落库，无需建设数据库主密钥信封加密体系，对齐 `.claude/rules/security-standards.md` §1）；各租户的 JWT `iss`（`/oauth2/{tenantCode}`）与 `tid` claim 严格隔离，跨租户令牌不可串用。
 - **全库零物理外键**：新增的 `oauth2_authorization` 与 `oauth2_authorization_consent` 表严禁创建物理外键约束，遵循 `AccessServiceSchemaPostgresTest` 零外键断言。
+- **令牌端点的限流响应须在过滤器链内写出**：`/oauth2/{tenantCode}/token` 由 Spring Authorization Server 的过滤器处理、不经过 Spring MVC，[T-ACCESS-182](T-ACCESS-182.md) 的 `AuthRateLimitExceptionHandler`（`@RestControllerAdvice`）拦不到 `AuthRateLimitedException` / `AuthRateLimitUnavailableException`；本卡须在过滤器链内显式捕获并写出 HTTP 429 + `Retry-After`（秒）与 HTTP 503，响应体采用 RFC 6749 错误 JSON 还是统一 `R` 信封在本卡明确后写入契约。
 
 ## 验收对照
 
