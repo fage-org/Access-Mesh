@@ -2,6 +2,8 @@ package cn.ac.fage.accessmesh.gateway.filter;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -84,5 +86,24 @@ class M2mCredentialFilterTest {
     void blankHeaderValues_noSkipAuth() {
         assertThat(invokesWithSkipAuth(exchange("POST", "/api/access/resource-entity/sync", " ", "sk-b"))).isFalse();
         assertThat(invokesWithSkipAuth(exchange("POST", "/api/access/resource-entity/sync", "sc-a", ""))).isFalse();
+    }
+
+    @ParameterizedTest(name = "M2M 端点的路径写法变体：{0}")
+    @ValueSource(strings = {"/api/access/abstract-user/sync;x=1", "/api/access/abstract-user/sync/",
+        "/api/access/abstract-user//sync", "/api/access/abstract-user/%73ync"})
+    @DisplayName("端点的写法变体（矩阵参数、尾斜杠、重复斜杠、非保留字符编码）→ 与规范写法同一结论：skipAuth")
+    void pathVariantsOfM2mEndpoint_setSkipAuth(String path) {
+        // T-ACCESS-181：端点匹配按共享规范化路径，与服务端仲裁器白名单同一结论；
+        // 不出现「网关按无凭证回落 401、服务端本会按 M2M 放行」的写法分裂
+        assertThat(invokesWithSkipAuth(exchange("POST", path, "sc-a", "sk-b"))).as(path).isTrue();
+    }
+
+    @ParameterizedTest(name = "不是 M2M 端点的写法：{0}")
+    @ValueSource(strings = {"/api/access/abstract-user%2Fsync", "/api/access/abstract-user/sync/extra",
+        "/api/access/abstract-user/sync-other", "/api/access/service-credential/list;x=1"})
+    @DisplayName("百分号转义的分隔符、相邻路径与其他端点（含其变体）→ 不 skipAuth")
+    void encodedSeparatorOrSiblingPaths_doNotSkipAuth(String path) {
+        // %2F 不升格为分隔符：解码后匹配的旧读法会把它当成 sync 端点
+        assertThat(invokesWithSkipAuth(exchange("POST", path, "sc-a", "sk-b"))).as(path).isFalse();
     }
 }

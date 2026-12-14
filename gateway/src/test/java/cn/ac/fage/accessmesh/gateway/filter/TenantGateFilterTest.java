@@ -139,6 +139,28 @@ class TenantGateFilterTest {
         assertThat(disabled.getResponse().getStatusCode().value()).isEqualTo(403);
     }
 
+    @ParameterizedTest(name = "改密入口的路径写法变体：{0}")
+    @ValueSource(strings = {"/api/access/user/reset-password;x=1", "/api/access/user/reset-password/",
+        "/api/access/user//reset-password", "/api/access/user/%72eset-password",
+        "/api/access/user/reset%2Dpassword"})
+    void forcedUserReachesPasswordChangeWrittenAsPathVariant(String path) {
+        // T-ACCESS-181：强制改密期的放行清单按共享规范化路径匹配——下游按同一规范化路径把请求
+        // 路由到改密入口，网关不得因为这些写法把用户挡在改密之外（非保留字符的编码与原字符等价）
+        when(values.get(KEY)).thenReturn(Mono.just("ENABLED|7|3"));
+        assertThat(passed(exchange(path, 7, 6, 6, true))).as(path).isTrue();
+    }
+
+    @ParameterizedTest(name = "不是改密入口的写法：{0}")
+    @ValueSource(strings = {"/api/access/user/reset-password/extra", "/api/access/user/reset%5Fpassword",
+        "/api/access/user/reset-password-other"})
+    void forcedUserCannotReachOtherEndpointsWrittenToResemblePasswordChange(String path) {
+        // 相邻路径与形似写法（%5F 是下划线）规范化后都不是改密入口
+        when(values.get(KEY)).thenReturn(Mono.just("ENABLED|7|3"));
+        var rejected = exchange(path, 7, 6, 6, true);
+        assertThat(passed(rejected)).as(path).isFalse();
+        assertThat(rejected.getResponse().getStatusCode().value()).isEqualTo(403);
+    }
+
     @Test
     void exactPlatformPathsUseIndependentBackendAuthentication() {
         var whitelist = new WhitelistFilter(new GatewayProperties());
@@ -169,7 +191,9 @@ class TenantGateFilterTest {
 
     private MockServerWebExchange exchange(String path, long epoch, long stampVersion, long currentVersion,
                                            boolean forced) {
-        var exchange = MockServerWebExchange.from(MockServerHttpRequest.post(path));
+        // 经 URI 构造请求：字符串模板形态会按需再编码，测不到原始请求路径里的转义写法
+        var exchange = MockServerWebExchange.from(
+            MockServerHttpRequest.method(org.springframework.http.HttpMethod.POST, java.net.URI.create(path)));
         exchange.getAttributes().put("tenantId", TENANT);
         exchange.getAttributes().put(AuthTokenFilter.STAMP_ATTR, new TenantSessionStamp(epoch, stampVersion, forced));
         exchange.getAttributes().put(AuthTokenFilter.CREDENTIAL_VERSION_ATTR, currentVersion);

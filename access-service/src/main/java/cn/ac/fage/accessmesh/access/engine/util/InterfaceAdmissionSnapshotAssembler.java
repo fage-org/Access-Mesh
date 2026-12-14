@@ -11,11 +11,14 @@ import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;
 import cn.ac.fage.accessmesh.access.engine.core.TypeResolutionService;
-import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq;
+import cn.ac.fage.accessmesh.perm.common.admission.AdmissionRoutePatternException;
+import cn.ac.fage.accessmesh.perm.common.admission.AdmissionRouteTable;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionCandidatesReq;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.AdmissionRequirement;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.OperationCandidateEntry;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.RouteEntry;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp.OperationCandidateEntry;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp.RouteEntry;
 import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import tools.jackson.databind.ObjectMapper;
@@ -35,13 +38,16 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 操作准入快照装配器（T-ACCESS-059，契约总册 §25.2 / 设计 §8.4）。
+ * 操作准入快照装配器（T-ACCESS-059 / T-ACCESS-181，契约总册 §25.2）。
  * <p>
- * 路由要求解析（操作行批量装载 + 类型值反查，一次批量）、候选投影（原始 GrantFact
- * 不去重合并，按 type-operation＋条件身份＋候选类别归并）与最终组装。条件身份四态：
- * 无条件、公共条件（conditionId）、内联条件（可下发按规范化文本去重，不可下发按回源占位归并）、
- * 上下文子行；候选以显式 {@code conditionKind} 携带身份，快照顶层单源携带部署级条件时区
- * {@code conditionTimeZone}，网关按它分流并对可下发条件本地求值。
+ * 路由要求解析（操作行批量装载 + 类型值反查，一次批量）、路由表编译、候选投影（原始 GrantFact
+ * 不去重合并，按 type-operation＋条件身份＋候选类别归并）与两层快照的最终组装。在线判定与快照构建
+ * 共用这里的路由匹配与要求解析（本地投影与在线一致，N12）。
+ * </p>
+ * <p>
+ * 快照自 T-ACCESS-181 起拆为两层：服务路由表（{@link InterfaceAdmissionRoutesResp}，与主体无关）与
+ * 用户准入候选（{@link InterfaceAdmissionCandidatesResp}）。候选以显式 {@code conditionKind} 携带身份，
+ * 快照顶层单源携带部署级条件时区 {@code conditionTimeZone}，网关按它分流并对可下发条件本地求值。
  * </p>
  */
 @Component
@@ -107,6 +113,38 @@ public class InterfaceAdmissionSnapshotAssembler {
                 new AdmissionRequirement(typeCode, op.getCode())));
         }
         return routes;
+    }
+
+    /**
+     * 在线判定的路由选取：按「方法＋规范化路径」从给定映射集取全部命中的路径模式，不解析要求——
+     * 目录检查限于当前要求，与当前要求无关的映射损坏不牵连这次判定（契约 §25.4）。
+     * 路径模式不是受支持的形态按配置故障 20071，不猜测其意图。
+     */
+    public Set<String> matchedRoutePatterns(List<ResourceApiMapping> mappings, String httpMethod, String normalizedPath) {
+        List<AdmissionRouteTable.Route<String>> patterns = mappings.stream()
+            .map(mapping -> new AdmissionRouteTable.Route<>(
+                mapping.getHttpMethod(), mapping.getPathPattern(), mapping.getPathPattern()))
+            .toList();
+        try {
+            return AdmissionRouteTable.compile(patterns).match(httpMethod, normalizedPath);
+        } catch (AdmissionRoutePatternException unsupported) {
+            throw configFault("映射路径模式不是精确路径或不以 /** 结尾: " + unsupported.pathPattern());
+        }
+    }
+
+    /**
+     * 校验并编译路由表快照：每条路由的路径模式都必须是受支持的形态，否则整份按配置故障 20071
+     * 失败——不受支持的写法在网关侧要么无法编译、要么永远不命中，会把配置错误表现成终端 403/503。
+     */
+    public AdmissionRouteTable<AdmissionRequirement> compileRouteTable(List<RouteRequirement> routes) {
+        List<RouteEntry> entries = routes.stream()
+            .map(route -> new RouteEntry(route.httpMethod(), route.pathPattern(), route.requirement()))
+            .toList();
+        try {
+            return AdmissionRouteTable.of(entries);
+        } catch (AdmissionRoutePatternException unsupported) {
+            throw configFault("映射路径模式不是精确路径或不以 /** 结尾: " + unsupported.pathPattern());
+        }
     }
 
     /**
@@ -181,24 +219,41 @@ public class InterfaceAdmissionSnapshotAssembler {
     private record MergeKey(String resourceTypeCode, String operationCode, String conditionKind,
                             String conditionIdentity, String candidateKind) {}
 
-    /** 组装最终快照（模式/代次/时效字段由调用方给定；恒 OPERATION_ADMISSION＋finalCheckRequired）。 */
-    public InterfaceAdmissionSnapshotResp assemble(Long tenantId, InterfaceAdmissionSnapshotReq req,
-                                                   long configGeneration, LocalDateTime generatedAt,
-                                                   LocalDateTime expiresAt, List<RouteRequirement> routes,
-                                                   List<OperationCandidateEntry> candidates) {
+    /**
+     * 组装服务路由表快照（时效由调用方给定；恒 OPERATION_ADMISSION）。路由条数与载荷字节越过
+     * 快照容量边界按技术故障失败，不裁剪后返回成功。
+     */
+    public InterfaceAdmissionRoutesResp assembleRoutes(Long tenantId, String serviceCode, long configGeneration,
+                                                       LocalDateTime generatedAt, LocalDateTime expiresAt,
+                                                       List<RouteRequirement> routes) {
         limits.snapshotRoutes(routes.size());
         List<RouteEntry> routeEntries = routes.stream()
             .map(route -> new RouteEntry(route.httpMethod(), route.pathPattern(), route.requirement()))
             .toList();
-        InterfaceAdmissionSnapshotResp response = new InterfaceAdmissionSnapshotResp(
-            InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION,
+        InterfaceAdmissionRoutesResp response = new InterfaceAdmissionRoutesResp(
+            InterfaceAdmissionRoutesResp.CURRENT_SCHEMA_VERSION,
             tenantId,
-            new InterfaceAdmissionSnapshotResp.Subject(req.subjectTypeCode(), req.subjectExternalId()),
-            req.serviceCode(),
+            serviceCode,
             generatedAt,
             expiresAt,
             configGeneration,
             routeEntries,
+            "OPERATION_ADMISSION");
+        checkPayloadSize(response);
+        return response;
+    }
+
+    /** 组装用户准入候选快照（时效由调用方给定；恒 OPERATION_ADMISSION＋finalCheckRequired）。 */
+    public InterfaceAdmissionCandidatesResp assembleCandidates(Long tenantId, InterfaceAdmissionCandidatesReq req,
+                                                               LocalDateTime generatedAt, LocalDateTime expiresAt,
+                                                               List<OperationCandidateEntry> candidates) {
+        InterfaceAdmissionCandidatesResp response = new InterfaceAdmissionCandidatesResp(
+            InterfaceAdmissionCandidatesResp.CURRENT_SCHEMA_VERSION,
+            tenantId,
+            new InterfaceAdmissionCandidatesResp.Subject(req.subjectTypeCode(), req.subjectExternalId()),
+            req.serviceCode(),
+            generatedAt,
+            expiresAt,
             candidates,
             "OPERATION_ADMISSION",
             true,
@@ -207,7 +262,7 @@ public class InterfaceAdmissionSnapshotAssembler {
         return response;
     }
 
-    private void checkPayloadSize(InterfaceAdmissionSnapshotResp response) {
+    private void checkPayloadSize(Object response) {
         if (limits.maxSnapshotBytes() == 0) return;
         // 使用实际响应 ObjectMapper 计 UTF-8 字节；流式丢弃输出，不先分配完整 byte[]。
         try {

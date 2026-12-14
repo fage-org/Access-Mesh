@@ -1,45 +1,48 @@
 package cn.ac.fage.accessmesh.gateway.service;
 
+import cn.ac.fage.accessmesh.perm.common.admission.AdmissionRouteTable;
 import cn.ac.fage.accessmesh.perm.common.cel.CelConditionException;
 import cn.ac.fage.accessmesh.perm.common.cel.CelConditionRuntime;
 import cn.ac.fage.accessmesh.perm.common.cel.CelConditionVariables;
 import cn.ac.fage.accessmesh.perm.common.cel.CelEvaluationOutcome;
 import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.AdmissionRequirement;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.OperationCandidateEntry;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.RouteEntry;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp.OperationCandidateEntry;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp;
+import cn.ac.fage.accessmesh.gateway.cache.AdmissionRoutesSnapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.util.AntPathMatcher;
 
 import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 /**
- * 操作准入快照本地匹配器（T-ACCESS-059 / T-ACCESS-176，契约总册 §25.2 网关本地判定序）。
+ * 操作准入本地匹配器（T-ACCESS-059 / T-ACCESS-176 / T-ACCESS-181，契约总册 §25.2 网关本地判定序）。
  * <p>
- * 固定判定序：校验模式/版本/时效 → 完整路由匹配与歧义检测 → 取得唯一要求 → 评该要求的
- * 条件分支。存在通过分支即 MAY_ENTER（ALLOW）；无通过分支但有不可本地评估的候选则回源
- * 在线判定（FALLBACK）；其余拒绝（DENY）。坏条件不会变成无条件分支。
+ * 输入是两层快照：服务路由表（{@link AdmissionRoutesSnapshot}，与主体无关、缓存命中后带预编译路由表）与
+ * 用户准入候选（{@link InterfaceAdmissionCandidatesResp}）。固定判定序：逐层校验版本/时效/归属（租户与服务，
+ * 候选层另核主体） → 路由表取全部命中并做歧义检测 → 取得唯一要求 → 评该要求的条件分支。存在通过分支即
+ * MAY_ENTER（ALLOW）；无通过分支但有不可本地评估的候选则回源在线判定（FALLBACK）；其余拒绝（DENY）。
+ * 坏条件不会变成无条件分支。
  * </p>
  * <p>
- * 路由匹配从该服务完整启用路由集取全部命中（完整配置优先，N14/N15）：
- * 多匹配同要求去重为一个要求；多匹配异要求为配置故障（CONFIG_FAULT → 终端 503，
- * 不隐式 OR/AND，不挑较弱规则）；无注册匹配拒绝且 ALL 不放行未注册。
- * 模式/版本/时效校验失败同样按配置故障处理（N22：新链失败不回落旧 API:ACCESS）。
+ * 路由匹配从该服务完整启用路由集取全部命中（完整配置优先，N14/N15）：多匹配同要求去重为一个要求；
+ * 多匹配异要求为配置故障（CONFIG_FAULT → 终端 503，不隐式 OR/AND，不挑较弱规则）；无注册匹配拒绝
+ * 且 ALL 不放行未注册。匹配经 {@link AdmissionRouteTable}——与 access-service 在线判定是同一份实现，
+ * 输入必须是共享 {@code normalizedPath} 的结果：矩阵参数、重复斜杠、尾斜杠与非保留字符编码的写法
+ * 得到与规范写法相同的命中集合，精确路由不会被 {@code /reports/export;x=1} 这类写法绕开。
  * </p>
  * <p>
- * 条件分支按快照协议版本分流。当前协议（{@code schemaVersion = 3}）严格按显式
- * {@code conditionKind} 分流，不以 {@code conditionId} 是否为空判定无条件：
+ * 协议（{@code schemaVersion = 4}，两层同版本）严格按显式 {@code conditionKind} 分流，不以
+ * {@code conditionId} 是否为空判定无条件：
  * </p>
  * <ul>
  *   <li>{@code UNCONDITIONAL}（非上下文子行）→ 放行；</li>
@@ -48,18 +51,14 @@ import java.util.Set;
  *   <li>{@code CONTEXT_DEFERRED}（含候选类别为上下文子行）→ 恒回源，父运行时判定归在线/业务；</li>
  *   <li>{@code conditionKind} 缺失或未知 → 配置故障。</li>
  * </ul>
- * <p>
- * 旧版快照（1、2）没有条件身份字段，按过渡口径识别：{@code conditionId} 为空且
- * {@code gatewayEvaluable=true} 的非上下文子行是无条件分支，其余带条件候选一律回源。
- * </p>
  * 实例线程安全：构造后无状态，共享运行时可并发复用。
  */
 @Component
 public final class InterfaceAdmissionMatcher {
 
     private static final Logger log = LoggerFactory.getLogger(InterfaceAdmissionMatcher.class);
-    private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
 
+    private static final String AUTHORIZATION_STAGE = "OPERATION_ADMISSION";
     private static final String KIND_ALL = "ALL";
     private static final String KIND_INSTANCE = "INSTANCE";
     private static final String KIND_CONTEXT_DEFERRED = "CONTEXT_DEFERRED";
@@ -70,9 +69,9 @@ public final class InterfaceAdmissionMatcher {
         ALLOW,
         /** 无通过分支但有不可本地评估的候选 → 回源 interface-admission 在线判定。 */
         FALLBACK,
-        /** 要求明确但无准入资格（正常拒绝，终端 403）。 */
+        /** 要求明确但无准入资格，或无注册匹配（正常拒绝，终端 403）。 */
         DENY,
-        /** 配置故障（路由歧义/未知 schema 或条件身份/时效或模式校验失败）→ 终端 503，不伪装用户无权限。 */
+        /** 配置故障（路由歧义/未知 schema 或条件身份/时效校验失败）→ 终端 503，不伪装用户无权限。 */
         CONFIG_FAULT
     }
 
@@ -88,6 +87,9 @@ public final class InterfaceAdmissionMatcher {
         FAULT
     }
 
+    /** 本地求值的结论。 */
+    private enum Evaluation { PASSED, FAILED, NOT_EVALUABLE }
+
     private final CelConditionRuntime conditions;
 
     /**
@@ -100,85 +102,118 @@ public final class InterfaceAdmissionMatcher {
     /**
      * 本地准入判定。
      *
-     * @param snapshot    操作准入快照（null → 不可用 CONFIG_FAULT，由调用方回源/失败关闭）
-     * @param serviceCode 路由服务编码（快照主体回显校验用）
-     * @param httpMethod  请求 HTTP 方法
-     * @param path        请求路径
-     * @param clientIp    客户端 IP（网关自身观测的 remoteAddr，作为 CEL 条件 {@code request.ip} 的取值）
-     * @param now         判定时钟（UTC；时效校验与时间类条件变量同源）
+     * @param routes             服务路由表快照（含预编译路由表；null → CONFIG_FAULT）
+     * @param candidates         该主体的候选快照（null → CONFIG_FAULT）
+     * @param tenantId           请求租户 ID（两层快照的租户回显校验用）
+     * @param subjectTypeCode    请求主体的类型编码（候选快照的主体回显校验用）
+     * @param subjectExternalId  请求主体的外部标识（同上）
+     * @param serviceCode        路由服务编码（两层快照的服务回显校验用）
+     * @param httpMethod         请求 HTTP 方法
+     * @param normalizedPath     共享规范化后的请求路径
+     * @param clientIp           客户端 IP（网关自身观测的 remoteAddr，作为 CEL 条件 {@code request.ip} 的取值）
+     * @param now                判定时钟（UTC；时效校验与时间类条件变量同源）
      * @return ALLOW / FALLBACK / DENY / CONFIG_FAULT
      */
-    public Decision match(InterfaceAdmissionSnapshotResp snapshot, String serviceCode,
-                          String httpMethod, String path, String clientIp, LocalDateTime now) {
-        if (snapshot == null) {
+    public Decision match(AdmissionRoutesSnapshot routes, InterfaceAdmissionCandidatesResp candidates,
+                          Long tenantId, String subjectTypeCode, String subjectExternalId, String serviceCode,
+                          String httpMethod, String normalizedPath, String clientIp, LocalDateTime now) {
+        // —— 判定序①：逐层校验版本/时效 ——
+        // 只接受已知版本（当前版 4）：两层各自校验，任一层不合规即配置故障（新链失败不回落旧链）
+        if (routes == null || routes.source() == null || routes.table() == null) {
             return Decision.CONFIG_FAULT;
         }
-        // —— 判定序①：校验模式/版本/时效 ——
-        // 只接受已知版本：当前版 3 与两个兼容接收的旧版（1、2）；只认到 2 的旧网关遇到 3 立刻 CONFIG_FAULT 503
-        if (!InterfaceAdmissionSnapshotResp.isKnownSchemaVersion(snapshot.schemaVersion())) {
-            log.warn("Admission snapshot schema version unknown: {} (service={})",
-                snapshot.schemaVersion(), serviceCode);
+        InterfaceAdmissionRoutesResp routeSnapshot = routes.source();
+        if (!InterfaceAdmissionRoutesResp.isKnownSchemaVersion(routeSnapshot.schemaVersion())) {
+            log.warn("Admission routes schema version unknown: {} (service={})",
+                routeSnapshot.schemaVersion(), serviceCode);
             return Decision.CONFIG_FAULT;
         }
-        if (!"OPERATION_ADMISSION".equals(snapshot.authorizationStage())) {
-            log.warn("Admission snapshot authorizationStage unexpected: {} (service={})",
-                snapshot.authorizationStage(), serviceCode);
+        if (!AUTHORIZATION_STAGE.equals(routeSnapshot.authorizationStage())) {
+            log.warn("Admission routes authorizationStage unexpected: {} (service={})",
+                routeSnapshot.authorizationStage(), serviceCode);
             return Decision.CONFIG_FAULT;
         }
-        if (snapshot.expiresAt() == null || now == null || !now.isBefore(snapshot.expiresAt())) {
-            // 过期快照不得继续本地判定（时效校验；缓存层 TTL 之外的双保险）
+        // 过期快照不得继续本地判定（时效校验；缓存层 TTL 之外的双保险）
+        if (!isFresh(routeSnapshot.expiresAt(), now)) {
             return Decision.CONFIG_FAULT;
         }
-        if (!Objects.equals(serviceCode, snapshot.serviceCode())) {
-            log.warn("Admission snapshot serviceCode mismatch: {} != {} (route={})",
-                snapshot.serviceCode(), serviceCode, serviceCode);
+        // 两层各自缓存：路由表必须属于当前请求的租户与服务，键串档不得被当成本租户的路由表
+        if (!Objects.equals(tenantId, routeSnapshot.tenantId())) {
+            log.warn("Admission routes tenantId mismatch: snapshot={} requested={}",
+                routeSnapshot.tenantId(), tenantId);
             return Decision.CONFIG_FAULT;
         }
-        // 当前协议（schemaVersion >= 3）必须由 access-service 单源提供有效条件时区；旧版 1/2 不做本地条件求值，允许为空
-        ZoneId conditionZone = null;
-        if (snapshot.schemaVersion() >= InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION) {
-            conditionZone = parseConditionTimeZone(snapshot.conditionTimeZone());
-            if (conditionZone == null) {
-                log.warn("Admission snapshot conditionTimeZone missing or invalid: {} (service={})",
-                    snapshot.conditionTimeZone(), serviceCode);
-                return Decision.CONFIG_FAULT;
-            }
+        if (!Objects.equals(serviceCode, routeSnapshot.serviceCode())) {
+            log.warn("Admission routes serviceCode mismatch: snapshot={} requested={}",
+                routeSnapshot.serviceCode(), serviceCode);
+            return Decision.CONFIG_FAULT;
         }
 
-        // —— 判定序②：完整路由匹配与歧义检测（全部命中，不按用户权限挑较弱规则） ——
-        List<RouteEntry> routes = snapshot.routes() == null ? List.of() : snapshot.routes();
-        Set<AdmissionRequirement> matchedRequirements = new LinkedHashSet<>();
-        for (RouteEntry route : routes) {
-            if (routeMatches(route, httpMethod, path)) {
-                matchedRequirements.add(route.requiredPermission());
-            }
+        if (candidates == null) {
+            return Decision.CONFIG_FAULT;
         }
+        if (!InterfaceAdmissionCandidatesResp.isKnownSchemaVersion(candidates.schemaVersion())) {
+            log.warn("Admission candidates schema version unknown: {} (service={})",
+                candidates.schemaVersion(), serviceCode);
+            return Decision.CONFIG_FAULT;
+        }
+        if (!AUTHORIZATION_STAGE.equals(candidates.authorizationStage())) {
+            log.warn("Admission candidates authorizationStage unexpected: {} (service={})",
+                candidates.authorizationStage(), serviceCode);
+            return Decision.CONFIG_FAULT;
+        }
+        if (!isFresh(candidates.expiresAt(), now)) {
+            return Decision.CONFIG_FAULT;
+        }
+        if (!Objects.equals(tenantId, candidates.tenantId())) {
+            log.warn("Admission candidates tenantId mismatch: snapshot={} requested={}",
+                candidates.tenantId(), tenantId);
+            return Decision.CONFIG_FAULT;
+        }
+        if (!Objects.equals(serviceCode, candidates.serviceCode())) {
+            log.warn("Admission candidates serviceCode mismatch: snapshot={} requested={}",
+                candidates.serviceCode(), serviceCode);
+            return Decision.CONFIG_FAULT;
+        }
+        // 两层各自缓存：候选层必须属于当前请求的主体，键串档不得被当成该用户的候选
+        if (candidates.subject() == null
+            || !Objects.equals(subjectTypeCode, candidates.subject().subjectTypeCode())
+            || !Objects.equals(subjectExternalId, candidates.subject().subjectExternalId())) {
+            log.warn("Admission candidates subject mismatch (service={}, requested={}:{})",
+                serviceCode, subjectTypeCode, subjectExternalId);
+            return Decision.CONFIG_FAULT;
+        }
+        // 当前协议必须由 access-service 单源提供有效条件时区
+        ZoneId conditionZone = parseConditionTimeZone(candidates.conditionTimeZone());
+        if (conditionZone == null) {
+            log.warn("Admission candidates conditionTimeZone missing or invalid: {} (service={})",
+                candidates.conditionTimeZone(), serviceCode);
+            return Decision.CONFIG_FAULT;
+        }
+
+        // —— 判定序②：路由表取全部命中与歧义检测（不按用户权限挑较弱规则） ——
+        Set<AdmissionRequirement> matchedRequirements = routes.table().match(httpMethod, normalizedPath);
         if (matchedRequirements.isEmpty()) {
             // 无注册匹配：拒绝（不能因用户有 ALL 而放行未注册路径）
             return Decision.DENY;
         }
         if (matchedRequirements.size() > 1) {
             // 多匹配异要求：配置故障阻断（20070 等价本地检测，终端 503）
-            log.warn("Ambiguous admission requirements for {} {}: {}", httpMethod, path, matchedRequirements);
+            log.warn("Ambiguous admission requirements for {} {}: {}", httpMethod, normalizedPath, matchedRequirements);
             return Decision.CONFIG_FAULT;
         }
 
         // —— 判定序③④：唯一要求 → 评该要求的条件分支 ——
         AdmissionRequirement requirement = matchedRequirements.iterator().next();
-        List<OperationCandidateEntry> candidates = snapshot.operationCandidates() == null
-            ? List.of() : snapshot.operationCandidates();
+        List<OperationCandidateEntry> entries = candidates.operationCandidates() == null
+            ? List.of() : candidates.operationCandidates();
 
         boolean needFallback = false;
-        for (OperationCandidateEntry candidate : candidates) {
+        for (OperationCandidateEntry candidate : entries) {
             if (!requirementMatches(candidate, requirement)) {
                 continue;
             }
-            if (KIND_CONTEXT_DEFERRED.equals(candidate.candidateKind())) {
-                // 仅上下文子行提供的候选：父运行时判定归在线/业务，网关恒不可本地评估
-                needFallback = true;
-                continue;
-            }
-            Disposition disposition = disposition(snapshot.schemaVersion(), candidate);
+            Disposition disposition = disposition(candidate);
             if (disposition == Disposition.FAULT) {
                 log.warn("Admission candidate condition kind unknown: {} (service={}, requirement={})",
                     candidate.conditionKind(), serviceCode, requirement);
@@ -203,13 +238,15 @@ public final class InterfaceAdmissionMatcher {
         return needFallback ? Decision.FALLBACK : Decision.DENY;
     }
 
-    /** 候选分支在本地的处置方式：当前协议按显式条件身份，旧版按过渡口径。 */
-    private static Disposition disposition(int schemaVersion, OperationCandidateEntry candidate) {
-        if (schemaVersion < InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION) {
-            // 旧版快照没有条件身份字段：内联条件的 conditionId 同样为空，无条件分支必须同时看 gatewayEvaluable 与主授权类别
-            return candidate.conditionId() == null && candidate.gatewayEvaluable()
-                && isMainCandidateKind(candidate.candidateKind())
-                ? Disposition.MAIN : Disposition.REMOTE;
+    private static boolean isFresh(LocalDateTime expiresAt, LocalDateTime now) {
+        return expiresAt != null && now != null && now.isBefore(expiresAt);
+    }
+
+    /** 候选分支在本地的处置方式：按显式条件身份分流。 */
+    private static Disposition disposition(OperationCandidateEntry candidate) {
+        if (KIND_CONTEXT_DEFERRED.equals(candidate.candidateKind())) {
+            // 仅上下文子行提供的候选：父运行时判定归在线/业务，网关恒不可本地评估
+            return Disposition.REMOTE;
         }
         String kind = candidate.conditionKind() == null ? "" : candidate.conditionKind();
         return switch (kind) {
@@ -239,9 +276,6 @@ public final class InterfaceAdmissionMatcher {
         }
     }
 
-    /** 本地求值的结论。 */
-    private enum Evaluation { PASSED, FAILED, NOT_EVALUABLE }
-
     /**
      * 用共享 CEL 运行时在本地求值可下发条件：{@code request.ip} 取网关观测的客户端地址，
      * 时间类变量按快照下发的条件时区换算。条件满足即通过；未通过（含变量未绑定、畸形地址、求值异常，
@@ -265,15 +299,6 @@ public final class InterfaceAdmissionMatcher {
         outcome.error().ifPresent(error -> log.debug(
             "Admission candidate condition evaluation failed, treated as not satisfied: {}", error));
         return Evaluation.FAILED;
-    }
-
-    private static boolean routeMatches(RouteEntry route, String httpMethod, String path) {
-        if (route == null || route.requiredPermission() == null
-            || route.httpMethod() == null || route.pathPattern() == null
-            || !route.httpMethod().equalsIgnoreCase(httpMethod)) {
-            return false;
-        }
-        return route.pathPattern().equals(path) || PATH_MATCHER.match(route.pathPattern(), path);
     }
 
     private static boolean requirementMatches(OperationCandidateEntry candidate, AdmissionRequirement requirement) {

@@ -1,20 +1,24 @@
 package cn.ac.fage.accessmesh.gateway.filter;
 
+import cn.ac.fage.accessmesh.common.cache.CacheCatalogEntry;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
 import cn.ac.fage.accessmesh.common.model.R;
+import cn.ac.fage.accessmesh.gateway.cache.AdmissionRoutesSnapshot;
 import cn.ac.fage.accessmesh.gateway.cache.GatewayCacheCatalog;
 import cn.ac.fage.accessmesh.gateway.cache.InvalidationMarker;
 import cn.ac.fage.accessmesh.gateway.cache.InvalidationMarker.LoadToken;
 import cn.ac.fage.accessmesh.gateway.cache.InterfaceSnapshotCacheInvalidator;
 import cn.ac.fage.accessmesh.gateway.cache.InterfaceSnapshotCacheKeys;
+import cn.ac.fage.accessmesh.gateway.cache.InterfaceSnapshotCacheKeys.MarkerKey;
 import cn.ac.fage.accessmesh.gateway.cache.InterfaceSnapshotLoadRegistry;
 import cn.ac.fage.accessmesh.gateway.config.GatewayProperties;
 import cn.ac.fage.accessmesh.gateway.model.GatewayResponse;
 import cn.ac.fage.accessmesh.gateway.service.InterfaceAdmissionMatcher;
 import cn.ac.fage.accessmesh.gateway.service.InterfaceAdmissionMatcher.Decision;
 import cn.ac.fage.accessmesh.gateway.service.PermissionClient;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
@@ -44,15 +48,21 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Predicate;
 
 /**
- * 操作准入过滤器（T-ACCESS-059 无迁移期切换；旧 API:ACCESS 快照链已删除）。
+ * 操作准入过滤器（T-ACCESS-059 / T-ACCESS-181）。
  * <p>
- * 缓存维度：(tenantId,subjectTypeCode,userId,serviceCode)→InterfaceAdmissionSnapshotResp，
- * 经统一 {@link CacheService}（L1_ONLY，catalog {@code gw:interface-admission-snapshot}，TTL≤15s，
- * 与旧快照 schema 命名空间隔离 N22）。判定流程：
+ * 两层缓存（T-ACCESS-181，取代按用户合装「服务全部路由 + 用户候选」的单份快照）：
+ * <ul>
+ *   <li>服务路由表 {@code (tenantId, serviceCode)} → {@link AdmissionRoutesSnapshot}（带预编译路由表，
+ *       catalog {@code gw:interface-admission-routes}），与主体无关、同服务所有用户共享一份；</li>
+ *   <li>用户准入候选 {@code (tenantId, subjectTypeCode, userId, serviceCode)} →
+ *       {@link InterfaceAdmissionCandidatesResp}（catalog {@code gw:interface-admission-candidates}）。</li>
+ * </ul>
+ * 两层都经统一 {@link CacheService}（L1_ONLY，TTL≤15s）。判定流程：
  * <ol>
- *   <li>本地查准入快照 → 未命中回源拉取并缓存</li>
+ *   <li>两层各自读缓存：缺失、被显式失效标记或已过期的层回源拉取并缓存，另一层照常复用</li>
  *   <li>本地判定（{@link InterfaceAdmissionMatcher}，固定判定序）返回四态：
  *     <ul>
  *       <li>{@link Decision#ALLOW} → MAY_ENTER 放行（无条件分支，或可下发条件在网关本地求值通过；
@@ -68,12 +78,14 @@ import java.util.concurrent.TimeoutException;
  * <p>
  * 安全边界（沿 T-ACCESS-008，回退=回滚网关版本）：
  * <ul>
- *   <li><b>固定 fail-closed</b>：回源不可达、显式失效后回源失败、服务端配置故障信封
- *       （20070/20071 等 data=null）、未知异常一律 503，不回落旧 API:ACCESS、不 stale-allow</li>
- *   <li><b>5 秒全链路硬截止</b>：快照加载全流程共享同一墙钟截止，重试不重新计时，
+ *   <li><b>固定 fail-closed</b>：任一层回源不可达、显式失效后回源失败、服务端配置故障信封
+ *       （20070/20071 等 data=null）、未知异常一律 503，不 stale-allow</li>
+ *   <li><b>5 秒全链路硬截止</b>：两层加载（并行）与失效竞争重试共享同一墙钟截止，重试不重新计时，
  *       超截止不写缓存固定 503</li>
- *   <li>保留失效代际校验（{@link InvalidationMarker}）、per-key 回源去重
+ *   <li>保留失效代际校验（{@link InvalidationMarker}，按租户分片）、逐层逐键回源去重
  *       （{@link InterfaceSnapshotLoadRegistry}）与订阅重连全量清空</li>
+ *   <li>全部路径判定只读共享规范化路径：准入路由匹配、authenticated-only 清单与在线回源传入的路径
+ *       是同一份，与 access-service 在线判定结论一致</li>
  * </ul>
  * 执行顺序：-60
  * </p>
@@ -82,7 +94,8 @@ import java.util.concurrent.TimeoutException;
 public class PermissionFilter implements GlobalFilter, Ordered {
 
     private static final Logger log = LoggerFactory.getLogger(PermissionFilter.class);
-    private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
+    /** 仅用于 authenticated-only 清单的配置式模式匹配（准入路由匹配走共享路由表，不在这里）。 */
+    private static final AntPathMatcher AUTHENTICATED_ONLY_MATCHER = new AntPathMatcher();
     private static final String SKIP_AUTH_ATTR = "skipAuth";
     private static final String USER_ID_ATTR = "userId";
     private static final String TENANT_ID_ATTR = "tenantId";
@@ -92,7 +105,8 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     private final InterfaceAdmissionMatcher admissionMatcher;
     private final CacheService cacheService;
     private final InvalidationMarker invalidationMarker;
-    private final InterfaceSnapshotLoadRegistry loadRegistry;
+    private final InterfaceSnapshotLoadRegistry<MarkerKey, AdmissionRoutesSnapshot> routesRegistry;
+    private final InterfaceSnapshotLoadRegistry<MarkerKey, InterfaceAdmissionCandidatesResp> candidatesRegistry;
     private final InterfaceSnapshotCacheInvalidator invalidator;
     private final ObjectMapper objectMapper;
     private final Duration snapshotLoadDeadline;
@@ -110,21 +124,23 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     /**
      * 构造函数注入依赖
      *
-     * @param permissionClient       权限校验客户端（interface-admission 族）
-     * @param admissionMatcher       准入快照本地匹配器（含共享 CEL 条件求值）
-     * @param cacheService           统一缓存服务（L1_ONLY gw:interface-admission-snapshot）
-     * @param invalidationMarker     失效代际标记
-     * @param loadRegistry           回源去重注册表
-     * @param invalidator            快照失效器（回填成功后 track 登记跟踪索引）
-     * @param gatewayProperties      网关配置属性
-     * @param objectMapper           JSON序列化工具
-     * @param meterRegistry          Micrometer 指标注册表
+     * @param permissionClient   权限校验客户端（interface-admission 族）
+     * @param admissionMatcher   准入本地匹配器（两层快照 + 共享 CEL 条件求值）
+     * @param cacheService       统一缓存服务（L1_ONLY，两层 gw:interface-admission-* 目录）
+     * @param invalidationMarker 失效代际标记
+     * @param routesRegistry     路由表层回源去重登记
+     * @param candidatesRegistry 候选层回源去重登记
+     * @param invalidator        快照失效器（回填成功后 track 登记跟踪索引）
+     * @param gatewayProperties  网关配置属性
+     * @param objectMapper       JSON序列化工具
+     * @param meterRegistry      Micrometer 指标注册表
      */
     public PermissionFilter(PermissionClient permissionClient,
                             InterfaceAdmissionMatcher admissionMatcher,
                             CacheService cacheService,
                             InvalidationMarker invalidationMarker,
-                            InterfaceSnapshotLoadRegistry loadRegistry,
+                            InterfaceSnapshotLoadRegistry<MarkerKey, AdmissionRoutesSnapshot> routesRegistry,
+                            InterfaceSnapshotLoadRegistry<MarkerKey, InterfaceAdmissionCandidatesResp> candidatesRegistry,
                             InterfaceSnapshotCacheInvalidator invalidator,
                             GatewayProperties gatewayProperties,
                             ObjectMapper objectMapper,
@@ -133,7 +149,8 @@ public class PermissionFilter implements GlobalFilter, Ordered {
         this.admissionMatcher = admissionMatcher;
         this.cacheService = cacheService;
         this.invalidationMarker = invalidationMarker;
-        this.loadRegistry = loadRegistry;
+        this.routesRegistry = routesRegistry;
+        this.candidatesRegistry = candidatesRegistry;
         this.invalidator = invalidator;
         this.objectMapper = objectMapper;
         this.snapshotLoadDeadline = gatewayProperties.getPermission().getSnapshotLoadDeadline();
@@ -194,60 +211,63 @@ public class PermissionFilter implements GlobalFilter, Ordered {
 
         String serviceCode = String.valueOf(route.getMetadata().getOrDefault("serviceCode", route.getId()));
         String httpMethod = exchange.getRequest().getMethod().name();
-        String path = exchange.getRequest().getURI().getPath();
+        // 路径判定只读共享规范化路径（T-ACCESS-181）：authenticated-only 清单、路由表匹配与在线回源
+        // 用的是同一份，与 access-service 在线判定结论一致
+        String path = PathNormalizationFilter.normalizedPath(exchange);
         // 已完成 AuthTokenFilter + TenantGateFilter 身份与租户门禁，命中 authenticated-only 清单的无状态辅助端点直接放行
         if (isAuthenticatedOnlyPath(path)) {
             return chain.filter(exchange);
         }
         String clientIp = resolveClientIp(exchange);
+        AdmissionRequest request = new AdmissionRequest(serviceCode, httpMethod, path, clientIp,
+            subjectTypeCode, String.valueOf(userId), userId, tenantId);
 
-        String identifier = InterfaceSnapshotCacheKeys.build(subjectTypeCode, userId, serviceCode);
-        // marker / in-flight 去重命名空间使用租户限定键（identifier 不含租户，
-        // 直接复用会跨租户串扰）；CacheService 自行组装含租户前缀的完整缓存键
-        String loadKey = tenantId + ":" + identifier;
-        InterfaceAdmissionSnapshotResp cached = cacheService.get(
-            GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, tenantId, identifier);
+        // 失效标记 / 在途去重用带租户与层的键（identifier 不含租户，直接复用会跨租户、跨层串扰）；
+        // CacheService 自行组装含租户前缀的完整缓存键
+        MarkerKey routesKey = InterfaceSnapshotCacheKeys.routesKey(tenantId, serviceCode);
+        MarkerKey candidatesKey = InterfaceSnapshotCacheKeys.candidatesKey(tenantId, subjectTypeCode, userId, serviceCode);
 
-        if (cached != null) {
-            if (!invalidationMarker.contains(loadKey) && isFresh(cached)) {
-                return decide(exchange, chain, cached, serviceCode, httpMethod, path, clientIp,
-                    subjectTypeCode, userId, tenantId);
-            }
-            // 显式失效（perm:invalidate 已到达）或快照自身已过期（缓存 TTL 与服务端 expiresAt
-            // 起点差＝回源延迟，缓存尾部存在"缓存仍在、快照已过期"窗口）：驱逐后按未命中回源
-            // 重载——过期是自然的 miss 语义，不是终端 503
-            cacheService.evict(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, tenantId, identifier);
+        // 两层各自判断命中可用性：缺失、被标记或过期只重载该层，另一层照常复用
+        AdmissionRoutesSnapshot routes = usable(GatewayCacheCatalog.INTERFACE_ADMISSION_ROUTES, routesKey,
+            snapshot -> isFresh(snapshot.source().expiresAt()));
+        InterfaceAdmissionCandidatesResp candidates = usable(GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES,
+            candidatesKey, snapshot -> isFresh(snapshot.expiresAt()));
+        if (routes != null && candidates != null) {
+            return decide(exchange, chain, routes, candidates, request);
         }
 
-        // 未命中：回源拉取快照，整段加载流程置于 5 秒全链路硬截止内
+        // 任一层未命中：回源拉取缺失的层，整段加载流程置于 5 秒全链路硬截止内
         // switchIfEmpty 置于 flatMap 之前：将"快照为空"转为异常，避免 decide() 返回 Mono<Void>
         // （天然 empty）时误触发 switchIfEmpty → 重复写错误响应
-        return loadSnapshotWithinDeadline(loadKey, identifier, subjectTypeCode, userId,
-            serviceCode, tenantId)
-            .switchIfEmpty(Mono.error(new EmptySnapshotException()))
-            .flatMap(snapshot -> decide(exchange, chain, snapshot, serviceCode, httpMethod, path, clientIp,
-                subjectTypeCode, userId, tenantId))
-            .onErrorResume(EmptySnapshotException.class, e ->
+        return loadLayersWithinDeadline(routes, candidates, routesKey, candidatesKey, request)
+            .switchIfEmpty(Mono.error(new EmptyAdmissionSnapshotException()))
+            .flatMap(layers -> decide(exchange, chain, layers.routes(), layers.candidates(), request))
+            .onErrorResume(EmptyAdmissionSnapshotException.class, e ->
                 // 回源 data=null：服务端错误信封（20070/20071 等）→ 配置故障 503，不伪装用户无权限
+                writeServiceUnavailable(exchange, "鉴权配置故障"))
+            .onErrorResume(MalformedAdmissionSnapshotException.class, e ->
+                // 服务端下发的快照无法使用（路由无法编译等）→ 配置故障 503
                 writeServiceUnavailable(exchange, "鉴权配置故障"))
             .onErrorResume(StaleLoadDiscardedException.class, e -> {
                 // 显式失效并发——固定 fail-closed 503（权限主动撤销 > 服务不可达兜底）
-                log.warn("Discarded stale admission snapshot load after invalidation (key={})", loadKey);
+                log.warn("Discarded stale admission snapshot load after invalidation (routesKey={}, candidatesKey={})",
+                    routesKey, candidatesKey);
                 return writeServiceUnavailable(exchange, "鉴权服务暂时不可用");
             })
             .onErrorResume(DeadlineExceededException.class, e ->
                 writeServiceUnavailable(exchange, "鉴权服务暂时不可用"))
             .onErrorResume(AccessServiceUnreachableException.class, e -> {
-                // 固定 fail-closed（不回落旧 API:ACCESS）
+                // 固定 fail-closed
                 unreachableSnapshotCounter.increment();
                 fallbackClosedDeniedCounter.increment();
-                log.warn("Access-service unreachable ({}), fail-closed denying request: {}",
-                    loadKey, e.getCause() == null ? e.getMessage() : e.getCause().getMessage());
+                log.warn("Access-service unreachable (routesKey={}, candidatesKey={}), fail-closed denying request: {}",
+                    routesKey, candidatesKey, e.getCause() == null ? e.getMessage() : e.getCause().getMessage());
                 return writeServiceUnavailable(exchange, "鉴权服务暂时不可用");
             })
             // 非远端不可达异常（代码 bug / DTO 兼容等）固定 fail-closed
             .onErrorResume(e -> {
-                log.error("Unexpected error during admission check (key={}), failing closed", loadKey, e);
+                log.error("Unexpected error during admission check (routesKey={}, candidatesKey={}), failing closed",
+                    routesKey, candidatesKey, e);
                 return writeServiceUnavailable(exchange, "鉴权服务暂时不可用");
             });
     }
@@ -257,7 +277,7 @@ public class PermissionFilter implements GlobalFilter, Ordered {
             return false;
         }
         for (String pattern : authenticatedOnlyPaths) {
-            if (pattern != null && (pattern.equals(path) || PATH_MATCHER.match(pattern, path))) {
+            if (pattern != null && (pattern.equals(path) || AUTHENTICATED_ONLY_MATCHER.match(pattern, path))) {
                 return true;
             }
         }
@@ -265,27 +285,46 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     }
 
     /** 缓存命中可用性预检：失效代际之外补快照时效检查（过期条目按 miss 重载，不硬 503）。 */
-    private static boolean isFresh(InterfaceAdmissionSnapshotResp snapshot) {
-        return snapshot.expiresAt() == null || LocalDateTime.now().isBefore(snapshot.expiresAt());
+    private static boolean isFresh(LocalDateTime expiresAt) {
+        return expiresAt != null && LocalDateTime.now().isBefore(expiresAt);
+    }
+
+    /**
+     * 取一层可用的缓存值。
+     * <p>
+     * 命中但已被显式失效（perm:invalidate 已到达）或快照自身已过期（缓存 TTL 与服务端 expiresAt
+     * 起点差＝回源延迟，缓存尾部存在"缓存仍在、快照已过期"窗口）：驱逐后按未命中回源重载——
+     * 过期是自然的 miss 语义，不是终端 503。
+     * </p>
+     */
+    private <V> V usable(CacheCatalogEntry<V> catalog, MarkerKey key, Predicate<V> fresh) {
+        V cached = cacheService.get(catalog, key.tenantId(), key.identifier());
+        if (cached == null) {
+            return null;
+        }
+        if (!invalidationMarker.contains(key) && fresh.test(cached)) {
+            return cached;
+        }
+        cacheService.evict(catalog, key.tenantId(), key.identifier());
+        return null;
     }
 
     /**
      * 本地判定四态分发：ALLOW 放行 / FALLBACK 调 interface-admission 在线判定 /
-     * DENY 拒绝 / CONFIG_FAULT 503（N14 路由歧义与 N22 模式/时效失败）。
+     * DENY 拒绝 / CONFIG_FAULT 503（N14 路由歧义与 N22 版本/时效失败）。
      */
     private Mono<Void> decide(ServerWebExchange exchange, GatewayFilterChain chain,
-                              InterfaceAdmissionSnapshotResp snapshot, String serviceCode, String httpMethod,
-                              String path, String clientIp,
-                              String subjectTypeCode, Long userId, Long tenantId) {
-        Decision decision = admissionMatcher.match(snapshot, serviceCode, httpMethod, path, clientIp,
-            LocalDateTime.now());
+                              AdmissionRoutesSnapshot routes, InterfaceAdmissionCandidatesResp candidates,
+                              AdmissionRequest request) {
+        Decision decision = admissionMatcher.match(routes, candidates, request.tenantId(), request.subjectTypeCode(),
+            request.subjectExternalId(), request.serviceCode(), request.httpMethod(), request.path(),
+            request.clientIp(), LocalDateTime.now());
         localDecisionCounters.get(decision).increment();
         return switch (decision) {
             case ALLOW -> chain.filter(exchange);
             case DENY -> writeForbidden(exchange, "无接口访问权限");
             case CONFIG_FAULT -> writeServiceUnavailable(exchange, "鉴权配置故障");
-            case FALLBACK -> fallbackOnlineAdmission(exchange, chain, subjectTypeCode, userId,
-                serviceCode, httpMethod, path, clientIp, tenantId);
+            case FALLBACK -> fallbackOnlineAdmission(exchange, chain, request);
         };
     }
 
@@ -294,14 +333,14 @@ public class PermissionFilter implements GlobalFilter, Ordered {
      * 同步调 interface-admission（按相同规则与可信环境在线求值，N11）。
      * <p>
      * access-service 不可达或返回错误信封（data=null，含 20070/20071 配置故障）固定
-     * fail-closed 503（T-ACCESS-008 形态沿承；新链失败不回落旧 API:ACCESS）。
+     * fail-closed 503（T-ACCESS-008 形态沿承）。
      * </p>
      */
     private Mono<Void> fallbackOnlineAdmission(ServerWebExchange exchange, GatewayFilterChain chain,
-                                               String subjectTypeCode, Long userId, String serviceCode,
-                                               String httpMethod, String path, String clientIp, Long tenantId) {
+                                               AdmissionRequest request) {
         return wrapRemoteErrors(permissionClient.interfaceAdmission(
-                subjectTypeCode, userId, serviceCode, httpMethod, path, clientIp, tenantId))
+                request.subjectTypeCode(), request.userId(), request.serviceCode(), request.httpMethod(),
+                request.path(), request.clientIp(), request.tenantId()))
             .flatMap(result -> {
                 InterfaceAdmissionResp data = result != null ? result.getData() : null;
                 if (data == null) {
@@ -319,13 +358,13 @@ public class PermissionFilter implements GlobalFilter, Ordered {
                 unreachableAdmissionCounter.increment();
                 fallbackClosedDeniedCounter.increment();
                 log.warn("Access-service unreachable in online admission fallback ({}), fail-closed: {}",
-                    serviceCode, e.getCause() == null ? e.getMessage() : e.getCause().getMessage());
+                    request.serviceCode(), e.getCause() == null ? e.getMessage() : e.getCause().getMessage());
                 return writeServiceUnavailable(exchange, "鉴权服务暂时不可用");
             })
             // 非远端异常固定 fail-closed
             .onErrorResume(e -> {
                 log.error("Unexpected error in online admission fallback (serviceCode={}), failing closed",
-                    serviceCode, e);
+                    request.serviceCode(), e);
                 return writeServiceUnavailable(exchange, "鉴权服务暂时不可用");
             });
     }
@@ -387,22 +426,24 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     }
 
     /**
-     * 在 5 秒全链路硬截止内执行快照加载。
+     * 在 5 秒全链路硬截止内补齐缺失的层。
      * <p>
-     * 截止时刻在进入加载流程前一次确定；组合流（含失效竞争触发的一次重试）整体
-     * 置于 {@code Mono.timeout} 之下——重试共享同一截止，不重新计时。写入缓存前
-     * 再次校验截止时刻，超时的结果不写缓存直接 fail-closed。超时统一转为
-     * {@link DeadlineExceededException} 计数后 503。
+     * 截止时刻在进入加载流程前一次确定；缺失的层并行回源，组合流（含失效竞争触发的一次重试）整体
+     * 置于 {@code Mono.timeout} 之下——两层与重试共享同一截止，不重新计时。写入缓存前再次校验截止时刻，
+     * 超时的结果不写缓存直接 fail-closed。超时统一转为 {@link DeadlineExceededException} 计数后 503。
      * </p>
      */
-    private Mono<InterfaceAdmissionSnapshotResp> loadSnapshotWithinDeadline(String loadKey, String identifier,
-                                                                           String subjectTypeCode,
-                                                                           Long userId, String serviceCode,
-                                                                           Long tenantId) {
+    private Mono<AdmissionLayers> loadLayersWithinDeadline(AdmissionRoutesSnapshot cachedRoutes,
+                                                           InterfaceAdmissionCandidatesResp cachedCandidates,
+                                                           MarkerKey routesKey, MarkerKey candidatesKey,
+                                                           AdmissionRequest request) {
         return Mono.defer(() -> {
             long deadlineNanos = System.nanoTime() + snapshotLoadDeadline.toNanos();
-            return loadSnapshot(loadKey, identifier, subjectTypeCode, userId, serviceCode, tenantId,
-                true, deadlineNanos)
+            Mono<AdmissionRoutesSnapshot> routes = cachedRoutes != null ? Mono.just(cachedRoutes)
+                : loadRoutes(routesKey, request, true, deadlineNanos);
+            Mono<InterfaceAdmissionCandidatesResp> candidates = cachedCandidates != null ? Mono.just(cachedCandidates)
+                : loadCandidates(candidatesKey, request, true, deadlineNanos);
+            return Mono.zip(routes, candidates, AdmissionLayers::new)
                 .timeout(snapshotLoadDeadline)
                 .onErrorResume(TimeoutException.class, e -> {
                     deadlineExceededCounter.increment();
@@ -411,59 +452,91 @@ public class PermissionFilter implements GlobalFilter, Ordered {
         });
     }
 
-    private Mono<InterfaceAdmissionSnapshotResp> loadSnapshot(String loadKey, String identifier,
-                                                              String subjectTypeCode,
-                                                              Long userId, String serviceCode, Long tenantId,
-                                                              boolean retryWhenTokenInvalid, long deadlineNanos) {
-        return loadRegistry.load(loadKey, () -> {
-                LoadToken token = invalidationMarker.beginLoad(loadKey);
+    private Mono<AdmissionRoutesSnapshot> loadRoutes(MarkerKey key, AdmissionRequest request,
+                                                     boolean retryWhenTokenInvalid, long deadlineNanos) {
+        return routesRegistry.load(key, () -> {
+                LoadToken token = invalidationMarker.beginLoad(key);
                 // 仅对 WebClient 远端不可达错误包装为 AccessServiceUnreachableException；
                 // flatMap 内部错误不做包装，由外层 catch-all 兜底 fail-closed
-                return wrapRemoteErrors(permissionClient.interfaceAdmissionSnapshot(
-                        subjectTypeCode, userId, serviceCode, tenantId))
-                    .flatMap(result -> {
-                        InterfaceAdmissionSnapshotResp snapshot = result == null ? null : result.getData();
-                        if (snapshot == null) {
-                            // data=null：服务端错误信封（配置故障/技术故障）——空流触发
-                            // EmptySnapshotException → 上层 503（不缓存、不伪装用户无权限）
-                            return Mono.empty();
-                        }
-                        // 截止校验先于缓存写入：超时的结果不写缓存
-                        if (System.nanoTime() > deadlineNanos) {
-                            deadlineExceededCounter.increment();
-                            log.warn("Admission snapshot load exceeded full-chain deadline ({}), discard without caching",
-                                loadKey);
-                            return Mono.<InterfaceAdmissionSnapshotResp>error(new DeadlineExceededException());
-                        }
-                        if (!putSnapshotIfCurrent(tenantId, identifier, loadKey, snapshot, token)) {
-                            return Mono.error(new StaleLoadDiscardedException());
-                        }
-                        return Mono.just(snapshot);
-                    });
+                return wrapRemoteErrors(permissionClient.interfaceAdmissionRoutes(
+                        request.serviceCode(), request.tenantId()))
+                    .flatMap(result -> compileRoutes(result, key, token, request, deadlineNanos));
             })
             .onErrorResume(StaleLoadDiscardedException.class, e -> {
                 if (retryWhenTokenInvalid) {
                     // 失效竞争重试：共享同一截止时刻（deadlineNanos 原样传递，不重新计时）
-                    return loadSnapshot(loadKey, identifier, subjectTypeCode, userId, serviceCode, tenantId,
-                        false, deadlineNanos);
+                    return loadRoutes(key, request, false, deadlineNanos);
                 }
                 return Mono.error(e);
             });
     }
 
+    private Mono<AdmissionRoutesSnapshot> compileRoutes(R<InterfaceAdmissionRoutesResp> result, MarkerKey key,
+                                                         LoadToken token, AdmissionRequest request, long deadlineNanos) {
+        InterfaceAdmissionRoutesResp snapshot = result == null ? null : result.getData();
+        if (snapshot == null) {
+            // data=null：服务端错误信封（配置故障/技术故障）——空流触发
+            // EmptyAdmissionSnapshotException → 上层 503（不缓存、不伪装用户无权限）
+            return Mono.empty();
+        }
+        AdmissionRoutesSnapshot compiled;
+        try {
+            // 写入缓存时编译一次：精确路径 HashMap + 预编译 PathPattern 列表
+            compiled = AdmissionRoutesSnapshot.compile(snapshot);
+        } catch (RuntimeException malformed) {
+            log.warn("Admission routes snapshot cannot be compiled (service={})", request.serviceCode(), malformed);
+            return Mono.error(new MalformedAdmissionSnapshotException());
+        }
+        return store(GatewayCacheCatalog.INTERFACE_ADMISSION_ROUTES, key, compiled, token, deadlineNanos);
+    }
+
+    private Mono<InterfaceAdmissionCandidatesResp> loadCandidates(MarkerKey key, AdmissionRequest request,
+                                                                  boolean retryWhenTokenInvalid, long deadlineNanos) {
+        return candidatesRegistry.load(key, () -> {
+                LoadToken token = invalidationMarker.beginLoad(key);
+                return wrapRemoteErrors(permissionClient.interfaceAdmissionCandidates(
+                        request.subjectTypeCode(), request.userId(), request.serviceCode(), request.tenantId()))
+                    .flatMap(result -> acceptCandidates(result, key, token, deadlineNanos));
+            })
+            .onErrorResume(StaleLoadDiscardedException.class, e -> {
+                if (retryWhenTokenInvalid) {
+                    return loadCandidates(key, request, false, deadlineNanos);
+                }
+                return Mono.error(e);
+            });
+    }
+
+    private Mono<InterfaceAdmissionCandidatesResp> acceptCandidates(R<InterfaceAdmissionCandidatesResp> result,
+                                                                     MarkerKey key, LoadToken token, long deadlineNanos) {
+        InterfaceAdmissionCandidatesResp snapshot = result == null ? null : result.getData();
+        if (snapshot == null) {
+            // data=null：服务端错误信封——空流触发 EmptyAdmissionSnapshotException → 上层 503（不缓存）
+            return Mono.empty();
+        }
+        return store(GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES, key, snapshot, token, deadlineNanos);
+    }
+
     /**
-     * 写入快照缓存（代际校验）。
+     * 写入一层缓存（代际校验）。
      * <p>
-     * 代际失效（LoadToken 过期）不写并返回 false（走重试/503）；写入成功后向失效器
-     * 登记跟踪索引（用户级精确失效枚举用）。截止校验由调用方在写入前完成。
+     * 代际失效（token 过期）不写并丢弃（走重试/503）；写入成功后向失效器登记跟踪索引。
+     * 截止校验先于缓存写入：超时的结果不写缓存。
      * </p>
      */
-    private boolean putSnapshotIfCurrent(Long tenantId, String identifier, String loadKey,
-                                         InterfaceAdmissionSnapshotResp snapshot, LoadToken token) {
-        return invalidationMarker.commitIfCurrent(token, () -> {
-            cacheService.put(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, tenantId, identifier, snapshot);
-            invalidator.track(tenantId, identifier);
-        });
+    private <V> Mono<V> store(CacheCatalogEntry<V> catalog, MarkerKey key, V value, LoadToken token,
+                              long deadlineNanos) {
+        if (System.nanoTime() > deadlineNanos) {
+            deadlineExceededCounter.increment();
+            log.warn("Admission snapshot load exceeded full-chain deadline ({}), discard without caching", key);
+            return Mono.error(new DeadlineExceededException());
+        }
+        boolean stored = invalidationMarker.commitIfCurrent(token,
+            () -> {
+                cacheService.put(catalog, key.tenantId(), key.identifier(), value);
+                invalidator.track(key);
+            },
+            () -> cacheService.evict(catalog, key.tenantId(), key.identifier()));
+        return stored ? Mono.just(value) : Mono.error(new StaleLoadDiscardedException());
     }
 
     @Override
@@ -538,6 +611,13 @@ public class PermissionFilter implements GlobalFilter, Ordered {
         }
     }
 
+    /** 一次请求的判定输入（两层加载与在线回源共用同一份）。 */
+    private record AdmissionRequest(String serviceCode, String httpMethod, String path, String clientIp,
+                                    String subjectTypeCode, String subjectExternalId, Long userId, Long tenantId) {}
+
+    /** 两层都已就绪的判定输入。 */
+    private record AdmissionLayers(AdmissionRoutesSnapshot routes, InterfaceAdmissionCandidatesResp candidates) {}
+
     /**
      * access-service 远端不可达异常。
      * <p>
@@ -555,7 +635,11 @@ public class PermissionFilter implements GlobalFilter, Ordered {
     }
 
     /** 回源返回空数据（R.data=null，服务端错误信封）时抛出，触发 503 配置故障响应 */
-    private static class EmptySnapshotException extends RuntimeException {
+    private static class EmptyAdmissionSnapshotException extends RuntimeException {
+    }
+
+    /** 服务端下发的快照无法在网关使用（路由表无法编译）时抛出，触发 503 配置故障响应 */
+    private static class MalformedAdmissionSnapshotException extends RuntimeException {
     }
 
     /** 快照加载超过 5 秒全链路硬截止（含写入前截止校验失败），固定 fail-closed 503 */

@@ -1,79 +1,57 @@
 package cn.ac.fage.accessmesh.perm.common.dto.resp;
 
+import cn.ac.fage.accessmesh.perm.common.admission.AdmissionSnapshotSchema;
+
 import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * 操作准入快照响应体（T-ACCESS-059，契约总册 §25.2 / 设计 §8.4）。
+ * 操作准入候选快照（T-ACCESS-181，契约总册 §25.2）。
  * <p>
- * 版本化新协议（N22 新旧 schema 命名空间隔离——与旧 {@code InterfaceSnapshotResp}
- * 的 API:ACCESS 放行结构互不复用）。routes[] 携带该服务完整启用路由与各自要求，
- * 不按用户权限裁剪；operationCandidates[] 为最终准入投影（原始 GrantFact 不去重合并，
- * 按 type-operation＋条件身份＋候选类别归并）。本地判定序（网关固定）：
- * 校验模式/版本/时效→完整路由匹配与歧义检测→唯一要求→评该要求条件分支；
- * 存在无条件主授权分支即 MAY_ENTER，可下发的条件分支由网关本地求值，不可本地评估的
- * 分支回源在线判定，其余拒绝；带条件分支不变无条件。
+ * 准入快照两层之一：该主体在该服务命中的候选分支投影，按
+ * {@code (tenantId, subjectTypeCode, userId, serviceCode)} 缓存。候选按「类型-操作＋条件身份＋候选类别」
+ * 归并，每个候选以显式 {@code conditionKind} 携带条件身份，快照顶层单源携带部署级条件时区
+ * {@code conditionTimeZone}。另一层是 {@link InterfaceAdmissionRoutesResp}（服务路由表与准入要求）。
+ * </p>
+ * <p>
+ * 网关固定判定序：先由路由表取得唯一要求，再评该要求的候选分支——存在无条件主授权分支即 MAY_ENTER，
+ * 可下发的条件分支由网关本地求值，不可本地评估的分支回源在线判定，其余拒绝；带条件分支不变无条件。
  * </p>
  *
- * @param schemaVersion       协议版本（当前 3；2 为 T-ACCESS-175 过渡期、1 为其之前的旧版；未知版本消费方按配置故障处理）
+ * @param schemaVersion       协议版本（当前 4；未知版本消费方按配置故障处理）
  * @param tenantId            租户 ID
- * @param subject             被检查主体（可信调用方断言）
+ * @param subject             被检查主体（可信调用方断言的回显）
  * @param serviceCode         服务编码
  * @param generatedAt         构建时刻
  * @param expiresAt           失效时刻（过期快照不得继续本地判定）
- * @param configGeneration    配置代次（构建期自一致校验；接收侧不消费）
- * @param routes              完整启用路由与各自准入要求
- * @param operationCandidates 上述要求的候选分支投影
+ * @param operationCandidates 候选分支投影；主体未知或服务未登记、停用时为空列表
  * @param authorizationStage  恒 OPERATION_ADMISSION
  * @param finalCheckRequired  恒 true（快照不携带绕过业务最终检查的证明）
- * @param conditionTimeZone   部署级条件时区（IANA 时区 ID，由 access-service 单源下发，网关本地求值时间类变量用；旧版 1/2 快照可空）
+ * @param conditionTimeZone   部署级条件时区（IANA 时区 ID，由 access-service 单源下发，网关本地求值时间类变量用）
  */
-public record InterfaceAdmissionSnapshotResp(
+public record InterfaceAdmissionCandidatesResp(
     int schemaVersion,
     Long tenantId,
     Subject subject,
     String serviceCode,
     LocalDateTime generatedAt,
     LocalDateTime expiresAt,
-    long configGeneration,
-    List<RouteEntry> routes,
     List<OperationCandidateEntry> operationCandidates,
     String authorizationStage,
     boolean finalCheckRequired,
     String conditionTimeZone
 ) {
 
-    /** T-ACCESS-175 前的旧版协议号（网关兼容接收，确保「先网关后 access-service」无停机升级）。 */
-    public static final int LEGACY_SCHEMA_VERSION = 1;
+    /** 当前协议版本（两层快照消息同值）。 */
+    public static final int CURRENT_SCHEMA_VERSION = AdmissionSnapshotSchema.CURRENT_SCHEMA_VERSION;
 
-    /**
-     * T-ACCESS-175 过渡期协议号：内联条件行与无条件行同为 {@code conditionId=null}，仅靠
-     * {@code gatewayEvaluable=false} 区分，不带条件身份字段。提版后旧版网关（仅认 version 1）
-     * 面对过渡期快照立刻 fail-closed 返回 503，避免顺序错配或网关回滚时把内联条件误放行。
-     */
-    public static final int TRANSITIONAL_SCHEMA_VERSION = 2;
-
-    /**
-     * 当前协议版本（T-ACCESS-176 提版至 3）：候选携带显式条件身份
-     * （{@code conditionKind}/{@code conditionExpression}），快照顶层单源携带
-     * {@code conditionTimeZone}，网关按条件身份分流并本地求值可下发条件。只认到 2 的网关面对 3 立刻 fail-closed 返回 503。
-     */
-    public static final int CURRENT_SCHEMA_VERSION = 3;
-
-    /** 网关能识别的协议版本：当前版与两个兼容接收的旧版；其余按配置故障处理。 */
+    /** 消费方能否识别该版本；其余按配置故障处理。 */
     public static boolean isKnownSchemaVersion(int schemaVersion) {
-        return schemaVersion == CURRENT_SCHEMA_VERSION
-            || schemaVersion == TRANSITIONAL_SCHEMA_VERSION
-            || schemaVersion == LEGACY_SCHEMA_VERSION;
+        return AdmissionSnapshotSchema.isKnown(schemaVersion);
     }
 
     /** 被检查主体（网关断言的主体业务键回显）。 */
     public record Subject(String subjectTypeCode, String subjectExternalId) {}
-
-    /**
-     * 启用路由条目（method + 路径模式 + 准入要求）。
-     */
-    public record RouteEntry(String httpMethod, String pathPattern, AdmissionRequirement requiredPermission) {}
 
     /**
      * 准入候选分支投影。

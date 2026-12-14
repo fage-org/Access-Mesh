@@ -8,6 +8,7 @@ import cn.ac.fage.accessmesh.access.infrastructure.util.SecurityEventType;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SecurityLogUtil;
 import cn.ac.fage.accessmesh.access.infrastructure.util.SecurityUtils;
 import cn.ac.fage.accessmesh.common.security.M2mCredentialEndpoints;
+import cn.ac.fage.accessmesh.perm.common.util.RequestPathUtil;
 import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -121,6 +122,16 @@ public class ServiceAuthArbiter implements HandlerInterceptor {
      */
     private boolean authenticateCredential(HttpServletRequest request, HttpServletResponse response,
                                            String credentialId, String secret) throws Exception {
+        // T-ACCESS-181：白名单按共享规范化路径匹配，与 Gateway 的 M2M 放行链同一结论——
+        // 尾斜杠、矩阵参数与非保留字符编码的不同写法不会出现「网关放行、服务端拒绝」
+        String path;
+        try {
+            path = RequestPathUtil.normalizedPath(request.getRequestURI());
+        } catch (IllegalArgumentException invalidPath) {
+            // 原始路径由请求方控制，不进拒绝文案
+            return rejectCredential(request, response, AccessErrorCode.SERVICE_CREDENTIAL_INVALID,
+                "credential auth rejected: request path is invalid");
+        }
         ServiceCredentialDomainService.VerifyResult result =
             serviceCredentialDomainService.verify(credentialId, secret);
         if (!result.success()) {
@@ -128,11 +139,11 @@ public class ServiceAuthArbiter implements HandlerInterceptor {
             return rejectCredential(request, response, result.failure(),
                 "credential verify failed: " + result.failure());
         }
-        if (!M2mCredentialEndpoints.matches(request.getMethod(), request.getRequestURI())) {
+        if (!M2mCredentialEndpoints.matches(request.getMethod(), path)) {
             // 服务端白名单强制：凭证请求只可达 M2M 通道端点（防直连调管理端点
             // 扩大凭证能力半径——authMethod=CREDENTIAL × 精确路径）
             return rejectCredential(request, response, AccessErrorCode.SERVICE_CREDENTIAL_INVALID,
-                "credential auth not allowed on path " + request.getRequestURI());
+                "credential auth not allowed on path " + path);
         }
         request.setAttribute(SecurityAttributes.ATTR_SERVICE_PRINCIPAL, result.principal());
         return true;

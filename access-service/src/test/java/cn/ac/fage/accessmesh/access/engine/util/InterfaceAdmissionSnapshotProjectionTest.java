@@ -5,13 +5,20 @@ import cn.ac.fage.accessmesh.access.engine.kernel.EngineLimits;
 import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact;
 import cn.ac.fage.accessmesh.access.engine.kernel.GrantFact.AdmissionCandidateKind;
 import cn.ac.fage.accessmesh.access.engine.kernel.TypeOperation;
+import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
+import cn.ac.fage.accessmesh.access.engine.util.InterfaceAdmissionSnapshotAssembler.RouteRequirement;
 import cn.ac.fage.accessmesh.access.type.mapper.OperationPermissionMapper;
+import cn.ac.fage.accessmesh.common.exception.BizException;
+import cn.ac.fage.accessmesh.perm.common.admission.AdmissionRouteTable;
 import cn.ac.fage.accessmesh.perm.common.cel.CelConditionRuntime;
 import cn.ac.fage.accessmesh.perm.common.cel.CelRuntimeOptions;
 import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
-import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.OperationCandidateEntry;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionCandidatesReq;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.AdmissionRequirement;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp.OperationCandidateEntry;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp.RouteEntry;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -24,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -188,30 +196,75 @@ class InterfaceAdmissionSnapshotProjectionTest {
     }
 
     @Test
-    void should_carryConditionIdentityAndTimeZoneOnTheWire_withoutLegacyRuleOrInlineHashFields() {
+    void should_carryConditionIdentityAndTimeZoneOnTheWire_withoutRouteFields() {
         InterfaceAdmissionSnapshotAssembler shanghaiAssembler = new InterfaceAdmissionSnapshotAssembler(
             mock(OperationPermissionMapper.class), mock(TypeResolutionService.class), json, EngineLimits.unlimited(),
             ZoneId.of("Asia/Shanghai"));
         Map<TypeOperation, List<GrantFact>> candidates = Map.of(VIEW, List.of(fact(1, null, true, OFFICE_HOURS)));
-        InterfaceAdmissionSnapshotReq request = new InterfaceAdmissionSnapshotReq("USER", "10", "reports");
+        InterfaceAdmissionCandidatesReq request = new InterfaceAdmissionCandidatesReq("USER", "10", "reports");
         LocalDateTime now = LocalDateTime.of(2026, 12, 10, 2, 0);
 
-        InterfaceAdmissionSnapshotResp snapshot = shanghaiAssembler.assemble(1L, request, 1, now, now.plusSeconds(10),
-            List.of(new InterfaceAdmissionSnapshotAssembler.RouteRequirement("GET", "/api/test",
-                new cn.ac.fage.accessmesh.perm.common.dto.resp.AdmissionRequirement("REPORT", "VIEW"))),
-            project(candidates, Map.of(1L, cel.compile(OFFICE_HOURS))));
-        JsonNode candidate = json.valueToTree(snapshot).path("operationCandidates").get(0);
+        InterfaceAdmissionCandidatesResp snapshot = shanghaiAssembler.assembleCandidates(1L, request, now,
+            now.plusSeconds(10), project(candidates, Map.of(1L, cel.compile(OFFICE_HOURS))));
+        JsonNode wire = json.valueToTree(snapshot);
+        JsonNode candidate = wire.path("operationCandidates").get(0);
 
-        assertThat(snapshot.schemaVersion()).isEqualTo(InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION);
+        assertThat(snapshot.schemaVersion()).isEqualTo(InterfaceAdmissionCandidatesResp.CURRENT_SCHEMA_VERSION);
         assertThat(snapshot.conditionTimeZone()).isEqualTo("Asia/Shanghai");
-        assertThat(json.valueToTree(snapshot).propertyNames())
-            .as("快照顶层字段集（含单源下发的 conditionTimeZone）")
+        assertThat(wire.propertyNames())
+            .as("候选快照顶层字段集：含单源下发的 conditionTimeZone，不含路由与配置代次（它们在路由表那一层）")
             .containsExactlyInAnyOrder("schemaVersion", "tenantId", "subject", "serviceCode", "generatedAt", "expiresAt",
-                "configGeneration", "routes", "operationCandidates", "authorizationStage", "finalCheckRequired",
-                "conditionTimeZone");
+                "operationCandidates", "authorizationStage", "finalCheckRequired", "conditionTimeZone");
         assertThat(candidate.propertyNames()).containsExactlyInAnyOrder("resourceTypeCode", "operationCode", "conditionId",
             "gatewayEvaluable", "candidateKind", "conditionKind", "conditionExpression");
         assertThat(candidate.path("conditionKind").asString()).isEqualTo("INLINE");
         assertThat(candidate.path("conditionExpression").asString()).isEqualTo(OFFICE_HOURS);
+    }
+
+    @Test
+    void should_carryRoutesAndConfigGenerationOnTheWire_withLocalDateTimeValidity() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 10, 2, 0);
+        AdmissionRequirement view = new AdmissionRequirement("REPORT", "VIEW");
+        List<RouteRequirement> routes = List.of(new RouteRequirement("GET", "/api/test", view));
+
+        InterfaceAdmissionRoutesResp snapshot = assembler.assembleRoutes(1L, "reports", 7, now, now.plusSeconds(10), routes);
+        // HTTP 层用 Spring Boot 自动装配的 JsonMapper（Jackson 3 默认：日期时间写 ISO-8601）；
+        // 类内这个 Jackson 2 兼容配置的 mapper 会把时刻写成数值时间戳，不能用来断言线格式。
+        // 真实端点上的线格式由 InterfaceAdmissionPgIT 的 HTTP 断言锁定
+        JsonNode wire = JsonMapper.builder().findAndAddModules().build().valueToTree(snapshot);
+
+        assertThat(snapshot.schemaVersion()).isEqualTo(InterfaceAdmissionRoutesResp.CURRENT_SCHEMA_VERSION);
+        assertThat(wire.propertyNames())
+            .as("路由表快照顶层字段集：不带主体、候选与条件时区")
+            .containsExactlyInAnyOrder("schemaVersion", "tenantId", "serviceCode", "generatedAt", "expiresAt",
+                "configGeneration", "routes", "authorizationStage");
+        assertThat(snapshot.routes()).containsExactly(new RouteEntry("GET", "/api/test", view));
+        assertThat(wire.path("configGeneration").asLong()).isEqualTo(7L);
+        assertThat(wire.path("generatedAt").asString()).isEqualTo("2026-12-10T02:00:00");
+        assertThat(wire.path("expiresAt").asString())
+            .as("时效字段线格式：ISO-8601 本地时间，不带偏移")
+            .isEqualTo("2026-12-10T02:00:10");
+        // 线格式经 JSON 往返仍是同一时间：网关按 expiresAt 做时效门禁
+        InterfaceAdmissionRoutesResp decoded = json.treeToValue(wire, InterfaceAdmissionRoutesResp.class);
+        assertThat(decoded.expiresAt()).isEqualTo(snapshot.expiresAt());
+    }
+
+    @Test
+    void should_compileRouteTable_andRejectUnsupportedPatternAsConfigFault() {
+        AdmissionRequirement view = new AdmissionRequirement("REPORT", "VIEW");
+        AdmissionRequirement export = new AdmissionRequirement("REPORT", "EXPORT");
+        List<RouteRequirement> supported = List.of(
+            new RouteRequirement("GET", "/api/test", view),
+            new RouteRequirement("POST", "/api/test/**", export));
+
+        AdmissionRouteTable<AdmissionRequirement> table = assembler.compileRouteTable(supported);
+        assertThat(table.match("GET", "/api/test")).containsExactly(view);
+        assertThat(table.match("POST", "/api/test/a/b")).containsExactly(export);
+
+        // 保存入口已拒绝新写入；这里兜底存量或直写进来的不受支持写法：按配置故障 20071 整份失败
+        assertThatThrownBy(() -> assembler.compileRouteTable(
+            List.of(new RouteRequirement("GET", "/api/**/sync", view))))
+            .isInstanceOfSatisfying(BizException.class,
+                error -> assertThat(error.getErrorCode()).isEqualTo(AccessErrorCode.ADMISSION_CONFIG_FAULT.getCode()));
     }
 }

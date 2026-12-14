@@ -51,7 +51,8 @@ class PermissionFeignClientContractTest {
         "/api/access/resource-entity/sync",
         "/api/access/resource-entity/full-sync",
         "/api/access/auth/interface-admission",
-        "/api/access/auth/interface-admission-snapshot"
+        "/api/access/auth/interface-admission-routes",
+        "/api/access/auth/interface-admission-candidates"
     );
 
     /** 接口的全部实例方法（不做注解预过滤——封闭检查必须覆盖每一个方法）。 */

@@ -309,10 +309,13 @@ defineExpose({ validate, getFormData });
     <el-form-item label="路径模式" prop="pathPattern">
       <el-input
         v-model.trim="formData.pathPattern"
-        placeholder="如 /api/example/demo/hello（外部路径=服务路径）"
+        placeholder="如 /api/example/demo/hello 或 /api/example/**（外部路径=服务路径）"
         maxlength="512"
         class="font-mono"
       />
+      <div class="form-help">
+        只支持精确路径，或路径前缀加尾部 /**；不支持单段通配、路径变量与尾斜杠
+      </div>
     </el-form-item>
     <el-form-item label="匹配顺序" prop="matchOrder">
       <el-input-number

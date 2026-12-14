@@ -14,6 +14,7 @@ import cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client;
 import cn.ac.fage.accessmesh.access.auth.service.domain.OAuth2ClientDomainService;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
 import cn.ac.fage.accessmesh.access.user.entity.SysUser;
+import cn.ac.fage.accessmesh.perm.common.util.RequestPathUtil;
 import cn.dev33.satoken.stp.StpUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -132,7 +133,17 @@ public class RequestContextInterceptor implements AsyncHandlerInterceptor {
             return true;
         }
 
-        String uri = request.getRequestURI();
+        // T-ACCESS-181：本拦截器内全部按路径的判定（平台端点、公开路径、M2M 清单、门禁回源端点、
+        // OAuth2 开放路径、强制改密放行）都消费共享规范化路径，与 Gateway 的同款判定同一结论——
+        // 尾斜杠、矩阵参数与非保留字符编码的不同写法不会在两侧得出不同结果
+        String uri;
+        try {
+            uri = RequestPathUtil.normalizedPath(request.getRequestURI());
+        } catch (IllegalArgumentException invalidPath) {
+            // 原始路径由请求方控制，不进日志
+            writeJson(response, HttpServletResponse.SC_BAD_REQUEST, "请求路径非法");
+            return false;
+        }
         // T-PERM-021 F1.d：请求 ID 单点解析（头值或兜底 UUID），上下文第六要素与 MDC traceId 同源。
         String requestId = resolveRequestId(request);
 

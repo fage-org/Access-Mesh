@@ -32,9 +32,9 @@ import java.util.Map;
  *     catalogs:
  *       "[perm:effective-roles]":
  *         l2-ttl: 10s
- *       "[gw:interface-admission-snapshot]":
+ *       "[gw:interface-admission-routes]":
  *         l1-ttl: 15s
- *         l1-maximum-size: 50000
+ *         l1-maximum-size: 4096
  * </pre>
  *
  * <h3>注意：</h3>

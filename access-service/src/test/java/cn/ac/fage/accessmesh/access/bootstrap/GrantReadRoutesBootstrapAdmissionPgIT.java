@@ -4,10 +4,12 @@ import cn.ac.fage.accessmesh.access.engine.service.PermissionAdmissionAppService
 import cn.ac.fage.accessmesh.access.it.SharedPgItBase;
 import cn.ac.fage.accessmesh.access.it.TenantTestSupport;
 import cn.ac.fage.accessmesh.access.support.OperationFixtures;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionCandidatesReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionReq;
-import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionRoutesReq;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -120,9 +122,10 @@ class GrantReadRoutesBootstrapAdmissionPgIT extends SharedPgItBase {
         assertThat(viewerApply.reason()).isEqualTo("NO_CANDIDATE");
 
         // 1b. 快照侧校验：读/分档路由要求 ROLE:VIEW，写入口要求 ROLE:MANAGE；只读用户仅具 ROLE:VIEW 候选
-        InterfaceAdmissionSnapshotResp viewerSnapshot = snapshot(SUBJECT_TYPE_USER, viewerUserId);
+        //（路由表构建成功同时说明 bootstrap 固定图的路由模式都是网关可编译的形态）
+        InterfaceAdmissionRoutesResp viewerRoutes = routes();
         for (String path : READ_PATHS) {
-            assertThat(viewerSnapshot.routes())
+            assertThat(viewerRoutes.routes())
                 .anySatisfy(r -> {
                     assertThat(r.httpMethod()).isEqualTo("POST");
                     assertThat(r.pathPattern()).isEqualTo(path);
@@ -130,14 +133,14 @@ class GrantReadRoutesBootstrapAdmissionPgIT extends SharedPgItBase {
                     assertThat(r.requiredPermission().operationCode()).isEqualTo("VIEW");
                 });
         }
-        assertThat(viewerSnapshot.routes())
+        assertThat(viewerRoutes.routes())
             .anySatisfy(r -> {
                 assertThat(r.httpMethod()).isEqualTo("POST");
                 assertThat(r.pathPattern()).isEqualTo(APPLY_PATH);
                 assertThat(r.requiredPermission().resourceTypeCode()).isEqualTo("ROLE");
                 assertThat(r.requiredPermission().operationCode()).isEqualTo("MANAGE");
             });
-        assertThat(viewerSnapshot.operationCandidates())
+        assertThat(candidates(SUBJECT_TYPE_USER, viewerUserId).operationCandidates())
             .anyMatch(c -> "ROLE".equals(c.resourceTypeCode()) && "VIEW".equals(c.operationCode()))
             .noneMatch(c -> "ROLE".equals(c.resourceTypeCode()) && "MANAGE".equals(c.operationCode()));
 
@@ -150,8 +153,7 @@ class GrantReadRoutesBootstrapAdmissionPgIT extends SharedPgItBase {
         }
         assertThat(checkAdmission(SUBJECT_TYPE_LOCAL_USER, adminUserId, APPLY_PATH).decision()).isEqualTo("MAY_ENTER");
 
-        InterfaceAdmissionSnapshotResp adminSnapshot = snapshot(SUBJECT_TYPE_LOCAL_USER, adminUserId);
-        assertThat(adminSnapshot.operationCandidates())
+        assertThat(candidates(SUBJECT_TYPE_LOCAL_USER, adminUserId).operationCandidates())
             .anyMatch(c -> "ROLE".equals(c.resourceTypeCode()) && "VIEW".equals(c.operationCode()))
             .anyMatch(c -> "ROLE".equals(c.resourceTypeCode()) && "MANAGE".equals(c.operationCode()));
 
@@ -167,9 +169,13 @@ class GrantReadRoutesBootstrapAdmissionPgIT extends SharedPgItBase {
             new InterfaceAdmissionReq(subjectTypeCode, String.valueOf(userId), SERVICE_CODE, "POST", path, Map.of()));
     }
 
-    private InterfaceAdmissionSnapshotResp snapshot(String subjectTypeCode, Long userId) {
-        return admission.interfaceAdmissionSnapshot(TENANT,
-            new InterfaceAdmissionSnapshotReq(subjectTypeCode, String.valueOf(userId), SERVICE_CODE));
+    private InterfaceAdmissionCandidatesResp candidates(String subjectTypeCode, Long userId) {
+        return admission.interfaceAdmissionCandidates(TENANT,
+            new InterfaceAdmissionCandidatesReq(subjectTypeCode, String.valueOf(userId), SERVICE_CODE));
+    }
+
+    private InterfaceAdmissionRoutesResp routes() {
+        return admission.interfaceAdmissionRoutes(TENANT, new InterfaceAdmissionRoutesReq(SERVICE_CODE));
     }
 
     private Integer typeValue(String typeKey, String typeCode) {

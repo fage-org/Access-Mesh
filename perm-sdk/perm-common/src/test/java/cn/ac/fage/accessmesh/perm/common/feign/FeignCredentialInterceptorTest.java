@@ -33,7 +33,7 @@ class FeignCredentialInterceptorTest {
     }
 
     @Test
-    @DisplayName("配置齐全（allow-insecure=true）→ M2M 六端点注入双凭证头（消费 common 单源清单）")
+    @DisplayName("配置齐全（allow-insecure=true）→ M2M 端点注入双凭证头（消费 common 单源清单）")
     void shouldInjectCredentialHeadersOnM2mPaths() {
         FeignCredentialInterceptor interceptor = interceptor("sc-a", "sk-b", "true");
         interceptor.validateConfiguration();

@@ -5,8 +5,11 @@ import cn.ac.fage.accessmesh.access.infrastructure.AccessRequestContext;
 import cn.ac.fage.accessmesh.access.infrastructure.RequestContext;
 import cn.ac.fage.accessmesh.access.it.ItInfra;
 import cn.ac.fage.accessmesh.access.support.OperationFixtures;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionCandidatesReq;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionRoutesReq;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -153,9 +156,8 @@ class InterfaceAdmissionHeavyPgIT {
         AccessRequestContext.clear();
     }
 
-    private cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq snapshotReq() {
-        return new cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq(
-            "USER", String.valueOf(USER_ID), SERVICE);
+    private InterfaceAdmissionCandidatesReq candidatesReq() {
+        return new InterfaceAdmissionCandidatesReq("USER", String.valueOf(USER_ID), SERVICE);
     }
 
     private cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionReq admissionReq(String method, String path) {
@@ -165,26 +167,30 @@ class InterfaceAdmissionHeavyPgIT {
 
     @Test
     void snapshotUnderLargeRouteTableAndGrantVolumeShouldNotTruncateOrExplode() {
-        InterfaceAdmissionSnapshotResp snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
+        // 两层各自构建（T-ACCESS-181）：路由表与主体无关，候选按路由表的要求集合投影
+        InterfaceAdmissionRoutesResp routes = admission.interfaceAdmissionRoutes(TENANT,
+            new InterfaceAdmissionRoutesReq(SERVICE));
+        InterfaceAdmissionCandidatesResp candidates = admission.interfaceAdmissionCandidates(TENANT, candidatesReq());
 
         // ① routes 全量携带（300 条不截断、不按主体权限裁剪）
-        assertThat(snapshot.routes()).hasSize(ROUTE_COUNT);
-        assertThat(snapshot.routes()).extracting("pathPattern")
+        assertThat(routes.routes()).hasSize(ROUTE_COUNT);
+        assertThat(routes.routes()).extracting("pathPattern")
             .contains("/heavy/r0", "/heavy/r1", "/heavy/r" + (ROUTE_COUNT - 1));
-        assertThat(snapshot.routes()).allSatisfy(r -> assertThat(r.requiredPermission()).isNotNull());
+        assertThat(routes.routes()).allSatisfy(r -> assertThat(r.requiredPermission()).isNotNull());
 
         // ② 候选投影按「类型-操作×条件身份×候选类别」合并：2001 条授权（1000 VIEW 实例＋
         // 1000 EXPORT 实例＋1 EXPORT 类型级）→ 恰 3 个候选分支（EXPORT 因实例与类型级两种
         // 候选类别并存保留两条），绝不逐实例展开
-        assertThat(snapshot.operationCandidates())
+        assertThat(candidates.operationCandidates())
             .extracting("resourceTypeCode", "operationCode", "conditionId", "candidateKind")
             .containsExactlyInAnyOrder(
                 org.assertj.core.groups.Tuple.tuple(TYPE, "VIEW", null, "INSTANCE"),
                 org.assertj.core.groups.Tuple.tuple(TYPE, "EXPORT", null, "INSTANCE"),
                 org.assertj.core.groups.Tuple.tuple(TYPE, "EXPORT", null, "ALL"));
 
-        assertThat(snapshot.authorizationStage()).isEqualTo("OPERATION_ADMISSION");
-        assertThat(snapshot.finalCheckRequired()).isTrue();
+        assertThat(candidates.schemaVersion()).isEqualTo(routes.schemaVersion());
+        assertThat(candidates.authorizationStage()).isEqualTo("OPERATION_ADMISSION");
+        assertThat(candidates.finalCheckRequired()).isTrue();
     }
 
     @Test

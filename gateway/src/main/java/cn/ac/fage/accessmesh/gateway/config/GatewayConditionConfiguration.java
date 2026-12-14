@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Configuration;
  * 网关与 access-service 消费同一份 {@code perm-common} 共享 CEL 运行时，确保同一条
  * {@code request.*} 表达式在两侧求值语义一致（表达式长度/AST 节点数上限、编译缓存与
  * {@code cidrMatch} 都是同一实现）。部署级条件时区由 access-service 随准入快照单源下发
- * （{@code InterfaceAdmissionSnapshotResp.conditionTimeZone}），网关不另设重复配置。
+ * （{@code InterfaceAdmissionCandidatesResp.conditionTimeZone}），网关不另设重复配置。
  * </p>
  */
 @Configuration

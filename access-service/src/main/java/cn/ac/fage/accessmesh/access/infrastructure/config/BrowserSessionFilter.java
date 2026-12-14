@@ -4,6 +4,7 @@ import cn.ac.fage.accessmesh.common.model.R;
 import cn.ac.fage.accessmesh.common.security.BrowserSessionPolicy;
 import cn.ac.fage.accessmesh.common.security.BrowserSessionPolicy.Candidate;
 import cn.ac.fage.accessmesh.common.security.BrowserSessionPolicy.Rejected;
+import cn.ac.fage.accessmesh.perm.common.util.RequestPathUtil;
 import cn.dev33.satoken.SaManager;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -38,9 +39,22 @@ public class BrowserSessionFilter extends OncePerRequestFilter {
     }
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
         throws ServletException, IOException {
+        // T-ACCESS-181：入口分类按共享规范化路径，与 Gateway 的 BrowserSessionFilter 同一结论——
+        // 登录/注销入口的尾斜杠、矩阵参数与非保留字符编码写法同样要做来源校核
+        String path;
+        try {
+            path = RequestPathUtil.normalizedPath(request.getRequestURI());
+        } catch (IllegalArgumentException invalidPath) {
+            // 原始路径由请求方控制，不进响应文案
+            response.setStatus(400);
+            response.setContentType("application/json;charset=UTF-8");
+            response.setHeader("Cache-Control", "no-store");
+            json.writeValue(response.getOutputStream(), R.fail(400, "请求路径非法"));
+            return;
+        }
         Candidate candidate;
         try {
-            candidate = policy.resolve(new BrowserSessionPolicy.Input(request.getMethod(), request.getRequestURI(),
+            candidate = policy.resolve(new BrowserSessionPolicy.Input(request.getMethod(), path,
                 single(request, "Authorization"), single(request, "Origin"), single(request, "Referer"),
                 single(request, BrowserSessionPolicy.REQUEST_HEADER), single(request, BrowserSessionPolicy.SESSION_HEADER), cookies(request),
                 request.getHeader("X-Credential-Id") != null || request.getHeader("X-Credential-Secret") != null));

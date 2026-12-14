@@ -20,8 +20,13 @@ import cn.ac.fage.accessmesh.access.rule.service.ConditionAppService;
 import cn.ac.fage.accessmesh.common.exception.BizException;
 import cn.ac.fage.accessmesh.perm.common.cel.CelConditionRuntime;
 import cn.ac.fage.accessmesh.perm.common.cel.CompiledCelCondition;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.OperationCandidateEntry;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionCandidatesReq;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionRoutesReq;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.AdmissionRequirement;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp.OperationCandidateEntry;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp.RouteEntry;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +61,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
+import static org.hamcrest.Matchers.matchesPattern;
 import static org.mockito.Mockito.when;
 import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.signedByGateway;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -65,7 +71,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 操作准入端点与快照构建的真实数据库验收（T-ACCESS-059，契约总册 §25.2）。
  * <p>
- * 覆盖：快照全量路由与候选投影（ALL/条件内联/CONTEXT_DEFERRED）、在线判定四态与
+ * 覆盖：两层快照（服务路由表与用户准入候选，T-ACCESS-181）、候选投影（ALL/条件内联/CONTEXT_DEFERRED）、在线判定四态与
  * reason 词表、20070 路由歧义 / 20071 配置故障（引用悬空/LEGACY 模式）、配置代次
  * 逐写入口递增回归锁、N21 构建期自一致（真库并发写路径——代次复读经 flushCache 落库，
  * 非 MockitoSpyBean 喂数列）、停用/未登记空路由快照（外评拍板：网关 DENY 语义对称）、
@@ -94,6 +100,8 @@ class InterfaceAdmissionPgIT {
     }
 
 
+    /** 本地时间线格式（ISO-8601，不带偏移）：两层快照的 generatedAt/expiresAt 在 HTTP 契约上的形态。 */
+    private static final String LOCAL_DATE_TIME = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?$";
     private static final Long TENANT = 1L;
     private static final String SERVICE = "admission-it";
     /** N19 负向服务：只映射另一类型（ADMIT3）的操作，不受 ADMIT2 条件/操作变更影响。 */
@@ -230,9 +238,22 @@ class InterfaceAdmissionPgIT {
             "admit-it:cond-" + System.nanoTime(), name, expression);
     }
 
-    private cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq snapshotReq() {
-        return new cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq(
-            "USER", String.valueOf(subjectId), SERVICE);
+    private InterfaceAdmissionCandidatesReq candidatesReq() {
+        return new InterfaceAdmissionCandidatesReq("USER", String.valueOf(subjectId), SERVICE);
+    }
+
+    private InterfaceAdmissionRoutesReq routesReq() {
+        return new InterfaceAdmissionRoutesReq(SERVICE);
+    }
+
+    /** 用户准入候选快照（夹具主体；T-ACCESS-181 两层之一）。 */
+    private InterfaceAdmissionCandidatesResp candidates() {
+        return admission.interfaceAdmissionCandidates(TENANT, candidatesReq());
+    }
+
+    /** 服务路由表快照（与主体无关；T-ACCESS-181 两层之一）。 */
+    private InterfaceAdmissionRoutesResp routes() {
+        return admission.interfaceAdmissionRoutes(TENANT, routesReq());
     }
 
     private cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionReq admissionReq(
@@ -274,7 +295,7 @@ class InterfaceAdmissionPgIT {
             var createResult = mvc.perform(operationRequest("create", Map.of("resourceTypeCode", TYPE,
                     "code", "ADDITIONAL", "name", "新增操作")))
                 .andExpect(status().isOk()).andReturn();
-            assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).operationCandidates()).isNotEmpty();
+            assertThat(candidates().operationCandidates()).isNotEmpty();
             assertThat(json.readTree(createResult.getResponse().getContentAsString()).path("code").asInt())
                 .isEqualTo(200);
             mvc.perform(operationRequest("update", Map.of("resourceTypeCode", TYPE, "code", "EXPORT", "name", "导出改名")))
@@ -283,7 +304,7 @@ class InterfaceAdmissionPgIT {
                 + "AND code = 'ADDITIONAL' AND delete_flag = 0", Integer.class, TYPE_VALUE)).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT name FROM operation_permission WHERE id = ?",
                 String.class, exportOpId)).isEqualTo("导出改名");
-            assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).operationCandidates()).isNotEmpty();
+            assertThat(candidates().operationCandidates()).isNotEmpty();
             assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/view", null)).decision())
                 .isEqualTo("MAY_ENTER");
         } finally {
@@ -298,17 +319,25 @@ class InterfaceAdmissionPgIT {
         grant(null, "VIEW", true, null, null);
         insertMapping(registerApi("missing-op"), "POST", "/api/demo/view", viewOpId);
         Long unrelatedId = OperationFixtures.insertOperation(jdbc, 1L, TYPE_VALUE, "UNRELATED");
-        assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).operationCandidates()).isNotEmpty();
+        assertThat(candidates().operationCandidates()).isNotEmpty();
+        assertThat(routes().routes()).hasSize(1);
         // 与路由要求无关的操作缺失（绕过写入口守卫的存量脏数据）：快照照常构建
         jdbc.update("UPDATE operation_permission SET delete_flag = id, deleted_at = now() WHERE id = ?", unrelatedId);
-        assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).operationCandidates()).isNotEmpty();
-        // 路由所需操作行缺失：快照与在线判定均报 20071 配置故障（不猜默认操作）
+        assertThat(candidates().operationCandidates()).isNotEmpty();
+        assertThat(routes().routes()).hasSize(1);
+        // 路由所需操作行缺失：两层快照与在线判定均报 20071 配置故障（不猜默认操作）
         jdbc.update("UPDATE operation_permission SET delete_flag = id, deleted_at = now() WHERE id = ?", viewOpId);
-        mvc.perform(post("/api/access/auth/interface-admission-snapshot")
+        mvc.perform(post("/api/access/auth/interface-admission-routes")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("X-Internal-Secret", "test-internal-secret-for-access-service")
                 .header("X-Tenant-Id", "1")
-                .content(json.writeValueAsString(snapshotReq())))
+                .content(json.writeValueAsString(routesReq())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(20071));
+        mvc.perform(post("/api/access/auth/interface-admission-candidates")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Internal-Secret", "test-internal-secret-for-access-service")
+                .header("X-Tenant-Id", "1")
+                .content(json.writeValueAsString(candidatesReq())))
             .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(20071));
         mvc.perform(post("/api/access/auth/interface-admission")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -334,23 +363,33 @@ class InterfaceAdmissionPgIT {
         // ALL 与条件实例两类候选，两要求的候选互相串档）
         grant(instance, "EXPORT", false, conditionId, null);
 
-        var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
+        var routes = routes();
+        var candidates = candidates();
 
-        assertThat(snapshot.schemaVersion()).isEqualTo(InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION);
-        assertThat(snapshot.conditionTimeZone()).isEqualTo("UTC");
-        assertThat(snapshot.authorizationStage()).isEqualTo("OPERATION_ADMISSION");
-        assertThat(snapshot.finalCheckRequired()).isTrue();
-        assertThat(snapshot.serviceCode()).isEqualTo(SERVICE);
-        assertThat(snapshot.configGeneration()).isGreaterThanOrEqualTo(0L);
-        assertThat(snapshot.expiresAt()).isAfter(snapshot.generatedAt());
-        // routes 携带完整启用路由（不按主体权限裁剪）
-        assertThat(snapshot.routes()).extracting("httpMethod", "pathPattern")
+        // 路由表层：与主体无关，携带完整启用路由与各自要求（不按主体权限裁剪）＋配置代次
+        assertThat(routes.schemaVersion()).isEqualTo(InterfaceAdmissionRoutesResp.CURRENT_SCHEMA_VERSION);
+        assertThat(routes.serviceCode()).isEqualTo(SERVICE);
+        assertThat(routes.configGeneration()).isGreaterThanOrEqualTo(0L);
+        assertThat(routes.expiresAt()).isAfter(routes.generatedAt());
+        assertThat(routes.routes()).extracting("httpMethod", "pathPattern")
             .containsExactlyInAnyOrder(
                 org.assertj.core.groups.Tuple.tuple("POST", "/api/demo/view"),
                 org.assertj.core.groups.Tuple.tuple("POST", "/api/demo/**"));
+        assertThat(routes.routes()).extracting(RouteEntry::requiredPermission).containsExactlyInAnyOrder(
+            new AdmissionRequirement(TYPE, "VIEW"), new AdmissionRequirement(TYPE, "EXPORT"));
+        // 候选层：与路由表同一协议版本，只带当前主体在该服务的候选
+        assertThat(candidates.schemaVersion()).isEqualTo(InterfaceAdmissionCandidatesResp.CURRENT_SCHEMA_VERSION)
+            .isEqualTo(routes.schemaVersion());
+        assertThat(candidates.subject().subjectTypeCode()).isEqualTo("USER");
+        assertThat(candidates.subject().subjectExternalId()).isEqualTo(String.valueOf(subjectId));
+        assertThat(candidates.conditionTimeZone()).isEqualTo("UTC");
+        assertThat(candidates.authorizationStage()).isEqualTo("OPERATION_ADMISSION");
+        assertThat(candidates.finalCheckRequired()).isTrue();
+        assertThat(candidates.serviceCode()).isEqualTo(SERVICE);
+        assertThat(candidates.expiresAt()).isAfter(candidates.generatedAt());
         // 候选投影：VIEW 类型级无条件 ALL 分支 + EXPORT 公共条件实例分支。条件身份显式写入 conditionKind；
         // 只引用 request.* 的公共条件下发规范化文本，由网关本地求值
-        assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
+        assertThat(candidates.operationCandidates()).anySatisfy(candidate -> {
             assertThat(candidate.resourceTypeCode()).isEqualTo(TYPE);
             assertThat(candidate.operationCode()).isEqualTo("VIEW");
             assertThat(candidate.conditionId()).isNull();
@@ -359,7 +398,7 @@ class InterfaceAdmissionPgIT {
             assertThat(candidate.conditionExpression()).isNull();
             assertThat(candidate.gatewayEvaluable()).isTrue();
         });
-        assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
+        assertThat(candidates.operationCandidates()).anySatisfy(candidate -> {
             assertThat(candidate.operationCode()).isEqualTo("EXPORT");
             assertThat(candidate.conditionId()).isEqualTo(conditionId);
             assertThat(candidate.conditionKind()).isEqualTo(OperationCandidateEntry.CONDITION_MANAGED);
@@ -402,7 +441,7 @@ class InterfaceAdmissionPgIT {
         grantInline(insertInstance("admit-r4"), "AUDIT", "cidrMatch(request.ip, ['192.168.0.0/16'])");   // 同一表达式：按哈希归并
         grantInline(insertInstance("admit-r5"), "AUDIT", "subject.attrs.level == 'vip'");
 
-        var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
+        var snapshot = candidates();
 
         List<OperationCandidateEntry> candidates = snapshot.operationCandidates();
         // VIEW 要求：无条件授权类型级与实例级各一条；EXPORT 蕴含 VIEW，两条带 EXPORT 的条件授权同样是 VIEW 的候选
@@ -460,7 +499,7 @@ class InterfaceAdmissionPgIT {
             "SELECT id FROM resource_entity WHERE tenant_id = 1 AND code = 'admit-child'", Long.class);
         grant(childEntity, "VIEW", false, null, parent);             // 结构合法上下文子行
 
-        var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
+        var snapshot = candidates();
         // 主授权的条件分支与 CONTEXT_DEFERRED 分支各自独立；上下文子行恒不可本地评估
         assertThat(snapshot.operationCandidates()).anySatisfy(candidate -> {
             assertThat(candidate.candidateKind()).isEqualTo("CONTEXT_DEFERRED");
@@ -480,28 +519,31 @@ class InterfaceAdmissionPgIT {
     void snapshotShouldReturnEmptyCandidatesForSubjectWithoutRole() {
         Long api = registerApi("view");
         insertMapping(api, "POST", "/api/demo/view", viewOpId);
-        var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
-        assertThat(snapshot.routes()).hasSize(1);
-        assertThat(snapshot.operationCandidates()).isEmpty();
+        // 路由表与主体无关：无角色主体照样拿到完整路由表，候选层为空
+        assertThat(routes().routes()).hasSize(1);
+        assertThat(candidates().operationCandidates()).isEmpty();
     }
 
 
     @Test
     void snapshotShouldReturnEmptySnapshotForDisabledOrUnregisteredService() {
-        // 外评拍板（2026-09-28）：停用/未登记＝该服务无参与授权的路由 → 空路由成功快照，
+        // 外评拍板（2026-09-28）：停用/未登记＝该服务无参与授权的路由 → 两层均为空的成功快照，
         // 网关本地无命中按无注册匹配拒绝（DENY→403，与在线 notRegistered 语义对称）；
         // 不抛 20071——停用是例行管理操作，抛配置故障会使网关对该服务全量 503 重试风暴
         jdbc.update("UPDATE service_config SET status = 0 WHERE service_code = ?", SERVICE);
-        var disabled = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
-        assertThat(disabled.routes()).isEmpty();
-        assertThat(disabled.operationCandidates()).isEmpty();
-        assertThat(disabled.authorizationStage()).isEqualTo("OPERATION_ADMISSION");
-        assertThat(disabled.expiresAt()).isAfter(disabled.generatedAt());
+        var disabledRoutes = routes();
+        assertThat(disabledRoutes.routes()).isEmpty();
+        assertThat(disabledRoutes.configGeneration()).isGreaterThanOrEqualTo(0L);
+        assertThat(disabledRoutes.expiresAt()).isAfter(disabledRoutes.generatedAt());
+        var disabledCandidates = candidates();
+        assertThat(disabledCandidates.operationCandidates()).isEmpty();
+        assertThat(disabledCandidates.authorizationStage()).isEqualTo("OPERATION_ADMISSION");
+        assertThat(disabledCandidates.expiresAt()).isAfter(disabledCandidates.generatedAt());
         jdbc.update("DELETE FROM service_config WHERE service_code = ?", SERVICE);
-        var unregistered = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
+        var unregistered = routes();
         assertThat(unregistered.routes()).isEmpty();
-        assertThat(unregistered.operationCandidates()).isEmpty();
         assertThat(unregistered.configGeneration()).isZero();
+        assertThat(candidates().operationCandidates()).isEmpty();
     }
 
     @Test
@@ -509,7 +551,10 @@ class InterfaceAdmissionPgIT {
         Long api = registerApi("view");
         insertMapping(api, "POST", "/api/demo/view", viewOpId);
         jdbc.update("UPDATE resource_api_mapping SET required_operation_id = NULL WHERE service_code = ?", SERVICE);
-        assertThatThrownBy(() -> admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()))
+        assertThatThrownBy(() -> routes())
+            .isInstanceOfSatisfying(BizException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(20071));
+        assertThatThrownBy(() -> candidates())
             .isInstanceOfSatisfying(BizException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(20071));
     }
@@ -526,7 +571,10 @@ class InterfaceAdmissionPgIT {
                 + "AND type_code = 'API' AND delete_flag = 0)", Long.class);
         Long api = registerApi("apireq");
         insertMapping(api, "POST", "/api/demo/apireq", apiAccessOpId);
-        assertThatThrownBy(() -> admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()))
+        assertThatThrownBy(() -> routes())
+            .isInstanceOfSatisfying(BizException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(20071));
+        assertThatThrownBy(() -> candidates())
             .isInstanceOfSatisfying(BizException.class,
                 e -> assertThat(e.getErrorCode()).isEqualTo(20071));
     }
@@ -659,9 +707,7 @@ class InterfaceAdmissionPgIT {
         // 被删资源的路由不再注册：快照不含它，类型级 ALL 持有者也被按未注册路由拒绝
         assertThat(admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/removed", null))
             .reason()).isEqualTo("API_NOT_REGISTERED");
-        assertThat(admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()).routes())
-            .extracting(cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp.RouteEntry::pathPattern)
-            .containsExactly("/api/demo/kept");
+        assertThat(routes().routes()).extracting(RouteEntry::pathPattern).containsExactly("/api/demo/kept");
         // 路由集变化：该服务的准入快照配置代次递增一次（T-ACCESS-059 映射写路径口径）
         assertThat(generation()).isEqualTo(base + 1);
         assertThat(apiMappingReads.selectByResourceEntityIds(TENANT, Set.of(removed))).isEmpty();
@@ -709,7 +755,7 @@ class InterfaceAdmissionPgIT {
         });
         concurrentWriter.start();
 
-        var snapshot = admission.interfaceAdmissionSnapshot(TENANT, snapshotReq());
+        var snapshot = routes();
         concurrentWriter.join(10_000);
 
         // 废弃重建生效：以新代次返回，且路由集含并发提交的新路由（无旧集混合）
@@ -793,30 +839,50 @@ class InterfaceAdmissionPgIT {
         AccessRequestContext.bind(RequestContext.service(TENANT, "admission-other"));
         assertThatThrownBy(() -> admission.interfaceAdmission(TENANT, admissionReq("POST", "/api/demo/view", null)))
             .isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> admission.interfaceAdmissionSnapshot(TENANT, snapshotReq()))
-            .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> routes()).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> candidates()).isInstanceOf(SecurityException.class);
     }
 
     @Test
     void endpointsShouldServeInternalSecretFormAndRejectOldSecretSelfReportedService() throws Exception {
         Long api = registerApi("view");
         insertMapping(api, "POST", "/api/demo/view", viewOpId);
-        // 平台内部密钥形态（网关：X-Internal-Secret + X-Tenant-Id，无自报服务头）→ 200 信封
-        mvc.perform(post("/api/access/auth/interface-admission-snapshot")
+        // 平台内部密钥形态（网关：X-Internal-Secret + X-Tenant-Id，无自报服务头）→ 200 信封；
+        // 两层同版本 4，时间字段为本地时间线格式（LocalDateTime，网关按此解码并判新鲜度）
+        mvc.perform(post("/api/access/auth/interface-admission-routes")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("X-Internal-Secret", "test-internal-secret-for-access-service")
                 .header("X-Tenant-Id", "1")
-                .content(json.writeValueAsString(snapshotReq())))
+                .content(json.writeValueAsString(routesReq())))
             .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
+            .andExpect(jsonPath("$.data.schemaVersion").value(InterfaceAdmissionRoutesResp.CURRENT_SCHEMA_VERSION))
             .andExpect(jsonPath("$.data.authorizationStage").value("OPERATION_ADMISSION"))
-            .andExpect(jsonPath("$.data.finalCheckRequired").value(true));
-        // 旧密钥 + 自报 X-Service-Code（SDK 直连旧形态）→ 403（sync-v2 先例：新端点不扩展旧密钥自报通道）
-        mvc.perform(post("/api/access/auth/interface-admission")
+            .andExpect(jsonPath("$.data.routes[0].pathPattern").value("/api/demo/view"))
+            .andExpect(jsonPath("$.data.routes[0].requiredPermission.operationCode").value("VIEW"))
+            .andExpect(jsonPath("$.data.generatedAt", matchesPattern(LOCAL_DATE_TIME)))
+            .andExpect(jsonPath("$.data.expiresAt", matchesPattern(LOCAL_DATE_TIME)));
+        mvc.perform(post("/api/access/auth/interface-admission-candidates")
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("X-Internal-Secret", "test-internal-secret-for-access-service")
                 .header("X-Tenant-Id", "1")
-                .header("X-Service-Code", SERVICE)
-                .content(json.writeValueAsString(admissionReq("POST", "/api/demo/view", null))))
-            .andExpect(status().isForbidden());
+                .content(json.writeValueAsString(candidatesReq())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
+            .andExpect(jsonPath("$.data.schemaVersion").value(InterfaceAdmissionCandidatesResp.CURRENT_SCHEMA_VERSION))
+            .andExpect(jsonPath("$.data.authorizationStage").value("OPERATION_ADMISSION"))
+            .andExpect(jsonPath("$.data.finalCheckRequired").value(true))
+            .andExpect(jsonPath("$.data.subject.subjectTypeCode").value("USER"))
+            .andExpect(jsonPath("$.data.expiresAt", matchesPattern(LOCAL_DATE_TIME)));
+        // 旧密钥 + 自报 X-Service-Code（SDK 直连旧形态）→ 403（sync-v2 先例：新端点不扩展旧密钥自报通道）
+        for (String endpoint : List.of("interface-admission", "interface-admission-routes",
+                "interface-admission-candidates")) {
+            mvc.perform(post("/api/access/auth/" + endpoint)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header("X-Internal-Secret", "test-internal-secret-for-access-service")
+                    .header("X-Tenant-Id", "1")
+                    .header("X-Service-Code", SERVICE)
+                    .content(json.writeValueAsString(endpoint.equals("interface-admission-candidates")
+                        ? candidatesReq() : endpoint.equals("interface-admission") ? admissionReq("POST", "/api/demo/view", null) : routesReq())))
+                .andExpect(status().isForbidden());
+        }
     }
 }

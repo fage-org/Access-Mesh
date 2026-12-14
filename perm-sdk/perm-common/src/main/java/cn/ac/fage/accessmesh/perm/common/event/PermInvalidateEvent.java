@@ -7,7 +7,7 @@ import java.util.Set;
  * 权限失效广播事件
  * <p>
  * access-service 写路径事务提交后通过 Redis pub/sub（topic: {@code perm:invalidate}）广播。
- * Gateway 订阅后据此 evict 本地 INTERFACE_SNAPSHOT 缓存。
+ * Gateway 订阅后据此 evict 本地准入两层缓存（服务路由表与用户准入候选，T-ACCESS-181）。
  * </p>
  * <p>
  * 设计（v3.5 §7.2 缓存一致性总线）：失败兜底——广播丢失不影响事务，TTL（30-60s）自然过期最终一致。

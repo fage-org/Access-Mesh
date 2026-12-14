@@ -14,7 +14,7 @@ import java.util.Set;
  * 权限失效广播发布端
  * <p>
  * 通过 Redis pub/sub topic {@code perm:invalidate} 广播 {@link PermInvalidateEvent}。
- * Gateway 订阅器（T-PERM-006 范围）接收后 evict 本地 INTERFACE_SNAPSHOT 缓存。
+ * Gateway 订阅器（T-PERM-006 范围）接收后清理本地准入路由表与候选两层缓存（T-ACCESS-181）。
  * </p>
  * <p>
  * 失败兜底（v3.5 §7.2）：发布失败仅记录 WARN，不影响已提交事务；订阅端丢失事件时靠

@@ -86,4 +86,15 @@ class BrowserAuthenticationTest {
             .andExpect(status().isForbidden());
         verifyNoInteractions(service);
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/api/access/auth/browser-login/", "/api/access/auth/%62rowser-login"})
+    void originCheckCoversLoginEntryWrittenAsPathVariant(String path) throws Exception {
+        // 登录入口的变体写法仍按登录入口做来源校核：缺 Origin/Referer 一律 403，
+        // 不因写法不同跳过校核（未按变体识别时请求不被过滤器拦下）
+        // 经 URI 构造请求：字符串模板形态会把已有的 %62 再编码一次，测不到原始请求 URI 里的转义写法
+        mvc.perform(post(java.net.URI.create(path)).contentType(MediaType.APPLICATION_JSON).content("{}")
+            .header(BrowserSessionPolicy.REQUEST_HEADER, "1"))
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+    }
 }

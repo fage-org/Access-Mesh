@@ -276,7 +276,7 @@ class GatewayApplicationConfigTest {
         assertTrue("lb://access-service".equals(props.getPermission().getServiceUrl()),
             "permission.service-url 必须为 lb://access-service（T-ACCESS-010 切换），实际 " + props.getPermission().getServiceUrl());
         // T-ACCESS-042（外评 P2 收窄）：会话入口族精确清单——整族 /api/access/auth/** 放行会罩住
-        // 运时鉴权六端点（旧形态它们不匹配 /auth/**，非等价替换）；清单与 SecurityWebMvcConfig
+        // 运行时鉴权端点（旧形态它们不匹配 /auth/**，非等价替换）；清单与 SecurityWebMvcConfig
         // 密钥豁免同源
         var wl = props.getWhitelist().getPaths();
         for (String p : java.util.List.of("/api/access/auth/captcha", "/api/access/auth/login",
@@ -289,15 +289,17 @@ class GatewayApplicationConfigTest {
             assertTrue(wl.contains(p), "whitelist 必须包含会话入口端点 " + p + "，实际 " + wl);
         }
         assertTrue(!wl.contains("/api/access/auth/**"),
-            "whitelist 不得整族放行 /api/access/auth/**（运行时鉴权六端点须走会话/权限校验），实际 " + wl);
+            "whitelist 不得整族放行 /api/access/auth/**（运行时鉴权端点须走会话/权限校验），实际 " + wl);
         assertTrue(!wl.contains("/auth/**"),
             "whitelist 不得残留旧形态 /auth/**（auth 家族已并入 /api/access/auth/**），实际 " + wl);
         org.springframework.util.AntPathMatcher m = new org.springframework.util.AntPathMatcher();
-        // 运行时鉴权六端点（T-ACCESS-062 后：check/batch-check/query-resources/query-scopes/
-        // interface-admission/interface-admission-snapshot，与 SecurityWebMvcConfig 密钥豁免口径同源）
+        // 运行时鉴权端点（T-ACCESS-062 后：check/batch-check/query-resources/query-scopes；
+        // T-ACCESS-181：操作准入三端点 interface-admission 与两层快照 routes/candidates），
+        // 与 SecurityWebMvcConfig 密钥豁免口径同源
         for (String runtime : java.util.List.of("/api/access/auth/check", "/api/access/auth/batch-check",
                 "/api/access/auth/query-resources", "/api/access/auth/query-scopes",
-                "/api/access/auth/interface-admission", "/api/access/auth/interface-admission-snapshot")) {
+                "/api/access/auth/interface-admission", "/api/access/auth/interface-admission-routes",
+                "/api/access/auth/interface-admission-candidates")) {
             assertTrue(wl.stream().noneMatch(pat -> m.match(pat, runtime)),
                 "whitelist 不得放行运行时鉴权端点 " + runtime + "，实际 " + wl);
         }

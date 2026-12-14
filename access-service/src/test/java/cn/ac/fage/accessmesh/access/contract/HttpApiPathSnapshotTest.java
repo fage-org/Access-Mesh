@@ -101,7 +101,8 @@ class HttpApiPathSnapshotTest {
 /api/access/abstract-user/update
 /api/access/auth/batch-check
 /api/access/auth/check
-/api/access/auth/interface-admission-snapshot
+/api/access/auth/interface-admission-candidates
+/api/access/auth/interface-admission-routes
 /api/access/auth/interface-admission
 /api/access/auth/query-resources
 /api/access/auth/query-scopes
@@ -272,7 +273,8 @@ class HttpApiPathSnapshotTest {
 /api/access/abstract-user/update|access.user.dto.req.AbstractUserUpdateReq|common.model.R<access.user.dto.resp.AbstractUserResp>
 /api/access/auth/batch-check|perm.common.dto.req.BatchAuthCheckReq|common.model.R<access.engine.dto.BatchAuthCheckResp>
 /api/access/auth/check|perm.common.dto.req.AuthCheckReq|common.model.R<access.engine.dto.AuthCheckResp>
-/api/access/auth/interface-admission-snapshot|perm.common.dto.req.InterfaceAdmissionSnapshotReq|common.model.R<perm.common.dto.resp.InterfaceAdmissionSnapshotResp>
+/api/access/auth/interface-admission-candidates|perm.common.dto.req.InterfaceAdmissionCandidatesReq|common.model.R<perm.common.dto.resp.InterfaceAdmissionCandidatesResp>
+/api/access/auth/interface-admission-routes|perm.common.dto.req.InterfaceAdmissionRoutesReq|common.model.R<perm.common.dto.resp.InterfaceAdmissionRoutesResp>
 /api/access/auth/interface-admission|perm.common.dto.req.InterfaceAdmissionReq|common.model.R<perm.common.dto.resp.InterfaceAdmissionResp>
 /api/access/auth/query-resources|perm.common.dto.req.QueryResourcesReq|common.model.R<perm.common.dto.resp.QueryResourcesResp>
 /api/access/auth/query-scopes|perm.common.dto.req.QueryScopesReq|common.model.R<perm.common.dto.resp.QueryScopesResp>
@@ -489,6 +491,8 @@ class HttpApiPathSnapshotTest {
         "/api/access/system-config/detail",
         "/api/access/system-config/list",
         "/api/access/system-config/save",
+        // T-ACCESS-181：合并准入快照端点退役，拆为 interface-admission-routes 与 interface-admission-candidates
+        "/api/access/auth/interface-admission-snapshot",
         // T-ACCESS-037：admin /config 僵尸端点退役
         "/config/page",
         "/config/detail",

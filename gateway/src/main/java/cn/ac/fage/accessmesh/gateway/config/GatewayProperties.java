@@ -22,8 +22,9 @@ import java.util.List;
  * 注入点按类型（cn.ac.fage.accessmesh.gateway.config.GatewayProperties）查找不受影响。</p>
  *
  * <p>T-ACCESS-008（2026-08-21）：删除 {@code gateway.cache.l1.*}（快照 TTL/容量统一由
- * {@code GatewayCacheCatalog} 声明 + {@code accessmesh.cache.catalogs."gw:interface-admission-snapshot".*}
- * 运维覆盖，目录名随 T-ACCESS-059 切链更新）与 {@code gateway.permission.fail-mode}（权限回源失败固定 fail-closed，
+ * {@code GatewayCacheCatalog} 声明 + {@code accessmesh.cache.catalogs."gw:interface-admission-routes".*}
+ * 与 {@code "gw:interface-admission-candidates".*} 运维覆盖，目录名随 T-ACCESS-059 / T-ACCESS-181 切链更新）
+ * 与 {@code gateway.permission.fail-mode}（权限回源失败固定 fail-closed，
  * 不可切换）；新增 {@code snapshot-load-deadline} 快照加载全链路墙钟硬截止时间。</p>
  */
 @Getter
@@ -44,8 +45,9 @@ public class GatewayProperties {
      * 配置不需要认证和权限校验的路径列表。
      * 这些路径直接放行，如认证接口、公开资源等。
      * T-GW-007：/actuator/** 移出白名单——actuator 经独立管理端口提供，主端口不再暴露。
-     * T-ACCESS-042（外评 P2 收窄）：/api/access/auth/** 整族放行会罩住运行时鉴权六端点
-     * （check/batch-check/query-resources/query-scopes/interface-admission/interface-admission-snapshot——
+     * T-ACCESS-042（外评 P2 收窄）：/api/access/auth/** 整族放行会罩住运行时鉴权端点
+     * （check/batch-check/query-resources/query-scopes/interface-admission，以及 T-ACCESS-181 起的两层
+     * 准入快照 interface-admission-routes / interface-admission-candidates——
      * 旧形态在 /perm/api/perm/auth/* 不匹配旧 /auth/**，非等价替换）；收窄为会话入口族
      * 精确清单，与 access-service SecurityWebMvcConfig 密钥豁免清单同源。
      * T-GW-009：纳入 /api/access/user/reset-password（自助改密通道，定案⑤）。
@@ -75,7 +77,7 @@ public class GatewayProperties {
      * OAuth2 JWT 认证分支验签 + 开放路径门禁（scope/audience/client_id 启用校验）判定。
      * 路径为 Gateway 外部口径（T-ACCESS-042 起无 StripPrefix，外部路径=服务路径，如
      * /api/access/**，由下游按同形路径匹配 access.oauth2.resource-paths）；
-     * /api/access/auth/**（运行时鉴权六端点除外）已在白名单中透传，无需重复配置。
+     * /api/access/auth/**（运行时鉴权端点除外）已在白名单中透传，无需重复配置。
      * 默认为空（无业务路径默认开放）。
      * </p>
      */
@@ -151,9 +153,10 @@ public class GatewayProperties {
         private String serviceUrl = "lb://access-service";
         // T-ACCESS-059：操作准入在线判定（本地无通过分支回源/灰度强制在线用）
         private String interfaceAdmissionPath = "/api/access/auth/interface-admission";
-        // T-ACCESS-059：操作准入快照（网关本地判定主路径；旧 check-interface/interface-snapshot
-        // 网关消费随无迁移期切换删除，服务端旧端点已退役）
-        private String interfaceAdmissionSnapshotPath = "/api/access/auth/interface-admission-snapshot";
+        // T-ACCESS-181：操作准入快照拆为两层——服务路由表（与主体无关）与用户准入候选；
+        // 两层与 access-service 整批切换，原 interface-admission-snapshot 端点随合并快照下线
+        private String interfaceAdmissionRoutesPath = "/api/access/auth/interface-admission-routes";
+        private String interfaceAdmissionCandidatesPath = "/api/access/auth/interface-admission-candidates";
         /**
          * 权限快照加载全链路墙钟硬截止时间（T-ACCESS-008，默认/上限 5 秒）。
          * <p>

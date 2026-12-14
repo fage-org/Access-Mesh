@@ -21,7 +21,7 @@ import cn.dev33.satoken.SaManager;
  *   <li>order=0 已校核的浏览器会话桥接到 Sa-Token 请求内存，不签发响应凭据。</li>
  *   <li>order=1 ServiceAuthArbiter（T-PERM-070 重构 InternalApiSecretInterceptor 单策略位）
  *       — 作用于 /api/access/** 豁免会话入口族（精确清单以 addInterceptors 的
- *       excludePathPatterns 为准，勿在此枚举防漂移；运行时鉴权六端点维持覆盖，
+ *       excludePathPatterns 为准，勿在此枚举防漂移；运行时鉴权端点维持覆盖，
  *       T-ACCESS-042 URL 单命名空间）。双策略仲裁：凭证头（X-Credential-Id/
  *       X-Credential-Secret）→ ServicePrincipal attribute + M2M 白名单强制；
  *       无凭证头回落内部密钥（X-Internal-Secret 通过写 INTERNAL_AUTHENTICATED=true）；
@@ -80,10 +80,10 @@ public class SecurityWebMvcConfig implements WebMvcConfigurer {
         // Gateway 或持凭证/密钥服务可达」）；豁免会话入口族与白名单自服务端点（精确清单
         // 见下方 excludePathPatterns，与 Gateway 白名单同源——保留公开/Sa-Token 会话/JWT
         // 自有信任模型，密钥拦截会架空服务层会话分支与 JWT 分支）；
-        // 运行时鉴权六端点（check/batch-check/query-resources/query-scopes/
-        // interface-admission/interface-admission-snapshot）维持覆盖（与迁移前 /api/perm/auth/* 一致——
+        // 运行时鉴权端点（check/batch-check/query-resources/query-scopes/
+        // interface-admission/interface-admission-routes/interface-admission-candidates）维持覆盖（与迁移前 /api/perm/auth/* 一致——
         // INTERNAL_AUTHENTICATED 属性由本拦截器写入，豁免会使签名拦截器按 tenant-only 拒绝；
-        // 拦截器覆盖与 M2M 白名单是两件事：六端点均已入 M2mCredentialEndpoints 凭证白名单，
+        // 拦截器覆盖与 M2M 白名单是两件事：上述端点均已入 M2mCredentialEndpoints 凭证白名单，
         // 无自报头的网关内部密钥平台内部查询形态由 RequestContextInterceptor 保留）。
         // 失败直接 403 终止链。
         // T-ACCESS-167：租户门禁回源端点位于 /api/access 外部命名空间之外（Gateway 路由不覆盖、

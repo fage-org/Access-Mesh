@@ -53,7 +53,10 @@ public class TenantGateFilter implements GlobalFilter, Ordered {
             // 租户代次或凭据代次落后（停用后恢复、改密或密码重置之后签发的旧令牌）均按会话失效
             if (!stamp.admits(state, currentCredentialVersion))
                 return reject(exchange, HttpStatus.UNAUTHORIZED, 401, "登录已过期，请重新登录");
-            if (stamp.forceResetPwd() && !TenantSessionStamp.allowsForcedReset(exchange.getRequest().getPath().value()))
+            // 强制改密期的放行清单按共享规范化路径匹配（T-ACCESS-181）：下游按同一规范化路径把请求
+            // 路由到自助入口，带矩阵参数或尾斜杠的写法不会被挡在改密之外
+            if (stamp.forceResetPwd() && !TenantSessionStamp.allowsForcedReset(
+                PathNormalizationFilter.normalizedPath(exchange)))
                 return reject(exchange, HttpStatus.FORBIDDEN, 10012, "请先修改初始密码");
             return chain.filter(exchange);
         }).onErrorResume(GateUnavailableException.class,

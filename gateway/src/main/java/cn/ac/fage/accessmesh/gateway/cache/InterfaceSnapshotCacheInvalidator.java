@@ -2,6 +2,9 @@ package cn.ac.fage.accessmesh.gateway.cache;
 
 import cn.ac.fage.accessmesh.common.cache.CacheProperties;
 import cn.ac.fage.accessmesh.common.cache.CacheService;
+import cn.ac.fage.accessmesh.gateway.cache.InterfaceSnapshotCacheKeys.MarkerKey;
+import cn.ac.fage.accessmesh.gateway.cache.InterfaceSnapshotCacheKeys.ParsedKey;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
 import cn.ac.fage.accessmesh.perm.common.event.PermInvalidateEvent;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -10,34 +13,35 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Gateway 本地接口快照缓存失效器（T-PERM-006 / T-ACCESS-008）
+ * Gateway 本地准入两层缓存的失效器（T-PERM-006 / T-ACCESS-008 / T-ACCESS-181）
  * <p>
- * 根据 access-service 广播的 {@link PermInvalidateEvent} 清理本地
- * {@code INTERFACE_ADMISSION_SNAPSHOT}（统一 CacheService，L1_ONLY）。Redis pub/sub 只保证尽力送达，
- * 丢失时由 TTL 兜底（≤15s）。
+ * 根据 access-service 广播的 {@link PermInvalidateEvent} 清理本地路由表缓存
+ * {@code INTERFACE_ADMISSION_ROUTES} 与候选缓存 {@code INTERFACE_ADMISSION_CANDIDATES}
+ * （统一 CacheService，L1_ONLY）。Redis pub/sub 只保证尽力送达，丢失时由 TTL 兜底（≤15s）。
+ * <p>
+ * 失效粒度（T-ACCESS-008 用户决策，T-ACCESS-181 按两层展开）：
  * </p>
- * <p>
- * T-ACCESS-008 用户决策（2026-08-21）：失效粒度取——
  * <ul>
- *   <li>{@code userIds} 非空且无 {@code serviceCodes}/{@code roleIds}：按用户精确清理
- *       （{@code evict(identifier)}，跟踪索引 + 在途回源注册表枚举该用户全部 identifier）</li>
- *   <li>其余情况（{@code serviceCodes} 非空或仅 {@code roleIds} 非空）：租户级
- *       {@code evictAll(catalog, tenantId)} 安全兜底——Gateway 无法本地反查服务/角色
- *       影响的用户集合，过度失效方向安全；回源惊群由 per-key in-flight 去重缓解</li>
- *   <li>订阅重连：catalog 级跨租户全清 {@code evictAll(catalog)}（不依赖租户枚举）</li>
+ *   <li>{@code tenantWide}：该租户两层整体清理</li>
+ *   <li>仅 {@code userIds}：候选层按用户精确清理（跟踪索引 + 在途回源登记枚举该用户全部候选键），
+ *       路由表与主体无关、不动</li>
+ *   <li>仅 {@code serviceCodes}（服务配置/接口映射变更）：路由表逐服务清理，候选层按跟踪索引与
+ *       在途回源登记清理该服务下全部用户的候选——新增路由后已有用户的候选缓存若不联动驱逐，
+ *       会在 TTL 内漏掉新操作而误拒</li>
+ *   <li>含 {@code roleIds}，或 {@code userIds} 与 {@code serviceCodes} 并存：候选层按租户整体清理
+ *       （受影响用户集合在网关不可枚举，过度失效方向安全；回源惊群由逐键在途去重缓解）；
+ *       带 {@code serviceCodes} 时路由表仍逐服务清理</li>
+ *   <li>订阅重连：两层各自 catalog 级跨租户全清（不依赖租户枚举）</li>
  * </ul>
  * </p>
  * <p>
- * <b>失效与代际顺序（复评 P1 修复）</b>：所有失效先递增代际/标记（作废全部在途
- * {@code LoadToken}），再清理缓存条目——保证失效前启动的旧回源无法在清理后重新写入
- * （旧回源不得复活已撤销权限）。
+ * <b>失效与代际顺序</b>：每个维度都先递增代际/标记（作废全部在途 token），再清理缓存条目——
+ * 保证失效前启动的旧回源无法在清理后重新写入（旧回源不得复活已撤销权限）。
  * </p>
  */
 @Component
@@ -47,73 +51,70 @@ public class InterfaceSnapshotCacheInvalidator {
 
     private final CacheService cacheService;
     private final InvalidationMarker invalidationMarker;
-    private final InterfaceSnapshotLoadRegistry loadRegistry;
+    private final InterfaceSnapshotLoadRegistry<MarkerKey, AdmissionRoutesSnapshot> routesRegistry;
+    private final InterfaceSnapshotLoadRegistry<MarkerKey, InterfaceAdmissionCandidatesResp> candidatesRegistry;
 
     /**
-     * 本地跟踪索引：{@code tenantId:identifier → userId}。
+     * 候选层跟踪索引：候选键 → userId。
      * <p>
-     * 仅用于失效事件枚举（用户级精确清理需要知道某用户有哪些 subjectType/service 快照），
-     * 不承载业务读；键含租户前缀（identifier 不含租户，直接复用会跨租户串扰）。
-     * TTL/容量跟随 {@code gw:interface-admission-snapshot} 的有效配置（经 accessmesh.cache 覆盖后的
-     * 最终值），与主缓存同步过期。索引缺失（定时器毫秒级偏差）的残留条目与广播丢失
-     * 同等语义——由快照自身 ≤15s TTL 兜底，在 30s 安全预算内（复评 P2 用户决策：
-     * TTL 兜底，不降级租户级清理）。PermissionFilter 回填成功后调用 {@link #track} 登记。
+     * 仅用于失效事件枚举（用户级/服务级精确清理需要知道某用户或某服务有哪些候选键），不承载业务读。
+     * TTL/容量跟随 {@code gw:interface-admission-candidates} 的有效配置（经 accessmesh.cache 覆盖后的
+     * 最终值），与主缓存同步过期。索引缺失（定时器毫秒级偏差）的残留条目与广播丢失同等语义——
+     * 由快照自身 ≤15s TTL 兜底，在 30s 安全预算内（复评 P2 用户决策：TTL 兜底，不降级租户级清理）。
+     * PermissionFilter 回填成功后调用 {@link #track} 登记。
      * </p>
      */
-    private final Cache<String, Long> trackedIdentifiers;
+    private final Cache<MarkerKey, Long> trackedCandidates;
 
     public InterfaceSnapshotCacheInvalidator(CacheService cacheService,
                                              InvalidationMarker invalidationMarker,
-                                             InterfaceSnapshotLoadRegistry loadRegistry,
+                                             InterfaceSnapshotLoadRegistry<MarkerKey, AdmissionRoutesSnapshot> routesRegistry,
+                                             InterfaceSnapshotLoadRegistry<MarkerKey, InterfaceAdmissionCandidatesResp> candidatesRegistry,
                                              CacheProperties cacheProperties) {
         this.cacheService = cacheService;
         this.invalidationMarker = invalidationMarker;
-        this.loadRegistry = loadRegistry;
-        this.trackedIdentifiers = Caffeine.newBuilder()
+        this.routesRegistry = routesRegistry;
+        this.candidatesRegistry = candidatesRegistry;
+        this.trackedCandidates = Caffeine.newBuilder()
             .maximumSize(cacheProperties.getEffectiveL1MaxSize(
-                GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT.getCode(),
-                GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT.getL1MaxSize()))
+                GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES.getCode(),
+                GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES.getL1MaxSize()))
             .expireAfterWrite(cacheProperties.getEffectiveL1Ttl(
-                GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT.getCode(),
-                GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT.getL1Ttl()))
+                GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES.getCode(),
+                GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES.getL1Ttl()))
             .build();
     }
 
     /**
-     * 登记一个已写入的快照 identifier（供用户级精确失效枚举）。
+     * 登记一个已写入缓存的键（供用户级/服务级精确失效枚举）。路由表逐服务失效可直接由服务编码推出键，
+     * 不需要跟踪索引；只有候选层登记。
      *
-     * @param tenantId 租户ID
-     * @param identifier 快照缓存 identifier（subjectTypeCode:userId:serviceCode）
+     * @param key 已写入的缓存键
      */
-    public void track(Long tenantId, String identifier) {
-        if (tenantId == null || identifier == null) {
+    public void track(MarkerKey key) {
+        if (key == null || key.layer() != AdmissionLayer.CANDIDATES) {
             return;
         }
-        InterfaceSnapshotCacheKeys.ParsedKey parsed = InterfaceSnapshotCacheKeys.parse(identifier);
-        trackedIdentifiers.put(trackedKey(tenantId, identifier), parsed != null ? parsed.userId() : null);
-    }
-
-    private static String trackedKey(Long tenantId, String identifier) {
-        return tenantId + ":" + identifier;
+        ParsedKey parsed = InterfaceSnapshotCacheKeys.parse(key.identifier());
+        if (parsed != null) {
+            trackedCandidates.put(key, parsed.userId());
+        }
     }
 
     /**
-     * 清理本地快照缓存。
-     * <ul>
-     *   <li>{@code tenantWide}：受影响面不可枚举（互斥规则变更），直接租户级安全清理</li>
-     *   <li>仅 userIds 非空：按用户精确清理该用户全部服务快照（跟踪索引 + 在途注册表枚举）</li>
-     *   <li>serviceCodes 非空或仅 roleIds 非空：租户级安全清理（代际递增 + evictAll）</li>
-     * </ul>
+     * 按失效广播事件清理本地两层缓存。
      *
      * @param event 失效广播事件
-     * @return 实际清理的本地快照 identifier 数（租户级返回 -1 表示全量）
+     * @return 候选层实际清理的键数；候选层按租户整体清理时返回 -1（路由表层的清理不计入）
      */
     public long evict(PermInvalidateEvent event) {
         if (event == null || event.tenantId() == null) {
             return 0L;
         }
+        long tenantId = event.tenantId();
         if (event.tenantWide()) {
-            return evictTenantWide(event.tenantId());
+            evictTenantWide(tenantId);
+            return -1L;
         }
         Set<String> serviceCodes = normalizeStrings(event.serviceCodes());
         Set<Long> userIds = normalizeLongs(event.userIds());
@@ -122,91 +123,100 @@ public class InterfaceSnapshotCacheInvalidator {
             return 0L;
         }
 
-        if (serviceCodes.isEmpty() && roleIds.isEmpty() && !userIds.isEmpty()) {
-            return evictByUsers(event.tenantId(), userIds);
+        if (!serviceCodes.isEmpty()) {
+            evictRoutes(tenantId, serviceCodes);
         }
-        return evictTenantWide(event.tenantId());
-    }
-
-    /**
-     * 用户级精确清理。
-     * <p>
-     * 候选 = 跟踪索引（已写入快照）∪ 在途回源注册表（复评 P1 修复：首次回源的 key 在
-     * 写入前尚未 track，遗漏会使旧回源在撤权事件后正常提交）。先标记（作废在途
-     * LoadToken），再逐个 evict。
-     * </p>
-     */
-    private long evictByUsers(Long tenantId, Set<Long> userIds) {
-        String tenantPrefix = tenantId + ":";
-        Set<String> affected = new HashSet<>();
-        // 1) 跟踪索引：已写入快照的 identifier
-        for (Map.Entry<String, Long> entry : trackedIdentifiers.asMap().entrySet()) {
-            String trackedKey = entry.getKey();
-            if (!trackedKey.startsWith(tenantPrefix) || !userIds.contains(entry.getValue())) {
-                continue;
+        boolean candidatesTenantWide = !roleIds.isEmpty() || (!userIds.isEmpty() && !serviceCodes.isEmpty());
+        if (candidatesTenantWide) {
+            evictCandidatesTenantWide(tenantId);
+        } else {
+            boolean byUsers = !userIds.isEmpty();
+            Set<MarkerKey> affected = new HashSet<>();
+            for (MarkerKey key : candidateKeys(tenantId)) {
+                ParsedKey parsed = InterfaceSnapshotCacheKeys.parse(key.identifier());
+                if (parsed != null && (byUsers ? userIds.contains(parsed.userId())
+                    : serviceCodes.contains(parsed.serviceCode()))) {
+                    affected.add(key);
+                }
             }
-            affected.add(trackedKey.substring(tenantPrefix.length()));
-        }
-        // 2) 在途回源注册表（loadRegistry 键 = 租户限定 loadKey）
-        for (String loadKey : loadRegistry.keys()) {
-            if (!loadKey.startsWith(tenantPrefix)) {
-                continue;
+            // 先标记后清理：标记即递增键代际，在途回源提交被作废
+            invalidationMarker.mark(affected);
+            for (MarkerKey key : affected) {
+                cacheService.evict(GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES, tenantId, key.identifier());
+                trackedCandidates.invalidate(key);
             }
-            InterfaceSnapshotCacheKeys.ParsedKey parsed =
-                InterfaceSnapshotCacheKeys.parse(loadKey.substring(tenantPrefix.length()));
-            if (parsed != null && userIds.contains(parsed.userId())) {
-                affected.add(loadKey.substring(tenantPrefix.length()));
-            }
-        }
-        // 先标记后清理：标记即递增 keyGeneration，在途回源提交被作废
-        invalidationMarker.markAll(affected.stream()
-            .map(identifier -> trackedKey(tenantId, identifier))
-            .collect(Collectors.toSet()));
-        for (String identifier : affected) {
-            cacheService.evict(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, tenantId, identifier);
-            trackedIdentifiers.invalidate(trackedKey(tenantId, identifier));
+            invalidationMarker.cleanupIfOversized(liveKeys());
+            log.debug("Evicted gateway admission candidates (tenantId={}, byUsers={}, size={}, evicted={})",
+                tenantId, byUsers, byUsers ? userIds : serviceCodes, affected.size());
+            return affected.size();
         }
         invalidationMarker.cleanupIfOversized(liveKeys());
-        log.debug("Evicted gateway interface snapshots by users (tenantId={}, userIds={}, evicted={})",
-            tenantId, userIds, affected.size());
-        return affected.size();
+        return -1L;
+    }
+
+    /** 路由表逐服务清理：先标记（作废该服务在途的路由表回源），再清条目。 */
+    private void evictRoutes(long tenantId, Set<String> serviceCodes) {
+        invalidationMarker.mark(serviceCodes.stream()
+            .map(service -> InterfaceSnapshotCacheKeys.routesKey(tenantId, service))
+            .collect(Collectors.toSet()));
+        for (String service : serviceCodes) {
+            cacheService.evict(GatewayCacheCatalog.INTERFACE_ADMISSION_ROUTES, tenantId, service);
+        }
+        log.debug("Evicted gateway admission routes (tenantId={}, services={})", tenantId, serviceCodes);
+    }
+
+    /** 候选层的键 = 跟踪索引（已写入缓存）∪ 在途回源登记（首次回源尚未 track，漏掉会使旧回源在失效后正常提交）。 */
+    private Set<MarkerKey> candidateKeys(long tenantId) {
+        Set<MarkerKey> keys = new HashSet<>();
+        trackedCandidates.asMap().keySet().stream().filter(key -> key.tenantId() == tenantId).forEach(keys::add);
+        candidatesRegistry.keys().stream().filter(key -> key.tenantId() == tenantId).forEach(keys::add);
+        return keys;
     }
 
     /**
-     * 租户级安全清理。
-     * <p>
-     * 复评 P1 修复：先递增全局代际（作废全部在途 LoadToken），再 evictAll——
-     * 若先清缓存后递增，两步之间旧回源仍可通过代际校验并把旧快照写回，
-     * 且随后的代际递增不会清除该新写入条目（旧回源复活窗口）。
-     * </p>
+     * 候选层租户级清理：先递增该租户候选层代际（作废全部在途 token），再 evictAll——
+     * 若先清缓存后递增，两步之间旧回源仍可通过代际校验把旧快照写回，且随后的递增不会清掉这条新写入
+     * （旧回源复活窗口）。只动本租户的候选层：路由表层与其他租户不受影响。
      */
-    private long evictTenantWide(Long tenantId) {
-        invalidationMarker.clearAndBumpGlobalEpoch();
-        cacheService.evictAll(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT, tenantId);
-        String tenantPrefix = tenantId + ":";
-        trackedIdentifiers.asMap().keySet().removeIf(key -> key.startsWith(tenantPrefix));
-        log.debug("Evicted all gateway interface snapshots for tenant={}", tenantId);
-        return -1L;
+    private void evictCandidatesTenantWide(long tenantId) {
+        invalidationMarker.bumpEpoch(tenantId, AdmissionLayer.CANDIDATES);
+        cacheService.evictAll(GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES, tenantId);
+        trackedCandidates.asMap().keySet().removeIf(key -> key.tenantId() == tenantId);
+        log.debug("Evicted all gateway admission candidates for tenant={}", tenantId);
+    }
+
+    /** 租户级清理：两层各自先递增代际再清缓存（顺序理由同 {@link #evictCandidatesTenantWide}）。 */
+    private void evictTenantWide(long tenantId) {
+        for (AdmissionLayer layer : AdmissionLayer.values()) {
+            invalidationMarker.bumpEpoch(tenantId, layer);
+        }
+        cacheService.evictAll(GatewayCacheCatalog.INTERFACE_ADMISSION_ROUTES, tenantId);
+        cacheService.evictAll(GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES, tenantId);
+        trackedCandidates.asMap().keySet().removeIf(key -> key.tenantId() == tenantId);
+        log.debug("Evicted all gateway admission snapshots for tenant={}", tenantId);
     }
 
     /**
      * 订阅断线恢复时执行全量清空，防止 pub/sub 断线期间遗漏显式失效事件。
      * <p>
-     * 先递增全局代际（作废全部在途回源），再执行 catalog 级跨租户全量清空
-     * （evictAll(catalog)，不依赖跟踪索引枚举租户——索引与主缓存是独立
-     * Caffeine，容量压力下索引会先于主缓存淘汰，按索引推导租户会漏清）。
+     * 先递增全部租户两层的代际（作废全部在途回源），再执行 catalog 级跨租户全量清空
+     * （evictAll(catalog)，不依赖跟踪索引枚举租户——索引与主缓存是独立 Caffeine，容量压力下
+     * 索引会先于主缓存淘汰，按索引推导租户会漏清）。
      * </p>
      */
     public void clearAll() {
-        invalidationMarker.clearAndBumpGlobalEpoch();
-        cacheService.evictAll(GatewayCacheCatalog.INTERFACE_ADMISSION_SNAPSHOT);
-        trackedIdentifiers.invalidateAll();
+        invalidationMarker.clearAll();
+        cacheService.evictAll(GatewayCacheCatalog.INTERFACE_ADMISSION_ROUTES);
+        cacheService.evictAll(GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES);
+        trackedCandidates.invalidateAll();
     }
 
-    public Set<String> liveKeys() {
-        Set<String> keys = new HashSet<>();
-        keys.addAll(trackedIdentifiers.asMap().keySet());
-        keys.addAll(loadRegistry.keys());
+    /** 仍可能参与缓存命中门禁或在途校验的键（两层：已写入 + 在途）。 */
+    public Set<MarkerKey> liveKeys() {
+        Set<MarkerKey> keys = new HashSet<>();
+        keys.addAll(trackedCandidates.asMap().keySet());
+        keys.addAll(candidatesRegistry.keys());
+        keys.addAll(routesRegistry.keys());
         return keys;
     }
 

@@ -4,14 +4,16 @@ import cn.ac.fage.accessmesh.common.model.R;
 import cn.ac.fage.accessmesh.access.infrastructure.TenantContextHolder;
 import cn.ac.fage.accessmesh.perm.common.dto.req.AuthCheckReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.BatchAuthCheckReq;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionCandidatesReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionReq;
-import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionSnapshotReq;
+import cn.ac.fage.accessmesh.perm.common.dto.req.InterfaceAdmissionRoutesReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.QueryResourcesReq;
 import cn.ac.fage.accessmesh.perm.common.dto.req.QueryScopesReq;
 import cn.ac.fage.accessmesh.access.engine.dto.AuthCheckResp;
 import cn.ac.fage.accessmesh.access.engine.dto.BatchAuthCheckResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryResourcesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryScopesResp;
 import cn.ac.fage.accessmesh.access.engine.service.PermissionAdmissionAppService;
@@ -114,16 +116,28 @@ public class PermAuthController {
     }
 
     /**
-     * 操作准入快照（T-ACCESS-059，契约总册 §25.2）。
+     * 操作准入路由表快照（T-ACCESS-181，契约总册 §25.2）。
      * <p>
-     * M2M 端点（网关本地判定）：完整启用路由＋按主体归并的候选分支投影＋配置代次
-     * （构建期自一致校验）；schema 版本化，与旧 API:ACCESS 快照结构互不复用。
+     * M2M 端点（网关本地判定）：该服务完整启用路由与各自准入要求＋配置代次（构建期自一致校验），
+     * 与主体无关、同服务所有用户共享；schema 版本化。
      * </p>
      */
-    @PostMapping("/interface-admission-snapshot")
-    public R<InterfaceAdmissionSnapshotResp> interfaceAdmissionSnapshot(
-            @Valid @RequestBody InterfaceAdmissionSnapshotReq req) {
-        return R.ok(permissionAdmissionAppService.interfaceAdmissionSnapshot(TenantContextHolder.getTenantId(), req));
+    @PostMapping("/interface-admission-routes")
+    public R<InterfaceAdmissionRoutesResp> interfaceAdmissionRoutes(@Valid @RequestBody InterfaceAdmissionRoutesReq req) {
+        return R.ok(permissionAdmissionAppService.interfaceAdmissionRoutes(TenantContextHolder.getTenantId(), req));
+    }
+
+    /**
+     * 操作准入候选快照（T-ACCESS-181，契约总册 §25.2）。
+     * <p>
+     * M2M 端点（网关本地判定）：该主体在该服务命中的候选分支投影（按主体归并）＋部署级条件时区；
+     * schema 版本化，与路由表快照同版本。
+     * </p>
+     */
+    @PostMapping("/interface-admission-candidates")
+    public R<InterfaceAdmissionCandidatesResp> interfaceAdmissionCandidates(
+            @Valid @RequestBody InterfaceAdmissionCandidatesReq req) {
+        return R.ok(permissionAdmissionAppService.interfaceAdmissionCandidates(TenantContextHolder.getTenantId(), req));
     }
 
 }

@@ -93,7 +93,7 @@ export const createEmptyMappingForm = (): MappingFormData => ({
   requiredOperationCode: "",
   resourceEntityId: null,
   httpMethod: "POST",
-  pathPattern: "/api/",
+  pathPattern: "/api",
   matchOrder: 100,
   enabled: true,
   extra: ""

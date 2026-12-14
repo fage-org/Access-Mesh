@@ -4,8 +4,9 @@ import cn.ac.fage.accessmesh.common.model.R;
 import cn.ac.fage.accessmesh.perm.common.dto.req.*;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.AuthCheckResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.BatchAuthCheckResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionCandidatesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionResp;
-import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionSnapshotResp;
+import cn.ac.fage.accessmesh.perm.common.dto.resp.InterfaceAdmissionRoutesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryResourcesResp;
 import cn.ac.fage.accessmesh.perm.common.dto.resp.QueryScopesResp;
 import org.springframework.cloud.openfeign.FeignClient;
@@ -125,7 +126,7 @@ public interface PermissionFeignClient {
         @RequestHeader("X-Credential-Id") String credentialId,
         @RequestHeader("X-Credential-Secret") String credentialSecret);
 
-    // ========== 操作准入（T-ACCESS-059，M2M：per-service 凭证或平台内部密钥形态） ==========
+    // ========== 操作准入（T-ACCESS-059 / T-ACCESS-181，M2M：per-service 凭证或平台内部密钥形态） ==========
 
     /**
      * 在线操作准入判定（T-ACCESS-059，契约总册 §25.2）。
@@ -143,16 +144,29 @@ public interface PermissionFeignClient {
     R<InterfaceAdmissionResp> interfaceAdmission(@RequestBody InterfaceAdmissionReq req);
 
     /**
-     * 拉取操作准入快照（T-ACCESS-059，契约总册 §25.2）。
+     * 拉取操作准入路由表快照（T-ACCESS-181，契约总册 §25.2）。
      * <p>
-     * 版本化新协议（schemaVersion 隔离，不与旧 API:ACCESS 快照互用）：完整启用路由
-     * 与按主体归并的候选分支投影；全部服务统一操作准入（T-ACCESS-062 后无模式字段）。
+     * 两层快照之一，与主体无关：该服务完整启用路由与各自准入要求＋配置代次。
+     * 全部服务统一操作准入（T-ACCESS-062 后无模式字段）。
      * </p>
      *
-     * @param req 快照请求
-     * @return 操作准入快照（服务未登记/停用返回空路由快照——网关按无注册匹配拒绝；
+     * @param req 路由表请求
+     * @return 路由表快照（服务未登记/停用返回空路由表——按无注册匹配拒绝；
      *         启用映射引用损坏等配置故障按 20071 错误信封返回）
      */
-    @PostMapping("/api/access/auth/interface-admission-snapshot")
-    R<InterfaceAdmissionSnapshotResp> interfaceAdmissionSnapshot(@RequestBody InterfaceAdmissionSnapshotReq req);
+    @PostMapping("/api/access/auth/interface-admission-routes")
+    R<InterfaceAdmissionRoutesResp> interfaceAdmissionRoutes(@RequestBody InterfaceAdmissionRoutesReq req);
+
+    /**
+     * 拉取操作准入候选快照（T-ACCESS-181，契约总册 §25.2）。
+     * <p>
+     * 两层快照之一：该主体在该服务的候选分支投影（按「类型-操作＋条件身份＋候选类别」归并），
+     * 与路由表快照同协议版本；MAY_ENTER 仅表示存在候选资格，业务服务必须以实际目标做完整实例鉴权。
+     * </p>
+     *
+     * @param req 候选请求
+     * @return 候选快照（主体未知或服务未登记/停用返回空候选；配置故障按 20071 错误信封返回）
+     */
+    @PostMapping("/api/access/auth/interface-admission-candidates")
+    R<InterfaceAdmissionCandidatesResp> interfaceAdmissionCandidates(@RequestBody InterfaceAdmissionCandidatesReq req);
 }

@@ -38,9 +38,10 @@ class M2mCredentialEndpointsTest {
         assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/resource-entity/full-sync")).isTrue();
         assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/integration/permission-manifest/full-sync")).isTrue();
         assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/service-config/sync-v2")).isTrue();
-        // T-ACCESS-059：操作准入两端点（凭证调用；网关沿用内部密钥平台信任域形态）
+        // T-ACCESS-059 / T-ACCESS-181：操作准入三端点（凭证调用；网关沿用内部密钥平台信任域形态）
         assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/interface-admission")).isTrue();
-        assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/interface-admission-snapshot")).isTrue();
+        assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/interface-admission-routes")).isTrue();
+        assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/interface-admission-candidates")).isTrue();
         // method 大小写不敏感
         assertThat(M2mCredentialEndpoints.matches("post", "/api/access/resource-entity/sync")).isTrue();
     }
@@ -57,8 +58,11 @@ class M2mCredentialEndpointsTest {
         assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/service-credential/list")).isFalse();
         assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/check-interface")).isFalse();
         assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/interface-snapshot")).isFalse();
-        // 前缀相邻不命中（admission 非 admission-snapshot 的兄弟路径不存在通配）
+        // 已下线的合并快照端点与各端点的子路径不命中（无兄弟路径通配）
+        assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/interface-admission-snapshot")).isFalse();
         assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/interface-admission/extra")).isFalse();
+        assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/interface-admission-routes/extra")).isFalse();
+        assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/auth/interface-admission-candidates/extra")).isFalse();
         assertThat(M2mCredentialEndpoints.matches("POST", "/api/access/service-credential/list")).isFalse();
         // 方法不匹配
         assertThat(M2mCredentialEndpoints.matches("GET", "/api/access/resource-entity/sync")).isFalse();
@@ -70,7 +74,7 @@ class M2mCredentialEndpointsTest {
     @Test
     @DisplayName("清单保持精确端点边界")
     void shouldExposeImmutableBaseline() {
-        assertThat(M2mCredentialEndpoints.endpoints()).hasSize(16);
+        assertThat(M2mCredentialEndpoints.endpoints()).hasSize(17);
         assertThat(M2mCredentialEndpoints.endpoints())
             .extracting(M2mCredentialEndpoints.M2mEndpoint::path)
             .containsExactlyInAnyOrder(
@@ -79,7 +83,8 @@ class M2mCredentialEndpointsTest {
                 "/api/access/integration/permission-manifest/full-sync",
                 "/api/access/service-config/sync-v2",
                 "/api/access/auth/interface-admission",
-                "/api/access/auth/interface-admission-snapshot",
+                "/api/access/auth/interface-admission-routes",
+                "/api/access/auth/interface-admission-candidates",
                 "/api/access/auth/check",
                 "/api/access/auth/batch-check",
                 "/api/access/auth/query-resources",

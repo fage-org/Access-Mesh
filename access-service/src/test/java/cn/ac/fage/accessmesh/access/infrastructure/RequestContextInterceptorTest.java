@@ -235,6 +235,68 @@ class RequestContextInterceptorTest {
         assertThat(AccessRequestContext.getTenantId()).isNull();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "/api/access/auth/login/", "/api/access/auth/login;x=1", "/api/access/auth/%6Cogin"})
+    @DisplayName("公开路径的尾斜杠、矩阵参数与非保留字符编码写法 → 同样匿名放行（与网关白名单同结论）")
+    void shouldBindAnonymous_whenPublicAuthPathWrittenAsPathVariant(String path) throws Exception {
+        try (MockedStatic<StpUtil> mocked = mockStatic(StpUtil.class)) {
+            mocked.when(StpUtil::isLogin).thenReturn(false);
+            // 未按变体识别时才会落到会话分支：那一支对未登录请求回 401
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", path);
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+
+            boolean result = interceptor.preHandle(req, resp, new Object());
+
+            assertThat(result).as(path).isTrue();
+            assertThat(resp.getStatus()).isEqualTo(200);
+            assertThat(AccessRequestContext.getCallerType()).isEqualTo(CallerType.ANONYMOUS);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "/api/access/abstract-user/sync/", "/api/access/abstract-user/sync;x=1", "/api/access/abstract-user/%73ync"})
+    @DisplayName("同步端点的变体写法 + 纯内部密钥 → 403（不因写法不同被当成平台内部查询）")
+    void shouldRejectPlainInternalSecret_whenSyncEndpointWrittenAsPathVariant(String path) throws Exception {
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", path);
+        req.setAttribute(SecurityAttributes.ATTR_INTERNAL_AUTHENTICATED, true);
+        req.addHeader("X-Tenant-Id", "1");
+        var resp = new MockHttpServletResponse();
+
+        assertThat(interceptor.preHandle(req, resp, new Object())).as(path).isFalse();
+        assertThat(resp.getStatus()).as(path).isEqualTo(403);
+        assertThat(AccessRequestContext.get()).isNull();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "/api/access/platform-auth/login/", "/api/access/platform-auth/%6Cogin"})
+    @DisplayName("平台公开端点的变体写法 → 仍走平台认证域并匿名放行")
+    void shouldBindAnonymous_whenPlatformPublicEndpointWrittenAsPathVariant(String path) throws Exception {
+        try (MockedStatic<StpUtil> mocked = mockStatic(StpUtil.class)) {
+            mocked.when(StpUtil::isLogin).thenReturn(false);
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", path);
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+
+            boolean result = interceptor.preHandle(req, resp, new Object());
+
+            assertThat(result).as(path).isTrue();
+            assertThat(AccessRequestContext.getCallerType()).isEqualTo(CallerType.ANONYMOUS);
+        }
+    }
+
+    @Test
+    @DisplayName("路径无法规范化（含 .. 穿越段）→ 400，不进入任何认证分支")
+    void shouldReject_whenRequestPathCannotBeNormalized() throws Exception {
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/access/user/../page");
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+
+        assertThat(interceptor.preHandle(req, resp, new Object())).isFalse();
+        assertThat(resp.getStatus()).isEqualTo(400);
+        assertThat(AccessRequestContext.get()).isNull();
+    }
+
     @Test
     @DisplayName("公开路径 /actuator/** → 匿名放行（G4 修复：不再强制 X-Tenant-Id）")
     void shouldBindAnonymous_whenActuatorPath() throws Exception {

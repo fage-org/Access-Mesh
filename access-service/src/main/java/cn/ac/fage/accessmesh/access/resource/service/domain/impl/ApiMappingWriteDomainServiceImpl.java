@@ -15,6 +15,7 @@ import cn.ac.fage.accessmesh.access.type.service.domain.TypeDefinitionDomainServ
 import cn.ac.fage.accessmesh.access.type.entity.OperationPermission;
 import cn.ac.fage.accessmesh.access.type.entity.TypeDefinition;
 import cn.ac.fage.accessmesh.common.exception.BizException;
+import cn.ac.fage.accessmesh.perm.common.admission.AdmissionRouteTable;
 import com.mybatisflex.core.util.UpdateEntity;
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -83,6 +84,13 @@ public class ApiMappingWriteDomainServiceImpl implements ApiMappingWriteDomainSe
             row.setHttpMethod(row.getHttpMethod().toUpperCase(java.util.Locale.ROOT));
             if (!Objects.equals(row.getTenantId(), tenantId) || !Objects.equals(row.getServiceCode(), serviceCode)) {
                 throw invalid("映射租户或服务不匹配");
+            }
+            // T-ACCESS-181：准入路由的路径模式只有「规范化精确路径」与「规范化前缀 + /**」两种形态
+            //（不含 * ? {} 等通配与路径变量，非保留字符以外的字符写成大写百分号转义），网关本地判定与
+            // 在线判定按同一份编译结果匹配；其他写法在保存入口拒绝，不留到路由表构建时才整服务失败
+            if (!AdmissionRouteTable.supports(row.getPathPattern())) {
+                throw invalid("映射路径模式必须是规范化的精确路径，或规范化前缀加 /** 结尾: "
+                    + row.getPathPattern());
             }
             ResourceEntity api = resourceById.get(row.getResourceEntityId());
             if (api == null || typeValues.get("API") == null || !Objects.equals(api.getResourceType(), typeValues.get("API"))) {

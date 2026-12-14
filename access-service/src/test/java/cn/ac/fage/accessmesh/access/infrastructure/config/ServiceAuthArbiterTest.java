@@ -185,4 +185,60 @@ class ServiceAuthArbiterTest {
         assertThat(result).isFalse();
         assertThat(resp.getStatus()).isEqualTo(403);
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "/api/access/resource-entity/sync/", "/api/access/resource-entity/sync;x=1", "/api/access/resource-entity/%73ync"})
+    @DisplayName("M2M 端点的尾斜杠、矩阵参数与非保留字符编码写法 → 同样在白名单内（与网关放行链同结论）")
+    void shouldBindPrincipal_whenM2mPathWrittenAsPathVariant(String path) throws Exception {
+        MockHttpServletRequest req = request("POST", path);
+        req.addHeader("X-Credential-Id", "sc-abc");
+        req.addHeader("X-Credential-Secret", "sk-xyz");
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        when(domainService.verify("sc-abc", "sk-xyz"))
+            .thenReturn(ServiceCredentialDomainService.VerifyResult.success(
+                new ServicePrincipal(1L, "example-service", "sc-abc")));
+
+        boolean result = arbiter.preHandle(req, resp, new Object());
+
+        assertThat(result).as(path).isTrue();
+        assertThat(req.getAttribute(SecurityAttributes.ATTR_SERVICE_PRINCIPAL)).as(path).isNotNull();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "/api/access/service-credential/list/", "/api/access/service-credential/list;x=1",
+        // 编码的斜杠是段内数据：不会把它拼成清单里的端点
+        "/api/access/service-credential%2Flist", "/api/access/resource-entity%2Fsync"})
+    @DisplayName("清单外端点的各种写法 → 403（规范化不会把清单外路径变成清单内路径）")
+    void shouldReject_whenNonM2mPathWrittenAsPathVariant(String path) throws Exception {
+        MockHttpServletRequest req = request("POST", path);
+        req.addHeader("X-Credential-Id", "sc-abc");
+        req.addHeader("X-Credential-Secret", "sk-xyz");
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        when(domainService.verify("sc-abc", "sk-xyz"))
+            .thenReturn(ServiceCredentialDomainService.VerifyResult.success(
+                new ServicePrincipal(1L, "example-service", "sc-abc")));
+
+        boolean result = arbiter.preHandle(req, resp, new Object());
+
+        assertThat(result).as(path).isFalse();
+        assertThat(resp.getStatus()).as(path).isEqualTo(403);
+        assertThat(req.getAttribute(SecurityAttributes.ATTR_SERVICE_PRINCIPAL)).as(path).isNull();
+    }
+
+    @Test
+    @DisplayName("路径无法规范化 → 403（不进入凭证校验）")
+    void shouldReject_whenRequestPathCannotBeNormalized() throws Exception {
+        MockHttpServletRequest req = request("POST", "/api/access/resource-entity/../sync");
+        req.addHeader("X-Credential-Id", "sc-abc");
+        req.addHeader("X-Credential-Secret", "sk-xyz");
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+
+        boolean result = arbiter.preHandle(req, resp, new Object());
+
+        assertThat(result).isFalse();
+        assertThat(resp.getStatus()).isEqualTo(403);
+        org.mockito.Mockito.verifyNoInteractions(domainService);
+    }
 }
