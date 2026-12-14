@@ -3,7 +3,7 @@ doc_type: design
 title: 微服务架构设计
 status: adopted
 domain: common
-last_reviewed: 2026-12-13（T-ACCESS-180：§4.2 演示模块表、§4.4 Starter 行与 §4.5.1 GatewaySignatureFilter 组件行的身份签名校验改为内部身份凭证公钥验签口径）；此前 2026-12-11（T-ACCESS-177：§3.3.2 组织模型字段表去掉已随 T-ACCESS-170 删除的 path 列，org_type 行对齐权威 DDL 的两值约束，parent_id 行的根节点表述对齐列注释；§3.4 跨面写编排范围去掉菜单资源投影；§6 Q1 决策行改为菜单不做资源投影）；此前 2026-12-06（T-ACCESS-165：字典/通知/文件/定时任务四模块与文件存储、任务调度基础设施行随非 IAM 平台杂项剥离移除）；此前 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平台审计与本地留痕）；此前 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
+last_reviewed: 2026-12-13（T-ACCESS-181：§1.4 服务间交互矩阵、§2.3 鉴权流程图与 §2.4 缓存策略表的准入快照改为两层——服务路由表按服务共享、用户准入候选按主体缓存，端点 interface-admission-routes / interface-admission-candidates）；此前 2026-12-13（T-ACCESS-180：§4.2 演示模块表、§4.4 Starter 行与 §4.5.1 GatewaySignatureFilter 组件行的身份签名校验改为内部身份凭证公钥验签口径）；此前 2026-12-11（T-ACCESS-177：§3.3.2 组织模型字段表去掉已随 T-ACCESS-170 删除的 path 列，org_type 行对齐权威 DDL 的两值约束，parent_id 行的根节点表述对齐列注释；§3.4 跨面写编排范围去掉菜单资源投影；§6 Q1 决策行改为菜单不做资源投影）；此前 2026-12-06（T-ACCESS-165：字典/通知/文件/定时任务四模块与文件存储、任务调度基础设施行随非 IAM 平台杂项剥离移除）；此前 2026-12-05（T-ACCESS-164：管理面模块表审计行改为平台审计与本地留痕）；此前 2026-11-24（T-ACCESS-156：§4.1 订正 example 无独立业务前端，§1.1 与 §4.3 的内存报表路由族改为过渡定位并链接迁出条件）；此前 2026-11-23（T-PERM-122：§4.5.1 `PermissionFeignClient` 行改为不声明管理面方法，清除存量声明移除说明；§4.2 演示模块表档位按交付事实刷新，报表范围权限、权限条件、权限查询与数据权限改为当前可用；T-PERM-116：§4.4 与 §4.5.1 的 SDK 组件口径对齐凭证通道客户端定位，显式凭证头重载表述补资源同步）；此前 2026-11-09（T-ACCESS-153：§2.2 模块表与鉴权流程图旧「OR 合并+三态判定/allowedApis」快照模型订正为完整路由匹配/唯一要求/四态终态；§7 无外键句补 resource_association 复合外键例外）；此前 2026-10-20
 ---
 
 # 微服务架构设计
@@ -83,7 +83,7 @@ last_reviewed: 2026-12-13（T-ACCESS-180：§4.2 演示模块表、§4.4 Starter
 | 调用方          | 被调方        | 协议           | 场景                                                                                         |
 | --------------- | ------------- | -------------- | -------------------------------------------------------------------------------------------- |
 | gateway         | access-service | HTTP (转发)    | `/api/access/**` 单路由（外部路径=服务路径，无 StripPrefix；登录/管理/权限接口统一转发） |
-| gateway         | access-service | HTTP (负载均衡 WebClient) | 操作准入鉴权（T-ACCESS-059）：`POST /api/access/auth/interface-admission-snapshot` 拉取准入快照本地四态判定；无通过分支回退 `interface-admission` 在线判定 |
+| gateway         | access-service | HTTP (负载均衡 WebClient) | 操作准入鉴权（T-ACCESS-059；T-ACCESS-181 两层快照）：`POST /api/access/auth/interface-admission-routes` 拉取服务路由表、`POST /api/access/auth/interface-admission-candidates` 拉取用户准入候选，本地四态判定；无通过分支回退 `interface-admission` 在线判定 |
 | gateway         | example-service | HTTP (转发)   | 演示服务接口转发                                                                             |
 | 管理员/运维（经 Gateway） | access-service | HTTP（管理面，运维期） | 接口资源注册：管理员经 `POST /api/access/service-config/sync-v2`（FULL 接口声明，每条接口必填业务操作要求）一步创建 API 资源与映射（T-API-001 E2E 钉死；原 resource-entity/sync 直连通道已随 T-PERM-052 类型级所有权退役——API 类型种子声明 SYNC+access-service（T-PERM-069），外部同步入口来源不匹配一律拒绝、资源管理面手工 CRUD 20055，本通道与 bootstrap 固定图即 API 资源唯一事实入口；旧 service-config/sync 已随 T-ACCESS-062 删除）。example-service 运行期对 access-service 的调用仅业务最终检查（T-ACCESS-061：§8.6 两层判定第二层，经 perm-client SDK 服务凭证通道调 auth/check 族端点；接口级准入仍由 Gateway 承担） |
 
@@ -148,14 +148,15 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
     │
     ├─ 提取 X-Tenant-Id、主体标识、serviceCode
     │
-    ├─ 查本地快照缓存（tenantId + subjectTypeCode + userId + serviceCode）
-    │   ├─ 命中 → 本地四态判定（完整路由匹配 → 唯一要求 → 候选分支 OR）
+    ├─ 查本地两层准入快照缓存（路由表 tenantId + serviceCode；候选 tenantId + subjectTypeCode + userId + serviceCode）
+    │   ├─ 两层都命中 → 本地四态判定（规范化路径 → 完整路由匹配 → 唯一要求 → 候选分支 OR）
     │   │        ├─ 无条件主授权候选 → 放行（MAY_ENTER，业务侧仍做最终检查）
     │   │        ├─ 条件候选且规则已内联 → 本地评估，通过则放行
     │   │        ├─ 条件不可评估/CONTEXT_DEFERRED → 标记 FALLBACK，回源在线准入
     │   │        └─ 未注册路由 → DENY；命中多条不同要求 → CONFIG_FAULT（503）
-    │   └─ 未命中 → 在 5 秒全链路硬截止内回源拉取快照
-    │              POST /api/access/auth/interface-admission-snapshot（access-service，T-ACCESS-059）
+    │   └─ 任一层未命中 → 在 5 秒全链路硬截止内并行回源缺失的层
+    │              POST /api/access/auth/interface-admission-routes（服务路由表）
+    │              POST /api/access/auth/interface-admission-candidates（用户准入候选）（access-service，T-ACCESS-181）
     │
     ├─ FALLBACK：POST /api/access/auth/interface-admission（access-service 在线准入判定）
     │
@@ -168,7 +169,8 @@ T-ACCESS-135 已核对冻结源码、JAR/镜像/前端静态文件与部署配�
 
 | 层级 | 存储 | Key 模式 | TTL | 失效方式 |
 | ---- | -------- | -------------------------------------- | --- | -------------------- |
-| 准入快照 L1 | Caffeine（统一 CacheService，L1_ONLY，catalog `gw:interface-admission-snapshot`） | `{tenantId}:gw:interface-admission-snapshot:{subjectTypeCode,userId,serviceCode}` | ≤15s | Redis pub/sub `perm:invalidate` 主动失效 + TTL 兜底（T-ACCESS-059；T-ACCESS-060 边界推导收口：最坏陈旧＝事实族 L2≤10s＋构建耗时≤5s（回源截止约束）＋快照有效期 15s＝30s 压线达标，方程入两侧启动校验；条件变更经「授权类型→所需操作→映射服务」超集反查广播） |
+| 准入路由表 L1 | Caffeine（统一 CacheService，L1_ONLY，catalog `gw:interface-admission-routes`） | `{tenantId}:gw:interface-admission-routes:{serviceCode}` | ≤15s | Redis pub/sub `perm:invalidate` 主动失效（服务配置/接口映射变更的 `serviceCodes` 广播逐服务清理，并联动清理该服务下全部用户的候选）+ TTL 兜底（T-ACCESS-181；边界推导同候选层） |
+| 准入候选 L1 | Caffeine（统一 CacheService，L1_ONLY，catalog `gw:interface-admission-candidates`） | `{tenantId}:gw:interface-admission-candidates:{subjectTypeCode,userId,serviceCode}` | ≤15s | Redis pub/sub `perm:invalidate` 主动失效 + TTL 兜底（T-ACCESS-059；T-ACCESS-060 边界推导收口：最坏陈旧＝事实族 L2≤10s＋构建耗时≤5s（回源截止约束）＋快照有效期 15s＝30s 压线达标，方程入两侧启动校验；条件变更经「授权类型→所需操作→映射服务」超集反查广播） |
 | L2 | 无 | — | — | 快照缓存不落 L2；Sa-Token 会话与失效订阅仍使用 Redis |
 
 > 一次授权请求触发的整个快照加载流程共享不超过 5 秒的墙钟硬截止，超时不写缓存并固定 fail-closed。串行授权安全预算 ≤30s = access-service 授权 L2（≤10s）+ 回源全链路截止（≤5s）+ Gateway 快照 L1（≤15s），详见 [`access-service-architecture.md`](access-service-architecture.md) §7.2。

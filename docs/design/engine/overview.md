@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 概念模型
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-11   # 2026-12-11 T-ACCESS-177：核心对象表 Domain 行与 domainCode 条目改 biz_domain_resource_type 结构化分类口径（原 domain_config 与 DOMAIN_ONLY 已随 T-ACCESS-169 淘汰），Resource 行与建模指引去掉「菜单建模为 resource_entity」的口径（T-ACCESS-170）；此前 2026-12-09   # 2026-12-09 T-ACCESS-173：鉴权与查询入口、分层架构、角色模型与缓存节改共享内核＋三执行器口径；此前 2026-12-08   # 2026-12-08 T-ACCESS-172：Grant 存储行按操作 ID 表达；资源依赖节 source_operation_id/required_operation_ids 口径；此前 2026-12-07   # 2026-12-07 T-ACCESS-170：GROUP_ROLE 类型整体退役、PERSONAL 手工创建冻结；此前 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更日志节同步；此前 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
+last_reviewed: 2026-12-13   # 2026-12-13 T-ACCESS-181：范围权限、鉴权与查询入口、缓存与一致性三节的准入快照改两层口径（路由表按服务共享、候选按主体缓存，端点 interface-admission-routes / interface-admission-candidates）；此前 2026-12-11   # 2026-12-11 T-ACCESS-177：核心对象表 Domain 行与 domainCode 条目改 biz_domain_resource_type 结构化分类口径（原 domain_config 与 DOMAIN_ONLY 已随 T-ACCESS-169 淘汰），Resource 行与建模指引去掉「菜单建模为 resource_entity」的口径（T-ACCESS-170）；此前 2026-12-09   # 2026-12-09 T-ACCESS-173：鉴权与查询入口、分层架构、角色模型与缓存节改共享内核＋三执行器口径；此前 2026-12-08   # 2026-12-08 T-ACCESS-172：Grant 存储行按操作 ID 表达；资源依赖节 source_operation_id/required_operation_ids 口径；此前 2026-12-07   # 2026-12-07 T-ACCESS-170：GROUP_ROLE 类型整体退役、PERSONAL 手工创建冻结；此前 2026-12-05   # 2026-12-05 T-ACCESS-164：审计聚合行与变更日志节同步；此前 2026-09-10 T-PERM-059 收口：运行时接口列表与「权限排查与变更日志」节（改「变更日志与审计」）更新删除口径；此前 2026-09-09   # 2026-09-09 T-PERM-057 统一引擎落地：鉴权与查询入口节改 targetMode 三态工厂表 + 两语义拆分注记；此前 2026-08-28 复杂查询工厂表收敛（forResourceQuery/forResourceCheck 删除、补 forValidateByEntityId）；此前：2026-08-27 缓存 TTL 口径修正（Gateway L1 ≤15s、30s=10+5+15 总预算）
 ---
 
 # Permission Center 概念模型
@@ -106,7 +106,7 @@ effectiveScopes = DIRECT 直接范围权限 ∪ DEPENDENT 子权限范围权限
 - `DIRECT`：`depend_on IS NULL` 的独立范围资源授权，例如 A 部门主管拥有 `dept:A + DATA_READ`。
 - `DEPENDENT`：`depend_on` 指向当前主权限的子权限，只在该主资源上下文内生效，例如用户只在销售报表下额外拥有 `dept:B + DATA_READ`。
 - `scope_all=true`：内部存储的一等权限维度，不展开为 N 个具体资源条目；对外协议统一映射为 `scopeMode=ALL`。例如 `DATA_EDIT + DEPT + scopeMode=ALL` 表示可编辑全部部门范围。
-  - API 类型不参与范围/授权语义：`API:ACCESS` 授权与旧接口快照装配器已随 T-ACCESS-062 整体退役，网关准入快照由 `InterfaceAdmissionSnapshotAssembler` 按启用路由解析唯一业务操作要求并投影候选分支，不做 `scope_all` 展开。
+  - API 类型不参与范围/授权语义：`API:ACCESS` 授权与旧接口快照装配器已随 T-ACCESS-062 整体退役，网关准入快照（路由表与候选两层）由 `InterfaceAdmissionSnapshotAssembler` 按启用路由解析唯一业务操作要求并投影候选分支，不做 `scope_all` 展开。
   - `PermViewAssembler`：按 `resourceType` 分组输出全量范围视图项，对外使用 `scopeMode=ALL`。
   - 空范围结果不代表全量，必须通过 `scopeMode=ALL` 显式表达。
 
@@ -152,7 +152,7 @@ Set<Long> deniedEntityIds = queryGate.getDeniedEntityIds(tenantId, subjectId,
 
 - `auth/check`：判断单个资源操作是否允许。
 - `auth/batch-check`：批量判断多个资源操作。
-- `auth/interface-admission` / `auth/interface-admission-snapshot`：网关操作准入在线判定与快照（契约总册 §25；旧 check-interface/interface-snapshot 已随 T-ACCESS-062 退役）。
+- `auth/interface-admission` / `auth/interface-admission-routes` / `auth/interface-admission-candidates`：网关操作准入在线判定与两层快照（路由表按服务共享、候选按主体缓存；契约总册 §25；旧 check-interface/interface-snapshot 已随 T-ACCESS-062 退役，合并快照 interface-admission-snapshot 已随 T-ACCESS-181 由两层取代）。
 - `auth/query-resources`：查询用户能操作哪些独立资源。
 - `auth/query-scopes`：查询用户在某个主资源上下文内能操作哪些范围资源。
 - 管理端解释/排查端点族（原 `permission-view/*`）：已删除（T-PERM-059，2026-09-10 删除重设计定案），新形态另立任务；登录权限串 `effective-permission-codes` 为该控制器唯一存续端点。
@@ -168,7 +168,7 @@ Set<Long> deniedEntityIds = queryGate.getDeniedEntityIds(tenantId, subjectId,
 
 - 权限运行时计算应复用统一引擎的角色解析、条件评估、冲突处理、租户过滤和缓存逻辑（`QueryGate` 与三个执行器；查询侧缓存读取全部经共享内核，T-ACCESS-173）。
 - **缓存失效采用 Redis pub/sub 主动广播 + TTL 兜底**（2026-06-27 T-PERM-007 核对）：写操作通过 `@PermissionChange` 绑定 `PermissionChangeContext`，业务侧只调用 `markRoles/markUsers/markConditions/markRoleSnapshots/markServiceCodes` 登记影响范围；事务提交后由 `PermissionChangeAspect` 统一 evict `EFFECTIVE_ROLES` / `ROLE_PERM_SNAPSHOT` / `CONDITION_RULES` 并通过 `StringRedisTemplate.convertAndSend("perm:invalidate", PermInvalidateEvent JSON)` 广播。Gateway 订阅后 evict 本地接口快照；广播丢失由快照自身 TTL（≤15s，串行授权安全总预算 30s）兜底。**已删除 `permission_version` 机制**（原“递增 version 驱动失效”的设计已废弃，Gateway 不读 version）。
-- Gateway 本地 L1 缓存（Caffeine，TTL ≤15s，catalog `gw:interface-admission-snapshot`（T-ACCESS-059 操作准入快照）；30 秒是串行授权安全总预算 = 授权 L2 ≤10s + 回源全链路截止 ≤5s + 快照 L1 ≤15s，见 access-service-architecture §7.2），L2 缓存由权限中心内部维护（Redis，通过 `CacheService` + `AccessCacheCatalog` 统一管理）。权限中心侧不再缓存 `INTERFACE_SNAPSHOT(L2)`，接口快照每次实时调 engine 构建，依赖 `ROLE_PERM_SNAPSHOT` 兜住角色权限记录读路径。
+- Gateway 本地 L1 缓存（Caffeine，TTL ≤15s，catalog `gw:interface-admission-routes`（服务路由表，按服务共享）与 `gw:interface-admission-candidates`（用户准入候选），T-ACCESS-059 / T-ACCESS-181；30 秒是串行授权安全总预算 = 授权 L2 ≤10s + 回源全链路截止 ≤5s + 快照 L1 ≤15s，见 access-service-architecture §7.2），L2 缓存由权限中心内部维护（Redis，通过 `CacheService` + `AccessCacheCatalog` 统一管理）。权限中心侧不再缓存 `INTERFACE_SNAPSHOT(L2)`，接口快照每次实时调 engine 构建，依赖 `ROLE_PERM_SNAPSHOT` 兜住角色权限记录读路径。
 - 缓存失效在事务提交后由 `PermissionChangeAspect.afterCommit` 执行；业务侧（AppService / DomainService 方法体）禁止手写 `TransactionSynchronizationManager`。
 - 网关操作准入（`interface-admission` 族）：按服务启用路由的准入要求从业务授权中寻找候选（存在候选即 MAY_ENTER、恒要求业务最终检查）；API 类型不单独授权（T-ACCESS-062），旧 `API.ACCESS` 判定已退役。
 

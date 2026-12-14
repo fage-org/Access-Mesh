@@ -4,7 +4,7 @@ title: access-service 目标架构与归并约束
 status: adopted
 domain: cross-service
 supersedes: docs/archive/2026-08-15/admin-permission-sync.md
-last_reviewed: 2026-12-13（T-ACCESS-180：§6.1 拦截器表与配置段的身份头验签改为只持 Gateway 公钥的内部身份凭证验签，补验签配置键与匿名公开路径判定仍按原始 URI 的边界；有效期上限改为协议常量）；此前 2026-12-11（T-ACCESS-178：投影软删级联统一入口的目标侧回收改经共享方法 `recycleResourceFootprint`）；此前 2026-12-11（T-ACCESS-177：§4.3 类型所有权声明改 managed_mode/sync_source_service 结构化列口径，§13.4 业务域分类条目改 biz_domain_resource_type 口径）；此前 2026-12-10（T-ACCESS-175：投影软删级联与同步解绑清理去内联条件回收，CONDITION 实例投影口径去 source=MANAGED 限定）；此前 2026-12-09（T-ACCESS-173：§3 引擎包说明与依赖边界、§7 查询观测摘要落点改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§13.3 bit 终值表标注为历史记录、覆盖关系改蕴含边口径；§14.4/§14.5 固定图与授权页门禁改「经蕴含边覆盖」）；此前 2026-12-08（T-ACCESS-171：同步通道删除外部主体与外部角色接入统一投影清理，调用方与取锁位置登记，同步入口失效登记口径订正）；此前 2026-12-07（T-ACCESS-170：外部主体删除接入统一投影清理与调用方取锁要求；菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
+last_reviewed: 2026-12-14（T-ACCESS-181：§6.1 拦截器与过滤器的按路径放行判定改用共享 normalizedPath，去掉「匿名公开路径仍按原始 URI」的边界说明；§7.2 Gateway 缓存条目改两层目录与两层协同失效；「查询规模与时间观测」的准入快照边界注明两层各自计量、路由条数上限在两层构建里都检查）；此前 2026-12-13（T-ACCESS-180：§6.1 拦截器表与配置段的身份头验签改为只持 Gateway 公钥的内部身份凭证验签，补验签配置键与匿名公开路径判定仍按原始 URI 的边界；有效期上限改为协议常量）；此前 2026-12-11（T-ACCESS-178：投影软删级联统一入口的目标侧回收改经共享方法 `recycleResourceFootprint`）；此前 2026-12-11（T-ACCESS-177：§4.3 类型所有权声明改 managed_mode/sync_source_service 结构化列口径，§13.4 业务域分类条目改 biz_domain_resource_type 口径）；此前 2026-12-10（T-ACCESS-175：投影软删级联与同步解绑清理去内联条件回收，CONDITION 实例投影口径去 source=MANAGED 限定）；此前 2026-12-09（T-ACCESS-173：§3 引擎包说明与依赖边界、§7 查询观测摘要落点改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§13.3 bit 终值表标注为历史记录、覆盖关系改蕴含边口径；§14.4/§14.5 固定图与授权页门禁改「经蕴含边覆盖」）；此前 2026-12-08（T-ACCESS-171：同步通道删除外部主体与外部角色接入统一投影清理，调用方与取锁位置登记，同步入口失效登记口径订正）；此前 2026-12-07（T-ACCESS-170：外部主体删除接入统一投影清理与调用方取锁要求；菜单去资源投影、统一投影级联清理、停用/删除用户吊销会话、role_type 去 GROUP_ROLE）；此前 2026-12-06（T-ACCESS-167：原生会话核对凭据代次，门禁不再绑定 Redis 进程，巡检只修不一致）；此前 2026-12-06（T-ACCESS-165：任务设施、文件存储与字典/公告/定时任务相关章节随非 IAM 平台杂项剥离改写）；此前 2026-12-06（T-ACCESS-164 评审订正：任务对账描述随定义同步步骤移除改写）；此前 2026-12-05
 ---
 
 # access-service 目标架构与归并约束
@@ -241,7 +241,7 @@ OAuth2 资源服务器与开放路径清单（T-ACCESS-013 落地，2026-08-22 �
 
 OAuth2 客户端令牌继续使用各客户端注册配置的有效期，不套用租户用户会话的 2 小时/30 分钟口径。`perm-sdk`、外部 `sync/full-sync` 和注册业务服务调用属于服务身份认证，不复用租户用户 Sa-Token 会话，继续按权限 API 契约使用签名或内部服务凭证建立 `callerType=SERVICE` 的可信上下文。
 
-会话参数与 Gateway 的共有配置由 `SaTokenConfigParityTest` 对解析后有效值检查；access-service 的 `is-read-header` 保持 Sa-Token 默认 true，Gateway 显式 true，另有专用断言。JWT 密钥仅在 access-service 声明；网关内部身份凭证的验签公钥清单（`perm.signature.public-keys`，环境变量 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`，`kid=<公钥>` 逗号分隔）与 example-service 等 Starter 接入方配同一份，本服务标识 `perm.signature.target-service=access-service`；可接受的有效期上限是协议常量 300 秒（`GatewayIdentityCredential.MAX_TIME_TO_LIVE_SECONDS`），与 Starter 接入方同值、不提供配置；公钥清单或本服务标识缺失时启动失败。验签对请求路径做规范化后比对；匿名公开路径判定（`RequestContextInterceptor.isPublicPath`）仍按原始请求 URI，二者口径未统一——经 Gateway 放行的编码变体在这里回 401（fail-closed；改用共享 `normalizedPath` 归 [T-ACCESS-181](../tasks/T-ACCESS-181.md)）。
+会话参数与 Gateway 的共有配置由 `SaTokenConfigParityTest` 对解析后有效值检查；access-service 的 `is-read-header` 保持 Sa-Token 默认 true，Gateway 显式 true，另有专用断言。JWT 密钥仅在 access-service 声明；网关内部身份凭证的验签公钥清单（`perm.signature.public-keys`，环境变量 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`，`kid=<公钥>` 逗号分隔）与 example-service 等 Starter 接入方配同一份，本服务标识 `perm.signature.target-service=access-service`；可接受的有效期上限是协议常量 300 秒（`GatewayIdentityCredential.MAX_TIME_TO_LIVE_SECONDS`），与 Starter 接入方同值、不提供配置；公钥清单或本服务标识缺失时启动失败。验签与按路径放行的判定用同一份规范化结果：匿名公开路径判定（`RequestContextInterceptor.isPublicPath`）、`RequestContextInterceptor` 内的平台端点与 M2M 判定、仲裁器的凭证白名单（`ServiceAuthArbiter`）、`BrowserSessionFilter` 的入口分类都对共享 `normalizedPath` 的结果匹配（T-ACCESS-181）——经 Gateway 放行的尾斜杠、重复斜杠与非保留字符编码变体在这里结论相同。
 
 ### 6.2 安全策略矩阵
 
@@ -293,7 +293,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 - **快照链路 6 目录**（`perm:effective-roles`、`perm:role-perm-snapshot`、`perm:type-value`、`perm:type-code`、`perm:condition-rules`、`perm:role-mutex-rule`）L2_ONLY + 10s（设计定案①）；操作定义不进缓存（`OPERATION_PERMISSIONS_BY_TYPE` 已随 T-PERM-113 退役，判定面每请求新鲜库读）；`ORG_VISIBILITY` 保持 L2_ONLY 60s。`PermCacheBoundaryValidator` 启动强制有效 L2 TTL≤10s（含 YAML 覆盖）。
 - **剩余 TTL 回填**：`CacheService.beginRead` 令牌记录单调时钟起点（DB 读取前），`put(token,...)` 只写「读取起点 + catalog 有效 TTL」剩余 TTL、≤0 不写、批量/重试不重置；`put(..., Duration)` 单次有效 TTL 强制 cap catalog TTL。
 - **缓存模式收敛**（T-ACCESS-166）：access-service 全册目录一律 L2_ONLY，无本地副本（原 L1_L2 的 `DICT_TYPES` 已随 T-ACCESS-165 删除）。原「普通 L1 跨实例失效广播」（RTopic `accessmesh:cache:l1-invalidate`）随 L1_L2 复合存储一并删除，跨实例一致只靠共享 L2；`access-service` 到 gateway 的权限变更发布/订阅通道不在其列，保持不变。
-- **Gateway**：快照缓存迁统一 CacheService（L1_ONLY `gw:interface-admission-snapshot` 15s/50000——T-ACCESS-059 操作准入快照，schema 与旧目录隔离；`accessmesh.cache.catalogs` 运维覆盖）；失效粒度用户级精确（跟踪索引 + 在途回源注册表候选；索引缺失由快照 TTL 兜底）+ 租户级兜底（设计定案③）；失效先递增代际再清缓存（防旧回源复活窗口）；固定 fail-closed（fail-mode/open/stale-allow 删除）；`snapshot-load-deadline` 5s 全链路墙钟硬截止（重试共享截止、超时不写缓存 503）；`GatewayCacheBoundaryValidator` 启动强制 L1≤15s、截止≤5s。
+- **Gateway**：准入快照缓存为两层目录（统一 CacheService，L1_ONLY，`accessmesh.cache.catalogs` 运维覆盖）——服务路由表 `gw:interface-admission-routes` 15s/4096（按 `(tenantId, serviceCode)` 共享一份）与用户准入候选 `gw:interface-admission-candidates` 15s/50000（T-ACCESS-059 / T-ACCESS-181；schema 与旧目录隔离）。失效粒度按两层协同：仅 `userIds` 只动候选（跟踪索引 + 在途回源登记枚举，索引缺失由快照 TTL 兜底）；仅 `serviceCodes` 清该服务路由表并联动清该服务下全部用户的候选；含 `roleIds` 或 `tenantWide` 时候选按租户清（设计定案③），路由表只在服务级与租户级失效时清理。失效先递增代际再清缓存（防旧回源复活窗口；代际标记按租户 × 层分片）；固定 fail-closed（fail-mode/open/stale-allow 删除）；`snapshot-load-deadline` 5s 全链路墙钟硬截止（两层并行回源与重试共享截止、超时不写缓存 503）；`GatewayCacheBoundaryValidator` 启动强制两层 L1≤15s、截止≤5s。
 
 <a id="operation-catalog-consistency"></a>
 ### 普通操作目录统一（已实施）
@@ -317,7 +317,7 @@ T-ACCESS-004 落地实现（2026-08-14，`SecurityMatrixIT` 固化）：
 | maxAuditEvidence（10000） | 只观测证据数量；证据为进程内 WARN 日志，无提交队列与饱和丢弃（T-ACCESS-164） |
 | deadline（5s） | 只观测引擎耗时，不再抛执行时间预算异常；Gateway 自身回源截止不变 |
 | maxContextDepth / maxContextNodes / maxContextCharacters | 保留输入边界（32 / 10000 / 262144），继续硬拒绝 |
-| maxSnapshotRoutes / maxSnapshotBytes | 保留准入快照边界（10000 / 245760 字节），继续硬拒绝 |
+| maxSnapshotRoutes / maxSnapshotBytes | 保留准入快照边界（路由表 10000 条，两层构建都按服务启用路由条数检查；载荷 245760 字节，两层各自计量），继续硬拒绝 |
 
 **配置形态（2026-11-02 拍板）**：退役字段复用 `accessmesh.query.limits` 原键名与原默认值，语义由硬拒绝阈值改为 WARN 观测线（0=该项不告警）；保留字段语义不变。本仓 yml 无显式配置实例，Nacos 既有覆盖键零迁移、语义随版本说明更新。
 

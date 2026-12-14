@@ -6,7 +6,7 @@ domain: common
 design_refs:
   - docs/design/architecture.md
   - docs/design/access-service-api-contract.md
-last_reviewed: 2026-12-13（T-ACCESS-180：§2.1 服务侧防直调与 §2.3 Starter 验签配置改为公钥清单 + 本服务标识（有效期上限是协议常量）；§2.1 路由不得改写路径的硬约束，客户端 IP 只约束经网关的重放）；此前 2026-12-10（T-ACCESS-175：§5.1 条件改 CEL 表达式口径——变量、`cidrMatch` 与只开放的标准宏 `has()`、公共条件模板与授权行内联条件）；此前 2026-12-09（T-ACCESS-173：§1 架构原则的判定入口改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§3.2/§3.3/§3.5 操作创建与追加去位掩码、错误码 20069 改 OPERATION_REFERENCED 全引用守卫）；此前 2026-12-08（T-ACCESS-171：角色同步单条 DELETE 有子拒绝）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役）；此前 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
+last_reviewed: 2026-12-13（T-ACCESS-181：§2.1 声明接口补准入路由 pathPattern 的形态约束——精确路径或前缀加 /**，其余写法整批拒绝）；此前 2026-12-13（T-ACCESS-180：§2.1 服务侧防直调与 §2.3 Starter 验签配置改为公钥清单 + 本服务标识（有效期上限是协议常量）；§2.1 路由不得改写路径的硬约束，客户端 IP 只约束经网关的重放）；此前 2026-12-10（T-ACCESS-175：§5.1 条件改 CEL 表达式口径——变量、`cidrMatch` 与只开放的标准宏 `has()`、公共条件模板与授权行内联条件）；此前 2026-12-09（T-ACCESS-173：§1 架构原则的判定入口改共享内核＋三执行器口径）；此前 2026-12-08（T-ACCESS-172：§3.2/§3.3/§3.5 操作创建与追加去位掩码、错误码 20069 改 OPERATION_REFERENCED 全引用守卫）；此前 2026-12-08（T-ACCESS-171：角色同步单条 DELETE 有子拒绝）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役）；此前 2026-12-06（T-ACCESS-165：内置事实链路类型清单去掉 ADMIN_FILE）；此前 2026-11-25
 ---
 
 # AccessMesh 扩展指南（接入与二次开发全景）
@@ -58,7 +58,7 @@ last_reviewed: 2026-12-13（T-ACCESS-180：§2.1 服务侧防直调与 §2.3 Sta
 ### 2.1 接入步骤
 
 1. **注册服务**：管理台「服务+接口映射」页（`POST /api/access/service-config/save`）登记 `serviceCode`/`name`/`status=1`。
-2. **声明接口**：`POST /api/access/service-config/sync-v2`（FULL 模式）上报接口清单，每个 ApiItem 必填 `requiredPermission`（如 REPORT:VIEW，业务类型及操作须先存在）——一步创建 **API 资源**与 **接口操作准入映射**（`pathPattern = basePath + path`，行归属标记 `maintainSource=SERVICE_SYNC`）。API 类型由系统种子声明 SYNC+access-service（T-PERM-069），本通道与 bootstrap 固定图即唯一事实入口——**不要**走 `resource-entity/sync` 通道（外部来源不匹配，会被 `RESOURCE_TYPE_OWNERSHIP_DENIED` 拒绝；资源管理面手工 CRUD 亦 20055）。
+2. **声明接口**：`POST /api/access/service-config/sync-v2`（FULL 模式）上报接口清单，每个 ApiItem 必填 `requiredPermission`（如 REPORT:VIEW，业务类型及操作须先存在）——一步创建 **API 资源**与 **接口操作准入映射**（`pathPattern = basePath + path`，行归属标记 `maintainSource=SERVICE_SYNC`）。声明的 `path` 只能是精确路径，或以 `/**` 结尾的前缀：准入路由的 `pathPattern` 只接受「规范化精确路径」与「规范化前缀加尾部 `/**`」两种形态，带 `*`、`?`、`{id}` 等写法的条目会让整批声明被拒绝（20071，T-ACCESS-181）。网关按规范化后的请求路径匹配，一条前缀通配路由覆盖其下全部路径。API 类型由系统种子声明 SYNC+access-service（T-PERM-069），本通道与 bootstrap 固定图即唯一事实入口——**不要**走 `resource-entity/sync` 通道（外部来源不匹配，会被 `RESOURCE_TYPE_OWNERSHIP_DENIED` 拒绝；资源管理面手工 CRUD 亦 20055）。
 3. **授权**：经管理台授权页对目标角色授予路由要求对应的业务资源权限（例如 REPORT 实例的 VIEW）。API 类型仅用于接口登记，不单独授权。授权写入口仍须用户身份与 ROLE:MANAGE，不收服务身份。
 4. **请求链路**：业务前端持平台会话令牌（`Authorization: Bearer <token>`，sa-token）经 **Gateway (8080)** 访问业务接口；Gateway 做**操作准入快照本地判定**（T-ACCESS-059：路由要求→候选分支，条件不可本地评估回源 `interface-admission` 在线判定）并对可下发条件做本地重评。准入 MAY_ENTER 不等于允许——业务服务必须以实际目标做完整实例鉴权；授权生效受 Gateway 快照刷新窗口约束（上界 30s）。
 5. **服务侧防直调**：Servlet 业务服务引入 perm-client starter 即自动装配 GatewaySignatureFilter，用 Gateway 公钥验证内部身份凭证；携带用户/租户身份头而凭证缺失、过期、密钥标识未登记，或与本次请求（目标服务、HTTP 方法、路径）不符时拒绝（HTTP 200 + 30003）。客户端 IP 也参与签名，但只约束经 Gateway 的重放——Gateway 按直连对端重建转发 IP 头，直连业务服务时这个头由连接方自报，这一项不构成约束。所以防直调的根本保障是网络隔离（业务服务仅 Gateway 可达）。无身份头的请求仍由业务入口身份检查与实际对象鉴权拒绝；验签不替代这些检查或网络隔离。

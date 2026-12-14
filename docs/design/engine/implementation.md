@@ -3,7 +3,7 @@ doc_type: design
 title: 权限中心 — 核心功能实现设计
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-13（T-ACCESS-180：§8.1 业务键出界清单的签名载荷指向 perm-common GatewayIdentityCredential）；此前 2026-12-11（T-ACCESS-177：§1.2 包结构标注 DomainConfig 三类已随 T-ACCESS-169 删除；§4.2 预检阶段顺序的墓碑孪生判定改现行操作维度表述）；此前 2026-12-10（T-ACCESS-176：§3.1/§3.3/§3.5 候选收集随结果携带带条件行的编译结果，§3.8/§5.3 准入快照候选带显式条件身份并可下发规范化文本、网关用共享 CEL 运行时本地求值）；此前 2026-12-10（T-ACCESS-175：§2.5 条件领域服务改 CEL 编译与求值（内联轨生命周期随内联搬行退役），§3.5 条件上下文、`cidrMatch` 与 `has()` 属性存在性口径，§4.1 预检管线正式拆四个内部组件类并去掉内联回收阶段，§5.2 失效触发面补互斥规则即时失效与内联条件随行）；此前 2026-12-09（T-ACCESS-173：§3 全节改写为共享内核＋三执行器，§1.1/§2.1/§2.4/§2.10/§5/§7/§17 的引擎入口与消费点同步）；此前 2026-12-08（T-ACCESS-172：§1.2 目录树去掉 OperationPermissionUtils，§3.3/§3.5/§3.6 准入目录核查与候选 SQL 改操作 ID 集，§4.1 按操作 ID 反查操作码，§5.2 失效触发面补蕴含边增删，§6.3 内部对象改 RolePermEntry/OperationCatalog，§8.1 业务键范围去位掩码形态）；此前 2026-12-08（T-ACCESS-171：§5.2 失效触发面补外部主体与外部角色的同步删除通道）；此前 2026-12-07（T-ACCESS-171：预检管线拆分为类内步骤方法、墓碑孪生判定带操作维度；预检阶段顺序同步）；此前 2026-12-07（T-ACCESS-171：§4.1/§4.2 apply-grant-plan 接入授权版本乐观并发控制——接口表、入参/出参示意、执行链路与「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
+last_reviewed: 2026-12-13（T-ACCESS-181：§3.8 接口表的准入快照拆为路由表与候选两层端点并补路径模式校验，§3.9 缓存边界目录名同步，§5.1 缓存 Key 汇总的网关条目改两层目录，§5.3 网关准入流程改两层快照与共享路由表匹配）；此前 2026-12-13（T-ACCESS-180：§8.1 业务键出界清单的签名载荷指向 perm-common GatewayIdentityCredential）；此前 2026-12-11（T-ACCESS-177：§1.2 包结构标注 DomainConfig 三类已随 T-ACCESS-169 删除；§4.2 预检阶段顺序的墓碑孪生判定改现行操作维度表述）；此前 2026-12-10（T-ACCESS-176：§3.1/§3.3/§3.5 候选收集随结果携带带条件行的编译结果，§3.8/§5.3 准入快照候选带显式条件身份并可下发规范化文本、网关用共享 CEL 运行时本地求值）；此前 2026-12-10（T-ACCESS-175：§2.5 条件领域服务改 CEL 编译与求值（内联轨生命周期随内联搬行退役），§3.5 条件上下文、`cidrMatch` 与 `has()` 属性存在性口径，§4.1 预检管线正式拆四个内部组件类并去掉内联回收阶段，§5.2 失效触发面补互斥规则即时失效与内联条件随行）；此前 2026-12-09（T-ACCESS-173：§3 全节改写为共享内核＋三执行器，§1.1/§2.1/§2.4/§2.10/§5/§7/§17 的引擎入口与消费点同步）；此前 2026-12-08（T-ACCESS-172：§1.2 目录树去掉 OperationPermissionUtils，§3.3/§3.5/§3.6 准入目录核查与候选 SQL 改操作 ID 集，§4.1 按操作 ID 反查操作码，§5.2 失效触发面补蕴含边增删，§6.3 内部对象改 RolePermEntry/OperationCatalog，§8.1 业务键范围去位掩码形态）；此前 2026-12-08（T-ACCESS-171：§5.2 失效触发面补外部主体与外部角色的同步删除通道）；此前 2026-12-07（T-ACCESS-171：预检管线拆分为类内步骤方法、墓碑孪生判定带操作维度；预检阶段顺序同步）；此前 2026-12-07（T-ACCESS-171：§4.1/§4.2 apply-grant-plan 接入授权版本乐观并发控制——接口表、入参/出参示意、执行链路与「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型退役，§5.2 补本地投影软删失效与会话吊销）；此前 2026-12-07（T-ACCESS-169：§2.7 域分类与 §4.3 子权限白名单已切至 biz_domain_resource_type 与 resource_type_relation，§1 包树清理等大篇幅回写登记交 T-ACCESS-177）；此前 2026-12-06（T-ACCESS-164 评审订正：证据输出去掉已不成立的「非阻塞」措辞）；此前 2026-12-05（T-ACCESS-164：审计领域与证据提交退役、预检读取范围收窄同步）；此前 2026-11-28
 ---
 
 # 权限中心 — 核心功能实现设计
@@ -569,8 +569,9 @@ query-scopes 四态分组（T-PERM-009 契约维持）：分组在 `ScopeAndReso
 | 批量鉴权     | `POST /api/access/auth/batch-check`        | 多个独立目标一次 `DecisionRequest`（目标键=输入下标，原序/重复项对齐；见 §3.10） |
 | 资源权限查询 | `POST /api/access/auth/query-resources`    | `listAccessibleResources`；树扩展=展示展开 |
 | 范围权限查询 | `POST /api/access/auth/query-scopes`       | `queryScopes`（`ReadMode.CACHED_SNAPSHOT`）；四态分组由执行器给出 |
-| 操作准入在线判定 | `POST /api/access/auth/interface-admission` | `checkAdmission`（完整路由匹配/歧义 20070/悬空 20071→唯一要求；T-ACCESS-059） |
-| 操作准入快照 | `POST /api/access/auth/interface-admission-snapshot` | 全部去重要求一次 `collectCandidates`；`InterfaceAdmissionSnapshotAssembler` 投影候选分支（T-ACCESS-176：每个候选带显式条件身份 `conditionKind` / `conditionExpression`，只引用 `request.*` 的条件下发规范化文本，顶层单源携带 `conditionTimeZone`），configGeneration 构建期自一致校验（T-ACCESS-059） |
+| 操作准入在线判定 | `POST /api/access/auth/interface-admission` | `checkAdmission`（请求路径经共享 `normalizedPath` 规范化后按 `AdmissionRouteTable` 取全部命中/歧义 20070/悬空 20071→唯一要求；T-ACCESS-059 / T-ACCESS-181） |
+| 操作准入路由表快照 | `POST /api/access/auth/interface-admission-routes` | 读取该服务完整启用路由并解析要求（悬空 20071）；`InterfaceAdmissionSnapshotAssembler.compileRouteTable` 校验路径模式并编译为精确路径表＋预编译 `PathPattern`（不是精确路径或前缀加 /** 的模式整份 20071）；configGeneration 构建期自一致校验（T-ACCESS-059 / T-ACCESS-181） |
+| 操作准入候选快照 | `POST /api/access/auth/interface-admission-candidates` | 全部去重要求一次 `collectCandidates`；`InterfaceAdmissionSnapshotAssembler` 投影候选分支（T-ACCESS-176：每个候选带显式条件身份 `conditionKind` / `conditionExpression`，只引用 `request.*` 的条件下发规范化文本，顶层单源携带 `conditionTimeZone`）；构建期同样做 configGeneration 自一致校验（候选按服务路由的要求集合投影；T-ACCESS-181） |
 | 权限串/菜单派生 | `POST /api/access/permission-view/effective-permission-codes`（及 `user-menu` 内部派生） | `listAccessibleResources`（保留事实＋展示投影＋有效操作投影＋描述块） |
 | 转授校验     | `PermissionGrantDomainService.checkCanGrant` | `listRawFacts`（`ReadMode.FRESH_DB`，写校验面新鲜度；操作定义装载留领域侧） |
 
@@ -587,8 +588,8 @@ query-scopes 四态分组（T-PERM-009 契约维持）：分组在 `ScopeAndReso
   入口方法只允许 `engine.kernel` 调用（`QueryBoundaryArchitectureTest` 锁定，内核之外直接调用即绕开
   共享内核）。能力包内的单点类型解析（`resolveTypeValue`/`resolveTypeCode`）不在该锁内，沿用既有缓存读写。判定与准入的授权行直接查库、不经快照。
 - **缓存边界**：ROLE_PERM_SNAPSHOT（=List\<RolePermEntry\>，L2_ONLY）/
-  EFFECTIVE_ROLES / 网关快照键与失效不因引擎切换改变（目录代码随 T-ACCESS-059 切换为
-  gw:interface-admission-snapshot，schema 隔离 N22）；已删除的旧 DTO 与混批协议类型全仓零序列化点，
+  EFFECTIVE_ROLES / 网关快照键与失效不因引擎切换改变（目录代码随 T-ACCESS-059 切换、T-ACCESS-181 拆为两层：
+  gw:interface-admission-routes 与 gw:interface-admission-candidates，schema 隔离 N22）；已删除的旧 DTO 与混批协议类型全仓零序列化点，
   缓存载荷无需兼容动作；ORG_VISIBILITY 由 PermissionChangeAspect 租户级
   evictAll 覆盖；操作定义不进缓存（OPERATION_PERMISSIONS_BY_TYPE 操作目录缓存已随 T-PERM-113
   退役，普通判定与准入同走请求内新鲜目录——判定/互斥/展示共用一次装载，写路径无缓存失效）。
@@ -792,9 +793,10 @@ T-PERM-119 定向、2026-11-26 用户确认，[T-PERM-125](../../archive/2026-12
 | 角色权限快照（资源+操作 ID） | `AccessCacheCatalog.ROLE_PERM_SNAPSHOT` / `{tenantId}:perm:role-perm-snapshot:{roleId}` | `L2_ONLY` | — | 10 秒（仅清单与范围读取按 `ReadMode.CACHED_SNAPSHOT` 消费；判定与准入的授权行直接查库） |
 | 条件规则                    | `AccessCacheCatalog.CONDITION_RULES` / `{tenantId}:perm:condition-rules:{conditionId}` | `L2_ONLY` | —       | 10 秒（快照链路安全边界） |
 | 角色互斥规则                | `AccessCacheCatalog.ROLE_MUTEX_RULE` / `{tenantId}:perm:role-mutex-rule:all`         | `L2_ONLY`   | —       | 10 秒（快照链路安全边界） |
-| Gateway 接口快照            | `PermissionFilter.buildCacheKey` / `perm:snapshot:{tenantId}:{subjectTypeCode}:{userId}:{serviceCode}` | `L1_ONLY` | 默认 15 秒 | 无       |
+| Gateway 准入路由表 | `GatewayCacheCatalog.INTERFACE_ADMISSION_ROUTES` / `{tenantId}:gw:interface-admission-routes:{serviceCode}` | `L1_ONLY` | 默认 15 秒 | 无 |
+| Gateway 准入候选 | `GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES` / `{tenantId}:gw:interface-admission-candidates:{subjectTypeCode}:{userId}:{serviceCode}` | `L1_ONLY` | 默认 15 秒 | 无 |
 
-> **缓存 key 修订（2026-06-20 审计 S-001 + T-PERM-018）**：已删除"角色权限版本号"缓存条目（`perm:permission-version:role:*`，原"永不过期（主动更新）"）。T-PERM-018 缓存下沉后，permission-center 侧不再缓存 INTERFACE_SNAPSHOT(L2)，Gateway 接口快照由 Gateway 本地 Caffeine 按 `(tenantId,subjectTypeCode,userId,serviceCode)` 缓存（key 不再含 `permissionVersion`/`permissionDigest`，令牌机制已整体移除），靠 Redis 广播 `PermInvalidateEvent`（含 serviceCodes）+ TTL 兜底失效。缓存 key 以 `AccessCacheCatalog` + `CacheKeyUtil` 为准；Gateway 本地快照实际 key 由 `PermissionFilter.buildCacheKey` 构造，`GatewayCacheCatalog.INTERFACE_SNAPSHOT` 仅声明 `L1_ONLY` 目录语义。
+> **缓存 key 修订（2026-06-20 审计 S-001 + T-PERM-018）**：已删除"角色权限版本号"缓存条目（`perm:permission-version:role:*`，原"永不过期（主动更新）"）。T-PERM-018 缓存下沉后，permission-center 侧不再缓存 INTERFACE_SNAPSHOT(L2)，Gateway 侧由本地 Caffeine 缓存准入快照（key 不再含 `permissionVersion`/`permissionDigest`，令牌机制已整体移除），靠 Redis 广播 `PermInvalidateEvent`（含 serviceCodes）+ TTL 兜底失效；T-ACCESS-181 起分路由表（按 `(tenantId, serviceCode)`）与候选（按 `(tenantId, subjectTypeCode, userId, serviceCode)`）两层缓存。access-service 侧缓存 key 以 `AccessCacheCatalog` + `CacheKeyUtil` 为准；Gateway 侧目录为 `GatewayCacheCatalog.INTERFACE_ADMISSION_ROUTES` 与 `INTERFACE_ADMISSION_CANDIDATES`，键由 `InterfaceSnapshotCacheKeys` 构造，均为 `L1_ONLY`。
 
 ### 5.2 缓存失效触发点
 
@@ -860,9 +862,9 @@ API 资源删除 / 资源软删导致角色权限事实变化
 
 ### 5.3 Gateway 操作准入流程
 
-Gateway 使用已验证身份、服务编码和原始路由构建准入快照键。L1 未命中时调用 `interface-admission-snapshot`：服务端读取完整启用路由，按业务类型/操作去重后`AdmissionExecutor.collectCandidates` 一次批量收集准入候选，保留条件身份并延后业务互斥与父上下文判定（T-ACCESS-176：候选结果随带条件行携带编译结果，装配器据此给出 `conditionKind` 与可下发文本——只引用 `request.*` 的条件下发规范化 CEL、由网关用同一份共享运行时本地求值，其余带条件分支与上下文子行回源；快照协议 `schemaVersion = 3`）；配置代次自一致及服务启停终校验通过后返回。
+Gateway 使用已验证身份与服务编码定位两层准入快照（T-ACCESS-181）：服务路由表按 `(tenantId, serviceCode)` 共享一份，用户准入候选按 `(tenantId, subjectTypeCode, userId, serviceCode)` 缓存，任一层 L1 未命中时调用对应端点。候选快照构建：服务端读取完整启用路由，按业务类型/操作去重后`AdmissionExecutor.collectCandidates` 一次批量收集准入候选，保留条件身份并延后业务互斥与父上下文判定（T-ACCESS-176：候选结果随带条件行携带编译结果，装配器据此给出 `conditionKind` 与可下发文本——只引用 `request.*` 的条件下发规范化 CEL、由网关用同一份共享运行时本地求值，其余带条件分支与上下文子行回源；快照协议 `schemaVersion = 4`，T-ACCESS-181 提版）；两层构建都做配置代次自一致及服务启停终校验，通过后返回。
 
-网关以四态匹配（ALLOW/FALLBACK/DENY/CONFIG_FAULT）处理快照，需回源时调用同语义 `interface-admission`，不消费旧 API:ACCESS 授权。进入业务后仍执行实际目标最终鉴权。目录 `gw:interface-admission-snapshot` 为 L1_ONLY，TTL≤15s、加载截止≤5s，上游权限事实 L2≤10s，总陈旧边界≤30s。完整协议见 [契约总册 §25](../access-service-api-contract.md#operation-admission-protocol)。
+网关以四态匹配（ALLOW/FALLBACK/DENY/CONFIG_FAULT）处理两层快照——路由匹配对共享 `normalizedPath` 规范化后的请求路径查预编译路由表，与在线判定是同一份 `AdmissionRouteTable`——需回源时调用同语义 `interface-admission`，不消费旧 API:ACCESS 授权。进入业务后仍执行实际目标最终鉴权。目录 `gw:interface-admission-routes` 与 `gw:interface-admission-candidates` 为 L1_ONLY，TTL≤15s、加载截止≤5s，上游权限事实 L2≤10s，总陈旧边界≤30s。完整协议见 [契约总册 §25](../access-service-api-contract.md#operation-admission-protocol)。
 
 旧检查/快照/专用装配器已随 T-ACCESS-062 删除，所有服务统一操作准入，模式配置字段不存在；当前发布的缓存与在途清理见[暂停恢复手册](../../ops/runbook-service-mode-switch.md)；旧库迁移支持见契约 §25.1。
 

@@ -5,11 +5,13 @@ description: >-
   TRIGGER when: 涉及 QueryGate、DecisionExecutor、ScopeAndResourceExecutor、AdmissionExecutor、权限查询、
   权限校验、OperationCode、ResourceTypeCode、批量权限检查、validate、hasPermission、getDeniedIds、
   CEL 条件表达式（CelConditionRuntime、cidrMatch、公共条件模板与授权行内联条件）的编译、预载与求值；
-  准入快照候选的条件身份（conditionKind / conditionExpression）与网关本地 CEL 求值（T-ACCESS-176）。
+  准入快照候选的条件身份（conditionKind / conditionExpression）与网关本地 CEL 求值（T-ACCESS-176）；
+  准入快照两层端点（interface-admission-routes / interface-admission-candidates）、准入路由路径模式与
+  AdmissionRouteTable 路由匹配（T-ACCESS-181）。
 origin: project
 metadata:
   project: AccessMesh
-  version: "9.1.0"
+  version: "9.2.0"
 ---
 
 # 统一权限查询引擎规范
@@ -130,7 +132,7 @@ EngineKernel.execute（三执行器共用）
 
 **读取与评估在入口上焊死**：清单固定读快照并完整评估；范围由调用方给出 `ReadMode`（端点固定快照）；原始行不评估、`ReadMode` 必须显式给出（转授校验固定 `FRESH_DB`）；判定与准入的授权行精确查库、不经快照。**不要给执行器加「读哪里、评不评」的开关**——这是混批协议壳被取代的原因。
 
-操作准入（T-ACCESS-057）：准入要求的操作定义不存在即配置故障（20071），该校验先于「无角色」短路；候选按角色的整类与实例原行一次装载（`OperationCatalog.covering`，蕴含边传递闭包，T-ACCESS-172 去位掩码）；子行只批量核父结构，标 CONTEXT_DEFERRED，不评父条件；PERM_MUTEX 固定延后业务。在线评本行条件并可存在性短路；候选收集只核条件可用状态、排除坏条件、完整保留有效条件身份而不按当前环境过滤，并随结果携带带条件行的编译结果（授权行 ID → 编译结果，`AdmissionCandidatesResult.conditions`）。条件是 CEL 表达式（T-ACCESS-175）：公共条件模板按条件 ID 经条件会话预载（请求级共享读令牌，同一条规则一次执行至多回源一次），授权行内联条件取行上表达式、编译结果请求级记忆；两者都在条件阶段评估，引用未绑定变量（如没有请求上下文时的 `request.ip`）的条件不通过。禁止从清单结果推导准入候选；可进入（MAY_ENTER）恒要求最终检查。**准入快照候选的显式条件身份（T-ACCESS-176，快照协议 `schemaVersion = 3`）**：装配器按「type-operation＋条件身份＋候选类别」归并，每个候选输出 `conditionKind`（`UNCONDITIONAL` / `MANAGED` / `INLINE` / `CONTEXT_DEFERRED`）与 `conditionExpression`（可下发内联条件按规范化文本去重，不可下发内联条件同要求同类别合为一条回源分支），快照顶层单源携带 `conditionTimeZone`（部署级条件时区，网关不另配）；公共条件或内联条件存在时不得输出 `UNCONDITIONAL`（标志声称带条件而两列为空、条件不可用的行仍按带条件分支输出）；只引用 `request.*` 的条件才下发规范化文本（取编译结果的可下发属性），引用主体或资源变量的条件不下发。网关按 `conditionKind` 分流：带文本的本地求值（通过放行；未通过或求值失败按不通过，不回源），不带文本与上下文子行回源，`conditionKind` 缺失或未知、或 v3 快照 `conditionTimeZone` 缺失或非法按配置故障；**不得以 `conditionId == null` 判定无条件放行**（内联条件的 `conditionId` 也为 null）。端点：`POST /api/access/auth/interface-admission`（在线判定，PermissionAdmissionAppService）与 `interface-admission-snapshot`（快照构建，InterfaceAdmissionSnapshotAssembler＋configGeneration 自一致校验）；网关消费新链（InterfaceAdmissionMatcher 四态），旧 check-interface/interface-snapshot、专用 DTO 与装配器已删除（T-ACCESS-062）；服务不再提供模式配置，API 类型只登记、不授权。
+操作准入（T-ACCESS-057）：准入要求的操作定义不存在即配置故障（20071），该校验先于「无角色」短路；候选按角色的整类与实例原行一次装载（`OperationCatalog.covering`，蕴含边传递闭包，T-ACCESS-172 去位掩码）；子行只批量核父结构，标 CONTEXT_DEFERRED，不评父条件；PERM_MUTEX 固定延后业务。在线评本行条件并可存在性短路；候选收集只核条件可用状态、排除坏条件、完整保留有效条件身份而不按当前环境过滤，并随结果携带带条件行的编译结果（授权行 ID → 编译结果，`AdmissionCandidatesResult.conditions`）。条件是 CEL 表达式（T-ACCESS-175）：公共条件模板按条件 ID 经条件会话预载（请求级共享读令牌，同一条规则一次执行至多回源一次），授权行内联条件取行上表达式、编译结果请求级记忆；两者都在条件阶段评估，引用未绑定变量（如没有请求上下文时的 `request.ip`）的条件不通过。禁止从清单结果推导准入候选；可进入（MAY_ENTER）恒要求最终检查。**准入快照候选的显式条件身份（T-ACCESS-176）**：装配器按「type-operation＋条件身份＋候选类别」归并，每个候选输出 `conditionKind`（`UNCONDITIONAL` / `MANAGED` / `INLINE` / `CONTEXT_DEFERRED`）与 `conditionExpression`（可下发内联条件按规范化文本去重，不可下发内联条件同要求同类别合为一条回源分支），候选快照顶层单源携带 `conditionTimeZone`（部署级条件时区，网关不另配）；公共条件或内联条件存在时不得输出 `UNCONDITIONAL`（标志声称带条件而两列为空、条件不可用的行仍按带条件分支输出）；只引用 `request.*` 的条件才下发规范化文本（取编译结果的可下发属性），引用主体或资源变量的条件不下发。网关按 `conditionKind` 分流：带文本的本地求值（通过放行；未通过或求值失败按不通过，不回源），不带文本与上下文子行回源，`conditionKind` 缺失或未知、或候选快照 `conditionTimeZone` 缺失或非法按配置故障；**不得以 `conditionId == null` 判定无条件放行**（内联条件的 `conditionId` 也为 null）。端点：`POST /api/access/auth/interface-admission`（在线判定，PermissionAdmissionAppService）与网关消费的两层快照 `interface-admission-routes`（服务路由表，请求只有 `serviceCode`）、`interface-admission-candidates`（用户准入候选，请求为 `subjectTypeCode` / `subjectExternalId` / `serviceCode`）。两层协议 `schemaVersion = 4`，网关只认 4；构建带 configGeneration 前后自一致校验（至多三次）与服务启用状态终检，网关本地判定走 InterfaceAdmissionMatcher 四态。**准入路由的路径模式与匹配（T-ACCESS-181）**：`pathPattern` 只接受「规范化精确路径」与「规范化前缀加尾部 `/**`」，其余写法在保存入口 `ApiMappingWriteDomainServiceImpl.saveAll` 拒绝（20071）；匹配只走 `perm-common` 的 `AdmissionRouteTable`（精确路径 `HashMap` 加预编译 `PathPattern`），输入必须是共享 `normalizedPath` 的结果，取同一请求的全部命中后由调用方裁决（无命中拒绝，多命中且要求不同按配置故障）——网关本地判定与在线判定共用这一份实现，不得改用 `AntPathMatcher`，也不得拿未规范化的请求路径比较。更早的 check-interface / interface-snapshot 端点、专用 DTO 与装配器已删除（T-ACCESS-062），合并快照端点 `interface-admission-snapshot` 及其 DTO 已由两层端点取代（T-ACCESS-181）；服务不再提供模式配置，API 类型只登记、不授权。
 
 **判定/展示两语义拆分**：判定面继承（`DecisionTarget.inheritAncestors`，查询前目标∪同类型祖先链，改变 allowed/denied）≠ 展示面展开（`ResourceListRequest.expansion`，查询后为保留事实派生 PARENT/CHILD 展示行，对外 `grantSource=INHERITED`，不改变判定）。**角色互斥经 User 主体在共享内核主体解析阶段统一过滤**（T-PERM-075 共同判定语义，三个执行器同源；写守卫看原始持有窗口经 `SubjectDomainService.batchResolveRawHoldings`，不经此入口）。
 
@@ -199,6 +201,7 @@ ResourceTypeCode.API               // API接口
 | `type/enums/ResourceTypeCode.java` | 资源类型常量 |
 | `engine/kernel/OperationCatalog.java` | 蕴含边闭包（covers/covering；写入口禁环复用 `wouldFormCycle`） |
 | `perm-common` 的 `cn.ac.fage.accessmesh.perm.common.cel.CelConditionRuntime` | CEL 条件编译与求值共享运行时（变量声明集供 access-service 与网关共用） |
+| `perm-common` 的 `cn.ac.fage.accessmesh.perm.common.admission.AdmissionRouteTable` | 准入路由表（精确路径表加预编译 `PathPattern`）：路径模式形态校验 `supports` 与取全部命中的 `match`，网关本地判定与 access-service 在线判定共用（T-ACCESS-181） |
 | `engine/util/RolePermEntryMapper.java` | 实体→VO（ROLE_PERM_SNAPSHOT 缓存载荷例外保留对象） |
-| `engine/service/impl/PermissionAdmissionAppServiceImpl.java` | interface-admission 族两端点（T-ACCESS-059） |
-| `engine/util/InterfaceAdmissionSnapshotAssembler.java` | 准入快照路由要求解析与候选投影（T-ACCESS-059）：按条件身份＋候选类别归并，输出 `conditionKind` / `conditionExpression` 与顶层单源 `conditionTimeZone`（T-ACCESS-176）；只消费候选结果里的编译结果，不自编译、不读条件表 |
+| `engine/service/impl/PermissionAdmissionAppServiceImpl.java` | interface-admission 族端点：在线判定 `interface-admission`（T-ACCESS-059），服务路由表 `interface-admission-routes` 与用户准入候选 `interface-admission-candidates` 两层快照（T-ACCESS-181） |
+| `engine/util/InterfaceAdmissionSnapshotAssembler.java` | 准入快照两层构建与候选投影（T-ACCESS-059）：路由要求解析、路由表编译 `compileRouteTable` 与在线判定取命中路由的 `matchedRoutePatterns`（T-ACCESS-181，路径模式不受支持按配置故障 20071）；候选按条件身份＋候选类别归并，输出 `conditionKind` / `conditionExpression` 与候选快照顶层单源 `conditionTimeZone`（T-ACCESS-176）；只消费候选结果里的编译结果，不自编译、不读条件表 |

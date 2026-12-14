@@ -3,7 +3,7 @@ doc_type: ops
 title: 生产部署基线
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-13（T-ACCESS-180：§2 与 §11 的用户身份签名密钥改为 Gateway 独占私钥 + 下游多 kid 公钥清单，轮换改为不停入口的四步；§6 网关内部身份凭证协议切换——不支持新旧版本混跑，整批切换、整批回滚）；此前 2026-12-10（T-ACCESS-176：§6 准入快照协议提版至 schemaVersion 3 后的升级与回滚口径、条件时区由 access-service 经快照单源下发给 gateway；§7 本地判定四态计数）；此前 2026-12-10（T-ACCESS-175：§6 条件切 CEL 的升级与回滚顺序、部署级条件时区）；此前 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
+last_reviewed: 2026-12-14（T-ACCESS-181：§6 准入快照两层切换——协议 schemaVersion 4 且只认 4、整批切换整批回滚，取代「先网关后 access-service」的过渡顺序；新增升级前存量映射路径模式自查；缓存覆盖键改为两层目录名）；此前 2026-12-13（T-ACCESS-180：§2 与 §11 的用户身份签名密钥改为 Gateway 独占私钥 + 下游多 kid 公钥清单，轮换改为不停入口的四步；§6 网关内部身份凭证协议切换——不支持新旧版本混跑，整批切换、整批回滚）；此前 2026-12-10（T-ACCESS-176：§6 准入快照协议提版至 schemaVersion 3 后的升级与回滚口径、条件时区由 access-service 经快照单源下发给 gateway；§7 本地判定四态计数）；此前 2026-12-10（T-ACCESS-175：§6 条件切 CEL 的升级与回滚顺序、部署级条件时区）；此前 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
 ---
 
 # 生产部署基线（Deployment Baseline）
@@ -70,7 +70,7 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 
 ## 6. 数据与升级
 
-条件切 CEL 的升级顺序（T-ACCESS-175 / T-ACCESS-176）：先升级 gateway，再升级 access-service；回滚顺序相反——先回 access-service，最后回 gateway。本次 `V1__init_schema.sql` 是重写形态（条件列改写、授权行增列与约束），回滚 access-service 须连同升级前的备份一起恢复：旧版对上已迁移的库会因 checksum 不一致启动 fail-fast（见下文备份与重建条目）。准入快照协议现为 **`schemaVersion = 3`**（`InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION = 3`，T-ACCESS-176）：新版 gateway 兼容接收 1、2、3——升级顺序下 access-service 升级前产出的旧版快照（1、2）按过渡口径处理（带条件分支一律回源在线判定），升级到 3 之后可下发条件（只引用 `request.*`）才由网关本地求值；回滚 access-service 后快照回到 2，新版 gateway 仍可读。若升级顺序误倒置或误单独回滚 gateway，旧版 gateway（只认到 2）遇到 3 会立即按 `CONFIG_FAULT` 返回 503 fail-closed，彻底阻断旧网关把 `conditionId = null` 内联条件误放行的安全风险；遇到未知版本同理。**部署级条件时区单源配置**：`access.condition.timezone`（环境变量 `ACCESS_CONDITION_TIMEZONE`，缺省 UTC，非法时区名启动失败）只在 `access-service` 配置，经 v3 准入快照顶层 `conditionTimeZone` 单源下发给 gateway 本地求值，消除两侧配置漂移。
+条件切 CEL（T-ACCESS-175）之后，准入快照协议又经 T-ACCESS-176 提版、T-ACCESS-181 拆为两层并提版至 `schemaVersion = 4`。**gateway 与 access-service 不支持新旧版本混跑：整批切换、整批回滚**（T-ACCESS-181 起不留兼容期，取代 T-ACCESS-176 过渡期「先网关后 access-service」的顺序），见下文「准入快照两层切换」。本次 `V1__init_schema.sql` 是重写形态（条件列改写、授权行增列与约束），回滚 access-service 须连同升级前的备份一起恢复：旧版对上已迁移的库会因 checksum 不一致启动 fail-fast（见下文备份与重建条目）。准入快照协议现为**两层快照、`schemaVersion = 4`**（`InterfaceAdmissionRoutesResp` / `InterfaceAdmissionCandidatesResp` 的 `CURRENT_SCHEMA_VERSION`，网关只认 4）：新版 gateway 不再兼容接收拆分前合并快照的版本 1 至 3，旧版 gateway 调用的合并快照端点 `interface-admission-snapshot` 也已删除；任一侧单独升级或单独回滚，需鉴权的请求都会按 `CONFIG_FAULT` 返回 503 fail-closed，不会把带条件的授权当无条件放行。**部署级条件时区单源配置**：`access.condition.timezone`（环境变量 `ACCESS_CONDITION_TIMEZONE`，缺省 UTC，非法时区名启动失败）只在 `access-service` 配置，经准入候选快照顶层 `conditionTimeZone` 单源下发给 gateway 本地求值，消除两侧配置漂移。
 
 浏览器 HttpOnly 切换（T-ACCESS-109）：协调部署 gateway、access-service 和前端，避免新页面访问旧认证入口实现。新版网页清除旧版脚本可读认证存储，租户与平台分别重新登录一次；没有自动会话迁移，也不批量吊销工具的 Bearer 会话。原登录接口保留。尚未加载新版的旧标签页不会仅因发布而在服务器端强制下线，仍受原过期与门禁约束。同一浏览器已建立新 Cookie 后，旧页面的 Bearer 请求会因 T1 混用规则被拒绝，应刷新到新版；这不等于批量吊销旧 Bearer 令牌。
 
@@ -104,11 +104,21 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 
 本版把 Gateway 发给下游的用户身份签名，从「全网共享一把对称密钥的签名 + 时间戳头」换成短时凭证：Gateway 用独占的 Ed25519 私钥签发，下游只持公钥验签，并新增主体类型头 `X-User-Type` 与密钥标识、过期时刻两枚头。**新旧版本不兼容，不支持混跑。**旧版 access-service 必须收到时间戳头，新网关不再发送；新版 access-service 与新版 starter 必须收到 `X-User-Type` 和两枚新头并按 Ed25519 验签，旧网关不发这些头、也仍用旧算法；旧版 starter 按旧算法复算，对新头必然失败。混跑期间经网关的已登录请求全部被拒（access-service 回 HTTP 403，业务服务回信封 30003）。
 
-- 升级与回滚：用维护窗口停止入口流量，把 gateway、access-service 与全部接入 perm-client starter 的业务服务（如 example-service）作为一批切换，全部运行新版后再放流量；回滚同样整批、在同一窗口内完成。§6 开头「条件切 CEL 的升级顺序」及其反向回滚顺序只适用于条件切 CEL 与准入快照协议提版（T-ACCESS-175 / T-ACCESS-176），不得套用到本切换。
+- 升级与回滚：用维护窗口停止入口流量，把 gateway、access-service 与全部接入 perm-client starter 的业务服务（如 example-service）作为一批切换，全部运行新版后再放流量；回滚同样整批、在同一窗口内完成。§6 开头的升级顺序说明只适用于条件切 CEL（T-ACCESS-175），不得套用到本切换。
 - 切换前备好新配置。Gateway：`ACCESSMESH_SIGNATURE_PRIVATE_KEY`（私钥）与 `ACCESSMESH_SIGNATURE_ACTIVE_KID`（标识）。每个下游：`ACCESSMESH_SIGNATURE_PUBLIC_KEYS`（含该标识对应公钥的清单）；接入 starter 的业务服务另配本服务标识 `perm.client.signature.target-service`，取值与 Gateway 路由元数据 `serviceCode` 一致（access-service 已有默认值）。新版 Gateway 缺私钥或标识、新版 access-service 缺公钥清单都启动失败；starter 未配公钥清单时能启动，但携带身份头的请求全部被拒，启动日志有 ERROR。
 - 旧版网关签名用的共享密钥，新版不再读取。回滚到旧版时它仍然必需，回滚前确认旧配置还在。
 - 本切换不改表结构，不改会话内容，也不需要清理 Redis：凭证由 Gateway 按请求现签、下游只凭公钥验签，用户不需要重新登录。
 - 自有业务服务的部署方：SDK starter 须随本批一起升级，不能停留在旧版。
+
+<a id="admission-snapshot-two-layers"></a>
+### 准入快照两层切换（T-ACCESS-181）
+
+本版把网关的准入快照从「每个用户一份、内含服务全部路由与本人候选」拆成两层：服务路由表按 `(tenantId, serviceCode)` 共享一份，用户准入候选按 `(tenantId, subjectTypeCode, userId, serviceCode)` 缓存。端点由 `interface-admission-snapshot` 变为 `interface-admission-routes` 与 `interface-admission-candidates`，协议 `schemaVersion = 4`。**新旧版本不兼容，不支持混跑。**旧版网关仍调用已删除的端点，新版网关不认旧版快照；两种错位都让经网关、需要操作准入的请求返回 503 fail-closed（匿名白名单与登录入口不受影响）。
+
+- 升级与回滚：用维护窗口停止入口流量，把 gateway 与 access-service 作为一批切换，全部运行新版后再放流量；回滚同样整批、在同一窗口内完成。经网关访问的业务服务不需要随本批升级，但升级后它们的服务路由表必须能构建成功（见下一条）。
+- 升级前自查存量映射的路径模式：准入路由的 `pathPattern` 只接受「规范化精确路径」与「规范化前缀加尾部 `/**`」两种形态。保存入口已拒绝其余写法，但存量里若有空串、`*`、`?`、`{id}`、矩阵参数、重复斜杠、尾斜杠、小写或非保留字符转义的映射，升级后该服务的路由表快照整份构建失败（20071），网关对该服务全部请求 503。切换前在业务库执行[暂停恢复手册 §三](runbook-service-mode-switch.md#runtime-inventory)的查询⑦：启用中的行必须为空，其余行在重新启用前订正（改成精确路径，或前缀加 `/**`）。保存入口对请求里的每一行都校验：这些行只改为停用同样被 20071 拒绝，须在同一次请求里改掉路径，或删除该行。
+- 配置：缓存目录的运维覆盖键随目录名变化——原 `accessmesh.cache.catalogs."[gw:interface-admission-snapshot]".*` 作废，改为 `."[gw:interface-admission-routes]".*`（默认 15s / 4096 条）与 `."[gw:interface-admission-candidates]".*`（默认 15s / 50000 条）；Nacos 远端若留着旧键不会报错，只是不再生效。拉取端点的两个路径键为 `gateway.permission.interface-admission-routes-path` 与 `interface-admission-candidates-path`（默认即服务路径，一般无需配置）。
+- 本切换不改表结构，不改会话内容，不需要清理 Redis：网关的两层快照只在网关进程内存里，全节点替换会连同旧目录一起丢弃。用户不需要重新登录。
 
 ## 7. 监控与告警
 

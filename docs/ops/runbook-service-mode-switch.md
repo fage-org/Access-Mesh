@@ -16,9 +16,10 @@ T-ACCESS-062 后服务统一操作准入，没有模式切换字段。旧库迁�
 
 保持停流，停止全部旧 Gateway、access-service 及同步写者并排空在途事务。库重建后的共享权限缓存按缓存目录使用 SCAN 枚举、分批 UNLINK 清理 `{tenant}:perm:role-perm-snapshot:*`、`{tenant}:perm:effective-roles:*`、`{tenant}:access:org-visibility:*`，不使用 KEYS 或 FLUSHALL（整体空库重建也可按[重建手册](../design/access-service-rebuild-runbook.md)直接 FLUSHDB 全清——全清覆盖并超出上述 subject-id 键族，两种做法均满足重建后的键复用安全边界）。全节点替换会丢弃 Gateway 进程内旧/新快照、空快照负缓存及在途加载；无需旧目录兼容别名。确认旧进程已终止、新节点全部运行匹配版本并完成以下盘点和业务验证后再恢复流量。日常同版本服务暂停仍按上节，不要求每次暂停都清空全部缓存。
 
+<a id="runtime-inventory"></a>
 ## 三、运行库盘点（发布或恢复服务前执行）
 
-六类查询逐项执行，结果留档到任务卡；**不确认的数据不恢复服务**。非 API 存量映射要
+七类查询逐项执行，结果留档到任务卡；**不确认的数据不恢复服务**。非 API 存量映射要
 显式找到登记 API 并补准入操作，或经确认清理（不能凭旧菜单类型猜 VIEW）。盘点包含停用映射，防止以后启用时重新引入死配置。重叠路径歧义 SQL 无法完备枚举（查询②只覆盖精确重复）：恢复流量前对每个服务抽验实际路径，至少覆盖被通配模式遮蔽的精确路由（如 `/reports/**` 之下的 `/reports/export`）——经网关以真实账号请求，预期为正常业务响应或 403 无权限，出现 503 即配置故障（路由歧义/引用损坏），不确认不恢复。
 
 ```sql
@@ -74,6 +75,34 @@ FROM resource_api_mapping m
 JOIN service_config sc ON sc.tenant_id = m.tenant_id AND sc.service_code = m.service_code AND sc.delete_flag = 0
 WHERE m.delete_flag = 0 AND m.enabled
 GROUP BY 1;
+
+-- ⑦ 不受支持的准入路由路径模式（T-ACCESS-181；包含停用映射——重新启用前须订正）：pathPattern 只接受
+--    「规范化精确路径」与「规范化前缀 + /**」两种形态，其余写法在升级后使该服务的路由表快照整份构建失败
+--    （20071→网关对终端 503）。保存入口已拒绝新写入，本查询只暴露存量。判定与保存入口
+--    AdmissionRouteTable.supports 同规则：整个写法是单独的 /** 或根路径 /，或者（通配写法先去掉尾部 /**）
+--    以 / 分段且无空段、无 . 与 .. 段，段内只有非保留字符 A-Z a-z 0-9 - . _ ~ 或大写十六进制转义 %XX；
+--    转义按段内每个连续转义串校验，须是非保留字符以外的单字节 ASCII 或合法 UTF-8 多字节序列（转义掉的
+--    非保留字符、小写转义、被 / 或普通字符打断的多字节序列都不满足）。空串不是合法写法。
+WITH mapping AS (
+  SELECT tenant_id, service_code, http_method, path_pattern, enabled,
+         CASE WHEN path_pattern LIKE '%/**'
+              THEN substr(path_pattern, 1, length(path_pattern) - 3)
+              ELSE path_pattern END AS head
+  FROM resource_api_mapping
+  WHERE delete_flag = 0
+)
+SELECT tenant_id, service_code, http_method, path_pattern, enabled
+FROM mapping
+WHERE NOT (
+       path_pattern = '/**' OR path_pattern = '/'
+    OR (head ~ '^/(?!\.\.?(?:/|$))(?:[A-Za-z0-9._~-]|%[0-9A-F]{2})+(?:/(?!\.\.?(?:/|$))(?:[A-Za-z0-9._~-]|%[0-9A-F]{2})+)*$'
+        AND NOT EXISTS (
+              SELECT 1 FROM unnest(string_to_array(head, '/')) AS seg
+              WHERE seg <> ''
+                AND EXISTS (SELECT 1 FROM regexp_matches(seg, '(?:%[0-9A-F]{2})+', 'g') AS run
+                            WHERE run[1] !~ '^(?:%(?:[01][0-9A-F]|2[0-9A-CF]|3[A-F]|40|5[B-E]|60|7[B-DF])|%C[2-9A-F]%[89AB][0-9A-F]|%E0%[AB][0-9A-F]%[89AB][0-9A-F]|%ED%[89][0-9A-F]%[89AB][0-9A-F]|%E[1-9A-CEF](?:%[89AB][0-9A-F]){2}|%F0%[9AB][0-9A-F](?:%[89AB][0-9A-F]){2}|%F[1-3](?:%[89AB][0-9A-F]){3}|%F4%8[0-9A-F](?:%[89AB][0-9A-F]){2})*$')))
+)
+ORDER BY enabled DESC, tenant_id, service_code, http_method, path_pattern;
 ```
 
 dev 运行库初始盘点见 [T-ACCESS-061](../archive/2026-10-01/tasks/T-ACCESS-061.md)，退役后复核见 [T-PERM-054](../archive/2026-10-01/tasks/T-PERM-054.md#完成记录)。其他部署须在自身运行库执行，不以开发库结果替代。映射注释的存量同步脚本为 [api-mapping-comments-054.sql](api-mapping-comments-054.sql)，仅更新说明，不清理数据。

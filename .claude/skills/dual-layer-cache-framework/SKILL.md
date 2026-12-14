@@ -11,7 +11,7 @@ description: >-
 origin: project
 metadata:
   project: AccessMesh
-  version: "3.4.0"
+  version: "3.5.0"
 ---
 
 # 统一缓存框架规范
@@ -98,10 +98,11 @@ cacheService.evictAfterCommit(AccessCacheCatalog.EFFECTIVE_ROLES, tenantId, user
 cacheService.evictBatchAfterCommit(AccessCacheCatalog.EFFECTIVE_ROLES, tenantId, userIds);
 ```
 
-订阅重连等不依赖租户枚举的恢复场景可使用 catalog 级跨租户全清（L2 走 SCAN，禁止高频调用）：
+订阅重连等不依赖租户枚举的恢复场景可使用 catalog 级跨租户全清（L2 走 SCAN，禁止高频调用）。Gateway 准入快照是路由表与候选两层、各一个目录，全清必须两层一起清（`InterfaceSnapshotCacheInvalidator.clearAll` 即此形态）：
 
 ```java
-cacheService.evictAll(GatewayCacheCatalog.INTERFACE_SNAPSHOT);
+cacheService.evictAll(GatewayCacheCatalog.INTERFACE_ADMISSION_ROUTES);
+cacheService.evictAll(GatewayCacheCatalog.INTERFACE_ADMISSION_CANDIDATES);
 ```
 
 ## 授权读取剩余 TTL 回填（T-ACCESS-008，强制）
@@ -125,14 +126,14 @@ if (!miss.isEmpty()) {
 ## 授权缓存安全边界（30 秒，启动强制）
 
 - access-service 快照链路 6 目录（`perm:effective-roles`、`perm:role-perm-snapshot`、`perm:type-value`、`perm:type-code`、`perm:condition-rules`、`perm:role-mutex-rule`）必须 **L2_ONLY 且有效 L2 TTL≤10s**（含 YAML 覆盖值）——`PermCacheBoundaryValidator` 启动校验，超限启动失败
-- Gateway 快照 L1 TTL≤15s、快照加载全链路截止≤5s（`gateway.permission.snapshot-load-deadline`）——`GatewayCacheBoundaryValidator` 启动校验
+- Gateway 两层准入快照目录（`gw:interface-admission-routes`、`gw:interface-admission-candidates`）各自有效 L1 TTL≤15s（含 YAML 覆盖值）、快照加载全链路截止≤5s（`gateway.permission.snapshot-load-deadline`）——`GatewayCacheBoundaryValidator` 逐目录启动校验
 - 预算 10s + 5s + 15s ≤ 30s 为最坏陈旧窗口；超截止的快照不写缓存并 fail-closed 503
 - 权限缓存不可用时绕过缓存查数据库；无法得到可信授权结果 fail-closed
 
 ## 缓存模式收敛（T-ACCESS-166）
 
 - access-service 全册目录一律 `L2_ONLY`：`evict` / `evictBatch` / `evictAll` 删除的是全实例共享的 L2 键，失效对所有实例即时可见，不需要本地副本，也没有跨实例 L1 失效广播。`AccessCacheCatalogBoundaryTest` 以反射精确集锁定该收敛（新增目录带回本地副本即红）。
-- gateway 的 `L1_ONLY` 快照由既有的权限变更发布/订阅通道（`PermInvalidationPublisher` / `PermInvalidationSubscriber`）清理，该通道不是缓存框架的一部分，不随缓存目录增删。
+- gateway 的 `L1_ONLY` 快照由既有的权限变更发布/订阅通道（`PermInvalidationPublisher` / `PermInvalidationSubscriber`）清理，该通道不是缓存框架的一部分，不随缓存目录增删。准入快照按两层协同失效（经 `InterfaceSnapshotCacheInvalidator`）：只带 `userIds` 的广播只清候选层，带 `serviceCodes` 的广播清该服务的路由表并联动清该服务下全部用户的候选。
 - 不预先引入 L2 TTL 抖动与进程内 single-flight；需要跨节点一致的新目录直接用 `L2_ONLY`，性能数据证明必须启用授权 L1 时才评估租户级权限版本屏障。
 
 ## Catalog 设计规范

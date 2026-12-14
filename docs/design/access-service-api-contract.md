@@ -6,7 +6,7 @@ domain: cross-service
 supersedes:
   - docs/design/permission-center/api-contract.md
   - docs/design/services/admin-service-api-contract.md
-last_reviewed: 2026-12-11（T-ACCESS-177：类型所有权声明与条件实例投影的旧口径清理——`extra.managedMode` 改结构化列、去 source=MANAGED 限定；§12.1 前端位掩码过渡句改终态；§1.2 管理配置 API 的资源列举、§15.2 分页定先例与 §18.5/§18.6 去掉域配置与菜单资源投影口径——主操作与范围操作之间没有名称映射，范围格按类型×操作匹配；§5 与 §19.1/§21.2 的类型所有权声明登记结构化列；§19.1、§19.4、§19.5 的本地投影写入方去掉菜单资源投影口径）；此前 2026-12-10（T-ACCESS-179：§15.1 写明规范化文本与原表达式的等价判定——同运算符的冗余分组与平铺写法是同一个条件）；此前 2026-12-10（T-ACCESS-176：§25 准入快照协议提版至 schemaVersion=3——候选带显式条件身份 conditionKind / conditionExpression、去 conditionRules，顶层单源携带 conditionTimeZone；网关按 conditionKind 分流，可下发条件用共享 CEL 运行时本地求值、其余回源，旧版快照 1、2 兼容接收；§25.8 验收分配补 176）；此前 2026-12-10（T-ACCESS-175：条件切 CEL——§15.1 条件模板改 expression、去客户端 gatewayEvaluable 与 INLINE 双轨制、新增 check-expression 表达式实时校验端点；§11.4 内联条件随授权行（三列、无孤儿回收）与 20031；§11.4.1 ConditionRef 改 INLINE 哈希身份（PREVIEW_INLINE 与负数合成 ID 退役）；§12.3.1 explain 目标新增 inlineConditionHash；§15.2 PERM_MUTEX 资源类型作用域与互斥规则即时失效；§25.2/§25.3 快照过渡期形态（带条件候选一律 gatewayEvaluable=false、部署顺序先网关后服务）；§20.3 索引 20060 退役）；此前 2026-12-09（T-ACCESS-174：§11.4.1 预览请求解耦为 GrantPlanPreviewRequest（无版本字段）+ 分档门禁（空 plan 放行 ROLE:VIEW）+ 生效集合段（effective/effectiveTotal/effectiveTruncated），§11.1 端点清单同步）；此前 2026-12-09（T-ACCESS-173：§15 运行时共同判定语义的消费点、§16.2 冲突证据输出点、§25.2 响应来源与 §25.3/§25.4 准入候选及读取来源表述改共享内核与执行器口径）；此前 2026-12-08（T-ACCESS-172：操作模型去位掩码——§11 授权条目以 operationPermissionId 取代 grantedBits，§12.1 操作定义模型/蕴含边增删查接口/操作删除全引用守卫/传递覆盖语义，§12.3 编译边与依赖响应改操作 ID，§19.10 声明落库形态，§25.4 准入目录核查收窄，§20.3 索引 20069 更名 OPERATION_REFERENCED 并新增 20083/20084）；此前 2026-12-08（T-ACCESS-171：外部角色同步删除接入统一投影清理与 DELETE 有子拒绝、类型删除共持 RESOURCE_ENTITY 锁、资源删除波及集与同步通道守卫边界；§12.1/§13/§19 导言/§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口软删被删资源的 API 映射行并递增准入快照配置代次、`service-config/remove` 不清理 `sync_metadata`；§12.1/§25.2 同步）；此前 2026-12-07（T-ACCESS-171：20075 墓碑孪生判定带操作维度）；此前 2026-12-07（T-ACCESS-171：外部主体同步删除接入统一投影清理；§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口——各通道删除同一资源得到同一业务结果、服务删除清理依赖发布足迹；§12.1/§12.2/§19.1/§19.8 同步）；此前 2026-12-07（T-ACCESS-171：授权版本乐观并发控制——list 与 apply-grant-plan 响应携带 grantVersion、请求必填 expectedGrantVersion、新增 20082 GRANT_VERSION_CONFLICT；§11.1/§11.2/§11.4/§11.4.1/§22.1 同步）；此前 2026-12-07（T-ACCESS-170：abstract-user/remove 同事务回收目标侧授权；菜单去投影与写接口门禁改类型级、成员关系 tree_config_id/single_assoc/主组织口径、GROUP_ROLE 退役与 PERSONAL 创建冻结、用户停用删除吊销会话）；此前 2026-12-07（T-ACCESS-169：类型强约束列、resource_type_relation、biz_domain_resource_type 与去物理外键，含停用来源非所有权更新放行、biz-domain update 成对校验与 type extraClear 允许清空定案）；此前 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
+last_reviewed: 2026-12-14（T-ACCESS-181：§25 章定位补两层协议与路径模式；§25.2 准入快照协议拆为两层——`interface-admission-routes` 与 `interface-admission-candidates` 取代 `interface-admission-snapshot`，合并快照 DTO 删除，schemaVersion 提版至 4 且只认 4、不留兼容期整批切换；§25.1 与 §12.2 映射路径模式限定为精确路径或前缀加 /**，其余写法（含只改为停用的行）保存入口 20071 拒绝；§25.2 本地判定序补两层 tenantId 回显校验；§24.1 凭证白名单与 §18.4 同步；§25.4 两层失效面、§25.5 共享路由表匹配、§25.6 词表与快照容量的计量口径；§24.1 白名单匹配按共享 normalizedPath 的两侧同口径）；此前 2026-12-11（T-ACCESS-177：类型所有权声明与条件实例投影的旧口径清理——`extra.managedMode` 改结构化列、去 source=MANAGED 限定；§12.1 前端位掩码过渡句改终态；§1.2 管理配置 API 的资源列举、§15.2 分页定先例与 §18.5/§18.6 去掉域配置与菜单资源投影口径——主操作与范围操作之间没有名称映射，范围格按类型×操作匹配；§5 与 §19.1/§21.2 的类型所有权声明登记结构化列；§19.1、§19.4、§19.5 的本地投影写入方去掉菜单资源投影口径）；此前 2026-12-10（T-ACCESS-179：§15.1 写明规范化文本与原表达式的等价判定——同运算符的冗余分组与平铺写法是同一个条件）；此前 2026-12-10（T-ACCESS-176：§25 准入快照协议提版至 schemaVersion=3——候选带显式条件身份 conditionKind / conditionExpression、去 conditionRules，顶层单源携带 conditionTimeZone；网关按 conditionKind 分流，可下发条件用共享 CEL 运行时本地求值、其余回源，旧版快照 1、2 兼容接收；§25.8 验收分配补 176）；此前 2026-12-10（T-ACCESS-175：条件切 CEL——§15.1 条件模板改 expression、去客户端 gatewayEvaluable 与 INLINE 双轨制、新增 check-expression 表达式实时校验端点；§11.4 内联条件随授权行（三列、无孤儿回收）与 20031；§11.4.1 ConditionRef 改 INLINE 哈希身份（PREVIEW_INLINE 与负数合成 ID 退役）；§12.3.1 explain 目标新增 inlineConditionHash；§15.2 PERM_MUTEX 资源类型作用域与互斥规则即时失效；§25.2/§25.3 快照过渡期形态（带条件候选一律 gatewayEvaluable=false、部署顺序先网关后服务）；§20.3 索引 20060 退役）；此前 2026-12-09（T-ACCESS-174：§11.4.1 预览请求解耦为 GrantPlanPreviewRequest（无版本字段）+ 分档门禁（空 plan 放行 ROLE:VIEW）+ 生效集合段（effective/effectiveTotal/effectiveTruncated），§11.1 端点清单同步）；此前 2026-12-09（T-ACCESS-173：§15 运行时共同判定语义的消费点、§16.2 冲突证据输出点、§25.2 响应来源与 §25.3/§25.4 准入候选及读取来源表述改共享内核与执行器口径）；此前 2026-12-08（T-ACCESS-172：操作模型去位掩码——§11 授权条目以 operationPermissionId 取代 grantedBits，§12.1 操作定义模型/蕴含边增删查接口/操作删除全引用守卫/传递覆盖语义，§12.3 编译边与依赖响应改操作 ID，§19.10 声明落库形态，§25.4 准入目录核查收窄，§20.3 索引 20069 更名 OPERATION_REFERENCED 并新增 20083/20084）；此前 2026-12-08（T-ACCESS-171：外部角色同步删除接入统一投影清理与 DELETE 有子拒绝、类型删除共持 RESOURCE_ENTITY 锁、资源删除波及集与同步通道守卫边界；§12.1/§13/§19 导言/§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口软删被删资源的 API 映射行并递增准入快照配置代次、`service-config/remove` 不清理 `sync_metadata`；§12.1/§25.2 同步）；此前 2026-12-07（T-ACCESS-171：20075 墓碑孪生判定带操作维度）；此前 2026-12-07（T-ACCESS-171：外部主体同步删除接入统一投影清理；§19.4 同步）；此前 2026-12-07（T-ACCESS-171：统一资源删除入口——各通道删除同一资源得到同一业务结果、服务删除清理依赖发布足迹；§12.1/§12.2/§19.1/§19.8 同步）；此前 2026-12-07（T-ACCESS-171：授权版本乐观并发控制——list 与 apply-grant-plan 响应携带 grantVersion、请求必填 expectedGrantVersion、新增 20082 GRANT_VERSION_CONFLICT；§11.1/§11.2/§11.4/§11.4.1/§22.1 同步）；此前 2026-12-07（T-ACCESS-170：abstract-user/remove 同事务回收目标侧授权；菜单去投影与写接口门禁改类型级、成员关系 tree_config_id/single_assoc/主组织口径、GROUP_ROLE 退役与 PERSONAL 创建冻结、用户停用删除吊销会话）；此前 2026-12-07（T-ACCESS-169：类型强约束列、resource_type_relation、biz_domain_resource_type 与去物理外键，含停用来源非所有权更新放行、biz-domain update 成对校验与 type extraClear 允许清空定案）；此前 2026-12-06（T-ACCESS-167：原生会话凭据代次契约、门禁回源内部端点 §26.4 与访问状态语义）；此前 2026-12-06（T-ACCESS-165：字典/公告/文件/定时任务四族契约随能力移除，事实链路类型与操作码清单同步）；此前 2026-12-06（T-ACCESS-164 评审订正：OAUTH2_FAILED 补门禁拒绝触发与原因文本单行化口径）；此前 2026-12-05
 ---
 
 # access-service API 契约总册
@@ -1877,7 +1877,7 @@ PERSONAL 的更新/移动/删除、授权与用户详情角色分配入口可用
 - `sync-v2` 仅接受 `syncMode=FULL`（§25.1）：DTO 校验层 `@Pattern("FULL")` 拒绝其他值（`MethodArgumentNotValidException` → HTTP 400，body `code=90001` 参数校验失败），增量策略已删除。管理员门禁 SERVICE:SYNC_INTERFACE 实例级（serviceCode）；服务凭证按 §24 校验租户与服务归属。旧 `/sync` 已退役。
 - `apis` 与 `resource-api-mapping/list` 返回的 `ApiMappingResp` 含关联资源业务字段 `resourceCode/resourceName/resourceTypeCode`（批量补全；资源已软删时为 null，前端回退展示内部 `resourceEntityId`），另返回映射自身 maintainSource 及 requiredPermission（§25.1）——`apis` 实现委托 `list`（同层复用，门禁与补全单点）。`list` 门禁（T-ACCESS-055 实例准入）：请求带 `serviceCode` 按该服务实例 VIEW 校验；不带（管理全量列表）类型级 VIEW 通过即全量，类型级不过时持任一 SERVICE 实例 VIEW（含操作覆盖，如 MANAGE 覆盖 VIEW）者可进入、结果按可见服务裁剪（拒绝服务的映射不出现在结果中；可见性锚点=服务目录全集，可见服务无映射时返回空列表而非 403），零可见实例 403 fail-closed（`listServiceConfigs` 同款口径；翻 T-ACCESS-052 收口「resource-api-mapping/list 半边维持原登记」案）。
 - `resource-api-mapping/create`/`update` 仍以内部 `resourceId` 绑定资源（§12.5 单条响应，§12 定案不随业务键切换）；登记实体固定从 API 资源树选择（数据源 `resource-entity/tree`），业务准入类型与操作独立选择；requiredPermission 与维护来源语义见 §25.1。
-- 手工、同步、bootstrap 共用保存校验：非本租户有效 API 登记实体、缺失或损坏的业务操作、API 类型操作要求（2026-09-28 拍板整类收窄——API 授权退役后恒无候选，读侧对存量脏数据同报 20071）均按 **20071 ADMISSION_CONFIG_FAULT** 拒绝。更新省略 requiredPermission 仅保留并重新校验原操作引用；不得推测 VIEW。运行时启用映射缺失或损坏操作引用同样报配置故障（网关 503），不是普通无权限或公共路由。准入 MAY_ENTER 后仍由业务检查实际目标，映射绑定不产生 API 授权或资源依赖（T-PERM-054 收口，详见 §25）。
+- 手工、同步、bootstrap 共用保存校验：非本租户有效 API 登记实体、缺失或损坏的业务操作、API 类型操作要求（2026-09-28 拍板整类收窄——API 授权退役后恒无候选，读侧对存量脏数据同报 20071）、映射 `pathPattern` 不是受支持的形态（规范化精确路径，或规范化前缀加尾部 `/**`，T-ACCESS-181，见 §25.1；请求里的每一行都校验，只改为停用的行同样拒绝）均按 **20071 ADMISSION_CONFIG_FAULT** 拒绝。更新省略 requiredPermission 仅保留并重新校验原操作引用；不得推测 VIEW。运行时启用映射缺失或损坏操作引用同样报配置故障（网关 503），不是普通无权限或公共路由。准入 MAY_ENTER 后仍由业务检查实际目标，映射绑定不产生 API 授权或资源依赖（T-PERM-054 收口，详见 §25）。
 - 权限门禁：读 SERVICE:VIEW（list/detail/apis、mapping list；list 为 T-ACCESS-052 实例准入见上，detail 本即实例级）；写 save/remove = SERVICE:MANAGE、sync = SERVICE:SYNC_INTERFACE、映射 create/update/remove = SERVICE:MANAGE_API_MAPPING（批量 remove 按映射行 serviceCode 批量校验）。SERVICE:VIEW/MANAGE/SYNC_INTERFACE 已补入空库 bootstrap 固定图（死锁防护=持有解锁首管理员页面读写，MANAGE_API_MAPPING 与 DOMAIN:VIEW 先例）；转授口径（T-ACCESS-052，2026-09-23 拍板「最小集四条」）：SERVICE:MANAGE 与 SERVICE:MANAGE_API_MAPPING 两条类型级 scopeAll 行 **canGrant=true**（能力分立——SERVICE:MANAGE 行可转授构造 SERVICE:实例 的 VIEW 与 MANAGE（MANAGE 经蕴含边覆盖 VIEW）；SERVICE:MANAGE_API_MAPPING 行转授构造其自身；**单持 MANAGE 行不能构造 MANAGE_API_MAPPING 授权**（两操作间无蕴含边，需持 MANAGE_API_MAPPING 可转授行——首管理员两条都持故全能构造，service-a 负责人场景首授解锁））；VIEW/SYNC_INTERFACE 维持不可转授。存量已初始化库不自动重种（canGrant 属可变属性，bootstrap 漂移仅 warn 放行），订正语句登记 rebuild-runbook。
 
 <a id="contract-section-12-3"></a>
@@ -2250,7 +2250,7 @@ sync 复用结果壳和 retryClass，不把结果拒绝改成 HTTP 成功即已�
 <a id="contract-section-18-4"></a>
 ### 18.4 旧接口快照协议已退役
 
-`POST /api/access/auth/interface-snapshot`、旧快照 DTO 与 SnapshotAssembler 已删除（T-ACCESS-062）。网关使用 §25 的 `interface-admission-snapshot`；新旧快照不共用命名空间。全节点停流替换时清除旧进程缓存、负缓存和在途加载，发布与缓存处置见 [服务暂停恢复手册](../ops/runbook-service-mode-switch.md)。
+`POST /api/access/auth/interface-snapshot`、旧快照 DTO 与 SnapshotAssembler 已删除（T-ACCESS-062）。网关使用 §25 的两层准入快照（`interface-admission-routes` / `interface-admission-candidates`）；新旧快照不共用命名空间。全节点停流替换时清除旧进程缓存、负缓存和在途加载，发布与缓存处置见 [服务暂停恢复手册](../ops/runbook-service-mode-switch.md)。
 
 <a id="contract-section-18-5"></a>
 ### 18.5 通用资源权限查询 query-resources
@@ -3327,13 +3327,13 @@ schemaVersion 必须为整数 1；publicationGeneration 为 §19.2.1 同款正�
 | `POST /api/access/resource-entity/full-sync` | 资源实体全量校准（§19.2） |
 | `POST /api/access/integration/permission-manifest/full-sync` | 依赖声明 FULL 同步（T-PERM-071 端点，随本卡预留登记） |
 | `POST /api/access/service-config/sync-v2` | 接口与业务准入操作 FULL 声明；凭证仅能同步自身服务，另保留管理员门禁（T-ACCESS-058） |
-| `POST /api/access/auth/interface-admission`、`interface-admission-snapshot` | 凭证只查询自身服务的准入；Gateway 内部互信保留 |
+| `POST /api/access/auth/interface-admission`、`interface-admission-routes`、`interface-admission-candidates` | 凭证只查询自身服务的准入（在线判定与两层快照）；Gateway 内部互信保留 |
 | `POST /api/access/auth/check`、`batch-check`、`query-resources`、`query-scopes` | 查询凭证租户内任意主体/资源，不开放管理写能力 |
 | `POST /api/access/abstract-user/sync`、`full-sync` | 主体同步，保留类型白名单与保留键守卫 |
 | `POST /api/access/abstract-role/sync`、`full-sync` | 角色同步，只接受自定义角色类型（`BASIC_ROLE`、`PERSONAL` 入口 20022 拒绝，`ORG`、`POSITION` 20045 拒绝），须在类型白名单声明 |
 | `POST /api/access/user-role/sync`、`full-sync` | 绑定同步，保留主体/角色/来源类型守卫；`BASIC_ROLE` 须在类型白名单声明后可绑定，`PERSONAL` 入口 20022 拒绝 |
 
-白名单外凭证请求一律 403（不依赖 Gateway，SDK 直连同款受限——防凭证能力半径扩大到管理端点）。两处限定：①仲裁器豁免的会话入口族（§7.7 清单）上凭证头不参与仲裁（无 SERVICE 绑定，回落用户链 401/匿名/会话语义）；②经 Gateway 的半头/白名单外请求不置 skipAuth、回落 AuthTokenFilter **401**（服务端 403 仅发生在仲裁器已注册且完整凭证头的路径上）。现役同步族与运行时查询均已接入；外部调用不再使用共享密钥，部署轮换步骤见服务认证 §3.5。
+白名单外凭证请求一律 403（不依赖 Gateway，SDK 直连同款受限——防凭证能力半径扩大到管理端点）。两处限定：①仲裁器豁免的会话入口族（§7.7 清单）上凭证头不参与仲裁（无 SERVICE 绑定，回落用户链 401/匿名/会话语义）；②经 Gateway 的半头/白名单外请求不置 skipAuth、回落 AuthTokenFilter **401**（服务端 403 仅发生在仲裁器已注册且完整凭证头的路径上）。白名单匹配的路径两侧都取共享 `normalizedPath` 对原始请求 URI 的结果（网关 `M2mCredentialFilter` 与服务端仲裁器同款，T-ACCESS-181）：同一端点的尾斜杠、重复斜杠与非保留字符编码变体在两侧结论一致。现役同步族与运行时查询均已接入；外部调用不再使用共享密钥，部署轮换步骤见服务认证 §3.5。
 
 <a id="contract-section-24-2"></a>
 ### 24.2 管理端点（`/api/access/service-credential/*`）
@@ -3381,7 +3381,7 @@ SDK 支持范围：`PermissionFeignClient` 只承载凭证通道方法（四运�
 
 **固定候选首次接入验证（T-ACCESS-133，2026-10-18）**：普通用户只授 EXAMPLE/report-1 VIEW 时，hello 经 Gateway 允许，report-2 进入业务层后以 200/30004 拒绝；撤销后 Gateway 真 403、重授恢复。接口 FULL 声明、显式转发路由及 Nacos 实例分别核对，不生成 API 授权。操作步骤见 [example 首次接入](../../example-service/examples/first-access.md)，[验收证据](../archive/2026-10-18/tasks/evidence/candidate-deployment/T-ACCESS-133/verification.md)明确代理执行身份及测量边界；不替代本章其他路由资格与全量回归要求。
 
-> **章定位**：版本化新协议的契约登记面（沿 §24 服务凭证章先例的协议落账形态；**T-ACCESS-057~061 已全部落地（2026-09-28 收口），本章为该协议唯一权威落点**，设计稿 [r2-unified-query-and-admission.md](r2-unified-query-and-admission.md#operation-admission) §7/§8 的实施期权威已终结——落账时点原文「设计定稿后、实现任务前、端点未实现」仅存档义）。方向定案链：2026-09-09「API 不单独授权、接口权限由操作权限关联派生」→ 2026-09-25 R2 方案 A 设计定案（[历史定案原文](../archive/2026-09-26/decision-registry-before.md) 同日行，含 configGeneration 限定语义拍板）。协议口径（T-ACCESS-056，2026-09-27 确认）：①错误码随本卡进 `AccessErrorCode` 枚举（契约先行；20071 的引擎配置故障与接口信封映射由 T-ACCESS-057 实现）；②配置故障两族占数值码 20070/20071、准入拒绝走响应 reason 词表；③「技术错误 503」=网关→终端层语义（access-service 端点错误维持现行 HTTP 200 + body 数值码信封）；④端点命名 interface-admission 族；⑤快照条件候选带显式条件身份，只引用 `request.*` 的条件下发规范化文本、由网关用共享 CEL 运行时本地求值，其余条件分支回源（§25.2；T-ACCESS-176 落地，快照协议 `schemaVersion = 3`）。实现归属：准入阶段=T-ACCESS-057、映射模型/schema=T-ACCESS-058、端点/快照/SDK/网关=T-ACCESS-059、失效与 TTL=T-ACCESS-060、逐服务切换=T-ACCESS-061、legacy 协议退役=T-ACCESS-062。
+> **章定位**：版本化新协议的契约登记面（沿 §24 服务凭证章先例的协议落账形态；**T-ACCESS-057~061 已全部落地（2026-09-28 收口），本章为该协议唯一权威落点**，设计稿 [r2-unified-query-and-admission.md](r2-unified-query-and-admission.md#operation-admission) §7/§8 的实施期权威已终结——落账时点原文「设计定稿后、实现任务前、端点未实现」仅存档义）。方向定案链：2026-09-09「API 不单独授权、接口权限由操作权限关联派生」→ 2026-09-25 R2 方案 A 设计定案（[历史定案原文](../archive/2026-09-26/decision-registry-before.md) 同日行，含 configGeneration 限定语义拍板）。协议口径（T-ACCESS-056，2026-09-27 确认）：①错误码随本卡进 `AccessErrorCode` 枚举（契约先行；20071 的引擎配置故障与接口信封映射由 T-ACCESS-057 实现）；②配置故障两族占数值码 20070/20071、准入拒绝走响应 reason 词表；③「技术错误 503」=网关→终端层语义（access-service 端点错误维持现行 HTTP 200 + body 数值码信封）；④端点命名 interface-admission 族；⑤快照条件候选带显式条件身份，只引用 `request.*` 的条件下发规范化文本、由网关用共享 CEL 运行时本地求值，其余条件分支回源（§25.2；T-ACCESS-176 落地）；⑥准入快照拆为服务路由表与用户准入候选两层独立协议，路由匹配用与在线判定同一份 `AdmissionRouteTable`、输入为共享 `normalizedPath` 的结果，准入路由的路径模式只有精确路径与前缀加 `/**` 两种形态（§25.2、§25.1、§25.5；T-ACCESS-181 落地，快照协议 `schemaVersion = 4`，网关只认 4）。实现归属：准入阶段=T-ACCESS-057、映射模型/schema=T-ACCESS-058、端点/快照/SDK/网关=T-ACCESS-059、失效与 TTL=T-ACCESS-060、逐服务切换=T-ACCESS-061、legacy 协议退役=T-ACCESS-062、两层快照与路径匹配=T-ACCESS-181。
 
 <a id="contract-section-25-1"></a>
 ### 25.1 模式与两层判定（方案 A）
@@ -3419,17 +3419,21 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 - 新增 `POST /api/access/service-config/sync-v2`，顶层仍为 `{serviceCode, basePath?, syncMode:"FULL", groups:[{groupCode, groupName, apis:[]}]}`；ApiItem 仍有 `name/httpMethod/path/resourceCode/description?`，新增必填 `requiredPermission`。独立 DTO 与端点表达声明协议，旧 `/sync` 已退役。整批任一必要引用无效则回滚，成功响应沿用同步新增/更新/删除计数。
 - 凭证调用的 tenantId/serviceCode 来自可信认证链，body.serviceCode 必须一致；管理员调用仍校验该服务的 SERVICE:SYNC_INTERFACE。服务须已登记且启用，旧共享密钥的纯服务身份不开放新端点。
 - 手工、同步、bootstrap 共用映射保存校验，映射只能引用同租户 API 登记实体。FULL 只清该服务 SERVICE_SYNC 映射；仍被保留映射引用的登记实体保留。同一路由被其他维护来源占有时拒绝，不静默接管。
+- 映射的 `pathPattern` 只接受两种形态（T-ACCESS-181）：规范化精确路径（如 `/api/example/report/list`），或规范化路径前缀加尾部 `/**`（如 `/api/example/report/**`，含单独的 `/**`）。「规范化」指与共享 `normalizedPath` 对自身求值的结果相等——`*`、`?`、`{var}`、`;`、空格、重复斜杠、尾斜杠与小写十六进制转义的写法都不满足：它们要么永远命中不了规范化后的请求路径，要么在两种匹配引擎之间含义不同。手工新增/修改、`sync-v2` 与 bootstrap 共用保存入口 `ApiMappingWriteDomainServiceImpl.saveAll`，校验单点生效；请求里的每一行都校验，库里已有不合规写法的映射只改为停用同样被拒，须在同一次请求里改掉路径或删除该行；存量不符合的映射须在升级前订正，否则该服务的路由表快照构建整份失败（20071，网关对终端 503），自查语句见[部署基线](../ops/deployment.md#admission-snapshot-two-layers)。
 - 存量来源保守回填 MANUAL，后续 T-ACCESS-061 盘点订正。bootstrap 同事务登记 access-service 配置并纳入固定图身份检查；不生成 API 授权。当前支持范围采用新 schema，不再通过旧库迁移脚本补齐配置缺口。
 
 <a id="contract-section-25-2"></a>
-### 25.2 端点契约 interface-admission / interface-admission-snapshot
+### 25.2 端点契约 interface-admission / interface-admission-routes / interface-admission-candidates
 
 | 端点 | 用途 |
 |------|------|
 | `POST /api/access/auth/interface-admission` | 在线操作准入判定（网关回源／灰度强制在线用） |
-| `POST /api/access/auth/interface-admission-snapshot` | 按服务+主体拉取准入快照（网关本地判定用） |
+| `POST /api/access/auth/interface-admission-routes` | 按服务拉取准入路由表快照（网关本地判定用；与主体无关，同服务所有用户共享一份） |
+| `POST /api/access/auth/interface-admission-candidates` | 按服务＋主体拉取准入候选快照（网关本地判定用） |
 
-两端点为 M2M 调用，SDK `PermissionClient` 调用新协议；**身份形态（T-ACCESS-059 落地，2026-09-28）：per-service 凭证 + 网关内部密钥并存——两端点入 `M2mCredentialEndpoints` 凭证白名单（Q-040 收敛方向：运行时查询族首批凭证化端点），凭证调用按 sync-v2 先例约束 `serviceCode=凭证所属服务`（服务端校验）；网关沿用 X-Internal-Secret 平台信任域形态（service-authentication §3.2），旧密钥 + 自报 X-Service-Code 的纯服务调用拒绝 403（sync-v2 先例，不扩大旧密钥面）**。新模式失败**不回落**旧 API:ACCESS 路径；**网关消费形态（T-ACCESS-059）：PermissionFilter 直接切新链（准入快照 + 本地四态判定 + interface-admission 回源），网关侧旧链消费（interface-snapshot 拉取/旧 matcher/check-interface 调用）删除，服务端旧端点已随 T-ACCESS-062 删除；回退须匹配代码、schema 与授权备份**。两端点随 T-ACCESS-059 已实现（`PermissionAdmissionAppService`）。
+准入快照自 T-ACCESS-181 起是**两层独立协议**，取代按用户合装「服务全部路由＋该主体候选」的 `interface-admission-snapshot`（合并快照 DTO `InterfaceAdmissionSnapshotReq` / `InterfaceAdmissionSnapshotResp` 随端点删除，不留兼容期）。拆分前网关为每个用户缓存一份含服务全部路由的快照，内存随在线用户数 × 服务路由数膨胀，并逼近单快照载荷上限；拆分后路由表按 `(tenantId, serviceCode)` 共享、候选按 `(tenantId, subjectTypeCode, userId, serviceCode)` 缓存，快照载荷上限对两层分别计量。
+
+三端点为 M2M 调用，SDK `PermissionClient` 调用新协议；**身份形态（T-ACCESS-059 落地，2026-09-28；T-ACCESS-181 两层端点同款）：per-service 凭证 + 网关内部密钥并存——三端点入 `M2mCredentialEndpoints` 凭证白名单（Q-040 收敛方向：运行时查询族首批凭证化端点），凭证调用按 sync-v2 先例约束 `serviceCode=凭证所属服务`（服务端校验）；网关沿用 X-Internal-Secret 平台信任域形态（service-authentication §3.2），旧密钥 + 自报 X-Service-Code 的纯服务调用拒绝 403（sync-v2 先例，不扩大旧密钥面）**。新模式失败**不回落**旧 API:ACCESS 路径；**网关消费形态（T-ACCESS-059）：PermissionFilter 直接切新链（准入快照 + 本地四态判定 + interface-admission 回源），网关侧旧链消费（interface-snapshot 拉取/旧 matcher/check-interface 调用）删除，服务端旧端点已随 T-ACCESS-062 删除；回退须匹配代码、schema 与授权备份**。三端点随 T-ACCESS-059 / T-ACCESS-181 已实现（`PermissionAdmissionAppService`）。
 
 **interface-admission 请求**（沿 check-interface 形态）：
 
@@ -3458,8 +3462,37 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 - `decision = MAY_ENTER | DENY`；DENY 时 `reason` 见 §25.6。
 - 租户与调用方服务身份取自可信认证链（M2M 凭证行派生 / Header），**不接受请求体自报**；被检查主体由可信调用方（Gateway／SDK 服务身份）在请求体以 `subjectTypeCode + subjectExternalId` 断言，服务端在该租户范围内解析（§2.4 主体入参口径，与 §18.3 同形）。
 - 路由匹配命中配置故障（§25.5）时端点按错误返回（20070/20071），不返回伪装的 DENY。
+- `path` 的匹配与网关本地判定是同一份实现（`perm-common` 的 `AdmissionRouteTable`）：先经共享 `normalizedPath` 规范化，再取全部命中（§25.5）；无法规范化的路径没有可匹配的路由，按无注册拒绝（网关入口已拒绝这类路径，此处兜底直连调用）。路由表按请求方法取该服务的全部启用映射编译，其中任一映射的路径模式不是受支持的形态（§25.1）时，这次判定同样按 20071 返回，不猜测该写法的意图。
 
-**interface-admission-snapshot 请求**（与 §18.4 旧快照同形，租户取 Header／可信链）：
+**interface-admission-routes 请求**（租户取 Header／可信链）：
+
+```json
+{
+  "serviceCode": "example-service"
+}
+```
+
+**interface-admission-routes 响应**（`InterfaceAdmissionRoutesResp`）：
+
+```json
+{
+  "schemaVersion": 4,
+  "tenantId": 1,
+  "serviceCode": "example-service",
+  "generatedAt": "2026-12-13T02:00:00",
+  "expiresAt": "2026-12-13T02:00:15",
+  "configGeneration": 42,
+  "routes": [
+    { "httpMethod": "POST", "pathPattern": "/api/example/report/list",
+      "requiredPermission": { "resourceTypeCode": "REPORT", "operationCode": "VIEW" } },
+    { "httpMethod": "GET", "pathPattern": "/api/example/report/**",
+      "requiredPermission": { "resourceTypeCode": "REPORT", "operationCode": "VIEW" } }
+  ],
+  "authorizationStage": "OPERATION_ADMISSION"
+}
+```
+
+**interface-admission-candidates 请求**（与拆分前的快照请求同形，租户取 Header／可信链）：
 
 ```json
 {
@@ -3469,21 +3502,16 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 }
 ```
 
-**interface-admission-snapshot 响应**（`InterfaceAdmissionSnapshot`，设计 §8.4）：
+**interface-admission-candidates 响应**（`InterfaceAdmissionCandidatesResp`）：
 
 ```json
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "tenantId": 1,
   "subject": { "subjectTypeCode": "USER", "subjectExternalId": "u-10001" },
   "serviceCode": "example-service",
-  "generatedAt": "2026-09-27T10:00:00",
-  "expiresAt": "2026-09-27T10:00:10",
-  "configGeneration": 42,
-  "routes": [
-    { "httpMethod": "POST", "pathPattern": "/api/example/report/list",
-      "requiredPermission": { "resourceTypeCode": "REPORT", "operationCode": "VIEW" } }
-  ],
+  "generatedAt": "2026-12-13T02:00:00",
+  "expiresAt": "2026-12-13T02:00:15",
   "operationCandidates": [
     { "resourceTypeCode": "REPORT", "operationCode": "VIEW",
       "conditionId": null, "gatewayEvaluable": true, "candidateKind": "ALL",
@@ -3509,13 +3537,15 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 }
 ```
 
-- `routes[]` 携带该服务**完整启用路由**与各自要求；不按用户权限裁剪规则（§25.5 完整配置优先）。
-- `operationCandidates[]` 为最终准入投影（原始 GrantFact 不去重合并）：**每个元素承载一个条件身份＋一个具体 `candidateKind`（`ALL`/`INSTANCE`/`CONTEXT_DEFERRED` 三选一）**，同一 type-operation 的不同条件身份或候选类别分列多个元素（归并键：type-operation＋条件身份＋候选类别；条件身份对公共条件按 `conditionId`、对内联条件按可下发的规范化 `conditionExpression` 去重，不可下发的内联条件在同要求同类别下合并为单条回源分支，无条件与上下文子行不细分）。**条件身份字段（T-ACCESS-176）**：`conditionKind` 四选一——`UNCONDITIONAL`（无条件主授权，`conditionId` / `conditionExpression` 均为 null）、`MANAGED`（引用公共条件，带 `conditionId`）、`INLINE`（授权行内联条件，`conditionId` 为 null）、`CONTEXT_DEFERRED`（仅上下文子行提供的候选，其余条件字段均为 null）。服务端对任一公共条件或内联条件都不会输出 `UNCONDITIONAL`：标志声称带条件而两列为空、条件缺失或停用、表达式不可编译的行仍按带条件分支输出（`gatewayEvaluable=false` 且不带文本，交回源按不可用分支处理）。`gatewayEvaluable`＝该条件分支能否在网关本地求值（表达式只引用 `request.*`）；为 true 时 `conditionExpression` 给出规范化 CEL 文本，为 false 时为 null（引用主体或资源变量的条件只有服务端能求值，文本不下发）。**部署级条件时区单源下发**：顶层 `conditionTimeZone`（IANA 时区 ID，取自 access-service 的 `access.condition.timezone`）随 v3 快照下发，网关无需重复配置独立时区，缺失或非法按配置故障处理。**快照协议版本 `schemaVersion = 3`**（`InterfaceAdmissionSnapshotResp.CURRENT_SCHEMA_VERSION`；旧 `conditionRules` 字段随协议删除）：新版网关兼容接收 1、2、3——旧版快照（1、2）没有条件身份与 `conditionTimeZone` 字段，按过渡口径识别（`conditionId` 为空且 `gatewayEvaluable=true` 且候选类别为 `ALL`/`INSTANCE` 的分支是无条件分支，其余带条件候选一律回源），未知版本 `CONFIG_FAULT`。**部署顺序：先网关后 access-service，回滚顺序相反**（版本偏斜由网关的版本校验兜底）。
-- `configGeneration`＝构建期自一致校验（2026-09-25 拍板限定语义）：构建前后代次比对、变更即废弃重建；接收侧（网关）不消费代次（**T-ACCESS-060 边界推导裁定，2026-09-28 用户拍板**：接收侧由「失效代际 epoch 作废在途＋快照 TTL 兜底」承载，不实现单独的代次匹配检查——此为对 2026-09-25 拍板「接收侧匹配检查」字样的边界推导修订；广播丢失时旧代次快照最长存活快照 TTL 15s，属「不承诺跨节点强一致」的文档化接受面）；不承诺跨节点授权版本强一致。**载体（T-ACCESS-059 拍板，2026-09-28）：`service_config.config_generation` 计数列（BIGINT NOT NULL DEFAULT 0），该服务映射写路径（共用保存入口/删除/FULL 清理，以及统一资源删除入口对已删资源映射行的软删，T-ACCESS-171）与服务启停同事务 +1；快照构建以独立语句+`flushCache="true"` 复读代次（强制落库——仅独立语句不避开 MyBatis 会话一级缓存对同语句二次调用的命中，2026-09-28 外评核实修正），有限重试后仍不稳定按技术故障失败关闭。服务配置保存不整实体回写该列（UpdateEntity 显式列，防并发递增后倒退）。**
-- 快照不携带用于绕过业务最终检查的「实例已授权」证明；客户端传入 `finalCheckRequired=false` 不能改变服务配置。**候选投影与快照响应 DTO 已随 T-ACCESS-059 落地（`InterfaceAdmissionSnapshotResp`，T-ACCESS-176 提版至 schemaVersion=3，新版网关兼容接收 1、2 与 3）；routes 携带该服务完整启用路由（access-service 自身管理端点同样接入，各端点要求=服务层 QueryGate 门禁同码——开放读端点按所属类型 VIEW 绑定；`auth/query-scopes` M2M 种子映射移出固定图停用）。**
-- **服务未登记或停用（status=0）→ 成功返回空路由快照**（`routes=[]`、`operationCandidates=[]`，代次取当前列值、未登记为 0）：该服务无参与授权的路由，网关本地无命中按无注册匹配拒绝（DENY→403），与在线端点 `API_NOT_REGISTERED` 语义对称（2026-09-28 外评拍板：停用是例行管理操作，抛 20071 会使网关对该服务全量 503 重试风暴；20071 保留给引用损坏等配置故障——T-ACCESS-062 模式字段退役后无 LEGACY 形态）。
+- `routes[]` 携带该服务**完整启用路由**与各自要求；不按用户权限裁剪规则（§25.5 完整配置优先）。`pathPattern` 只有两种形态（§25.1）：规范化精确路径，或规范化路径前缀加尾部 `/**`——构建时任一启用路由的模式不是这两种形态，整份路由表按 20071 失败，不发布带死路由的部分快照。候选快照不校验路径模式：网关没有可用路由表时对该服务的请求恒为 503，候选快照不会被单独使用。
+- `operationCandidates[]` 为最终准入投影（原始 GrantFact 不去重合并）：**每个元素承载一个条件身份＋一个具体 `candidateKind`（`ALL`/`INSTANCE`/`CONTEXT_DEFERRED` 三选一）**，同一 type-operation 的不同条件身份或候选类别分列多个元素（归并键：type-operation＋条件身份＋候选类别；条件身份对公共条件按 `conditionId`、对内联条件按可下发的规范化 `conditionExpression` 去重，不可下发的内联条件在同要求同类别下合并为单条回源分支，无条件与上下文子行不细分）。**条件身份字段（T-ACCESS-176）**：`conditionKind` 四选一——`UNCONDITIONAL`（无条件主授权，`conditionId` / `conditionExpression` 均为 null）、`MANAGED`（引用公共条件，带 `conditionId`）、`INLINE`（授权行内联条件，`conditionId` 为 null）、`CONTEXT_DEFERRED`（仅上下文子行提供的候选，其余条件字段均为 null）。服务端对任一公共条件或内联条件都不会输出 `UNCONDITIONAL`：标志声称带条件而两列为空、条件缺失或停用、表达式不可编译的行仍按带条件分支输出（`gatewayEvaluable=false` 且不带文本，交回源按不可用分支处理）。`gatewayEvaluable`＝该条件分支能否在网关本地求值（表达式只引用 `request.*`）；为 true 时 `conditionExpression` 给出规范化 CEL 文本，为 false 时为 null（引用主体或资源变量的条件只有服务端能求值，文本不下发）。**部署级条件时区单源下发**：顶层 `conditionTimeZone`（IANA 时区 ID，取自 access-service 的 `access.condition.timezone`）随候选快照下发，网关无需重复配置独立时区，缺失或非法按配置故障处理。**快照协议版本 `schemaVersion = 4`**（`InterfaceAdmissionRoutesResp.CURRENT_SCHEMA_VERSION` 与 `InterfaceAdmissionCandidatesResp.CURRENT_SCHEMA_VERSION` 同值；旧 `conditionRules` 字段已随协议删除）：两层消息同版本，网关只认 4，其余版本（含拆分前合并快照的 1 至 3）`CONFIG_FAULT`。**不留兼容期：网关与 access-service 整批切换，回滚同样整批**（T-ACCESS-181 定案，取代 T-ACCESS-176 过渡期「先网关后 access-service」的部署顺序）。
+- `configGeneration`＝构建期自一致校验（2026-09-25 拍板限定语义）：构建前后代次比对、变更即废弃重建；接收侧（网关）不消费代次（**T-ACCESS-060 边界推导裁定，2026-09-28 用户拍板**：接收侧由「失效代际 epoch 作废在途＋快照 TTL 兜底」承载，不实现单独的代次匹配检查——此为对 2026-09-25 拍板「接收侧匹配检查」字样的边界推导修订；广播丢失时旧代次快照最长存活快照 TTL 15s，属「不承诺跨节点强一致」的文档化接受面）；不承诺跨节点授权版本强一致。该字段只随路由表快照输出；候选快照按服务路由的要求集合投影，构建期同样做代次自一致校验（代次变化即废弃重建），不重复携带。**载体（T-ACCESS-059 拍板，2026-09-28）：`service_config.config_generation` 计数列（BIGINT NOT NULL DEFAULT 0），该服务映射写路径（共用保存入口/删除/FULL 清理，以及统一资源删除入口对已删资源映射行的软删，T-ACCESS-171）与服务启停同事务 +1；快照构建以独立语句+`flushCache="true"` 复读代次（强制落库——仅独立语句不避开 MyBatis 会话一级缓存对同语句二次调用的命中，2026-09-28 外评核实修正），有限重试后仍不稳定按技术故障失败关闭。服务配置保存不整实体回写该列（UpdateEntity 显式列，防并发递增后倒退）。**
+- 快照不携带用于绕过业务最终检查的「实例已授权」证明；客户端传入 `finalCheckRequired=false` 不能改变服务配置。**候选投影与快照响应 DTO 已随 T-ACCESS-059 落地（T-ACCESS-176 提版至 schemaVersion=3，T-ACCESS-181 拆为 `InterfaceAdmissionRoutesResp` 与 `InterfaceAdmissionCandidatesResp` 两层并提版至 schemaVersion=4）；路由表快照的 routes 携带该服务完整启用路由（access-service 自身管理端点同样接入，各端点要求=服务层 QueryGate 门禁同码——开放读端点按所属类型 VIEW 绑定；`auth/query-scopes` M2M 种子映射移出固定图停用）。**
+- **服务未登记或停用（status=0）→ 成功返回空快照**：路由表 `routes=[]`（代次取当前列值、未登记为 0），候选 `operationCandidates=[]`——该服务无参与授权的路由，网关本地无命中按无注册匹配拒绝（DENY→403），与在线端点 `API_NOT_REGISTERED` 语义对称（2026-09-28 外评拍板：停用是例行管理操作，抛 20071 会使网关对该服务全量 503 重试风暴；20071 保留给引用损坏等配置故障——T-ACCESS-062 模式字段退役后无 LEGACY 形态）。主体未知（候选请求的 `subjectExternalId` 解析不到用户）时候选同样为空列表。
+- `generatedAt` / `expiresAt` 是 `LocalDateTime`，线格式沿用仓库统一约定（ISO-8601、不带偏移，可带小数秒，如 `2026-12-13T02:00:15`、`2026-12-13T02:00:15.123456`）；时间语义全链路 UTC，网关按进程时钟比较时效。
+- 两层快照各自受快照容量边界约束（§25.6）：路由条数上限 `maxSnapshotRoutes` 与载荷字节上限 `maxSnapshotBytes` 都对两层快照分别计量——两层的构建都按该服务的启用路由条数检查条数上限，越限同样是技术故障。
 
-**网关本地判定序**（固定顺序）：校验模式／版本／时效／条件时区 → 完整路由匹配与歧义检测 → 取得唯一要求 → 评该要求的条件分支。存在无条件分支，或可下发条件在网关本地求值通过，即 ALLOW；有需远端求值的候选则 FALLBACK 回源在线判定；其余拒绝。**条件分支按 `conditionKind` 分流（T-ACCESS-176），网关不以 `conditionId` 是否为空判定无条件**：`MANAGED` / `INLINE` 带 `conditionExpression` 的，用与 access-service 同一份 `perm-common` CEL 运行时在网关本地求值（`request.ip` 取网关观测的客户端地址，时间类变量按快照顶层单源下发的 `conditionTimeZone` 换算）；本地未通过（含求值失败，一律按不通过）不构成通过分支、也不回源；不带文本（不可下发）的回源；`conditionKind` 缺失或未知、或 v3 快照 `conditionTimeZone` 缺失或非法为配置故障。带条件的候选不得成为无条件分支；CONTEXT_DEFERRED 分支恒不可本地评估（父运行时判定归在线/业务）。本地与在线是同一份运行时、同一组变量来源，结论一致；回源只发生在网关没有求值所需上下文（主体、资源属性）、条件文本无法编译或候选是上下文子行时。本地四态（ALLOW／FALLBACK／DENY／CONFIG_FAULT）由 `InterfaceAdmissionMatcher` 实现：CONFIG_FAULT（路由歧义/未知 schema/时效或模式或条件时区校验失败）对终端 503，不伪装用户无权限。新快照缺失、远端不可用、未知 schema 不得自动 OR 旧权限或 stale-allow，按现行失败关闭路径返回技术错误（§25.6）。
+**网关本地判定序**（固定顺序）：逐层校验版本／时效／回显 → 完整路由匹配与歧义检测 → 取得唯一要求 → 评该要求的条件分支。校验对两层各自做：`schemaVersion` 已知（只认 4）、`authorizationStage=OPERATION_ADMISSION`、`expiresAt` 未过期、`tenantId` 与请求租户一致、`serviceCode` 与请求一致（两层各自缓存，回显校验防止键串档被当成本租户本服务的快照），候选层另须 `subject` 回显与请求主体一致并携带有效 `conditionTimeZone`；路由匹配对共享 `normalizedPath` 规范化后的请求路径查与在线判定同一份路由表实现。存在无条件分支，或可下发条件在网关本地求值通过，即 ALLOW；有需远端求值的候选则 FALLBACK 回源在线判定；其余拒绝。**条件分支按 `conditionKind` 分流（T-ACCESS-176），网关不以 `conditionId` 是否为空判定无条件**：`MANAGED` / `INLINE` 带 `conditionExpression` 的，用与 access-service 同一份 `perm-common` CEL 运行时在网关本地求值（`request.ip` 取网关观测的客户端地址，时间类变量按快照顶层单源下发的 `conditionTimeZone` 换算）；本地未通过（含求值失败，一律按不通过）不构成通过分支、也不回源；不带文本（不可下发）的回源；`conditionKind` 缺失或未知、或候选快照 `conditionTimeZone` 缺失或非法为配置故障。带条件的候选不得成为无条件分支；CONTEXT_DEFERRED 分支恒不可本地评估（父运行时判定归在线/业务）。本地与在线是同一份运行时、同一组变量来源，结论一致；回源只发生在网关没有求值所需上下文（主体、资源属性）、条件文本无法编译或候选是上下文子行时。本地四态（ALLOW／FALLBACK／DENY／CONFIG_FAULT）由 `InterfaceAdmissionMatcher` 实现：CONFIG_FAULT（路由歧义/未知 schema/时效、回显或条件时区校验失败）对终端 503，不伪装用户无权限。新快照缺失、远端不可用、未知 schema 不得自动 OR 旧权限或 stale-allow，按现行失败关闭路径返回技术错误（§25.6）。
 
 <a id="contract-section-25-3"></a>
 ### 25.3 准入候选与子行规则
@@ -3538,23 +3568,23 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 
 准入配置错误优先于 NO_ROLE：空角色集仍核查要求及新鲜操作目录，要求有效才返回 NO_ROLE。目录检查限于当前要求：启用映射缺操作引用、引用的操作不存在或编码为空、所属类型不可解析、引用为 API 类型操作时报 20071；与当前要求无关的操作缺失（绕过写入口守卫的存量脏数据）不牵连该要求（T-ACCESS-172 起操作以 ID 引用，不再有位值/掩码形状可损坏）。普通鉴权保持既有主体短路（T-ACCESS-057，2026-09-27 确认）。
 
-**写侧约束与存量异常（T-PERM-098；T-ACCESS-172 去位掩码后收窄）**：操作以 ID 引用，单比特准入已随位掩码退役，准入的目录核查收窄为映射引用完整性——检查面与 20071 触发条件见上段。在线调用阻断当前要求；为已解析主体构建服务快照时，任一启用路由要求在候选构建中触发此故障即整份构建失败，不发布部分快照。故障信封不缓存，网关回源失败按既有 503 语义处理。未登记/停用服务的空快照和未知主体不构建候选的既有边界保持不变。
+**写侧约束与存量异常（T-PERM-098；T-ACCESS-172 去位掩码后收窄）**：操作以 ID 引用，单比特准入已随位掩码退役，准入的目录核查收窄为映射引用完整性——检查面与 20071 触发条件见上段。在线调用阻断当前要求；构建路由表或候选快照时任一启用路由要求触发此故障即整份构建失败，不发布部分快照。故障信封不缓存，网关回源失败按既有 503 语义处理。未登记/停用服务的空快照和未知主体不构建候选的既有边界保持不变。
 
 新准入把业务操作覆盖转换为快照候选，依赖关系已变——**不能沿用旧快照约 30 秒的配置安全结论**。**T-ACCESS-060 边界重推导（2026-09-28，按新准入实际依赖面实核；同日外评修正算式：`generatedAt/expiresAt` 在构建完成后才计算，事实读取→`generatedAt` 之间的构建耗时使事实年龄继续增长，须计入）**：快照构建读源＝事实族（EFFECTIVE_ROLES／ROLE_PERM_SNAPSHOT／TYPE_VALUE／TYPE_CODE／CONDITION_RULES／ROLE_MUTEX_RULE，经引擎 L2_ONLY 目录，启动校验锁有效 TTL≤10s）＋操作定义（新鲜库读，T-ACCESS-057）＋路由映射与服务配置含代次复读（新鲜库读；T-ACCESS-175 起装配器不再直读条件原文，只少不多）；最坏陈旧＝事实族 L2 陈旧(≤10s)＋构建耗时(≤5s，有效快照受网关回源截止 5s 约束——超时构建被网关放弃，不产出可用快照)＋快照有效期(SNAPSHOT_TTL 15s，网关按服务端 expiresAt 门禁命中、L1 TTL 15s 仅作丢失广播兜底)≤**30s＝30s 目标压线达标（0 余量——任一常量调大即越界）**。方程由 `PermCacheBoundaryValidator`（上游 L2＋快照有效期≤30s，调大任一常量启动失败；该方程锁住 25s 基线，构建耗时 5s 由网关侧方程承载）与网关 `GatewayCacheBoundaryValidator`（L1≤15s＋回源截止≤5s）双层锁定。即便采用新鲜操作定义，广播＋TTL 仍不是零延迟强一致。专用短 TTL／版本化业务操作缓存为备选（须重做安全边界证明，非默认）。
 
-失效面（§8.5 矩阵，T-ACCESS-060 收口）：授撤/角色归属/AUTO_DEP 经 markRoles/markUsers 广播（网关角色级租户清/用户级精确清）；**条件同 ID 改规则/启停/删除经 `markConditions` 通道由 `PermissionChangeAspect` flush 统一反查——「引用条件的授权类型→该类型所需操作→映射服务」安全超集（不沿旧授权资源=API 资源联接；管理页全自动覆盖，N19；内联条件随授权行，经 markRoles 覆盖，T-ACCESS-175）**；**涉及 `ROLE_MUTEX` 的规则 create/update/remove 经 `markConflictRules` 即时失效 `ROLE_MUTEX_RULE` 并按租户级广播（`tenantWide`，网关整租户清理；T-ACCESS-175）；纯 `PERM_MUTEX` 变更仅登记可见范围清理、不广播网关**；操作定义/覆盖变更按「类型→所需操作→映射服务」超集广播（T-ACCESS-058 形态）；映射写路径与服务启停同事务代次 +1 并广播 serviceCodes。错误信封（20070/20071）不缓存——部署错位窗口内每请求回源 503 即哨兵（2026-09-28 拍板：不加错误负缓存；空路由快照是唯一可缓存负形态）；「临时强制在线」灰度开关不落地（无现实需求触发，N23 以既有机制演练验收）。
+失效面（§8.5 矩阵，T-ACCESS-060 收口）：授撤/角色归属/AUTO_DEP 经 markRoles/markUsers 广播（网关只动候选层：含角色维度的广播按租户清、仅用户维度的按用户精确清；路由表与主体无关、不动）；**条件同 ID 改规则/启停/删除经 `markConditions` 通道由 `PermissionChangeAspect` flush 统一反查——「引用条件的授权类型→该类型所需操作→映射服务」安全超集（不沿旧授权资源=API 资源联接；管理页全自动覆盖，N19；内联条件随授权行，经 markRoles 覆盖，T-ACCESS-175）**；**涉及 `ROLE_MUTEX` 的规则 create/update/remove 经 `markConflictRules` 即时失效 `ROLE_MUTEX_RULE` 并按租户级广播（`tenantWide`，网关整租户两层清理；T-ACCESS-175）；纯 `PERM_MUTEX` 变更仅登记可见范围清理、不广播网关**；操作定义/覆盖变更按「类型→所需操作→映射服务」超集广播（T-ACCESS-058 形态）；映射写路径与服务启停同事务代次 +1 并广播 serviceCodes（网关清理该服务的路由表，并联动清理该服务下全部用户的候选——新增路由后旧候选缓存会漏掉新操作而误拒，T-ACCESS-181）。错误信封（20070/20071）不缓存——部署错位窗口内每请求回源 503 即哨兵（2026-09-28 拍板：不加错误负缓存；空路由快照是唯一可缓存负形态）；「临时强制在线」灰度开关不落地（无现实需求触发，N23 以既有机制演练验收）。
 
 <a id="contract-section-25-5"></a>
 ### 25.5 路由匹配与歧义规则
 
-匹配 `service＋method＋规范化路径` 时，**从该服务完整的已启用路由集取全部命中**（完整配置优先，不能按用户权限挑较弱规则）：
+匹配 `service＋method＋规范化路径` 时（路径先经共享 `normalizedPath` 规范化，查 `perm-common` 的 `AdmissionRouteTable`——网关本地判定与在线判定是同一份实现），**从该服务完整的已启用路由集取全部命中**（完整配置优先，不能按用户权限挑较弱规则）：
 
 | 匹配情况 | 行为 |
 |---|---|
 | 无注册匹配 | 拒绝；不能因用户有 ALL 而放行未注册路径（reason=`API_NOT_REGISTERED` 同 §18.3 语义） |
 | 多匹配但业务要求相同 | 去重为一个要求，记录实际路由来源 |
 | 多匹配要求不同 | **20070 `ADMISSION_REQUIREMENT_AMBIGUOUS` 配置故障阻断**（设计 token `AMBIGUOUS_REQUIREMENT`）：不隐式 OR／AND，不把 matchOrder 偷改为安全优先级 |
-| 引用损坏／未知新协议 | **20071 `ADMISSION_CONFIG_FAULT` 配置故障阻断**（required_operation_id 悬空、操作定义缺失、schemaVersion 未知等；网关→终端 503，不伪装普通用户无权限） |
+| 引用损坏／未知新协议 | **20071 `ADMISSION_CONFIG_FAULT` 配置故障阻断**（required_operation_id 悬空、操作定义缺失、路径模式不是精确路径或前缀加 /**、schemaVersion 未知等；网关→终端 503，不伪装普通用户无权限） |
 | 要求明确但无准入资格 | 正常准入拒绝（decision=DENY + reason，§25.6）；网关对终端沿现行 403 协议 |
 
 例：`/reports/** → VIEW` 与 `/reports/export → EXPORT` 同时匹配时，不能因为用户只有 VIEW 就从快照中漏掉 EXPORT 规则从而只看到较弱要求。已确定的公共／认证白名单维持独立；**没有 requiredPermission 绝不自动等于公共路由**。复合多权限最终 AND／OR 留在业务实现，本轮不建设通用接口策略语言。
@@ -3567,7 +3597,7 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 | 载体 | 值 | 语义与出现面 |
 |---|---|---|
 | 数值码 20070 | `ADMISSION_REQUIREMENT_AMBIGUOUS` | 多条启用路由对同一路径要求不同——配置故障阻断；在线端点错误返回本码，网关本地检测对终端 503 |
-| 数值码 20071 | `ADMISSION_CONFIG_FAULT` | 路由引用损坏／操作要求未知或损坏／未知 schema——配置故障阻断；同上 503 语义，不猜默认操作 |
+| 数值码 20071 | `ADMISSION_CONFIG_FAULT` | 路由引用损坏／操作要求未知或损坏／映射路径模式不是受支持的形态／未知 schema——配置故障阻断；同上 503 语义，不猜默认操作 |
 | reason（DENY） | `NO_ROLE`（准入） | 主体无有效角色 |
 | reason（DENY） | `NO_CANDIDATE` | 无覆盖候选（新增词表 token，§20.2） |
 | reason（DENY） | `CONDITION_NOT_MET` | 有候选但条件均不通过；准入不能报告已计算实例冲突 |
@@ -3576,7 +3606,7 @@ B 请求到达业务服务是方案 A 的预期，并不表示 B 获得权限。
 
 两层响应语义（T-ACCESS-056，2026-09-27 确认）：「技术错误 503」定义为**网关→终端层**；access-service 在线端点的错误（20070/20071）维持现行统一信封（HTTP 200 + body 数值码），网关按「响应非成功即 fail-closed」消费，不依赖 HTTP 状态码分流。两码已落 `AccessErrorCode`（20070/20071，Javadoc 指向本章）；20071 由 T-ACCESS-057 的准入操作核查抛出并经接口层映射，路由歧义与协议检查随 T-ACCESS-058/059 接线。
 
-快照容量越限属于技术故障：access-service 返回 HTTP 500 + `99999 SYSTEM_ERROR`，网关按既有失败关闭链路处理；不映射为普通准入 DENY，也不裁剪 routes/candidates 后返回成功。限额及计量口径见 [EngineLimits 实施清单](engine/implementation.md#implementation-query-observation-plan)（快照容量边界 `maxSnapshotRoutes`/`maxSnapshotBytes` 为保留边界持续硬拒绝；快照装配内部的旧执行预算项已随 T-PERM-115 退役为观测，见[查询观测边界](access-service-architecture.md#query-observation-boundary)）。
+快照容量越限属于技术故障：access-service 返回 HTTP 500 + `99999 SYSTEM_ERROR`，网关按既有失败关闭链路处理；不映射为普通准入 DENY，也不裁剪 routes/candidates 后返回成功。限额及计量口径见 [EngineLimits 实施清单](engine/implementation.md#implementation-query-observation-plan)（快照容量边界 `maxSnapshotRoutes`/`maxSnapshotBytes` 为保留边界持续硬拒绝——T-ACCESS-181 起对两层快照分别计量：路由条数上限在两层的构建里都按服务启用路由条数检查，载荷字节上限两层各自计量；快照装配内部的旧执行预算项已随 T-PERM-115 退役为观测，见[查询观测边界](access-service-architecture.md#query-observation-boundary)）。
 
 <a id="contract-section-25-7"></a>
 ### 25.7 服务迁移门槛

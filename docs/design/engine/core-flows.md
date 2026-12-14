@@ -3,7 +3,7 @@ doc_type: design
 title: Permission Center 核心流程链路
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-11（T-ACCESS-177：§3 场景一与 §8 场景五的域分类/子权限白名单步骤改 biz-domain 与 type-definition 端点，domainCode 条目改两种模式，§5 场景三的同步所有权声明改结构化列——原 domain-config 端点、DOMAIN_ONLY 与 extra 安全键已随 T-ACCESS-169 淘汰）；此前 2026-12-10（T-ACCESS-176：§7 准入候选收集随结果带出编译结果，§9 网关对可下发条件本地 CEL 求值，步骤表与拒绝原因表按现行在线端点口径修正）；此前 2026-12-10（T-ACCESS-175：§5 CONDITION 类型说明与场景四第 3 步改 CEL 表达式、授权项内联条件随行）；此前 2026-12-09（T-ACCESS-173：§7 权限查询引擎改共享内核＋三执行器口径，§13.1 证据输出时机与 §16 一致性要求同步）；此前 2026-12-08（T-ACCESS-172：场景四授权项一行一个操作；§7 共享装载改操作目录闭包、候选查询按覆盖操作 ID 集批量读取）；此前 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
+last_reviewed: 2026-12-13（T-ACCESS-181：§9 网关接口级鉴权的快照改两层——路由表按服务共享、候选按主体缓存，路径匹配输入改为共享 normalizedPath，步骤表同步；§15 检查点的 Gateway 可接入行同步端点清单与路径规范化口径）；此前 2026-12-11（T-ACCESS-177：§3 场景一与 §8 场景五的域分类/子权限白名单步骤改 biz-domain 与 type-definition 端点，domainCode 条目改两种模式，§5 场景三的同步所有权声明改结构化列——原 domain-config 端点、DOMAIN_ONLY 与 extra 安全键已随 T-ACCESS-169 淘汰）；此前 2026-12-10（T-ACCESS-176：§7 准入候选收集随结果带出编译结果，§9 网关对可下发条件本地 CEL 求值，步骤表与拒绝原因表按现行在线端点口径修正）；此前 2026-12-10（T-ACCESS-175：§5 CONDITION 类型说明与场景四第 3 步改 CEL 表达式、授权项内联条件随行）；此前 2026-12-09（T-ACCESS-173：§7 权限查询引擎改共享内核＋三执行器口径，§13.1 证据输出时机与 §16 一致性要求同步）；此前 2026-12-08（T-ACCESS-172：场景四授权项一行一个操作；§7 共享装载改操作目录闭包、候选查询按覆盖操作 ID 集批量读取）；此前 2026-12-07（T-ACCESS-171：场景四 apply-grant-plan 接入授权版本乐观并发控制——list 响应携带 grantVersion、提交携带 expectedGrantVersion、20082，「无 CAS」口径同步）；此前 2026-12-07（T-ACCESS-170：GROUP_ROLE 类型整体退役）；此前 2026-12-06（T-ACCESS-165：事实链路类型清单去掉 ADMIN_FILE）；此前 2026-12-05（T-ACCESS-164：审计排查场景收窄为判定事实与冲突证据日志）；此前 2026-11-28
 ---
 
 # Permission Center 核心流程链路
@@ -203,13 +203,13 @@ EngineKernel.execute（每次调用一个运行态）
 
 ## 9. 场景六：Gateway 接口级鉴权
 
-目标：Gateway 在请求进入业务服务前完成操作准入判定（T-ACCESS-059 无迁移期切换；旧 API:ACCESS 快照链已删）。**准入快照为主链路**：Gateway 按 `(tenantId, subjectTypeCode, userId, serviceCode)` 拉取 `interface-admission-snapshot`（完整启用路由＋候选分支投影，契约总册 §25）后本地四态判定（≤15s L1，Redis pub/sub 主动失效）：ALLOW 放行业务层做最终检查——无条件分支，或可下发条件（只引用 `request.*`，随快照带规范化文本）由网关用共享 CEL 运行时本地求值通过（T-ACCESS-176）；不可下发的条件分支与上下文子行 FALLBACK 回源 `interface-admission` 在线判定；DENY 403；配置故障（路由歧义/未知 schema 或条件身份/时效失败）503。网关只按候选的显式 `conditionKind` 分流，不以 `conditionId` 是否为空判定无条件。MAY_ENTER 仅表示存在候选资格，业务必须以实际目标做完整实例鉴权（方案 A 两层判定）。
+目标：Gateway 在请求进入业务服务前完成操作准入判定（T-ACCESS-059 无迁移期切换；旧 API:ACCESS 快照链已删）。**准入快照为主链路**：Gateway 分别拉取两层快照（T-ACCESS-181）——服务路由表 `interface-admission-routes` 按 `(tenantId, serviceCode)` 共享一份，用户准入候选 `interface-admission-candidates` 按 `(tenantId, subjectTypeCode, userId, serviceCode)` 缓存（契约总册 §25）——后本地四态判定（两层各 ≤15s L1，Redis pub/sub 主动失效）：ALLOW 放行业务层做最终检查——无条件分支，或可下发条件（只引用 `request.*`，随快照带规范化文本）由网关用共享 CEL 运行时本地求值通过（T-ACCESS-176）；不可下发的条件分支与上下文子行 FALLBACK 回源 `interface-admission` 在线判定；DENY 403；配置故障（路由歧义/未知 schema 或条件身份/时效失败）503。网关只按候选的显式 `conditionKind` 分流，不以 `conditionId` 是否为空判定无条件。MAY_ENTER 仅表示存在候选资格，业务必须以实际目标做完整实例鉴权（方案 A 两层判定）。
 
 | 步骤 | 执行方                   | 动作                                                                                                                                                |
 | ---- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | Gateway                  | 解析 Token 得到主体与租户，清洗外部伪造 Header，提取 `serviceCode + httpMethod + 原始 path`                                                         |
-| 2    | Gateway                  | 按 `(tenantId, subjectTypeCode, userId, serviceCode)` 查本地准入快照缓存；未命中在 5 秒截止内回源拉取 `interface-admission-snapshot` 后再判定       |
-| 3    | Gateway                  | 校验快照（协议版本、时效、服务编码），从该服务完整启用路由取全部匹配并收敛为唯一操作要求；路由歧义或配置故障返回 503                                |
+| 1    | Gateway                  | 解析 Token 得到主体与租户，清洗外部伪造 Header，提取 `serviceCode + httpMethod`，经共享 `normalizedPath` 求规范化路径                                                         |
+| 2    | Gateway                  | 分别查路由表缓存 `(tenantId, serviceCode)` 与候选缓存 `(tenantId, subjectTypeCode, userId, serviceCode)`；任一层未命中在同一个 5 秒截止内并行回源缺失的层后再判定       |
+| 3    | Gateway                  | 逐层校验快照（协议版本、时效、服务编码，候选层另核主体回显与条件时区），对规范化路径从预编译路由表取全部匹配并收敛为唯一操作要求；路由歧义或配置故障返回 503                                |
 | 4    | Gateway                  | 评该要求的候选分支：无条件分支，或可下发条件本地求值通过 → 允许（ALLOW）；有不可本地评估的分支 → 回源（FALLBACK）；都不成立 → 403（DENY）           |
 | 5    | 权限面（access-service） | 回源时处理 `POST /api/access/auth/interface-admission` 在线判定：核查路由要求，收集候选，按当前请求上下文评估本行条件（延后业务互斥与父上下文判定） |
 | 6    | 权限面（access-service） | 返回 `decision`（`MAY_ENTER` / `DENY`）、`reason`、`requiredPermission` 与 `finalCheckRequired`（恒 `true`）                                        |
@@ -387,7 +387,7 @@ resource_dependency.resource_entity_id 是源，depends_on_resource_entity_id �
 | 通用权限服务   | 外部系统只使用稳定业务键即可完成主体同步、授权和鉴权                                                  |
 | 接口规范统一   | 全部接口走 `/api/access/*`，无 RESTful Path 参数，无 body `tenantId`                                    |
 | SaaS 多租户    | 所有查询和写入都强制带 `X-Tenant-Id`，接口映射也按租户过滤                                            |
-| Gateway 可接入 | `interface-admission`/`interface-admission-snapshot` 使用 serviceCode、method、原始 path（T-ACCESS-059）；旧接口检查协议已退役 |
+| Gateway 可接入 | `interface-admission` 与两层快照 `interface-admission-routes`/`interface-admission-candidates` 使用 serviceCode、method、path（在线端点收到原始 path 后经共享 `normalizedPath` 规范化再匹配；T-ACCESS-059 / T-ACCESS-181）；旧接口检查协议已退役 |
 | SDK 可接入     | `auth/check`、`auth/batch-check`、`auth/query-resources`、`auth/query-scopes` 入参全部走业务键、不要求内部数据库 ID；响应面 check 族按 T-API-003（2026-09-09 定案推翻 T-API-002 check 族裁剪）回传结果记录（matchedRoleIds/matchedPermissionIds），Query\* 响应族不泄漏内部 id（T-API-002 终态维持）   |
 | 管理端可解释   | 暂不满足：权限视图（T-PERM-059）与操作日志、变更日志（T-ACCESS-164）已删除，当前仅 `auth/check` 确认判定事实，重做归阶段五（Q-060）                                                  |
 | 数据权限可表达 | `depend_on` 子权限和直接范围权限共同表达主资源上下文内的有效范围，运行时通过 `auth/query-scopes` 查询 |

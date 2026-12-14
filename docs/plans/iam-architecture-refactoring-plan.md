@@ -149,7 +149,7 @@ last_updated: 2026-12-13
 | [T-ACCESS-178](../tasks/T-ACCESS-178.md) | 删除路径回收序列合并（资源删除、投影清理与类型删除） | ✅ | T-ACCESS-171、T-ACCESS-177 |
 | [T-ACCESS-179](../tasks/T-ACCESS-179.md) | CEL 条件规范化同构校验接受同运算符右侧分组（Q-103） | ✅ | T-ACCESS-175 |
 | [T-ACCESS-180](../tasks/T-ACCESS-180.md) | 共享路径规范化与网关非对称内部身份签名（§8.2） | ✅ | T-ACCESS-178 |
-| [T-ACCESS-181](../tasks/T-ACCESS-181.md) | Gateway 两层准入缓存、PathPattern 路由匹配与全链响应式化（§10.1） | ⚙️ | T-ACCESS-180 |
+| [T-ACCESS-181](../tasks/T-ACCESS-181.md) | Gateway 两层准入缓存、PathPattern 路由匹配与全链响应式化（§10.1） | ✅ | T-ACCESS-180 |
 | [T-ACCESS-182](../tasks/T-ACCESS-182.md) | 认证防爆破滑动窗口限流与登录锁定前置加固（§8.4） | ⚙️ | T-ACCESS-178 |
 | [T-ACCESS-183](../tasks/T-ACCESS-183.md) | Spring Authorization Server 多租户协议核心与持久化底座（§8.1-1） | ⚙️ | T-ACCESS-182 |
 | [T-ACCESS-184](../tasks/T-ACCESS-184.md) | OAuth2 浏览器会话桥接、SPA 同意页迁移、资源验签切链与旧手写端点退役（§8.1-2） | ⚙️ | T-ACCESS-183、T-ACCESS-180、T-ACCESS-181 |
@@ -166,5 +166,5 @@ last_updated: 2026-12-13
 
 ## 当前进度
 
-- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169` ~ `T-ACCESS-179` 已完成并验收通过；阶段三 `T-ACCESS-180` ~ `T-ACCESS-188` 已拆卡，`T-ACCESS-180` 已完成）。
-- **下一步**：推进 [T-ACCESS-181](../tasks/T-ACCESS-181.md)（网关两层快照、路径匹配统一与全链响应式化），与 [T-ACCESS-182](../tasks/T-ACCESS-182.md)（认证防爆破滑动窗口限流与登录锁定前置加固）并行；之后按 `depends_on` 链依次推进 SAS OAuth2/OIDC 标准化、SDK 解耦与 `example-service` 改造，最后经 [T-ACCESS-187](../tasks/T-ACCESS-187.md) 联合验收。
+- **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169` ~ `T-ACCESS-179` 已完成并验收通过；阶段三 `T-ACCESS-180` ~ `T-ACCESS-188` 已拆卡，`T-ACCESS-180`、`T-ACCESS-181` 已完成）。
+- **下一步**：推进 [T-ACCESS-182](../tasks/T-ACCESS-182.md)（认证防爆破滑动窗口限流与登录锁定前置加固）；[T-ACCESS-185](../tasks/T-ACCESS-185.md)（抽离零框架依赖的 `perm-client-core`）的直接依赖已齐备，可并行启动；之后按 `depends_on` 链依次推进 SAS OAuth2/OIDC 标准化、SDK 解耦与 `example-service` 改造，最后经 [T-ACCESS-187](../tasks/T-ACCESS-187.md) 联合验收。

@@ -3,7 +3,7 @@ doc_type: design
 title: 公共服务认证模块（per-service credential）
 status: adopted
 domain: access-service
-last_reviewed: 2026-11-23
+last_reviewed: 2026-12-13（T-ACCESS-181：§3.5 与 §3.6 的接口准入端点清单改为在线判定加两层快照端点，§3.5 补白名单匹配按共享 normalizedPath 的两侧同口径）；此前 2026-11-23
 ---
 
 # 公共服务认证模块（per-service credential）设计
@@ -138,7 +138,7 @@ CREATE TABLE service_credential (
 
 同步的 `sourceService` 必须匹配凭证身份；abstract-user/abstract-role/user-role 的 sync/full-sync 继续执行服务类型白名单、保留业务键和来源守卫。资源同步继续类型所有权门禁。`service-config/sync-v2` 保留管理员 SERVICE:SYNC_INTERFACE 门禁，凭证只能维护自身服务；旧 `/sync` 已退役。
 
-`interface-admission`/`interface-admission-snapshot` 的凭证调用仍限定请求 serviceCode 等于凭证服务。Gateway 保留内部密钥的平台查询形态（无自报 X-Service-Code）。签名用户态保持原验证；无用户的同步请求和携带自报服务编码的旧共享密钥请求均拒绝。
+`interface-admission`/`interface-admission-routes`/`interface-admission-candidates` 的凭证调用仍限定请求 serviceCode 等于凭证服务。Gateway 保留内部密钥的平台查询形态（无自报 X-Service-Code）。白名单匹配的路径两侧都取共享 `normalizedPath` 对原始请求 URI 的结果（网关 `M2mCredentialFilter` 与服务端仲裁器同款，T-ACCESS-181）：同一端点的尾斜杠、重复斜杠与非保留字符编码变体在两侧结论一致。签名用户态保持原验证；无用户的同步请求和携带自报服务编码的旧共享密钥请求均拒绝。
 
 示例服务采用共享实例、多租户独立凭证（T-ACCESS-081，2026-10-04 方案 B 确认，取代 T-ACCESS-079 的固定单租户安排）：按网关验签租户从 `example.permission.tenant-credentials` 选择凭证，通过 SDK 运行时查询显式头重载传入本次请求；无映射立即拒绝 30004，不回落全局固定凭证。配置非空时必须显式声明 `example.permission.allow-insecure`，含义沿 §3.2。异步任务按捕获的租户在执行时选择凭证并重新鉴权，不修改全局拦截器状态、不使用 ThreadLocal。映射由部署方维护，必须配对凭证真实租户；不新增签发/轮换框架或跨租户凭证。实现与验收由 [T-ACCESS-081](../archive/2026-10-04/tasks/T-ACCESS-081.md) 承载。
 
@@ -166,7 +166,7 @@ Compose 环境变量注入时，更新私密 env 后须 `up -d` 重建 example-s
 <a id="sdk-client-scope"></a>
 ### 3.6 SDK 客户端支持范围（T-PERM-116，2026-11-23 确认）
 
-`perm-client-spring-boot-starter` 的 `PermissionFeignClient` 定位为服务凭证通道客户端，只承载经 SDK 暴露的凭证端点方法：运行时查询四件套（check、batch-check、query-resources、query-scopes）、资源同步（resource-entity 的 sync、full-sync）与接口准入（interface-admission、interface-admission-snapshot）；运行时查询与资源同步另有显式凭证头重载。这些方法认证前提相同，保持单一接口，不按用途拆分。
+`perm-client-spring-boot-starter` 的 `PermissionFeignClient` 定位为服务凭证通道客户端，只承载经 SDK 暴露的凭证端点方法：运行时查询四件套（check、batch-check、query-resources、query-scopes）、资源同步（resource-entity 的 sync、full-sync）与接口准入（interface-admission、interface-admission-routes、interface-admission-candidates）；运行时查询与资源同步另有显式凭证头重载。这些方法认证前提相同，保持单一接口，不按用途拆分。
 
 管理面端点不在 SDK 支持范围：SDK 不声明管理方法（存量声明已随 [T-PERM-122](../archive/2026-12-04/tasks/T-PERM-122.md) 移除），拦截器不向白名单外路径注入凭证；服务端仲裁器对无凭证、无内部密钥的直连请求返回 403。管理操作经管理台完成；程序化调用管理接口由调用方自行经 Gateway 携带用户身份并按契约实现，SDK 不提供用户身份通道。
 
