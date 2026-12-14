@@ -54,7 +54,8 @@ class PasswordByteLimitOnWritePathsTest {
             mock(cn.ac.fage.accessmesh.access.audit.service.domain.PlatformAuditDomainService.class),
             mock(cn.ac.fage.accessmesh.access.auth.security.LoginFailureStore.class),
             mock(org.springframework.data.redis.core.StringRedisTemplate.class),
-            mock(AuthAppService.class));
+            mock(AuthAppService.class),
+            mock(cn.ac.fage.accessmesh.access.auth.security.AuthRateLimiter.class));
 
         assertThatThrownBy(() -> service.changePassword(new PlatformPasswordReq(OLD_PASSWORD, OVER_LIMIT)))
             .isInstanceOf(BizException.class)
@@ -74,7 +75,8 @@ class PasswordByteLimitOnWritePathsTest {
             mock(cn.ac.fage.accessmesh.access.audit.service.domain.PlatformAuditDomainService.class),
             mock(cn.ac.fage.accessmesh.access.auth.security.LoginFailureStore.class),
             mock(org.springframework.data.redis.core.StringRedisTemplate.class),
-            mock(AuthAppService.class));
+            mock(AuthAppService.class),
+            mock(cn.ac.fage.accessmesh.access.auth.security.AuthRateLimiter.class));
 
         service.changePassword(new PlatformPasswordReq(OLD_PASSWORD, AT_LIMIT));
 

@@ -11,6 +11,7 @@ import { useEventListener } from "@vueuse/core";
 import type { FormInstance } from "element-plus";
 import { useLayout } from "@/layout/hooks/useLayout";
 import { getCaptcha } from "@/api/auth";
+import { authEntryErrorMessage, isRateLimitRejection } from "@/api/_envelope";
 import { useUserStoreHook } from "@/store/modules/user";
 import { initRouter, getTopMenu } from "@/router/utils";
 import { resolveLoginMessages } from "./utils/messages";
@@ -52,7 +53,7 @@ const captchaId = ref("");
 /** 验证码图片（base64，后端已含 data:image/png;base64, 前缀） */
 const captchaImage = ref("");
 
-/** 拉取/刷新验证码：页面加载与每次登录失败后调用（发起即失效旧验证码——后端一次性消费） */
+/** 拉取/刷新验证码：页面加载与每次进入业务处理的登录失败后调用（被限流拒绝的登录不消费验证码，不重拉） */
 const refreshCaptcha = async () => {
   captchaId.value = "";
   ruleForm.captchaCode = "";
@@ -60,8 +61,18 @@ const refreshCaptcha = async () => {
     const { captchaId: id, image } = await getCaptcha();
     captchaId.value = id;
     captchaImage.value = image;
-  } catch {
-    message("验证码获取失败，请检查服务后点击图片重试", { type: "error" });
+  } catch (error) {
+    // 旧验证码已随 captchaId 一起失效：清掉旧图片回到可点击的占位，不留「看着有图、提交却无效」的状态
+    captchaImage.value = "";
+    // 验证码入口按 IP 限流（HTTP 429）与认证服务不可用（HTTP 503）有专门提示（T-ACCESS-182）
+    message(
+      authEntryErrorMessage(
+        error,
+        "captcha",
+        "验证码获取失败，请检查服务后点击图片重试"
+      ),
+      { type: "error" }
+    );
   }
 };
 
@@ -105,12 +116,18 @@ const onLogin = async (formEl: FormInstance | undefined) => {
               .finally(() => (disabled.value = false));
           });
         })
-        .catch((error: Error) => {
-          // 业务失败（HTTP 200 + code≠200，经 unwrap 抛 RequestError）展示后端 message；
-          // 验证码一次性消费，无论何种失败均刷新——返回 promise 使 loading 覆盖刷新过程，
-          // 期间按钮不可重复提交（评审修复：避免慢网下用已消费旧码立即重试）
-          message(error?.message || "登录失败", { type: "error" });
-          return refreshCaptcha();
+        .catch((error: unknown) => {
+          // 业务失败（HTTP 200 + code≠200，经 unwrap 抛 RequestError）展示后端 message：
+          // 锁定期内无论密码对错都是 10004 临时锁定提示（后端先判锁再验密）；
+          // 登录限流（HTTP 429）与认证服务不可用（HTTP 503）由 authEntryErrorMessage 给出
+          // 专门提示与重试引导，不透出 axios 默认错误串（T-ACCESS-182）。
+          // 验证码一次性消费，进入业务处理的失败均刷新——返回 promise 使 loading 覆盖刷新过程，
+          // 期间按钮不可重复提交（评审修复：避免慢网下用已消费旧码立即重试）。
+          // 被限流拒绝（HTTP 429，或限流器不可用的 HTTP 503）时后端没有消费验证码：保留当前验证码不重拉
+          message(authEntryErrorMessage(error, "login", "登录失败"), {
+            type: "error"
+          });
+          return isRateLimitRejection(error) ? undefined : refreshCaptcha();
         })
         .finally(() => (loading.value = false));
     }

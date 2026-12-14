@@ -2,7 +2,7 @@
 import { onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { platformCaptcha } from "@/api/platform";
-import { toErrorMessage } from "@/api/_envelope";
+import { authEntryErrorMessage, isRateLimitRejection } from "@/api/_envelope";
 import { usePlatformStoreHook } from "@/store/modules/platform";
 import { message } from "@/utils/message";
 defineOptions({ name: "PlatformLogin" });
@@ -23,7 +23,12 @@ async function refresh() {
     form.captchaId = captcha.captchaId;
     image.value = captcha.image;
   } catch (error) {
-    message(toErrorMessage(error, "验证码获取失败"), { type: "error" });
+    // 旧验证码已随 captchaId 一起失效：清掉旧图片回到「刷新验证码」占位
+    image.value = "";
+    // 验证码入口按 IP 限流（HTTP 429）与认证服务不可用（HTTP 503）有专门提示（T-ACCESS-182）
+    message(authEntryErrorMessage(error, "captcha", "验证码获取失败"), {
+      type: "error"
+    });
   }
 }
 async function login() {
@@ -43,8 +48,15 @@ async function login() {
       account.forceResetPwd ? "/platform/change-password" : "/platform/tenants"
     );
   } catch (error) {
-    message(toErrorMessage(error, "登录失败"), { type: "error" });
-    await refresh();
+    // 锁定期内无论密码对错都是 10004 临时锁定提示（后端先判锁再验密）；登录限流（HTTP 429）
+    // 与认证服务不可用（HTTP 503）有专门提示与重试引导（T-ACCESS-182）
+    message(authEntryErrorMessage(error, "login", "登录失败"), {
+      type: "error"
+    });
+    // 被限流拒绝时后端没有消费验证码：保留当前验证码，不重拉
+    if (!isRateLimitRejection(error)) {
+      await refresh();
+    }
   } finally {
     busy.value = false;
   }

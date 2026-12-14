@@ -7,6 +7,8 @@ import cn.ac.fage.accessmesh.access.auth.dto.PlatformAccountResp;
 import cn.ac.fage.accessmesh.access.auth.dto.PlatformLoginReq;
 import cn.ac.fage.accessmesh.access.auth.dto.PlatformLoginResp;
 import cn.ac.fage.accessmesh.access.auth.dto.PlatformPasswordReq;
+import cn.ac.fage.accessmesh.access.auth.security.AuthFailureLog;
+import cn.ac.fage.accessmesh.access.auth.security.AuthRateLimiter;
 import cn.ac.fage.accessmesh.access.auth.security.LoginChallengeSupport;
 import cn.ac.fage.accessmesh.access.auth.security.LoginFailureStore;
 import cn.ac.fage.accessmesh.access.auth.security.PlatformAccountGuard;
@@ -36,9 +38,10 @@ public class PlatformAuthAppServiceImpl implements PlatformAuthAppService {
     private final LoginFailureStore failures;
     private final StringRedisTemplate redis;
     private final AuthAppService authentication;
+    private final AuthRateLimiter rateLimiter;
     public PlatformAuthAppServiceImpl(PlatformAccountDomainService accounts, PlatformAccountGuard guard,
         PlatformSessionService sessions, PlatformAuditDomainService audit, LoginFailureStore failures,
-        StringRedisTemplate redis, AuthAppService authentication) {
+        StringRedisTemplate redis, AuthAppService authentication, AuthRateLimiter rateLimiter) {
         this.accounts = accounts;
         this.guard = guard;
         this.sessions = sessions;
@@ -46,13 +49,24 @@ public class PlatformAuthAppServiceImpl implements PlatformAuthAppService {
         this.failures = failures;
         this.redis = redis;
         this.authentication = authentication;
+        this.rateLimiter = rateLimiter;
     }
     public CaptchaResp captcha() { return authentication.generateCaptcha(); }
 
-    /** 无外层数据库事务；令牌携带本次验密的代次，交错重置不会使旧凭据获权。 */
+    /**
+     * 无外层数据库事务；令牌携带本次验密的代次，交错重置不会使旧凭据获权。
+     * <p>
+     * 顺序（T-ACCESS-182）：限流 → 验证码 → 临时锁定 → 账号加载与验密 → 停用 → 签发会话。
+     * 先判锁再验密：锁定期内不加载账号、不执行 BCrypt，密码对错一律 10004（计数键不区分账号是否存在），
+     * 被前置拦截的请求不再计数；未锁定时停用提示仍只在密码正确后披露。
+     * </p>
+     */
     public PlatformLoginResp login(PlatformLoginReq req) {
+        // 限流先于一切业务处理（验证码消费、账号加载、验密），也不写平台失败审计：超限请求没有进入登录编排
+        rateLimiter.check(AuthRateLimiter.Scene.PLATFORM_LOGIN, AuthFailureLog.clientIp(), req.username());
         try {
             LoginChallengeSupport.validate(redis, req.captchaId(), req.captchaCode());
+            if (failures.isPlatformLocked(req.username())) throw error(AccessErrorCode.USER_LOCKED);
             var account = accounts.findByUsername(req.username());
             // 等成本 dummy 比对（T-PERM-110 时间侧信道）：账号不存在/无哈希分支燃烧一次
             // 与真实验密同档的 BCrypt 后仍同码拒绝——计时不再泄露账号存在性
@@ -64,7 +78,6 @@ public class PlatformAuthAppServiceImpl implements PlatformAuthAppService {
                 throw error(AccessErrorCode.PASSWORD_INCORRECT);
             }
             if (!Integer.valueOf(1).equals(account.getStatus())) throw error(AccessErrorCode.USER_DISABLED);
-            if (failures.isPlatformLocked(req.username())) throw error(AccessErrorCode.USER_LOCKED);
             failures.clearPlatform(req.username());
             String token = sessions.issue(account);
             try {

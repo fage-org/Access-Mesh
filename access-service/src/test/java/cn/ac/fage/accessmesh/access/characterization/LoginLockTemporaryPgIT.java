@@ -33,6 +33,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 固化「计数键即锁」终态：连续失败达阈值（5）后仅凭 Redis 计数键拒绝登录，
  * sys_user.status 全程保持 0/1 不被锁定改写；键过期（DEL 模拟 TTL 到期）自动
  * 恢复可登录；锁定拒绝输出一条登录失败 WARN 日志；/user/update 的 status 仅接纳 0/1。
+ * T-ACCESS-182 起先判锁再验密：锁定期内错误密码同样被拒且不累加计数，达到阈值时锁定窗口
+ * 重置为完整 30 分钟，既停用又锁定的账号先看到锁定提示。
  * Docker 不可用时由 Testcontainers 自动跳过（容器轨道）。
  * </p>
  */
@@ -139,6 +141,52 @@ return builder
         assertThat(recovered.get("code").asInt()).isEqualTo(200);
         assertThat(stringRedisTemplate.opsForValue().get(lockKey)).isNull();
         assertThat(dbStatus(userId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("先判锁再验密（T-ACCESS-182）：锁定期内错误密码同样 10004，不累加计数、不延长锁定")
+    void lockedAccountIsRejectedBeforePasswordWorkWithoutExtendingTheLock() throws Exception {
+        long userId = insertUser("特征测试-锁前置");
+        String username = usernameOf(userId);
+        String lockKey = "login:fail:1:" + username;
+        for (int i = 1; i <= 5; i++) login(username, "wrong-" + i);
+        long lockedFor = stringRedisTemplate.getExpire(lockKey, TimeUnit.SECONDS);
+
+        JsonNode rejected = login(username, "wrong-again");
+
+        assertThat(rejected.get("code").asInt()).isEqualTo(10004);
+        assertThat(stringRedisTemplate.opsForValue().get(lockKey)).isEqualTo("5");
+        assertThat(stringRedisTemplate.getExpire(lockKey, TimeUnit.SECONDS)).isLessThanOrEqualTo(lockedFor);
+        assertThat(dbStatus(userId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("触锁刷新完整锁定窗口（T-ACCESS-182）：统计窗口只剩 30 秒时第 5 次失败，锁定仍持续约 30 分钟")
+    void reachingThresholdRefreshesTheFullLockWindow() throws Exception {
+        long userId = insertUser("特征测试-触锁刷新");
+        String username = usernameOf(userId);
+        String lockKey = "login:fail:1:" + username;
+        stringRedisTemplate.opsForValue().set(lockKey, "4", java.time.Duration.ofSeconds(30));
+
+        assertThat(login(username, "wrong-once").get("code").asInt()).isEqualTo(10005);
+        // 原脚本只在首次失败时设过期时间：此时锁定会随 30 秒后的键过期一起解除
+        assertThat(stringRedisTemplate.getExpire(lockKey, TimeUnit.SECONDS)).isGreaterThan(1740);
+        assertThat(login(username, PASSWORD).get("code").asInt()).isEqualTo(10004);
+    }
+
+    @Test
+    @DisplayName("既停用又锁定：锁定期内返回 10004，锁定解除后才披露停用 10003")
+    void temporaryLockIsReportedBeforeDisabledStatus() throws Exception {
+        long userId = insertUser("特征测试-停用与锁定");
+        String username = usernameOf(userId);
+        String lockKey = "login:fail:1:" + username;
+        stringRedisTemplate.opsForValue().set(lockKey, "5", java.time.Duration.ofMinutes(30));
+        jdbc.update("UPDATE sys_user SET status = 0 WHERE id = ? AND tenant_id = ?", userId, TENANT);
+
+        assertThat(login(username, PASSWORD).get("code").asInt()).isEqualTo(10004);
+
+        stringRedisTemplate.delete(lockKey);
+        assertThat(login(username, PASSWORD).get("code").asInt()).isEqualTo(10003);
     }
 
     @Test

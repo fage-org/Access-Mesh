@@ -2,6 +2,7 @@ package cn.ac.fage.accessmesh.access.auth.service;
 
 import cn.ac.fage.accessmesh.access.auth.dto.LoginReq;
 import cn.ac.fage.accessmesh.access.auth.dto.PlatformLoginReq;
+import cn.ac.fage.accessmesh.access.auth.security.AuthRateLimiter;
 import cn.ac.fage.accessmesh.access.auth.security.LoginFailureStore;
 import cn.ac.fage.accessmesh.access.auth.security.PlatformAccountGuard;
 import cn.ac.fage.accessmesh.access.auth.service.domain.PlatformAccountDomainService;
@@ -58,7 +59,7 @@ class LoginUnknownAccountCostTest {
         when(redis.execute(any(DefaultRedisScript.class), anyList())).thenReturn("8888");
         var service = new cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl(
             users, mock(UserOrgDomainService.class), tenants, mock(TenantAccessGuard.class),
-            loginFailures, redis, mock(UserMenuQueryAppService.class), new com.mybatisflex.spring.FlexTransactionManager());
+            loginFailures, redis, mock(UserMenuQueryAppService.class), new com.mybatisflex.spring.FlexTransactionManager(), mock(AuthRateLimiter.class));
 
         var logs = LogCapture.warn(cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl.class);
         try (var bcrypt = org.mockito.Mockito.mockStatic(BCrypt.class); logs) {
@@ -92,7 +93,7 @@ class LoginUnknownAccountCostTest {
             accounts, mock(PlatformAccountGuard.class),
             mock(cn.ac.fage.accessmesh.access.auth.security.PlatformSessionService.class),
             mock(cn.ac.fage.accessmesh.access.audit.service.domain.PlatformAuditDomainService.class),
-            failures, redis, mock(AuthAppService.class));
+            failures, redis, mock(AuthAppService.class), mock(AuthRateLimiter.class));
 
         try (var bcrypt = org.mockito.Mockito.mockStatic(BCrypt.class)) {
             bcrypt.when(() -> BCrypt.checkpw(anyString(), anyString())).thenReturn(false);
@@ -129,7 +130,7 @@ class LoginUnknownAccountCostTest {
         var service = new cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl(
             users, mock(UserOrgDomainService.class), tenants, mock(TenantAccessGuard.class),
             loginFailures, redis,
-            mock(UserMenuQueryAppService.class), new com.mybatisflex.spring.FlexTransactionManager());
+            mock(UserMenuQueryAppService.class), new com.mybatisflex.spring.FlexTransactionManager(), mock(AuthRateLimiter.class));
 
         try (var bcrypt = org.mockito.Mockito.mockStatic(BCrypt.class)) {
             bcrypt.when(() -> BCrypt.checkpw(anyString(), anyString())).thenReturn(false);

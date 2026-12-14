@@ -1,6 +1,7 @@
 package cn.ac.fage.accessmesh.access.auth.service.impl;
 
 import cn.ac.fage.accessmesh.access.auth.dto.LoginReq;
+import cn.ac.fage.accessmesh.access.auth.security.AuthRateLimiter;
 import cn.ac.fage.accessmesh.access.auth.security.LoginFailureStore;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.it.TenantTestSupport;
@@ -46,7 +47,8 @@ class LoginTransactionBoundaryTest {
     private final TenantAccessGuard tenantAccess = mock(TenantAccessGuard.class);
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
     private final AuthAppServiceImpl service = new AuthAppServiceImpl(users, mock(UserOrgDomainService.class),
-        tenants, tenantAccess, mock(LoginFailureStore.class), redis, mock(UserMenuQueryAppService.class), manager);
+        tenants, tenantAccess, mock(LoginFailureStore.class), redis, mock(UserMenuQueryAppService.class), manager,
+        mock(AuthRateLimiter.class));
     private final LoginReq request = new LoginReq(TenantTestSupport.CODE, "boundary-user", "Pass@123", "captcha", "8888", null);
 
     private void prepare() {

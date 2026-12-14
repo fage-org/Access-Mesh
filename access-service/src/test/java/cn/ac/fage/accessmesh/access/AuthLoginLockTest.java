@@ -4,6 +4,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import cn.ac.fage.accessmesh.access.user.entity.SysUser;
 import cn.ac.fage.accessmesh.access.auth.service.domain.OAuth2ClientDomainService;
+import cn.ac.fage.accessmesh.access.auth.security.AuthRateLimiter;
 import cn.ac.fage.accessmesh.access.auth.service.impl.AuthAppServiceImpl;
 import cn.ac.fage.accessmesh.access.user.service.domain.UserDomainService;
 import cn.ac.fage.accessmesh.access.org.service.domain.UserOrgDomainService;
@@ -13,6 +14,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import cn.dev33.satoken.dao.SaTokenDao;
 import cn.dev33.satoken.dao.SaTokenDaoDefaultImpl;
+import cn.dev33.satoken.secure.BCrypt;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,8 +40,10 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -51,15 +55,17 @@ import static cn.ac.fage.accessmesh.access.it.GatewayTestSignatures.PUBLIC_KEYS;
 /**
  * 登录临时锁定语义单测（T-ADMIN-022：计数键即锁，不落库）。
  * <p>
- * 固化四个不变量（内存 SaTokenDao + mock 领域服务，同
+ * 固化以下不变量（内存 SaTokenDao + mock 领域服务，同
  * {@link PlatformSessionIdleTimeoutTest} 模式；真实 PG/Redis 两侧由
  * LoginLockTemporaryPgIT 覆盖）：
  * <ol>
  *   <li>计数达阈值（≥5）→ 拒绝登录（10004），不写 sys_user.status（锁定不再落库），
  *       且输出登录失败日志（reason=临时锁定）</li>
+ *   <li>先判锁再验密（T-ACCESS-182）：锁定期内不加载用户、不执行 BCrypt，错误密码同样返回 10004
+ *       且不再累加计数——锁定判定与账号是否存在、密码是否正确、账号是否停用均无关</li>
  *   <li>计数键过期（GET null）→ 可正常登录，登录成功清除计数键</li>
  *   <li>锁定检查只读（GET）：任何路径都不经 increment(key, 0) 产生无 TTL 零值键</li>
- *   <li>阈值未达（计数&lt;5）→ 不拦截，正常走密码校验</li>
+ *   <li>阈值未达（计数&lt;5）→ 不拦截，正常走密码校验；停用提示仍只在密码正确后披露</li>
  * </ol>
  */
 @SpringBootTest(
@@ -126,6 +132,9 @@ class AuthLoginLockTest {
     private UserMenuQueryAppService userMenuQueryService;
     @MockitoBean
     private StringRedisTemplate stringRedisTemplate;
+    /** 认证限流器另有专项测试；本类的 StringRedisTemplate 是 mock，真实限流器无法判定，故一并替换为放行。 */
+    @MockitoBean
+    private AuthRateLimiter rateLimiter;
 
     @MockitoBean
     private cn.ac.fage.accessmesh.access.tenant.service.domain.TenantDomainService tenants;
@@ -159,13 +168,23 @@ class AuthLoginLockTest {
         return user;
     }
 
-    /** captcha Lua（2 参 execute）返回 "8888"；锁定检查走 opsForValue.get。 */
+    /** captcha Lua（无 ARGV 的 execute）返回 "8888"；锁定检查走 opsForValue.get。 */
     @SuppressWarnings("unchecked")
     private ValueOperations<String, String> stubRedis() {
         when(stringRedisTemplate.execute(any(DefaultRedisScript.class), anyList())).thenReturn("8888");
         ValueOperations<String, String> valueOperations = mock(ValueOperations.class);
         lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
         return valueOperations;
+    }
+
+    /**
+     * 失败计数脚本的调用次数。验证码消费脚本不带 ARGV，计数脚本带 ARGV（窗口秒数与阈值）：按「execute(script,
+     * keys, args...) 是否带 ARGV」区分，不依赖可变参数匹配——never 断言写死参数个数时，脚本一改入参就会空转。
+     */
+    private long failureCountScriptCalls() {
+        return org.mockito.Mockito.mockingDetails(stringRedisTemplate).getInvocations().stream()
+            .filter(call -> call.getMethod().getName().equals("execute") && call.getArguments().length > 3)
+            .count();
     }
 
     private JsonNode login(String password) throws Exception {
@@ -203,19 +222,29 @@ class AuthLoginLockTest {
             assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
                 .contains("username=bob reason=密码错误 clientIp=");
         }
-        // 密码失败照常推进计数（旧实现此形态返回 10003 且不计数——红跑实证差异点）
-        verify(stringRedisTemplate, times(1)).execute(any(DefaultRedisScript.class), anyList(), any());
+        // 密码失败照常推进计数（旧实现此形态返回 10003 且不计数——红跑实证差异点）；
+        // 计数脚本携带统计窗口秒数与锁定阈值（触锁按阈值刷新完整锁定 TTL，T-ACCESS-182）
+        verify(stringRedisTemplate, times(1)).execute(any(DefaultRedisScript.class),
+            eq(List.of(LOCK_KEY)), eq("1800"), eq("5"));
     }
 
     @Test
-    @DisplayName("锁定期错误密码同码（移序副面）：计数已满+错误密码 → 10005 且计数继续推进（锁窗延长）")
-    void lockedAccountWithWrongPassword_returnsPasswordIncorrectAndKeepsCounting() throws Exception {
-        SysUser user = enabledUser();
-        when(userDomainService.lockValidByUsername(1L, USERNAME)).thenReturn(user);
+    @DisplayName("先判锁再验密（T-ACCESS-182）：锁定期错误密码 → 10004，不加载用户、不执行验密、不累加计数")
+    void lockedAccountWithWrongPassword_isRejectedBeforeAnyPasswordWork() throws Exception {
+        when(userDomainService.lockValidByUsername(1L, USERNAME)).thenReturn(enabledUser());
         ValueOperations<String, String> valueOperations = stubRedis();
         when(valueOperations.get(LOCK_KEY)).thenReturn("5");
-        assertThat(login("wrong-password").path("code").asInt()).isEqualTo(10005);
-        verify(stringRedisTemplate, times(1)).execute(any(DefaultRedisScript.class), anyList(), any());
+        // 与平台侧同款直接断言：锁定期内没有任何 BCrypt 调用（含等成本 dummy 比对）
+        try (var bcrypt = mockStatic(BCrypt.class); var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
+            assertThat(login("wrong-password").path("code").asInt()).isEqualTo(10004);
+            bcrypt.verifyNoInteractions();
+            assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
+                .contains("username=bob reason=登录失败次数过多，账号临时锁定 clientIp=");
+        }
+        // 用户行未加载即无从取哈希验密（dummy 比对也在加载之后）：对已锁定账号不再消耗 BCrypt
+        verify(userDomainService, never()).lockValidByUsername(anyLong(), anyString());
+        // 锁定期内被前置拦截的请求不累加计数（旧实现在此返回 10005 并继续计数——红跑实证差异点）
+        assertThat(failureCountScriptCalls()).isZero();
     }
 
     @Test
@@ -229,19 +258,23 @@ class AuthLoginLockTest {
             assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
                 .startsWith("LOGIN_FAILED tenantId=1 clientId=console username=bob reason=验证码错误 clientIp=");
         }
-        // 失败计数 Lua（3 参 execute）不得被触发——验证码失败不推进锁号（2026-10-06 拍板恢复改前语义）
-        verify(stringRedisTemplate, never()).execute(any(DefaultRedisScript.class), anyList(), any());
+        // 失败计数 Lua 不得被触发——验证码失败不推进锁号（2026-10-06 拍板恢复改前语义）
+        assertThat(failureCountScriptCalls()).isZero();
         verify(userDomainService, never()).lockValidByUsername(anyLong(), anyString());
     }
 
     @Test
-    @DisplayName("不存在用户不披露锁定状态（移序）：阈值计数下错误密码仍 10005 同码、计数照常推进")
-    void missingUserKeepsSharedCountingWithoutLockDisclosure() throws Exception {
+    @DisplayName("锁定判定不区分账号是否存在：阈值计数下不存在的用户同样 10004，与存在账号同码")
+    void missingUserIsRejectedLikeAnExistingOneWhileLocked() throws Exception {
         ValueOperations<String, String> values = stubRedis();
         when(values.get(LOCK_KEY)).thenReturn("5");
         when(userDomainService.lockValidByUsername(1L, USERNAME)).thenReturn(null);
-        assertThat(login("wrong-password").path("code").asInt()).isEqualTo(10005);
-        verify(stringRedisTemplate, times(1)).execute(any(DefaultRedisScript.class), anyList(), any());
+        try (var bcrypt = mockStatic(BCrypt.class)) {
+            assertThat(login("wrong-password").path("code").asInt()).isEqualTo(10004);
+            bcrypt.verifyNoInteractions();
+        }
+        verify(userDomainService, never()).lockValidByUsername(anyLong(), anyString());
+        assertThat(failureCountScriptCalls()).isZero();
     }
 
     @Test
@@ -264,8 +297,8 @@ class AuthLoginLockTest {
         // 锁定不再落库：sys_user.status 不被任何路径修改
         verify(userDomainService, never()).update(any(SysUser.class));
         verify(userDomainService, never()).batchUpdateStatus(anyLong(), anyList(), anyInt());
-        // 拒绝发生前置，失败计数 Lua（3 参 execute）不应再累加
-        verify(stringRedisTemplate, never()).execute(any(DefaultRedisScript.class), anyList(), any());
+        // 拒绝发生前置，失败计数 Lua 不应再累加
+        assertThat(failureCountScriptCalls()).isZero();
     }
 
     @Test
@@ -292,9 +325,12 @@ class AuthLoginLockTest {
         JsonNode body = login("whatever");
 
         assertThat(body.get("code").asInt()).isEqualTo(10005);
-        // GET 只读不建键；失败计数经 Lua INCR+EXPIRE（3 参 execute）恰好一次
+        // GET 只读不建键；失败计数经 Lua INCR+EXPIRE（带窗口秒数与阈值的 execute）恰好一次
         verify(valueOperations, never()).increment(anyString(), anyLong());
-        verify(stringRedisTemplate, times(1)).execute(any(DefaultRedisScript.class), anyList(), any());
+        verify(stringRedisTemplate, times(1)).execute(any(DefaultRedisScript.class),
+            eq(List.of(LOCK_KEY)), eq("1800"), eq("5"));
+        // 同一次调用按重载也数得到：各用例的「计数脚本零调用」断言不是空转
+        assertThat(failureCountScriptCalls()).isEqualTo(1);
     }
 
     @Test
@@ -313,21 +349,33 @@ class AuthLoginLockTest {
     }
 
     @Test
-    @DisplayName("停用与临时锁定重叠：停用（管理员事实）优先，返回 10003 而非误导性的 10004")
-    void disabledTakesPrecedenceOverTemporaryLock() throws Exception {
-        SysUser user = enabledUser();
-        user.setStatus(0);
-        when(userDomainService.lockValidByUsername(1L, USERNAME)).thenReturn(user);
+    @DisplayName("停用与临时锁定重叠：先判锁，返回 10004（原停用优先的 10003 由 T-ACCESS-182 取代），不加载用户")
+    void temporaryLockIsReportedBeforeDisabledStatus() throws Exception {
+        when(userDomainService.lockValidByUsername(1L, USERNAME)).thenReturn(enabledUser());
         ValueOperations<String, String> valueOperations = stubRedis();
         when(valueOperations.get(LOCK_KEY)).thenReturn("5");
 
         try (var logs = LogCapture.warn(AuthAppServiceImpl.class)) {
             JsonNode body = login(PASSWORD);
 
-            assertThat(body.get("code").asInt()).isEqualTo(10003);
+            assertThat(body.path("code").asInt()).isEqualTo(10004);
             assertThat(logs.linesStartingWith("LOGIN_FAILED")).singleElement().asString()
-                .contains("username=bob reason=用户已停用 clientIp=");
+                .contains("username=bob reason=登录失败次数过多，账号临时锁定 clientIp=");
         }
+        verify(userDomainService, never()).lockValidByUsername(anyLong(), anyString());
+    }
+
+    @Test
+    @DisplayName("停用检查仍在密码校验通过后：未锁定的停用账号密码正确 → 10003，密码错误 → 10005")
+    void disabledStatusIsDisclosedOnlyAfterCorrectPassword() throws Exception {
+        SysUser user = enabledUser();
+        user.setStatus(0);
+        when(userDomainService.lockValidByUsername(1L, USERNAME)).thenReturn(user);
+        ValueOperations<String, String> valueOperations = stubRedis();
+        when(valueOperations.get(LOCK_KEY)).thenReturn(null);
+
+        assertThat(login(PASSWORD + "x").path("code").asInt()).isEqualTo(10005);
+        assertThat(login(PASSWORD).path("code").asInt()).isEqualTo(10003);
     }
 
     @Test

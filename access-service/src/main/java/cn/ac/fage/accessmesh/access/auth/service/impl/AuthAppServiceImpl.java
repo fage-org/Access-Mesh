@@ -17,6 +17,7 @@ import cn.ac.fage.accessmesh.access.tenant.service.TenantAccessGuard;
 import cn.ac.fage.accessmesh.access.tenant.service.TenantAccessDeniedException;
 import cn.ac.fage.accessmesh.access.tenant.service.TenantGateUnavailableException;
 import cn.ac.fage.accessmesh.access.auth.security.AuthFailureLog;
+import cn.ac.fage.accessmesh.access.auth.security.AuthRateLimiter;
 import cn.ac.fage.accessmesh.access.auth.security.LoginChallengeSupport;
 import cn.ac.fage.accessmesh.access.auth.security.LoginFailureStore;
 import cn.ac.fage.accessmesh.common.security.TenantSessionStamp;
@@ -75,6 +76,7 @@ public class AuthAppServiceImpl implements AuthAppService {
     private final StringRedisTemplate redisTemplate;
     private final UserMenuQueryAppService userMenuQueryService;
     private final TransactionTemplate loginTransaction;
+    private final AuthRateLimiter rateLimiter;
 
     /**
      * 平台用户会话过期展示口径（秒）。
@@ -102,6 +104,7 @@ public class AuthAppServiceImpl implements AuthAppService {
      * @param redisTemplate Redis操作模板，用于验证码和登录失败计数
      * @param userMenuQueryService 跨域用户菜单聚合查询服务（/auth/user-menu）
      * @param transactionManager 登录事务管理器
+     * @param rateLimiter 认证入口防爆破限流器
      */
     public AuthAppServiceImpl(UserDomainService userDomainService,
                            UserOrgDomainService userOrgDomainService,
@@ -110,7 +113,8 @@ public class AuthAppServiceImpl implements AuthAppService {
                            LoginFailureStore loginFailures,
                            StringRedisTemplate redisTemplate,
                            UserMenuQueryAppService userMenuQueryService,
-                           PlatformTransactionManager transactionManager) {
+                           PlatformTransactionManager transactionManager,
+                           AuthRateLimiter rateLimiter) {
         this.userDomainService = userDomainService;
         this.userOrgDomainService = userOrgDomainService;
         this.tenantDomainService = tenantDomainService;
@@ -119,12 +123,15 @@ public class AuthAppServiceImpl implements AuthAppService {
         this.redisTemplate = redisTemplate;
         this.userMenuQueryService = userMenuQueryService;
         this.loginTransaction = new TransactionTemplate(transactionManager);
+        this.rateLimiter = rateLimiter;
     }
 
     /**
      * 生成图形验证码
      * <p>
-     * 生成随机4位数字验证码，存储到Redis中5分钟有效期。
+     * 先按客户端 IP 做滑动窗口限流（租户与平台验证码端点共用同一窗口，T-ACCESS-182）；
+     * 超限返回 HTTP 429，限流器不可用返回 HTTP 503，两者都不签发验证码。
+     * 随后生成随机4位数字验证码，存储到Redis中5分钟有效期。
      * 返回验证码ID和Base64编码的PNG图片，前端通过图片展示验证码。
      * </p>
      *
@@ -132,6 +139,7 @@ public class AuthAppServiceImpl implements AuthAppService {
      */
     @Override
     public CaptchaResp generateCaptcha() {
+        rateLimiter.check(AuthRateLimiter.Scene.CAPTCHA, AuthFailureLog.clientIp(), null);
         String captchaId = UUID.randomUUID().toString();
         String code = generateRandomCode(4);
         redisTemplate.opsForValue().set(CAPTCHA_KEY_PREFIX + captchaId, code, 5, TimeUnit.MINUTES);
@@ -142,13 +150,17 @@ public class AuthAppServiceImpl implements AuthAppService {
     /**
      * 用户密码登录
      * <p>
-     * 执行完整的密码登录流程：租户编码解析、验证码校验、用户查询、密码校验
-     * （用户不存在与密码错误同码同计数——2026-10-06 拍板：停用/锁定状态不在
-     * 密码前披露，关存在性探测）、密码正确后的停用检查（管理员手工启停，
-     * 优先于临时锁定提示）、临时锁定检查、Sa-Token会话创建。
-     * 登录成功后清除失败计数；密码失败累加计数（锁定期内错误密码同样推进），
-     * 达到阈值后凭键剩余 TTL 临时锁定，键过期自动恢复（T-ADMIN-022）。
-     * 验证码失败不计入失败计数（2026-10-06 拍板：免验证码零成本锁号回退）。
+     * 执行完整的密码登录流程：限流（入口）、租户编码解析、验证码校验、临时锁定检查、
+     * 用户查询、密码校验（用户不存在与密码错误同码同计数，未知账号做等成本 dummy 比对，
+     * 关存在性探测）、密码正确后的租户门禁与停用检查（管理员手工启停）、Sa-Token 会话创建。
+     * </p>
+     * <p>
+     * 先判锁再验密（T-ACCESS-182，取代契约 §6 原 2026-10-06「密码后判锁」）：验证码通过后先检查
+     * 临时锁定，已锁定直接返回 10004，不加载用户、不执行 BCrypt——阻断对已锁定账号的验密 CPU 消耗。
+     * 计数键不区分账号是否存在，锁定期内密码对错一律 10004，不披露存在性；被前置拦截的请求不再计数。
+     * 未锁定时停用提示仍只在密码正确后披露（既停用又锁定的账号在锁定期内看到 10004）。
+     * 登录成功后清除失败计数；密码失败累加计数，达到阈值时计数键的过期时间重置为完整锁定窗口，
+     * 键过期自动恢复（T-ADMIN-022）。验证码失败不计入失败计数（2026-10-06 拍板：免验证码零成本锁号回退）。
      * </p>
      *
      * @param req 登录请求，包含租户编码、用户名、密码、验证码等
@@ -164,6 +176,9 @@ public class AuthAppServiceImpl implements AuthAppService {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("login must own its transaction boundary");
         }
+        // 限流先于一切业务处理（租户解析、验证码消费、验密）：主体=租户编码+用户名，租户编码不含冒号故无歧义
+        rateLimiter.check(AuthRateLimiter.Scene.TENANT_LOGIN, AuthFailureLog.clientIp(),
+            req.tenantCode() + ":" + req.username());
         try {
             return loginTransaction.execute(status -> loginInTransaction(req));
         } catch (BizException | TenantAccessDeniedException | TenantGateUnavailableException rejected) {
@@ -193,6 +208,14 @@ public class AuthAppServiceImpl implements AuthAppService {
             logLoginFailure(tenantId, req.clientId(), req.username(), "验证码错误");
             throw e;
         }
+        // 先判锁再验密（T-ACCESS-182）：锁定期内不加载用户、不执行 BCrypt。计数键不区分账号是否存在，
+        // 所以锁定期内无论密码对错一律 10004，不披露存在性；不存在的租户从不计数，没有锁可判
+        if (tenantId != null && loginFailures.isTenantLocked(tenantId, req.username())) {
+            // T-ADMIN-022：计数键即锁（临时，键过期自动恢复）
+            logLoginFailure(tenantId, req.clientId(), req.username(), "登录失败次数过多，账号临时锁定");
+            throw new BizException(AccessErrorCode.USER_LOCKED.getCode(),
+                "登录失败次数过多，账号已临时锁定，请" + LoginFailureStore.LOCK_WINDOW_MINUTES + "分钟后重试");
+        }
         SysUser user = tenantId == null ? null : userDomainService.lockValidByUsername(tenantId, req.username());
         // 等成本 dummy 比对（T-PERM-110 时间侧信道）：账号不存在/无哈希分支对预生成 dummy
         // 哈希做一次与真实验密同档的 BCrypt 后仍按同码同计数拒绝——未知账号（~0.5ms）与
@@ -200,8 +223,8 @@ public class AuthAppServiceImpl implements AuthAppService {
         if (user == null || user.getPassword() == null) {
             CredentialPasswords.dummyCheck(req.password());
         }
-        // 密码校验先行（2026-10-06 拍板：关停用先序存在性探测）——用户不存在与密码错误
-        // 同码同计数；停用/锁定状态只在密码正确后披露，按错误码差异枚举用户名的通道关闭
+        // 密码校验先于停用披露（2026-10-06 拍板：关停用先序存在性探测）——用户不存在与密码错误
+        // 同码同计数；停用状态只在密码正确后披露，按错误码差异枚举用户名的通道关闭
         if (user == null || user.getPassword() == null || !BCrypt.checkpw(req.password(), user.getPassword())) {
             if (tenantId != null) loginFailures.recordTenantFailure(tenantId, req.username());
             logLoginFailure(tenantId, req.clientId(), req.username(), user == null ? "用户不存在" : "密码错误");
@@ -214,18 +237,10 @@ public class AuthAppServiceImpl implements AuthAppService {
             throw exception;
         }
         // 停用检查用 status != 1 fail-closed：仅 0/1 收口后任何未定义值
-        // 都不应进入会话（与投影 isEnabled(status)==1 对齐，防止认证放行+主体停用分裂）；
-        // 停用（管理员事实）仍优先于临时锁定提示，避免重叠时误导「30分钟后重试」
+        // 都不应进入会话（与投影 isEnabled(status)==1 对齐，防止认证放行+主体停用分裂）
         if (user.getStatus() == null || user.getStatus() != 1) {
             logLoginFailure(tenantId, req.clientId(), req.username(), "用户已停用");
             throw new BizException(AccessErrorCode.USER_DISABLED.getCode(), AccessErrorCode.USER_DISABLED.getMessage());
-        }
-        if (loginFailures.isTenantLocked(tenantId, req.username())) {
-            // T-ADMIN-022：计数键即锁（临时，键过期自动恢复）。
-            // 锁定检查在密码校验之后：错误密码仍推进计数，窗口由首次失败时设置的 TTL 决定。
-            logLoginFailure(tenantId, req.clientId(), req.username(), "登录失败次数过多，账号临时锁定");
-            throw new BizException(AccessErrorCode.USER_LOCKED.getCode(),
-                "登录失败次数过多，账号已临时锁定，请" + LoginFailureStore.LOCK_WINDOW_MINUTES + "分钟后重试");
         }
 
         loginFailures.clearTenant(tenantId, req.username());

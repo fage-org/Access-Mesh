@@ -92,6 +92,9 @@ class PlatformSessionIdleTimeoutTest {
     private UserMenuQueryAppService userMenuQueryService;
     @MockitoBean
     private StringRedisTemplate stringRedisTemplate;
+    /** 认证限流器另有专项测试；本类的 StringRedisTemplate 是 mock，真实限流器无法判定，故一并替换为放行。 */
+    @MockitoBean
+    private cn.ac.fage.accessmesh.access.auth.security.AuthRateLimiter rateLimiter;
 
     @MockitoBean
     private cn.ac.fage.accessmesh.access.tenant.service.domain.TenantDomainService tenants;

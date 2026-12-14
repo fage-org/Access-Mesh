@@ -274,6 +274,13 @@ public enum AccessErrorCode {
      */
     OAUTH2_RESPONSE_TYPE_INVALID(10911, "不支持的 response_type"),
 
+    /**
+     * 认证入口触发防爆破限流（T-ACCESS-182）：登录、图形验证码等认证入口在滑动窗口内的请求数超过配额。
+     * HTTP 429 + 本码 + Retry-After 响应头（AuthRateLimitExceptionHandler），对外不披露限流阈值；
+     * 限流器依赖的 Redis 不可用时不返回本码，按 HTTP 503 fail-closed。
+     */
+    AUTH_RATE_LIMITED(10912, "请求过于频繁，请稍后重试"),
+
     // ===== 组织树配置相关错误（11001-11099） =====
 
     /**
