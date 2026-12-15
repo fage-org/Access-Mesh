@@ -80,6 +80,7 @@ class ExampleBusinessFinalCheckE2EIT {
     private static final String JWT_SECRET = "e2e-jwt-secret-0123456789abcdef0123456789abcdef";
     /** 网关内部身份凭证密钥对（T-ACCESS-180）：私钥给 Gateway 子进程，公钥清单给下游子进程。 */
     private static final E2eGatewayIdentityKeys IDENTITY_KEYS = E2eGatewayIdentityKeys.generate();
+    private static final E2eOAuth2SigningKeys OAUTH2_KEYS = E2eOAuth2SigningKeys.generate();
     private static final String INTERNAL_SECRET = "e2e-internal-secret-0123456789abcdef";
 
     private static final String TENANT_ID = "1";
@@ -1651,7 +1652,11 @@ class ExampleBusinessFinalCheckE2EIT {
             "ACCESS_PLATFORM_ADMIN_PASSWORD", BOOTSTRAP_ADMIN_PASSWORD,
             "JWT_SECRET_KEY", JWT_SECRET,
             "ACCESSMESH_SIGNATURE_PUBLIC_KEYS", IDENTITY_KEYS.publicKeys(),
-            "PERM_INTERNAL_SECRET", INTERNAL_SECRET);
+            "PERM_INTERNAL_SECRET", INTERNAL_SECRET,
+            // 标准 OAuth2/OIDC 协议面（T-ACCESS-183）：对外地址与 RS256 签名密钥无默认值，缺失即 access-service 启动失败
+            "ACCESS_OAUTH2_PUBLIC_BASE_URL", E2eOAuth2SigningKeys.PUBLIC_BASE_URL,
+            "ACCESS_OAUTH2_SIGNING_ACTIVE_KID", OAUTH2_KEYS.keyId,
+            "ACCESS_OAUTH2_SIGNING_KEYS", OAUTH2_KEYS.signingKeys());
     }
 
     /**
@@ -1685,7 +1690,7 @@ class ExampleBusinessFinalCheckE2EIT {
                 + "org.springframework.cloud.gateway.config.GatewayResilience4JCircuitBreakerAutoConfiguration,"
                 + "cn.dev33.satoken.reactor.spring.SaTokenContextRegister,"
                 + "org.redisson.spring.starter.RedissonAutoConfigurationV4,"
-                + "cn.ac.fage.accessmesh.common.cache.RedissonCacheAutoConfiguration");
+                + "cn.ac.fage.accessmesh.common.cache.RedissonCacheAutoConfiguration," + E2eProcessSupport.LEAKED_SECURITY_AUTO_CONFIGURATIONS);
     }
 
     private static List<String> gatewayArgs(int port, int managementPort, int accessPort, int examplePort) {
@@ -1708,7 +1713,7 @@ class ExampleBusinessFinalCheckE2EIT {
                 + "cn.dev33.satoken.spring.SaTokenContextRegister,"
                 + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
                 + "org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration,"
-                + "com.mybatisflex.spring.boot.v4.MybatisFlexAutoConfiguration",
+                + "com.mybatisflex.spring.boot.v4.MybatisFlexAutoConfiguration," + E2eProcessSupport.LEAKED_SECURITY_AUTO_CONFIGURATIONS,
             "--spring.cloud.discovery.client.simple.instances.access-service[0].uri=http://localhost:" + accessPort,
             "--spring.cloud.discovery.client.simple.instances.example-service[0].uri=http://localhost:" + examplePort,
             "--perm.client.enabled=false");

@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.architecture;
 
+import cn.ac.fage.accessmesh.access.architecture.fixture.JavaSourceText;
 import org.apache.ibatis.builder.xml.XMLMapperEntityResolver;
 import org.apache.ibatis.parsing.XPathParser;
 import org.junit.jupiter.api.DisplayName;
@@ -53,7 +54,7 @@ class ResourceSoftDeleteBoundaryTest {
         "\\bDeleteChain\\s*\\.\\s*of\\s*\\(\\s*ResourceEntity\\s*\\.\\s*class");
     private static final Pattern WRITE_SQL = Pattern.compile(
         "\\bupdate\\s+resource_entity\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern STRING_LITERAL = Pattern.compile("\"(?:[^\"\\\\]|\\\\.)*\"");
+    private static final Pattern STRING_LITERAL = JavaSourceText.STRING_LITERAL;
 
     @Test
     @DisplayName("资源行软删只出现在统一删除入口与投影清理类内，且白名单逐项有效（双向锁）")
@@ -117,12 +118,13 @@ class ResourceSoftDeleteBoundaryTest {
         assertThat(softDeleteCalls("Other", "DeleteChain.of(ResourceEntity.class).byId(1).execute();")).hasSize(1);
         assertThat(softDeleteCalls("Other", "jdbc.update(\"UPDATE resource_entity SET delete_flag = id\")")).hasSize(1);
         // 注释里的示例调用不算写入（扫描前已剥离注释）
-        assertThat(softDeleteCalls("Other", stripComments("// ResourceEntityMapper m; m.softDeleteBatch(ids)"))).isEmpty();
+        assertThat(softDeleteCalls("Other",
+            JavaSourceText.withoutComments("// ResourceEntityMapper m; m.softDeleteBatch(ids)"))).isEmpty();
     }
 
     /** 返回代码片段内的资源行软删调用（标签 = 类名#变量.方法）；是否在白名单内由调用方判定。 */
     static List<String> softDeleteCalls(String className, String rawSource) {
-        String source = stripComments(rawSource);
+        String source = JavaSourceText.withoutComments(rawSource);
         List<String> writes = new ArrayList<>();
         Set<String> variables = new TreeSet<>();
         Matcher typed = TYPED_VARIABLE.matcher(source);
@@ -148,7 +150,4 @@ class ResourceSoftDeleteBoundaryTest {
         return writes;
     }
 
-    private static String stripComments(String source) {
-        return source.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("(?m)//.*$", " ");
-    }
 }

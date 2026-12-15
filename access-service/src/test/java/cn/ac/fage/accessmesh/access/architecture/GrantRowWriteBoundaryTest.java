@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.architecture;
 
+import cn.ac.fage.accessmesh.access.architecture.fixture.JavaSourceText;
 import org.apache.ibatis.builder.xml.XMLMapperEntityResolver;
 import org.apache.ibatis.parsing.XPathParser;
 import org.junit.jupiter.api.DisplayName;
@@ -51,7 +52,7 @@ class GrantRowWriteBoundaryTest {
         "\\b(?:UpdateChain|DeleteChain)\\s*\\.\\s*of\\s*\\(\\s*RoleResourcePermission\\s*\\.\\s*class");
     private static final Pattern WRITE_SQL = Pattern.compile(
         "\\b(?:insert\\s+into|update|delete\\s+from)\\s+role_resource_permission\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern STRING_LITERAL = Pattern.compile("\"(?:[^\"\\\\]|\\\\.)*\"");
+    private static final Pattern STRING_LITERAL = JavaSourceText.STRING_LITERAL;
     private static final Pattern ANNOTATION_SQL = Pattern.compile("@(?:Insert|Update|Delete)\\b");
 
     private record Statements(Set<String> reads, Set<String> writes) {}
@@ -67,7 +68,7 @@ class GrantRowWriteBoundaryTest {
         try (Stream<Path> files = Files.walk(Path.of("src", "main", "java"))) {
             for (Path file : files.filter(p -> p.getFileName().toString().endsWith(".java")).sorted().toList()) {
                 String className = file.getFileName().toString().replace(".java", "");
-                String source = stripComments(Files.readString(file));
+                String source = JavaSourceText.withoutComments(Files.readString(file));
                 List<String> writes = writeCalls(className, source, declaredReads, declaredWrites);
                 if (!writes.isEmpty()) {
                     actualWriters.add(className);
@@ -89,7 +90,7 @@ class GrantRowWriteBoundaryTest {
     @Test
     @DisplayName("授权行写语句只登记在 RoleResourcePermissionMapper XML（接口注解与其他 mapper XML 不得写授权行）")
     void grantRowWriteSqlLivesOnlyInTheDedicatedMapperXml() throws IOException {
-        assertThat(ANNOTATION_SQL.matcher(stripComments(Files.readString(Path.of(GRANT_MAPPER_JAVA)))).find())
+        assertThat(ANNOTATION_SQL.matcher(JavaSourceText.withoutComments(Files.readString(Path.of(GRANT_MAPPER_JAVA)))).find())
             .as("接口注解 SQL 不在「XML 语句 id = 声明面」的扫描面内，写语句须写在 XML")
             .isFalse();
 
@@ -132,7 +133,7 @@ class GrantRowWriteBoundaryTest {
         assertThat(writeCalls("Other", "jdbc.update(\"UPDATE role_resource_permission SET delete_flag = 1\")", reads, writes))
             .hasSize(1);
         // 注释里的示例调用不算写入（扫描前已剥离注释）
-        assertThat(writeCalls("Other", stripComments("// RoleResourcePermissionMapper m; m.softDeleteBatch(ids)"),
+        assertThat(writeCalls("Other", JavaSourceText.withoutComments("// RoleResourcePermissionMapper m; m.softDeleteBatch(ids)"),
             reads, writes)).isEmpty();
     }
 
@@ -186,7 +187,4 @@ class GrantRowWriteBoundaryTest {
         return new Statements(reads, writes);
     }
 
-    private static String stripComments(String source) {
-        return source.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("(?m)//.*$", " ");
-    }
 }

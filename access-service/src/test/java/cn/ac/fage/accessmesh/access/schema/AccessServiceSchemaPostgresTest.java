@@ -110,6 +110,15 @@ class AccessServiceSchemaPostgresTest {
         }
     }
 
+    private static String indexDefinition(String index) throws SQLException {
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = '" + index + "'")) {
+            assertTrue(rs.next(), "索引应存在: " + index);
+            return rs.getString(1);
+        }
+    }
+
     @Test
     @DisplayName("Flyway 建成权威表：业务表完整（迁移历史表 flyway_schema_history 不计入业务表）")
     void shouldHaveCanonicalTables() throws SQLException {
@@ -118,12 +127,58 @@ class AccessServiceSchemaPostgresTest {
                  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
                      + "AND table_name <> 'flyway_schema_history'")) {
             rs.next();
-            assertEquals(32, rs.getLong(1));
+            assertEquals(34, rs.getLong(1));
         }
         assertTrue(tableExists("resource_type_relation"), "T-ACCESS-169 新增 resource_type_relation");
         assertTrue(tableExists("biz_domain_resource_type"), "T-ACCESS-169 新增 biz_domain_resource_type");
         assertTrue(tableExists("operation_implication"), "T-ACCESS-172 新增 operation_implication");
         assertTrue(tableExists("role_grant_version"), "T-ACCESS-171 新增 role_grant_version");
+        assertTrue(tableExists("oauth2_authorization"), "T-ACCESS-183 新增 oauth2_authorization");
+        assertTrue(tableExists("oauth2_authorization_consent"), "T-ACCESS-183 新增 oauth2_authorization_consent");
+    }
+
+    @Test
+    @DisplayName("OAuth2 授权记录的令牌列是 TEXT，按值查找的各列都有索引，存 JWT 的两列是 hash 索引（T-ACCESS-183）")
+    void shouldStoreAuthorizationTokensAsTextAndIndexLookups() throws SQLException {
+        // Spring Authorization Server 的 JDBC 实现按数据库元数据里的列类型绑定参数：
+        // 令牌/属性列须为 TEXT，建为 BYTEA 时读回的是转义后的十六进制文本
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' "
+                     + "AND table_name = 'oauth2_authorization' AND (column_name LIKE '%value' OR column_name LIKE '%metadata' "
+                     + "OR column_name = 'attributes')")) {
+            int textColumns = 0;
+            while (rs.next()) {
+                assertEquals("text", rs.getString("data_type"), rs.getString("column_name"));
+                textColumns++;
+            }
+            assertEquals(13, textColumns);
+        }
+        for (String index : java.util.List.of("state", "code", "access_token", "id_token", "refresh_token",
+            "user_code", "device_code")) {
+            assertTrue(indexExists("idx_oauth2_authorization_" + index), "按值定位令牌的索引 " + index);
+        }
+        // 存 JWT 的两列是 hash 索引：B-tree 索引项约 2700 字节封顶，长令牌写不进去；其余几列的值很短，保持 B-tree
+        for (String index : java.util.List.of("access_token", "id_token")) {
+            assertTrue(indexDefinition("idx_oauth2_authorization_" + index).contains("USING hash"),
+                "存 JWT 的列须为 hash 索引: " + index);
+        }
+        for (String index : java.util.List.of("state", "code", "refresh_token", "user_code", "device_code")) {
+            assertFalse(indexDefinition("idx_oauth2_authorization_" + index).contains("USING hash"),
+                "短值列保持 B-tree 索引: " + index);
+        }
+        assertEquals(0, countRows("oauth2_authorization"), "执行 DDL 不写入授权记录");
+        assertEquals(0, countRows("oauth2_authorization_consent"), "执行 DDL 不写入同意记录");
+        // created_at 是过期清理任务的时间锚点：框架写记录时不带这一列，全靠默认值填充
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery(
+                 "SELECT is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' "
+                     + "AND table_name = 'oauth2_authorization' AND column_name = 'created_at'")) {
+            assertTrue(rs.next(), "oauth2_authorization.created_at（过期清理的时间锚点）");
+            assertEquals("NO", rs.getString("is_nullable"));
+            assertTrue(rs.getString("column_default") != null && !rs.getString("column_default").isBlank(),
+                "created_at 必须带默认值：框架的 INSERT 不写这一列");
+        }
     }
 
     @Test

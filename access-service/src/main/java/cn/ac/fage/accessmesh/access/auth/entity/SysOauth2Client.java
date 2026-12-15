@@ -50,7 +50,7 @@ public class SysOauth2Client {
     private String clientName;
 
     /**
-     * 授权类型（逗号分隔，如password,authorization_code,refresh_token）
+     * 授权类型（逗号分隔）：authorization_code、client_credentials、refresh_token；password 模式已淘汰（T-ACCESS-183）
      */
     private String grantTypes;
 
@@ -80,7 +80,7 @@ public class SysOauth2Client {
     private Integer refreshTokenTtl;
 
     /**
-     * 状态（0=正常，1=禁用）
+     * 状态（0=停用，1=启用）
      */
     private Integer status;
 

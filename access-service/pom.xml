@@ -235,6 +235,19 @@
             <artifactId>spring-boot-starter-webmvc-test</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!-- T-ACCESS-183：标准 OAuth2/OIDC 协议层（Spring Authorization Server），仅接管 /oauth2/**。
+             版本由 Boot BOM 托管，不手写 SAS 版本号；排除默认 logging starter 维持 Log4j2 单一后端。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-authorization-server</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-starter-logging</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
     </dependencies>
 
     <build>

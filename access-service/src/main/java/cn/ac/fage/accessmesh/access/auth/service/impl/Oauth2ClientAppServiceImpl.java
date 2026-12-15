@@ -11,6 +11,7 @@ import cn.ac.fage.accessmesh.access.auth.entity.SysOauth2Client;
 import cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode;
 import cn.ac.fage.accessmesh.access.infrastructure.util.CredentialPasswords;
 import cn.ac.fage.accessmesh.access.auth.mapper.SysOauth2ClientMapper;
+import cn.ac.fage.accessmesh.access.auth.oauth2.OAuth2GrantTypes;
 import cn.ac.fage.accessmesh.access.engine.constant.OperationCode;
 import cn.ac.fage.accessmesh.access.engine.AdminPermissionValidator;
 import cn.ac.fage.accessmesh.access.type.enums.ResourceTypeCode;
@@ -61,6 +62,16 @@ public class Oauth2ClientAppServiceImpl implements Oauth2ClientAppService {
         }
     }
 
+    /** 授权类型按协议层能力校验（password 已淘汰、client_credentials 仅机密客户端），不合法即参数错误。 */
+    private static void requireValidGrantTypes(String clientType, String grantTypes) {
+        try {
+            OAuth2GrantTypes.validate(clientType, grantTypes);
+        }
+        catch (IllegalArgumentException rejected) {
+            throw new BizException(AccessErrorCode.ADMIN_INVALID_PARAM.getCode(), rejected.getMessage());
+        }
+    }
+
     /**
      * 创建OAuth2客户端
      * <p>
@@ -85,6 +96,7 @@ public class Oauth2ClientAppServiceImpl implements Oauth2ClientAppService {
         }
         // 检查clientId是否已存在
         requireSecretWithinByteLimit(req.clientSecret());
+        requireValidGrantTypes(clientType, req.grantTypes());
         SysOauth2Client existing = oauth2ClientMapper.selectByClientId(TenantContextHolder.getTenantId(), req.clientId());
         if (existing != null) {
             throw new BizException(AccessErrorCode.CLIENT_ID_EXISTS.getCode(), AccessErrorCode.CLIENT_ID_EXISTS.getMessage());
@@ -136,6 +148,10 @@ public class Oauth2ClientAppServiceImpl implements Oauth2ClientAppService {
         SysOauth2Client existing = oauth2ClientMapper.selectByIdForUpdate(TenantContextHolder.getTenantId(), req.id());
         if (existing == null) {
             throw new BizException(AccessErrorCode.CLIENT_NOT_FOUND.getCode(), "OAuth2客户端不存在");
+        }
+        // 只在请求改写授权类型时校验：不改动它的更新（例如停用一个存量客户端）不被存量取值拦住
+        if (req.grantTypes() != null) {
+            requireValidGrantTypes(existing.getClientType(), req.grantTypes());
         }
 
         // 只更新非null字段

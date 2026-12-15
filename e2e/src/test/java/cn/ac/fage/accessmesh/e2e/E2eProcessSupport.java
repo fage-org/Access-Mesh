@@ -21,17 +21,53 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class E2eProcessSupport {
     private E2eProcessSupport() {}
 
+    /**
+     * 共享类路径带入了 access-service 的 Spring Security 与 Spring Authorization Server（T-ACCESS-183），而 gateway
+     * 与 example-service 的生产类路径上没有它们：不排除的话默认安全链会接管这两个服务的全部端点（example 的匿名
+     * 就绪探针回 401）。类名取自两个 jar 的 AutoConfiguration.imports，由单测核对不多不少。
+     */
+    static final String LEAKED_SECURITY_AUTO_CONFIGURATIONS =
+        "org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration,"
+        + "org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration,"
+        + "org.springframework.boot.security.autoconfigure.ReactiveUserDetailsServiceAutoConfiguration,"
+        + "org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterAutoConfiguration,"
+        + "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration,"
+        + "org.springframework.boot.security.autoconfigure.web.reactive.ReactiveWebSecurityAutoConfiguration,"
+        + "org.springframework.boot.security.autoconfigure.actuate.web.servlet.ManagementWebSecurityAutoConfiguration,"
+        + "org.springframework.boot.security.autoconfigure.actuate.web.reactive.ReactiveManagementWebSecurityAutoConfiguration,"
+        + "org.springframework.boot.security.autoconfigure.rsocket.RSocketSecurityAutoConfiguration,"
+        + "org.springframework.boot.security.oauth2.server.authorization.autoconfigure.servlet.OAuth2AuthorizationServerAutoConfiguration,"
+        + "org.springframework.boot.security.oauth2.server.authorization.autoconfigure.servlet.OAuth2AuthorizationServerJwtAutoConfiguration";
+
+    /** 启动入口：给定子进程的工作目录，返回 java 与内存参数之后的那几段命令行。 */
+    @FunctionalInterface
+    interface EntryPoint { List<String> arguments(Path workDir) throws IOException; }
+
     static ServiceHandle launch(String name, String mainClass, List<String> args,
                                 Map<String, String> env, String childClasspath) throws IOException {
-        return launchCommand(name,args,env,List.of("-cp",childClasspath,mainClass));
+        // 类路径有三万多个字符，放在命令行上会超过 Windows 的 32,767 字符上限（CreateProcess error=206），
+        // 所以写进启动器的参数文件，命令行上只留 @文件
+        return launchCommand(name,args,env,
+            workDir -> List.of("@" + writeClasspathArgFile(workDir, childClasspath), mainClass));
     }
 
     static ServiceHandle launchJar(String name,Path jar,List<String> args,Map<String,String> env) throws IOException {
         if(!Files.isRegularFile(jar)) throw new IOException("Executable service jar is missing: "+jar);
-        return launchCommand(name,args,env,List.of("-jar",jar.toAbsolutePath().toString()));
+        return launchCommand(name,args,env,workDir -> List.of("-jar",jar.toAbsolutePath().toString()));
     }
 
-    private static ServiceHandle launchCommand(String name,List<String> args,Map<String,String> env,List<String> entryPoint) throws IOException {
+    /**
+     * 把类路径写进启动器的参数文件并返回它的绝对路径（子进程的工作目录另有其处，相对路径会被它解析错）。
+     * 参数文件里引号内的反斜杠是转义符，所以路径一律改正斜杠；文件按 UTF-8 写，含空格与中文的路径都能原样读到。
+     */
+    static Path writeClasspathArgFile(Path workDir, String classpath) throws IOException {
+        Path argFile = workDir.toAbsolutePath().resolve("classpath.args");
+        Files.writeString(argFile, "-cp\n\"" + classpath.replace('\\', '/') + "\"\n", StandardCharsets.UTF_8);
+        return argFile;
+    }
+
+    private static ServiceHandle launchCommand(String name,List<String> args,Map<String,String> env,
+                                               EntryPoint entryPoint) throws IOException {
         String javaBin = Path.of(System.getProperty("java.home"), "bin",
             System.getProperty("os.name", "").toLowerCase().contains("win") ? "java.exe" : "java").toString();
         int port = parsePort(args);
@@ -47,7 +83,7 @@ final class E2eProcessSupport {
         // Short-lived E2E subprocesses skip C2 JIT to speed up Spring Boot startup.
         command.add("-XX:TieredStopAtLevel=1");
         command.add("-Dfile.encoding=UTF-8");
-        command.addAll(entryPoint);
+        command.addAll(entryPoint.arguments(workDir));
         command.addAll(args);
 
         ProcessBuilder pb = new ProcessBuilder(command);

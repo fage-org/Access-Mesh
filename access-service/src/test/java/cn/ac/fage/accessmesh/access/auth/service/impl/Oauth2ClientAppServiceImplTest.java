@@ -164,6 +164,62 @@ class Oauth2ClientAppServiceImplTest {
         org.mockito.Mockito.verify(oauth2ClientMapper, org.mockito.Mockito.never()).update(org.mockito.ArgumentMatchers.any(SysOauth2Client.class));
     }
 
+    @Test
+    @DisplayName("授权类型写校验：password 已淘汰、未提供的类型与公开客户端的 client_credentials 一律参数错误，不落库")
+    void grantTypesAreValidatedOnCreate() {
+        for (var invalid : java.util.List.of(
+                new cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientCreateReq(
+                    "legacy", "secret", "Legacy", "password", null, null, null, null, null, 1, "CONFIDENTIAL"),
+                new cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientCreateReq(
+                    "mixed", "secret", "Mixed", "authorization_code,password", null, "https://app.example/cb",
+                    null, null, null, 1, "CONFIDENTIAL"),
+                new cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientCreateReq(
+                    "implicit", "secret", "Implicit", "implicit", null, "https://app.example/cb",
+                    null, null, null, 1, "CONFIDENTIAL"),
+                new cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientCreateReq(
+                    "spa", null, "SPA", "authorization_code,client_credentials", null, "https://app.example/cb",
+                    null, null, null, 1, "PUBLIC"))) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.createClient(invalid))
+                .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
+                .extracting(e -> ((cn.ac.fage.accessmesh.common.exception.BizException) e).getErrorCode())
+                .isEqualTo(cn.ac.fage.accessmesh.access.infrastructure.enums.AccessErrorCode.ADMIN_INVALID_PARAM.getCode());
+        }
+        org.mockito.Mockito.verify(oauth2ClientMapper, org.mockito.Mockito.never())
+            .insert(org.mockito.ArgumentMatchers.any());
+
+        // 协议层提供的三种授权类型都可以登记（机密客户端三者齐全，公开客户端取用户委托的两种）
+        service.createClient(new cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientCreateReq(
+            "confidential", "secret", "Confidential", "authorization_code,refresh_token,client_credentials",
+            "https://app.example/cb", "profile", null, null, null, 1, "CONFIDENTIAL"));
+        service.createClient(new cn.ac.fage.accessmesh.access.auth.dto.Oauth2ClientCreateReq(
+            "public", null, "Public", "authorization_code,refresh_token",
+            "https://app.example/cb", "profile", null, null, null, 1, "PUBLIC"));
+        org.mockito.Mockito.verify(oauth2ClientMapper, org.mockito.Mockito.times(2))
+            .insert(org.mockito.ArgumentMatchers.any(SysOauth2Client.class));
+    }
+
+    @Test
+    @DisplayName("更新时改写授权类型同样校验；不动授权类型的更新不被存量行里的已淘汰取值拦住")
+    void grantTypesAreValidatedOnlyWhenRewritten() {
+        when(oauth2ClientMapper.selectByIdForUpdate(TENANT, CLIENT_ROW_ID)).thenReturn(existingClient());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.updateClient(new Oauth2ClientUpdateReq(
+            CLIENT_ROW_ID, null, null, "refresh_token,password", null, null, null, null, null, null, null, null, null)))
+            .isInstanceOf(cn.ac.fage.accessmesh.common.exception.BizException.class)
+            .hasMessageContaining("password 授权模式已淘汰");
+        org.mockito.Mockito.verify(oauth2ClientMapper, org.mockito.Mockito.never())
+            .update(org.mockito.ArgumentMatchers.any(SysOauth2Client.class));
+
+        // 存量行带着已淘汰的取值：停用它（只改 status）不因存量取值被拒
+        SysOauth2Client legacy = existingClient();
+        legacy.setGrantTypes("authorization_code,password");
+        when(oauth2ClientMapper.selectByIdForUpdate(TENANT, CLIENT_ROW_ID)).thenReturn(legacy);
+        service.updateClient(new Oauth2ClientUpdateReq(
+            CLIENT_ROW_ID, null, null, null, null, null, null, null, null, 0, null, null, null));
+        ArgumentCaptor<SysOauth2Client> captor = ArgumentCaptor.forClass(SysOauth2Client.class);
+        verify(oauth2ClientMapper).update(captor.capture());
+        assertThat(UpdateWrapper.of(captor.getValue()).getUpdates()).containsOnlyKeys("id", "status", "updatedAt");
+    }
+
     private SysOauth2Client existingClient() {
         SysOauth2Client existing = new SysOauth2Client();
         existing.setId(CLIENT_ROW_ID);

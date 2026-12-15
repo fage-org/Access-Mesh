@@ -28,6 +28,7 @@
 --   type_definition / operation_permission：由本文件末尾
 --     initialize_tenant_baseline(p_tenant_id) 在租户开通事务中显式初始化；执行 DDL 不种租户。
 --   sys_oauth2_client：不预置客户端，各租户经管理入口自行注册。
+--   oauth2_authorization / oauth2_authorization_consent：协议层运行期写入，执行 DDL 不写入任何行。
 --   type_definition：user_type/role_type/resource_type 三组；type_value 为权威数值，按
 --     T-ACCESS-016 §13 定稿重编（T-ACCESS-018 落地）；代码不硬编码数值，运行时经
 --     TypeResolutionService 动态解析；退役值 16/17/18/19/20/21/22/24/25/26/28/30/31 不复用
@@ -115,7 +116,7 @@ COMMENT ON TABLE sys_oauth2_client IS 'OAuth2 客户端配置';
 COMMENT ON COLUMN sys_oauth2_client.client_id IS '客户端标识，租户内唯一（T-ACCESS-097：跨租户可同名，认证链按凭据记录租户解析）';
 COMMENT ON COLUMN sys_oauth2_client.client_secret IS '机密客户端 BCrypt 密钥；公开客户端为 NULL';
 COMMENT ON COLUMN sys_oauth2_client.client_type IS 'CONFIDENTIAL（缺省）/PUBLIC；类型创建后不可切换，PUBLIC 必须使用 S256 PKCE';
-COMMENT ON COLUMN sys_oauth2_client.grant_types IS '允许的授权模式（逗号分隔）：authorization_code,password,client_credentials,refresh_token';
+COMMENT ON COLUMN sys_oauth2_client.grant_types IS '允许的授权模式（逗号分隔）：authorization_code,client_credentials,refresh_token；password 模式已淘汰，管理入口拒绝写入';
 COMMENT ON COLUMN sys_oauth2_client.redirect_uris IS '允许的回调地址（逗号分隔）';
 COMMENT ON COLUMN sys_oauth2_client.scopes IS '允许的权限范围（逗号分隔）';
 COMMENT ON COLUMN sys_oauth2_client.audiences IS '允许的令牌受众/目标资源服务器标识（逗号分隔，T-ACCESS-013）；配置后签发的访问令牌写入 aud claim，业务开放路径按 audience 强制校验';
@@ -126,6 +127,95 @@ COMMENT ON COLUMN sys_oauth2_client.delete_flag IS '逻辑删除：0=未删除�
 
 -- 预置客户端数据
 -- OAuth2 客户端由各租户自行注册，不随建表或开通预置。
+
+-- -----------------------------------------------------------------------------
+-- 35. oauth2_authorization - 标准 OAuth2/OIDC 协议层的授权记录（T-ACCESS-183）
+-- -----------------------------------------------------------------------------
+-- 框架读写的列名与列集由 Spring Authorization Server 的 JdbcOAuth2AuthorizationService 约定，不得自行增删改名。
+-- 框架脚本里的 blob 列在 PostgreSQL 一律建为 TEXT：该实现按数据库元数据里的列类型绑定参数，
+-- 列是 TEXT 时按字符串写入、按 UTF-8 字节读回；建成 BYTEA 时读回的是转义后的十六进制文本，无法解析。
+-- 授权码、访问令牌、ID 令牌与刷新令牌各占一组「值 / 签发时间 / 过期时间 / 元数据」列；设备码两组列
+-- 本服务不使用，仅为保持框架约定的列形态而保留。attributes 等元数据列是框架序列化的 JSON 文本。
+-- created_at 是本服务追加的列（框架按列名读写，不读也不写它）：等待用户同意的授权记录只有 state、
+-- 没有任何带过期时间的令牌，清理任务靠这一列判断它已存在多久。
+-- 租户隔离不依赖本表的租户列：授权记录以 registered_client_id 指向 sys_oauth2_client.id，客户端行归属租户，
+-- 跨租户的授权码/令牌在客户端绑定校验处被拒。不建物理外键，客户端删除后的残留记录由过期清理回收。
+CREATE TABLE oauth2_authorization (
+    id                               VARCHAR(100) PRIMARY KEY,
+    registered_client_id             VARCHAR(100) NOT NULL,
+    principal_name                   VARCHAR(200) NOT NULL,
+    authorization_grant_type         VARCHAR(100) NOT NULL,
+    authorized_scopes                VARCHAR(1000),
+    attributes                       TEXT,
+    created_at                       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    state                            VARCHAR(500),
+    authorization_code_value         TEXT,
+    authorization_code_issued_at     TIMESTAMPTZ,
+    authorization_code_expires_at    TIMESTAMPTZ,
+    authorization_code_metadata      TEXT,
+    access_token_value               TEXT,
+    access_token_issued_at           TIMESTAMPTZ,
+    access_token_expires_at          TIMESTAMPTZ,
+    access_token_metadata            TEXT,
+    access_token_type                VARCHAR(100),
+    access_token_scopes              VARCHAR(1000),
+    oidc_id_token_value              TEXT,
+    oidc_id_token_issued_at          TIMESTAMPTZ,
+    oidc_id_token_expires_at         TIMESTAMPTZ,
+    oidc_id_token_metadata           TEXT,
+    refresh_token_value              TEXT,
+    refresh_token_issued_at          TIMESTAMPTZ,
+    refresh_token_expires_at         TIMESTAMPTZ,
+    refresh_token_metadata           TEXT,
+    user_code_value                  TEXT,
+    user_code_issued_at              TIMESTAMPTZ,
+    user_code_expires_at             TIMESTAMPTZ,
+    user_code_metadata               TEXT,
+    device_code_value                TEXT,
+    device_code_issued_at            TIMESTAMPTZ,
+    device_code_expires_at           TIMESTAMPTZ,
+    device_code_metadata             TEXT
+);
+
+COMMENT ON TABLE oauth2_authorization IS 'OAuth2/OIDC 授权记录：授权码、访问令牌、ID 令牌与刷新令牌的签发状态（Spring Authorization Server 存储）';
+COMMENT ON COLUMN oauth2_authorization.id IS '授权记录标识（框架生成的 UUID）';
+COMMENT ON COLUMN oauth2_authorization.registered_client_id IS '所属客户端，取值 sys_oauth2_client.id；租户归属由客户端行决定，无物理外键';
+COMMENT ON COLUMN oauth2_authorization.principal_name IS '主体名：用户授权为用户 ID，client_credentials 为 client_id';
+COMMENT ON COLUMN oauth2_authorization.authorization_grant_type IS '授权类型：authorization_code / client_credentials / refresh_token';
+COMMENT ON COLUMN oauth2_authorization.attributes IS '框架序列化的授权属性 JSON（含委托主体与授权请求）';
+COMMENT ON COLUMN oauth2_authorization.created_at IS '记录创建时间（本服务过期清理任务用，框架不读写）';
+COMMENT ON COLUMN oauth2_authorization.access_token_value IS '访问令牌值（JWT 原文）';
+COMMENT ON COLUMN oauth2_authorization.refresh_token_value IS '刷新令牌值（不透明随机值，轮换后旧值作废）';
+
+-- 令牌/授权码按值定位是令牌端点、撤销与自省端点的查找路径；框架不带这些索引。
+-- 按「令牌类型未知」查找时是对以下全部列的 OR 查询，每一列都要有索引才能走位图 OR，否则整表扫描。
+-- 部分索引只收非空值：未签发的令牌类型不占索引空间。
+-- 存 JWT 的两列用 hash 索引：B-tree 索引项有约 2700 字节的上限，范围与受众登记得多的客户端用 4096 位密钥签名时
+-- 访问令牌会超过它，签发随即失败；这两列只做等值查找，hash 索引足够。其余列的值很短，保持 B-tree。
+CREATE INDEX idx_oauth2_authorization_state ON oauth2_authorization (state) WHERE state IS NOT NULL;
+CREATE INDEX idx_oauth2_authorization_code ON oauth2_authorization (authorization_code_value) WHERE authorization_code_value IS NOT NULL;
+CREATE INDEX idx_oauth2_authorization_access_token ON oauth2_authorization USING hash (access_token_value) WHERE access_token_value IS NOT NULL;
+CREATE INDEX idx_oauth2_authorization_id_token ON oauth2_authorization USING hash (oidc_id_token_value) WHERE oidc_id_token_value IS NOT NULL;
+CREATE INDEX idx_oauth2_authorization_refresh_token ON oauth2_authorization (refresh_token_value) WHERE refresh_token_value IS NOT NULL;
+CREATE INDEX idx_oauth2_authorization_user_code ON oauth2_authorization (user_code_value) WHERE user_code_value IS NOT NULL;
+CREATE INDEX idx_oauth2_authorization_device_code ON oauth2_authorization (device_code_value) WHERE device_code_value IS NOT NULL;
+
+-- -----------------------------------------------------------------------------
+-- 36. oauth2_authorization_consent - 用户对客户端的授权同意记录（T-ACCESS-183）
+-- -----------------------------------------------------------------------------
+-- 列集由 JdbcOAuth2AuthorizationConsentService 约定。同意范围以「客户端 + 主体」为单位保存，
+-- 之后同一组合的授权请求若不超出已同意的范围则不再询问。无物理外键。
+CREATE TABLE oauth2_authorization_consent (
+    registered_client_id  VARCHAR(100) NOT NULL,
+    principal_name        VARCHAR(200) NOT NULL,
+    authorities           VARCHAR(1000) NOT NULL,
+    PRIMARY KEY (registered_client_id, principal_name)
+);
+
+COMMENT ON TABLE oauth2_authorization_consent IS '用户对客户端已同意的授权范围（Spring Authorization Server 存储）';
+COMMENT ON COLUMN oauth2_authorization_consent.registered_client_id IS '所属客户端，取值 sys_oauth2_client.id；租户归属由客户端行决定，无物理外键';
+COMMENT ON COLUMN oauth2_authorization_consent.principal_name IS '主体名（用户 ID）';
+COMMENT ON COLUMN oauth2_authorization_consent.authorities IS '已同意的权限范围，逗号分隔';
 
 -- -----------------------------------------------------------------------------
 -- 3. sys_user - 用户表（管理面事实源，投影到权限面 abstract_user）

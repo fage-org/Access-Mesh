@@ -1,5 +1,6 @@
 package cn.ac.fage.accessmesh.access.architecture;
 
+import cn.ac.fage.accessmesh.access.architecture.fixture.JavaSourceText;
 import org.apache.ibatis.builder.xml.XMLMapperEntityResolver;
 import org.apache.ibatis.parsing.XPathParser;
 import org.junit.jupiter.api.DisplayName;
@@ -28,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class RowLockQueryOrderTest {
 
-    private static final Pattern STRING_LITERAL = Pattern.compile("\"(?:[^\"\\\\]|\\\\.)*\"");
+    private static final Pattern STRING_LITERAL = JavaSourceText.STRING_LITERAL;
     private static final Pattern ROW_LOCK = Pattern.compile("\\bfor\\s+(no\\s+key\\s+update|update|share|key\\s+share)\\b");
     private static final Pattern ORDERED_ROW_LOCK = Pattern.compile(
         "\\border\\s+by\\s+id(\\s+asc)?\\s+for\\s+(no\\s+key\\s+update|update|share|key\\s+share)\\b");
@@ -56,9 +57,7 @@ class RowLockQueryOrderTest {
         try (Stream<Path> files = Files.walk(Path.of("src", "main", "java"))) {
             for (Path file : files.filter(p -> p.getFileName().toString().endsWith("Mapper.java")).sorted().toList()) {
                 // 只看注解字符串字面量：注释里的「SELECT FOR UPDATE」说明文字不算行锁查询
-                String withoutComments = Files.readString(file)
-                    .replaceAll("(?s)/\\*.*?\\*/", " ")
-                    .replaceAll("(?m)//.*$", " ");
+                String withoutComments = JavaSourceText.withoutComments(Files.readString(file));
                 Matcher literal = STRING_LITERAL.matcher(withoutComments);
                 boolean declared = false;
                 while (!declared && literal.find()) {

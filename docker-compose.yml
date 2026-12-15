@@ -102,6 +102,14 @@ services:
       # 须含与 Gateway 当前私钥配对的条目。缺失时 access-service 启动失败
       ACCESSMESH_SIGNATURE_PUBLIC_KEYS: ${ACCESSMESH_SIGNATURE_PUBLIC_KEYS:-}
       PERM_INTERNAL_SECRET: ${PERM_INTERNAL_SECRET:-}
+      # 标准 OAuth2/OIDC 协议面（T-ACCESS-183）：对外地址（scheme://主机[:端口]，不带路径，各租户 Issuer = 它加
+      # /oauth2/{tenantCode}）与 RS256 签名密钥清单（kid=<私钥>，逗号分隔）。缺失、地址不合法或 active-kid
+      # 不在密钥清单内时 access-service 启动失败
+      ACCESS_OAUTH2_PUBLIC_BASE_URL: ${ACCESS_OAUTH2_PUBLIC_BASE_URL:-}
+      ACCESS_OAUTH2_SIGNING_ACTIVE_KID: ${ACCESS_OAUTH2_SIGNING_ACTIVE_KID:-}
+      ACCESS_OAUTH2_SIGNING_KEYS: ${ACCESS_OAUTH2_SIGNING_KEYS:-}
+      # 可选：协议面的同意页地址，留空用框架内置同意页
+      ACCESS_OAUTH2_CONSENT_PAGE: ${ACCESS_OAUTH2_CONSENT_PAGE:-}
       ACCESS_BROWSER_ALLOWED_ORIGINS: ${ACCESS_BROWSER_ALLOWED_ORIGINS:-http://localhost:8848,http://127.0.0.1:8848,http://localhost:8890,http://127.0.0.1:8890,http://127.0.0.1}
     ports:
       - "127.0.0.1:9100:9100"

@@ -73,6 +73,21 @@ access:
     # 链签发时间未来偏移容忍窗（秒；2026-10-06 拍板：默认 3、配 0 关闭）——
     # 多实例节点间 NTP 级时钟漂移下，稍早签发的链在慢时钟节点仍可兑换；过期判定不放宽。
     clock-skew-tolerance-seconds: 3
+    # 标准 OAuth2/OIDC 协议面（T-ACCESS-183）：端点在 /oauth2/{tenantCode}/**，各租户的 Issuer 是
+    # 「对外地址 + /oauth2/{tenantCode}」。经 Gateway 转发后请求上是内网地址，对外地址不能从请求推导，
+    # 必须配置；缺失或不是 http(s)://主机[:端口] 形态时启动失败。
+    server:
+      issuer:
+        public-base-url: ${ACCESS_OAUTH2_PUBLIC_BASE_URL:}
+      # RS256 签名密钥：kid=<私钥>，逗号分隔多把。私钥是 PKCS#8 或 PKCS#1 DER 的 Base64（单行）、PEM 文本，
+      # 或 file:<PEM 文件路径>，
+      # 只在启动时读取并留在内存里，不落库。全部密钥的公钥进入 JWKS，只有 active-kid 用于签发；
+      # 缺失、密钥解析不出或 active-kid 不在清单内时启动失败。
+      signing:
+        active-kid: ${ACCESS_OAUTH2_SIGNING_ACTIVE_KID:}
+        keys: ${ACCESS_OAUTH2_SIGNING_KEYS:}
+      # 同意页地址（可选）：授权需要用户同意时协议面重定向到的页面，绝对地址或以 / 开头的路径；留空用框架内置同意页
+      consent-page: ${ACCESS_OAUTH2_CONSENT_PAGE:}
   # 租户门禁记录存活时间（15~30 秒，T-ACCESS-167）：Redis 中的门禁状态带短过期时间，
   # 过期后由读路径回源数据库并按门禁代次条件回填；巡检间隔见 access.tenant.gate-repair.delay。
   tenant:
