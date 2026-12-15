@@ -3,7 +3,7 @@ doc_type: design
 title: 浏览器 HttpOnly 会话认证改造
 status: adopted
 domain: auth
-last_reviewed: 2026-12-12（阶段三 OAuth2 授权码通道定案：租户 Cookie 随 T-ACCESS-184 调整为 SameSite=Lax 并允许 Gateway 对 `/oauth2/{tenantCode}/authorize` 透传租户 Cookie，平台 Cookie 维持 SameSite=Strict，主 CSRF 防线不变）；此前 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-10-18
+last_reviewed: 2026-12-15（T-ACCESS-183 核实：同意页 `POST` 提交不能依赖 Spring Authorization Server 内置的 CSRF 校验，防伪造由 T-ACCESS-184 自行实现）；此前 2026-12-12（阶段三 OAuth2 授权码通道定案：租户 Cookie 随 T-ACCESS-184 调整为 SameSite=Lax 并允许 Gateway 对 `/oauth2/{tenantCode}/authorize` 透传租户 Cookie，平台 Cookie 维持 SameSite=Strict，主 CSRF 防线不变）；此前 2026-12-05（登录/变更审计落库陈述与引擎证据措辞同步）；此前 2026-10-18
 ---
 
 # 浏览器 HttpOnly 会话认证改造
@@ -63,7 +63,7 @@ HttpOnly 不等于全部脚本注入风险已解决，也不允许保留同一�
 
 网页登录新建不可预测的会话标记，保存于现有 Sa-Token 的 token-session 中，生命周期随原生会话；不另建“标记到原生令牌”的可反查索引。业务请求与注销均须同时提交 HttpOnly Cookie 和对应标记。标记单独不能登录、获取明文令牌、调用业务或授权注销。校核通过后继续既有原生会话、租户、密码代际与权限门禁。
 
-认证 Cookie 的名字按身份域固定，生产使用 Secure、HttpOnly 和 host-only 属性；HTTP 回环预览使用独立的本地 Cookie 名称。SameSite 属性按身份域区分（2026-12-12 阶段三 OAuth2 授权码定案，由 `T-ACCESS-184` 落地）：平台认证 Cookie（`__Host-am-platform` / `am-local-platform`）维持 `SameSite=Strict`；租户认证 Cookie（`__Host-am-tenant` / `am-local-tenant`）调整为 `SameSite=Lax`，以便第三方应用跨站顶层 `GET` 跳转至 `/oauth2/{tenantCode}/authorize` 时携带租户会话，同时 Gateway 仅对该授权端点透传租户 Cookie（剥离平台 Cookie，且对 `/token`、`/revoke`、`/introspect`、`/jwks`、`/userinfo` 等非交互端点继续剥离全部认证 Cookie），同意页 `POST` 提交由 SAS 内置 CSRF token 与同源 `Origin` 防护；全部 `/api/` 业务写请求维持既有 `POST + Origin + X-AM-Browser-Request + X-AM-Session` 完整防伪造校验（`SameSite` 仅为补充防护）。新登录覆盖对应 Cookie，退出及错误响应不删除或覆盖认证 Cookie。前端仅采用仍属于当前页面代际的登录响应；Cookie 与页面会话不一致时阻断并要求重新登录，不自动选择 Cookie 内另一个账号。
+认证 Cookie 的名字按身份域固定，生产使用 Secure、HttpOnly 和 host-only 属性；HTTP 回环预览使用独立的本地 Cookie 名称。SameSite 属性按身份域区分（2026-12-12 阶段三 OAuth2 授权码定案，由 `T-ACCESS-184` 落地）：平台认证 Cookie（`__Host-am-platform` / `am-local-platform`）维持 `SameSite=Strict`；租户认证 Cookie（`__Host-am-tenant` / `am-local-tenant`）调整为 `SameSite=Lax`，以便第三方应用跨站顶层 `GET` 跳转至 `/oauth2/{tenantCode}/authorize` 时携带租户会话，同时 Gateway 仅对该授权端点透传租户 Cookie（剥离平台 Cookie，且对 `/token`、`/revoke`、`/introspect`、`/jwks`、`/userinfo` 等非交互端点继续剥离全部认证 Cookie），同意页 `POST` 提交由自行实现的防伪造校验（同源 `Origin`，机制随 T-ACCESS-184 开工时定）防护——Spring Authorization Server 7.0.7 对协议端点不启用 CSRF 校验，没有内置 token（T-ACCESS-183 核实）；全部 `/api/` 业务写请求维持既有 `POST + Origin + X-AM-Browser-Request + X-AM-Session` 完整防伪造校验（`SameSite` 仅为补充防护）。新登录覆盖对应 Cookie，退出及错误响应不删除或覆盖认证 Cookie。前端仅采用仍属于当前页面代际的登录响应；Cookie 与页面会话不一致时阻断并要求重新登录，不自动选择 Cookie 内另一个账号。
 
 可读会话元数据使用新版本存储键，升级清除旧版认证存储。主动退出先创建绑定旧标记的注销请求，再立即清除对应活动元数据；迟到成功响应不修改本地状态，失败只提示原会话退出未确认。清除后不保留补偿队列；其他标签页沿用 N1/O1 的清理与重新载入行为。
 

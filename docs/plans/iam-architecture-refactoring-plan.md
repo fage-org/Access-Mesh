@@ -33,7 +33,7 @@ tasks:
   - T-ACCESS-186
   - T-ACCESS-187
 acceptance: "阶段一至阶段五（含子里程碑）按序完成设计落地、存留非设计缺陷复核修复、新一代租户审计与权限排障体系落地、全量回归（含容器与 E2E）通过、受影响权威设计回写且索引一致后归档。"
-last_updated: 2026-12-14
+last_updated: 2026-12-15
 ---
 
 # AccessMesh 通用 IAM 架构重构分阶段计划
@@ -151,7 +151,7 @@ last_updated: 2026-12-14
 | [T-ACCESS-180](../tasks/T-ACCESS-180.md) | 共享路径规范化与网关非对称内部身份签名（§8.2） | ✅ | T-ACCESS-178 |
 | [T-ACCESS-181](../tasks/T-ACCESS-181.md) | Gateway 两层准入缓存、PathPattern 路由匹配与全链响应式化（§10.1） | ✅ | T-ACCESS-180 |
 | [T-ACCESS-182](../tasks/T-ACCESS-182.md) | 认证防爆破滑动窗口限流与登录锁定前置加固（§8.4） | ✅ | T-ACCESS-178 |
-| [T-ACCESS-183](../tasks/T-ACCESS-183.md) | Spring Authorization Server 多租户协议核心与持久化底座（§8.1-1） | ⚙️ | T-ACCESS-182 |
+| [T-ACCESS-183](../tasks/T-ACCESS-183.md) | Spring Authorization Server 多租户协议核心与持久化底座（§8.1-1） | 👀 | T-ACCESS-182 |
 | [T-ACCESS-184](../tasks/T-ACCESS-184.md) | OAuth2 浏览器会话桥接、SPA 同意页迁移、资源验签切链与旧手写端点退役（§8.1-2） | ⚙️ | T-ACCESS-183、T-ACCESS-180、T-ACCESS-181 |
 | [T-ACCESS-185](../tasks/T-ACCESS-185.md) | 抽离零框架依赖的 perm-client-core 与薄自动装配 starter（§10.2-1） | ⚙️ | T-ACCESS-180、T-ACCESS-181 |
 | [T-ACCESS-188](../tasks/T-ACCESS-188.md) | @RequirePermission 注解契约定稿与条件装配 AOP 切面（§10.2-1b） | ⚙️ | T-ACCESS-185 |
@@ -167,4 +167,4 @@ last_updated: 2026-12-14
 ## 当前进度
 
 - **当前状态**：`active`（阶段一 `T-ACCESS-163` ~ `T-ACCESS-168` 与阶段二 `T-ACCESS-169` ~ `T-ACCESS-179` 已完成并验收通过；阶段三 `T-ACCESS-180` ~ `T-ACCESS-188` 已拆卡，`T-ACCESS-180` ~ `T-ACCESS-182` 已完成）。
-- **下一步**：[T-ACCESS-183](../tasks/T-ACCESS-183.md)（Spring Authorization Server 多租户协议核心，直接依赖 T-ACCESS-182 已完成）与 [T-ACCESS-185](../tasks/T-ACCESS-185.md)（抽离零框架依赖的 `perm-client-core`）的直接依赖均已齐备，可并行启动；之后按 `depends_on` 链依次推进 OAuth2 浏览器会话桥接与旧手写端点退役（T-ACCESS-184）、SDK 解耦（T-ACCESS-185、T-ACCESS-188）与 `example-service` 改造（T-ACCESS-186），最后经 [T-ACCESS-187](../tasks/T-ACCESS-187.md) 联合验收。
+- **下一步**：[T-ACCESS-183](../tasks/T-ACCESS-183.md)（Spring Authorization Server 多租户协议核心）已实现、待评审，转 done 后启动 [T-ACCESS-184](../tasks/T-ACCESS-184.md)（OAuth2 浏览器会话桥接与旧手写端点退役）；[T-ACCESS-185](../tasks/T-ACCESS-185.md)（抽离零框架依赖的 `perm-client-core`）的直接依赖已齐备，可立即启动；之后按 `depends_on` 链依次推进 SDK 解耦（T-ACCESS-185、T-ACCESS-188）与 `example-service` 改造（T-ACCESS-186），最后经 [T-ACCESS-187](../tasks/T-ACCESS-187.md) 联合验收。

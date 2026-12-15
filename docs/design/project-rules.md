@@ -3,7 +3,7 @@ doc_type: design
 title: 项目开发规范（PROJECT RULES）
 status: adopted
 domain: common
-last_reviewed: 2026-12-14（T-ACCESS-182：§3.3 登记 access-service 认证限流拒绝的真实 HTTP 状态映射——超限 429 + 10912 + Retry-After、限流器不可用 503 fail-closed）；此前 2026-12-11（T-ACCESS-177：remove 请求体主键举例去掉已退役的 domain_config、提交信息示例去掉已退役的分组角色；§8.4 角色解析复用口径对齐 T-ACCESS-173——`resolveEffectiveRoles` 仅限 `engine.kernel` 调用，§8.4.2 复用表、§8.4.3 检查清单、§8.4.4 缓存示例与 §8.4.7 复用案例改为现行调用链）；此前 2026-12-10（T-ACCESS-175：perm-common 包分层举例——`util` 算法包举例去掉 ConditionEvalUtils，新增 `cel` 共享 CEL 运行时包）；此前 2026-12-09（T-ACCESS-173：§1 响应信封与引擎结果类型的举例改执行器结果模型）；此前 2026-12-08（T-ACCESS-172：§7.4 bigint 十进制字符串策略去掉位值首例、§8.4.5/§8.4.6 重复判定示例换离位运算用例、文档治理去计数化保留项去掉「63 位掩码」）；此前 2026-12-06
+last_reviewed: 2026-12-15（T-ACCESS-183：§2.1 登记 `/oauth2/{tenantCode}/**` 标准 OAuth2/OIDC 协议端点为「全 POST+JSON」的协议例外——范围、形态、接受的影响与复核触发，§2.2～§2.4 加指引；§5.2 OAuth2 令牌签发口径改为 Spring Authorization Server 的 RS256，旧手写端点的 HS256 保留到 T-ACCESS-184）；此前 2026-12-14（T-ACCESS-182：§3.3 登记 access-service 认证限流拒绝的真实 HTTP 状态映射——超限 429 + 10912 + Retry-After、限流器不可用 503 fail-closed）；此前 2026-12-11（T-ACCESS-177：remove 请求体主键举例去掉已退役的 domain_config、提交信息示例去掉已退役的分组角色；§8.4 角色解析复用口径对齐 T-ACCESS-173——`resolveEffectiveRoles` 仅限 `engine.kernel` 调用，§8.4.2 复用表、§8.4.3 检查清单、§8.4.4 缓存示例与 §8.4.7 复用案例改为现行调用链）；此前 2026-12-10（T-ACCESS-175：perm-common 包分层举例——`util` 算法包举例去掉 ConditionEvalUtils，新增 `cel` 共享 CEL 运行时包）；此前 2026-12-09（T-ACCESS-173：§1 响应信封与引擎结果类型的举例改执行器结果模型）；此前 2026-12-08（T-ACCESS-172：§7.4 bigint 十进制字符串策略去掉位值首例、§8.4.5/§8.4.6 重复判定示例换离位运算用例、文档治理去计数化保留项去掉「63 位掩码」）；此前 2026-12-06
 ---
 
 # 项目开发规范（PROJECT RULES）
@@ -161,6 +161,14 @@ example 快照 CSV 成功响应直接返回文件字节，失败仍沿用错误�
 | 文件上传（`MultipartFile`） | 必须使用 `multipart/form-data` |
 | 文件下载（二进制流响应）    | 响应不是 JSON                  |
 
+**标准 OAuth2/OIDC 协议端点（`/oauth2/{tenantCode}/**`）是本节全部约束的协议例外**（随[重构方案 §8.1](iam-architecture-refactoring-design.md#s8-1-oauth2) 定稿采纳，T-ACCESS-183 落地协议面）：
+
+- **范围**：只限 `/oauth2/**` 下由 Spring Authorization Server 承载的标准端点——`authorize`、`token`、`revoke`、`introspect`、`userinfo`、`jwks` 与 `.well-known/openid-configuration`。路径里的 `{tenantCode}` 是各租户 Issuer 的一部分，不是 RESTful 资源 ID。`/api/access/**` 的规范一字不变，协议端点之外的任何接口不得援引本例外。
+- **形态由协议规定，不得改写**：授权端点接受 `GET`（查询串）与 `POST`（表单）；令牌、撤销、自省端点是 `POST` + `application/x-www-form-urlencoded`；发现文档与 JWKS 是 `GET`；userinfo 是 `GET`/`POST` + Bearer 访问令牌。参数名、成功响应与错误响应（RFC 6749 §5.2 / §7.2 的错误 JSON、`WWW-Authenticate`）都是协议内容——不套统一响应体、不走业务错误码、不进错误码索引。端点由过滤器链承载、不经 Controller，`@RequestParam` 禁令针对的 Controller 层不出现；认证方式同样由协议规定（浏览器会话、客户端凭据、Bearer 访问令牌、匿名可读的发现文档与 JWKS），不套 §2.4。
+- **接受的影响**：网关路由、访问日志与限流按 `/oauth2/**` 前缀单独识别这组流量；统一响应体、全局异常处理与 MVC 拦截器链对它不生效，协议面的错误响应、日志与限流须在过滤器链内自行写出。
+- **不放宽的部分**：只开放标准定义的端点与授权类型（`authorization_code`、`client_credentials`、`refresh_token`）。新增协议能力（设备码、令牌交换、动态客户端注册等）或自造参数仍须先定案并登记到[契约 §6.1](access-service-api-contract.md#contract-section-6-1)，「协议例外」不构成放宽理由。
+- **复核触发**：T-ACCESS-184 接入网关路由时，以及任何新增协议端点或授权类型时，复核本例外的范围。
+
 ### 2.2 路径命名规范
 
 ```
@@ -184,16 +192,19 @@ example 快照 CSV 成功响应直接返回文件字节，失败仍沿用错误�
 - 路径格式为 `/api/{module}/{resource}/{action}`，第一段为模块标识，不使用版本号。
 - `action` 语义化动词：`create / update / delete / get / page / list / enable / disable / batch-delete`。
 - **禁止** RESTful 风格路径参数（如 `/api/access/user/{id}`），ID 统一放 JSON Body。
+- 标准 OAuth2/OIDC 协议端点（`/oauth2/{tenantCode}/**`）不按本模板命名，见 §2.1 的协议例外。
 
 ### 2.3 Content-Type
 
 - 请求：`Content-Type: application/json`
 - 文件上传：`Content-Type: multipart/form-data`（例外，允许）
+- 标准 OAuth2/OIDC 协议端点：请求与响应形态按协议（查询串、表单、JSON），见 §2.1 的协议例外。
 - 响应：`Content-Type: application/json; charset=UTF-8`
 
 ### 2.4 认证与鉴权
 
 - 所有接口（除登录/健康检查白名单）均需携带 `Authorization: Bearer <token>`。
+- 标准 OAuth2/OIDC 协议端点的认证方式由协议规定，见 §2.1 的协议例外。
 - 网关负责 Token 解析和接口级鉴权；服务内不重复鉴权，但**不得绕过**安全上下文传递。
 - 内部 Feign 调用需携带服务标识 Header（`X-Service-Code`），网关区分内外流量。
 
@@ -364,7 +375,7 @@ ERROR 级别单独写入 error.log，保留 180 天
 
 补充约束：DTO / Request / Response 优先使用 Java 21 Record。Lombok 可在需要可变字段的实体类、配置类、简单结果类中使用 `@Getter` / `@Setter`；确有复杂构造或测试装配可读性收益时允许使用 `@Builder`，但仍禁止 `@Data`、`@Value`、`@EqualsAndHashCode` 等其他高隐式注解。
 
-OAuth2 JWT 的签发与验签由 `OAuth2JwtSupport` 适配 Nimbus JOSE + JWT；Sa-Token 继续承担原生会话。依赖闭包不保留 `sa-token-jwt` 或其 Hutool 模块，不以“业务代码未引用 Hutool 类型”作为间接引入许可。
+OAuth2 JWT 的签发与验签：标准协议面（`/oauth2/**`，T-ACCESS-183）由 Spring Authorization Server 承载，访问令牌与 ID 令牌经其 `NimbusJwtEncoder` 以 RS256 签发，版本取 Spring Boot BOM 托管版本、不手写版本号；旧手写端点 `/api/access/auth/oauth2/*` 的 `OAuth2JwtSupport`（Nimbus JOSE + JWT，HS256）保留到 T-ACCESS-184 退役。Sa-Token 继续承担原生会话。依赖闭包不保留 `sa-token-jwt` 或其 Hutool 模块，不以“业务代码未引用 Hutool 类型”作为间接引入许可。
 
 ### 5.3 推荐工具库
 

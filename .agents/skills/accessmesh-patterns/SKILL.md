@@ -73,6 +73,7 @@ Mapper
 - 路径统一使用 `/api/{module}/{resource}/{action}`
 - 禁止 RESTful 路径参数；ID 放在请求体中
 - 文件上传是少数可使用 `@RequestParam` 的例外
+- 标准 OAuth2/OIDC 协议端点（`/oauth2/{tenantCode}/**`）是以上约束的协议例外（按协议用 `GET` 与表单请求），范围与边界见 `docs/design/project-rules.md` §2.1
 - 统一返回 `R.ok(data)` / `R.fail(code, message)`
 
 统一响应体结构：

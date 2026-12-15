@@ -70,7 +70,7 @@
 | [T-ACCESS-180](T-ACCESS-180.md) | 共享路径规范化与网关非对称内部身份签名（§8.2） | ✅ | T-ACCESS-178 |
 | [T-ACCESS-181](T-ACCESS-181.md) | Gateway 两层准入缓存、PathPattern 路由匹配与全链响应式化（§10.1） | ✅ | T-ACCESS-180 |
 | [T-ACCESS-182](T-ACCESS-182.md) | 认证防爆破滑动窗口限流与登录锁定前置加固（§8.4） | ✅ | T-ACCESS-178 |
-| [T-ACCESS-183](T-ACCESS-183.md) | Spring Authorization Server 多租户协议核心与持久化底座（§8.1-1） | ⚙️ | T-ACCESS-182 |
+| [T-ACCESS-183](T-ACCESS-183.md) | Spring Authorization Server 多租户协议核心与持久化底座（§8.1-1） | 👀 | T-ACCESS-182 |
 | [T-ACCESS-184](T-ACCESS-184.md) | OAuth2 浏览器会话桥接、SPA 同意页迁移、资源验签切链与旧手写端点退役（§8.1-2） | ⚙️ | T-ACCESS-183、T-ACCESS-180、T-ACCESS-181 |
 | [T-ACCESS-185](T-ACCESS-185.md) | 抽离零框架依赖的 perm-client-core 与薄自动装配 starter（§10.2-1） | ⚙️ | T-ACCESS-180、T-ACCESS-181 |
 | [T-ACCESS-188](T-ACCESS-188.md) | @RequirePermission 注解契约定稿与条件装配 AOP 切面（§10.2-1b） | ⚙️ | T-ACCESS-185 |

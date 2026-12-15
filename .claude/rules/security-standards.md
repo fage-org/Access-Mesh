@@ -43,6 +43,8 @@ spring:
 - JWT 签名密钥
 - 加密密钥
 
+标准 OAuth2/OIDC 协议面的 RS256 私钥（T-ACCESS-183）只配在 access-service：环境变量 `ACCESS_OAUTH2_SIGNING_KEYS`（`kid=<私钥>` 清单）或 `file:` 指向只读挂载的 PEM 文件，启动时读入内存、不落库、不分发给任何其他服务，资源方经各租户的 JWKS 取公钥；缺失或非法时启动失败，报错不回显私钥材料。生成与轮换见[部署基线 §6](../../docs/ops/deployment.md#oauth2-protocol-endpoints)。
+
 ## 2. HTTPS 强制
 
 **MUST** 对所有对外服务启用 HTTPS。
@@ -73,7 +75,7 @@ session:
 
 **MUST** 根据认证类型配置 CSRF 保护。
 
-> 示例为通用 Spring Security 参考写法（示意「按认证类型选择策略」的语义）；本项目实际使用 Sa-Token + Gateway 自研过滤器，仓内无 Spring Security 依赖——落地时按本项目过滤器链实现同等语义，照抄示例会引入不存在的框架依赖。
+> 示例为通用 Spring Security 参考写法（示意「按认证类型选择策略」的语义）。本仓的 Spring Security 只出现在 access-service 的标准 OAuth2/OIDC 协议面（`/oauth2/**`，T-ACCESS-183）：单独一条 `SecurityFilterChain`、只匹配 `/oauth2/**`，无 Servlet 会话、禁用请求缓存、不启用默认表单登录与 HTTP Basic；`/api/access/**`、`/internal/**`、`/actuator/**` 仍由 Sa-Token + Gateway 自研过滤器把关，不得让 Spring Security 的默认行为接管这些路径。协议端点不启用 CSRF 校验（授权端点 `GET` 是跨站可达的授权入口，其余端点靠客户端凭据或 Bearer 令牌）；带浏览器会话的同意页 `POST` 提交如何防伪造随 T-ACCESS-184 落地。业务接口实现「按认证类型选择策略」时按本项目过滤器链实现同等语义，不要为了照抄示例再引入 Spring Security。
 >
 > 本仓认证现状（T-ACCESS-109）：自带网页通过专用入口使用 HttpOnly Cookie，Gateway 与 access-service 的显式适配器校核 Origin/Referer、请求标记与 token-session 中绑定的 CSRF/会话标记。生产 Cookie 必须 Secure、HttpOnly、SameSite=Strict、host-only；不将 TLS 或 SameSite 当作完整 CSRF 防护。原生工具登录仍返回 Bearer，OAuth2 和服务凭证各自协议保留。Sa-Token 的通用 `is-read-cookie: false` 继续保持，不自动接受遗留 Authorization Cookie。精确契约与注销失败边界见 [网页会话契约](../../docs/design/access-service-api-contract.md#browser-session-contract)。
 
@@ -140,7 +142,7 @@ resilience4j:
 
 ## 5. 安全响应头
 
-**MUST** 对外响应包含以下安全 Header（在 TLS 终止层统一注入，[部署基线 §3](../../docs/ops/deployment.md)；Gateway/服务侧不重复注入，仓内无应用层安全头过滤器）：
+**MUST** 对外响应包含以下安全 Header（在 TLS 终止层统一注入，[部署基线 §3](../../docs/ops/deployment.md)；Gateway/服务侧不重复注入；唯一的例外是 access-service 协议面按 RFC 6749 §5.1 给全部协议端点响应（含发现文档与 JWKS）写禁缓存的 `Cache-Control`，不写安全头）：
 
 | Header | 值 | 作用 |
 |--------|-----|------|
@@ -152,7 +154,7 @@ resilience4j:
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | 控制 Referrer 泄露 |
 
 ```java
-// Spring Security Header 配置（通用参考写法；本项目安全头在 TLS 终止层配置、Gateway/服务侧不注入，勿照抄引入 Spring Security）
+// Spring Security Header 配置（通用参考写法；本项目安全头在 TLS 终止层配置、Gateway/服务侧不注入，勿照抄）
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
     http

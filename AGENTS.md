@@ -20,7 +20,7 @@
 | 注册/配置 | Nacos                                                                           |
 | 缓存      | Caffeine (L1) + Redis (L2)                                                      |
 | 消息队列  | RocketMQ（预留未启用；缓存失效经 Redis pub/sub 广播，服务间同步为同库事务/API 调用） |
-| 认证      | Sa-Token + OAuth2                                                               |
+| 认证      | Sa-Token（原生会话）+ OAuth2/OIDC 标准协议面（Spring Authorization Server，`/oauth2/{tenantCode}/**`） |
 | JSON      | Jackson（禁止 FastJSON；DTO 优先 Java 21 Record，Lombok 按需精确使用）       |
 | 工具库    | Apache Commons / Guava（**禁止 Hutool 整库**，理由与替代见 project-rules §5.2） |
 | 日志      | SLF4J + Log4j2                                                                  |
@@ -47,7 +47,7 @@ Gateway (8080) -> access-service (9100)    能力包单体：管理面（用户/
 | 定案导航与治理 | `docs/design/decision-registry.md`（按任务范围定位当前规范与例外；写入、修订、评审及增量切换协议见 `project-rules.md` 文档治理） |
 | 整体架构           | `docs/design/architecture.md`              |
 | 归并后目标架构     | `docs/design/access-service-architecture.md` |
-| access-service API 契约总册 | `docs/design/access-service-api-contract.md`（单命名空间 `/api/access/**`、按能力分章；T-ACCESS-040 两册合一、T-ACCESS-042 URL 统一——外部路径=服务路径，无 Gateway StripPrefix） |
+| access-service API 契约总册 | `docs/design/access-service-api-contract.md`（单命名空间 `/api/access/**`、按能力分章；T-ACCESS-040 两册合一、T-ACCESS-042 URL 统一——外部路径=服务路径，无 Gateway StripPrefix；标准 OAuth2/OIDC 协议端点 `/oauth2/{tenantCode}/**` 见 §6.1.6，T-ACCESS-183） |
 | 引擎子系统概念模型 | `docs/design/engine/overview.md` |
 | 引擎子系统核心流程 | `docs/design/engine/core-flows.md` |
 | 引擎子系统实现设计 | `docs/design/engine/implementation.md` |
@@ -62,7 +62,7 @@ Gateway (8080) -> access-service (9100)    能力包单体：管理面（用户/
 
 完整规范见 `docs/design/project-rules.md`：
 
-- 所有业务 API **POST + JSON Request DTO**：禁 GET/PUT/DELETE、`@RequestParam`（文件上传除外）与 RESTful 路径参数。
+- 所有业务 API **POST + JSON Request DTO**：禁 GET/PUT/DELETE、`@RequestParam`（文件上传除外）与 RESTful 路径参数；标准 OAuth2/OIDC 协议端点 `/oauth2/{tenantCode}/**` 是协议例外（仅 `/oauth2/**`：GET + 表单 + RFC 错误 JSON），范围与边界见 project-rules §2.1。
 - Controller -> Service -> DomainService -> Mapper，禁止跳层；新逻辑先查 DomainService 可复用方法（§8.4）。
 - 循环内禁止单条数据库查询，必须批量（禁 N+1，§8.4.8）。
 - 后端并发写入先读[工程规范 §9.4](docs/design/project-rules.md#backend-concurrency)；Redis 事务互斥必须复用 `RedisTransactionLocks` / 既有业务门面，锁序、读取及适用边界见[公共锁规范](docs/design/redis-transaction-locks.md)。

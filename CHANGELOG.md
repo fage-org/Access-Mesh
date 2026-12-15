@@ -6,6 +6,8 @@
 
 ### Added
 
+- **标准 OAuth2/OIDC 协议端点（T-ACCESS-183）**：access-service 新增按租户路径区分的标准协议端点 `/oauth2/{tenantCode}/**`（OIDC 发现文档、JWKS、`authorize`、`token`、`revoke`、`introspect`、`userinfo`），由 Spring Authorization Server 承载，支持 `authorization_code` + PKCE、`client_credentials` 与 `refresh_token`，访问令牌与 ID 令牌改为 RS256 签名（平台共享多 `kid` 密钥，私钥经环境变量或 PEM 文件注入、不落库）。授权与同意记录保存在 PostgreSQL，刷新令牌轮换且整条链有绝对期限，授权码重放或被别的客户端拿去兑换会作废授权码与已签令牌，撤销走 Redis 黑名单并与自省联动，`token` 端点接入防爆破限流。机密客户端刷新必须带密钥，公开客户端凭 `client_id` + `refresh_token` 刷新、凭 `client_id` + `token` 撤销；userinfo 的资料按 OIDC 范围分档返回。同一 `state` 的同意提交按授权记录行锁串行；客户端可以撤销自己的 ID 令牌；userinfo 对已到期的访问令牌一律拒绝；存储读不到可信结果（含等锁超时）时全部协议端点统一回 HTTP 503。本版只落协议核心：网关路由、浏览器会话桥接与资源方验签切换随 T-ACCESS-184 接入，既有 `/api/access/auth/oauth2/*` 端点不变。
+
 - **条件表达式实时校验端点（T-ACCESS-175）**：新增 `POST /api/access/permission-condition/check-expression`（请求 `{expression}`，响应 `{valid, gatewayEvaluable, normalizedExpression, reason}`），与写入口同一套 CEL 编译规则但不落库，供条件页与授权页内联条件输入时实时校验；在 Gateway 归入 `gateway.permission.authenticated-only-paths`（须已登录且过租户门禁，免操作准入快照校验，不进匿名白名单）。
 
 - **CEL 条件双模式编辑器（T-ACCESS-176）**：管理台条件页表单与授权弹窗的内联条件区改用共享编辑器 `ReCelConditionEditor`。基础模式按条件项填表——日期范围、时间范围（开始晚于结束即跨午夜）、星期、IP 白名单与黑名单，条件项之间选「全部满足」或「任一满足」——自动生成规范 CEL，生成的表达式与服务端规范化文本同形，保存后重新打开能原样解析回表单；高级模式直接输入表达式，带变量与函数说明，输入时实时校验并显示是否可下发网关。基础模式存在未填完的条件项时不覆写已有表达式，提交前由编辑器完整性校验拦截并提示。
@@ -42,6 +44,8 @@
 - **独立依赖 manifest 发布通道与可选 SDK（T-PERM-071）**：新增 M2M 端点 `POST /api/access/integration/permission-manifest/full-sync`（服务凭证认证，所属服务发布依赖声明清单，逐项 RESOLVED/REJECTED 诊断）；SDK 新增 `perm-registration-spring-boot-starter`（静态 JSON 启动发布/动态 Provider 固定快照/显式资源前置与两步协调，默认关闭）；资源与清单发布引入发布源递增代次（平台按 scope 原子拒旧、同代次同指纹重试放行）。
 
 ### Changed
+
+- **OAuth2 客户端授权类型写校验（T-ACCESS-183）**：创建或更新客户端时，`grantTypes` 为空、含已淘汰的 `password` 或其它不支持的类型、`PUBLIC` 客户端登记 `client_credentials`，一律返回参数校验 400。存量客户端行不改写：不受支持的类型在标准协议层不生效。
 
 - **准入快照拆为两层、协议提版至 `schemaVersion = 4`（T-ACCESS-181，破坏性）**：合并快照端点 `interface-admission-snapshot` 由两个端点取代——`POST /api/access/auth/interface-admission-routes`（服务路由表，请求 `{serviceCode}`，与主体无关）与 `POST /api/access/auth/interface-admission-candidates`（用户准入候选，请求沿原三字段）。Gateway 的服务路由表按 `(tenantId, serviceCode)` 缓存一份、同服务所有用户共享，候选按 `(tenantId, subjectTypeCode, userId, serviceCode)` 缓存，不再为每个用户复制一份服务全部路由；路由表在写入缓存时编译为精确路径表加预编译 `PathPattern` 列表（`perm-common` 的 `AdmissionRouteTable`），Gateway 本地判定与 access-service 在线判定用同一份实现，匹配前先经共享 `normalizedPath` 规范化——带矩阵参数、重复或尾斜杠、非保留字符编码变体的请求得到与规范写法相同的命中集合，精确路由不再被 `;` 参数绕开而落到较弱的通配路由。**新旧版本不兼容，不支持混跑**：网关只认版本 4，升级与回滚都把 gateway 与 access-service 作为一批整批切换（取代 T-ACCESS-175 / T-ACCESS-176 条目里「先 gateway 后 access-service」的顺序与对版本 1、2、3 的兼容接收；见 [部署基线 §6](docs/ops/deployment.md#admission-snapshot-two-layers)）。同批变化：① 准入路由的 `pathPattern` 只接受「规范化精确路径」与「规范化前缀加尾部 `/**`」，其余写法（`*`、`?`、`{var}`、矩阵参数、重复或尾斜杠、非保留字符或小写十六进制的转义等）在保存入口拒绝（20071，手工新增/修改、`sync-v2` 与 bootstrap 同一生效点；请求里的每一行都校验，库里已有不合规写法的映射只改为停用同样被拒）；存量不符合的映射升级后会让该服务的路由表快照整份构建失败（网关对终端 503），升级前须按部署基线自查；② 网关缓存目录由 `gw:interface-admission-snapshot` 变为 `gw:interface-admission-routes`（15s / 4096 条）与 `gw:interface-admission-candidates`（15s / 50000 条），`accessmesh.cache.catalogs` 的覆盖键随目录名变化；③ 网关按路径放行的其余判定（`BrowserSessionFilter` 入口分类、`M2mCredentialFilter` 端点匹配、`TenantGateFilter` 强制改密放行、`PermissionFilter` 的 authenticated-only 清单与在线回源传参）与 access-service 的同款判定（匿名公开路径、平台端点与 M2M 判定、凭证白名单、浏览器会话入口分类）统一改读共享 `normalizedPath` 的结果；④ 失效协同按两层展开——仅含 `userIds` 的广播只清候选，仅含 `serviceCodes` 的广播清该服务路由表并联动清该服务下全部用户的候选；失效标记按租户 × 层分片（去掉全局锁，单租户清理不再波及其他租户）；回源登记随最后一个等待者取消上游；`BrowserSessionFilter` 只在请求携带浏览器 Cookie 时切换线程；⑤ 网关本地判定核对两层快照的 `tenantId` 回显，与请求租户不符按配置故障处理（503）。SDK `PermissionFeignClient` 的 `interfaceAdmissionSnapshot` 方法由 `interfaceAdmissionRoutes` / `interfaceAdmissionCandidates` 取代。
 
@@ -138,7 +142,7 @@
 
 ### Security
 
-- **认证入口防爆破限流（T-ACCESS-182）**：租户登录、平台登录与图形验证码入口先经 Redis 滑动窗口限流（IP 与账号双维度，配额与窗口可配置）。超限返回 HTTP 429 + 业务码 `10912` + `Retry-After`，不披露阈值；Redis 不可用等无法判定的情况返回 HTTP 503，不放行。登录页对这两种响应有专门提示。OAuth2 令牌端点的限流场景已备好，随标准 OAuth2 端点（T-ACCESS-183）接入。
+- **认证入口防爆破限流（T-ACCESS-182）**：租户登录、平台登录与图形验证码入口先经 Redis 滑动窗口限流（IP 与账号双维度，配额与窗口可配置）。超限返回 HTTP 429 + 业务码 `10912` + `Retry-After`，不披露阈值；Redis 不可用等无法判定的情况返回 HTTP 503，不放行。登录页对这两种响应有专门提示。标准 OAuth2/OIDC 协议面的 `token` 端点（T-ACCESS-183）同样接入该限流：超限回 HTTP 429 + `Retry-After`，响应体是 RFC 6749 错误 JSON。
 
 - **登录先判锁再验密（T-ACCESS-182）**：账号处于临时锁定期时直接返回 `10004`，不再执行密码比对，也不再累计失败次数——锁定期内输错密码看到的也是锁定提示；账号既被停用又处于锁定期时返回 `10004`（此前是 `10003`）。失败次数达到锁定阈值时，锁定时长重置为完整的 30 分钟，不再出现窗口末尾触锁、几分钟就解锁。由此可区分租户编码是否已开通（已开通的租户在连续失败后出现锁定提示，不存在的租户始终提示账号或密码错误）；租户编码按半公开信息对待。
 

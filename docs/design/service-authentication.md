@@ -3,7 +3,7 @@ doc_type: design
 title: 公共服务认证模块（per-service credential）
 status: adopted
 domain: access-service
-last_reviewed: 2026-12-13（T-ACCESS-181：§3.5 与 §3.6 的接口准入端点清单改为在线判定加两层快照端点，§3.5 补白名单匹配按共享 normalizedPath 的两侧同口径）；此前 2026-11-23
+last_reviewed: 2026-12-15（T-ACCESS-183：§1 非目标「不借道 OAuth2 client_credentials」的理由更新——标准协议端点已能发放这种令牌，它是 OAuth2 客户端自身的协议面身份而不是服务身份；§2 背景盘点的同一条目标注为立项时点）；此前 2026-12-13（T-ACCESS-181：§3.5 与 §3.6 的接口准入端点清单改为在线判定加两层快照端点，§3.5 补白名单匹配按共享 normalizedPath 的两侧同口径）；此前 2026-11-23
 ---
 
 # 公共服务认证模块（per-service credential）设计
@@ -22,7 +22,7 @@ last_reviewed: 2026-12-13（T-ACCESS-181：§3.5 与 §3.6 的接口准入端点
 
 - 用户侧认证零改动（Sa-Token 会话 / OAuth2 authorization_code+PKCE / JWT 维持现状）；
 - 不做签名制（nonce / 验签 / 时钟容忍）：采用受控信任域内 bearer secret + TLS；单向摘要只保护库中验证值，明文 secret 泄露后可重构凭证权限范围内的查询/同步请求，并非仅幂等重放无害；轮换与停用见 [部署基线](../ops/deployment.md#11-密钥轮换)；
-- 不借道 OAuth2 `client_credentials`（**无发放实现**——token 端点仅 authorization_code；grant_types 列含该可选值但零发放路径消费，历史预置的 `internal-service` 种子行已随「客户端不预置」定案删除。且 OAuth2 client 是"应用代用户"的另一套身份语义——权限注册是 control plane 的 M2M 语义）；
+- 不借道 OAuth2 `client_credentials`：它是 OAuth2 客户端自身的协议面身份——T-ACCESS-183 起[标准协议端点](access-service-api-contract.md#contract-section-6-1-6)对机密客户端发放这种令牌，资源方验签切换（T-ACCESS-184）之前没有业务消费方；服务身份的权限注册是 control plane 的 M2M 语义，两者不是一回事。手写端点没有 `client_credentials` 的发放路径，历史预置的 `internal-service` 种子行已随「客户端不预置」定案删除；
 - 不改 20055 类型所有权门禁（它继续作为资源通道第二道防线）。
 
 ---
@@ -36,7 +36,7 @@ last_reviewed: 2026-12-13（T-ACCESS-181：§3.5 与 §3.6 的接口准入端点
 | # | 信任模型 | 主体 | 证据锚点 |
 |---|---|---|---|
 | ① | Sa-Token 会话（仅 Bearer 头，Cookie 通道已关） | 管理面/前端用户 | RequestContextInterceptor（USER 绑定：session tenantId+operatorId）；2026-09-08 Cookie 双向关闭定案 |
-| ② | OAuth2 authorization_code + PKCE / refresh token + JWT HS256 | 外部应用代用户 | sys_oauth2_client.client_secret（BCrypt；T-ACCESS-084 起 PUBLIC 客户端 secret=NULL、强制 S256，DDL CHECK 锁形态）；OAuth2JwtSupport（HS256 强度护栏）；**client_credentials 无发放实现**（grant_types 可选值零消费；历史 `internal-service` 种子行已随「客户端不预置」定案删除） |
+| ② | OAuth2 authorization_code + PKCE / refresh token + JWT HS256 | 外部应用代用户 | sys_oauth2_client.client_secret（BCrypt；T-ACCESS-084 起 PUBLIC 客户端 secret=NULL、强制 S256，DDL CHECK 锁形态）；OAuth2JwtSupport（HS256 强度护栏）；**立项时 client_credentials 无发放实现**（T-ACCESS-183 起标准协议端点可发放；grant_types 可选值零消费；历史 `internal-service` 种子行已随「客户端不预置」定案删除） |
 | ③ | X-Internal-Secret 全局共享密钥 | 内网基础设施互信 | Spring 配置 `perm.internal-secret`（环境变量，**不落库**）；Gateway `InternalSecretFilter`（GlobalFilter，T-GW-014 起仅对**实际路由目的为 access-service**〔判据=路由 URI host〕且无凭证头的请求注入——路由到其他业务下游的用户请求不携带该头，路由属性缺失 fail-closed 不注入）+ `PermissionClient` 直连带密；业务 SDK 仅发送服务凭证，不再分发该平台密钥 |
 | ④ | SERVICE 上下文绑定（非独立认证） | ③通过后的自报身份 | 密钥验证（`InternalApiSecretInterceptor`，常量时间比对，失败 403；注册于 `SecurityWebMvcConfig.addInterceptors`，excludePathPatterns 精确豁免会话入口族）→ `X-Service-Code`/`X-Tenant-Id` **自报头**绑定（SignatureVerifier 仅数字解析、无签名）→ `AccessRequestContext.service(tenantId, serviceCode)` |
 

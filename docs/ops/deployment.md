@@ -3,7 +3,7 @@ doc_type: ops
 title: 生产部署基线
 status: adopted
 domain: cross-service
-last_reviewed: 2026-12-14（T-ACCESS-182：§6 新增认证入口防爆破限流——配置键、默认配额、启动校验与代理拓扑下的 IP 维度说明；§7 增限流拒绝与故障日志）；此前 2026-12-14（T-ACCESS-181：§6 准入快照两层切换——协议 schemaVersion 4 且只认 4、整批切换整批回滚，取代「先网关后 access-service」的过渡顺序；新增升级前存量映射路径模式自查；缓存覆盖键改为两层目录名）；此前 2026-12-13（T-ACCESS-180：§2 与 §11 的用户身份签名密钥改为 Gateway 独占私钥 + 下游多 kid 公钥清单，轮换改为不停入口的四步；§6 网关内部身份凭证协议切换——不支持新旧版本混跑，整批切换、整批回滚）；此前 2026-12-10（T-ACCESS-176：§6 准入快照协议提版至 schemaVersion 3 后的升级与回滚口径、条件时区由 access-service 经快照单源下发给 gateway；§7 本地判定四态计数）；此前 2026-12-10（T-ACCESS-175：§6 条件切 CEL 的升级与回滚顺序、部署级条件时区）；此前 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
+last_reviewed: 2026-12-15（T-ACCESS-183：§2 增标准 OAuth2/OIDC 协议面的 RS256 签名密钥与对外地址；§6 新增「标准 OAuth2/OIDC 协议端点」——升级影响、启动前置、密钥生成与轮换、授权记录表清理，认证入口限流的 oauth2-token 场景改为已接入；§7 增协议面日志；§11 密钥轮换补协议面签名密钥，轮换共三次重启）；此前 2026-12-14（T-ACCESS-182：§6 新增认证入口防爆破限流——配置键、默认配额、启动校验与代理拓扑下的 IP 维度说明；§7 增限流拒绝与故障日志）；此前 2026-12-14（T-ACCESS-181：§6 准入快照两层切换——协议 schemaVersion 4 且只认 4、整批切换整批回滚，取代「先网关后 access-service」的过渡顺序；新增升级前存量映射路径模式自查；缓存覆盖键改为两层目录名）；此前 2026-12-13（T-ACCESS-180：§2 与 §11 的用户身份签名密钥改为 Gateway 独占私钥 + 下游多 kid 公钥清单，轮换改为不停入口的四步；§6 网关内部身份凭证协议切换——不支持新旧版本混跑，整批切换、整批回滚）；此前 2026-12-10（T-ACCESS-176：§6 准入快照协议提版至 schemaVersion 3 后的升级与回滚口径、条件时区由 access-service 经快照单源下发给 gateway；§7 本地判定四态计数）；此前 2026-12-10（T-ACCESS-175：§6 条件切 CEL 的升级与回滚顺序、部署级条件时区）；此前 2026-12-08（T-ACCESS-172：§10 墓碑恢复核对项「操作位」改操作 ID）；此前 2026-12-06（T-ACCESS-167：租户门禁与原生会话的 Redis 持久化恢复基线、升级影响与收敛窗口）；此前 2026-12-06（非 IAM 平台杂项移除：文件卷、任务执行器与调度器基线行随功能退役）；此前 2026-12-05（登录留痕不再占连接的容量说明）；此前 2026-10-18
 ---
 
 # 生产部署基线（Deployment Baseline）
@@ -36,6 +36,8 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 | `JWT_SECRET_KEY` | Sa-Token JWT 签名 | ≥32 字符；缺失 access-service 启动失败 |
 | `ACCESSMESH_SIGNATURE_ACTIVE_KID` + `ACCESSMESH_SIGNATURE_PRIVATE_KEY` | Gateway 签发内部身份凭证的 Ed25519 密钥标识与私钥 | **仅 Gateway**；缺失或非法时 Gateway 启动失败。私钥不分发给任何下游 |
 | `ACCESSMESH_SIGNATURE_PUBLIC_KEYS` | 下游验签的公钥清单（`kid=<公钥>` 逗号分隔） | Gateway 的全部下游（access-service、example-service 及其他身份头校验方）配同一份；须含与 Gateway 当前私钥配对的条目——缺失时 access-service 启动失败、其他下游对携带身份头的请求一律拒绝（信封 30003）；不成对时经 Gateway 的用户请求全部被拒。生成命令见 `.env.example` |
+| `ACCESS_OAUTH2_PUBLIC_BASE_URL` | 标准 OAuth2/OIDC 协议面的对外地址：各租户 Issuer = 该地址 + `/oauth2/{tenantCode}` | access-service；形态限定 `http(s)://主机[:端口]`，不带路径、查询串或片段；缺失或不合法时启动失败 |
+| `ACCESS_OAUTH2_SIGNING_ACTIVE_KID` + `ACCESS_OAUTH2_SIGNING_KEYS` | access-service 签发访问令牌与 ID 令牌的 RS256 密钥（`kid=<私钥>` 逗号分隔清单，与当前签发用的 kid） | **仅 access-service**，私钥不分发给任何其他服务，资源方经各租户的 `/oauth2/{tenantCode}/jwks` 取公钥；缺失、解析不出或 kid 不在清单内时启动失败。生成与轮换见 §6「标准 OAuth2/OIDC 协议端点」 |
 | `PERM_INTERNAL_SECRET` | Gateway→access-service 内部密钥 | 与 access-service 同值 |
 | `ACCESS_PLATFORM_ADMIN_PASSWORD` | 平台初始管理员密码 | 仅空账号表创建；重启不覆盖。租户从运营界面开通 |
 
@@ -138,12 +140,36 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 | `oauth2-token` | `ip` | 300 | 60s |
 | `oauth2-token` | `subject`（租户编码 + 客户端标识） | 600 | 60s |
 
-默认值以 `AuthRateLimitProperties` 为准；`oauth2-token` 场景尚无端点调用，随 `/oauth2/{tenantCode}/token` 接入。
+默认值以 `AuthRateLimitProperties` 为准。`oauth2-token` 场景自 T-ACCESS-183 起由标准协议端点 `/oauth2/{tenantCode}/token` 接入（见下文「标准 OAuth2/OIDC 协议端点」）。
 
 - 取值约束：`limit` 取 1～20,000、`window` 取 1 秒～24 小时（窗口上限拦住笔误；配额上限按「每次放行写一个有序集合元素」的成本定，20,000 次的单键约 2.5 MB），须带单位书写（`60s`、`10m`；裸数字按毫秒绑定，`60` 即 60ms，低于下限同样启动失败）；键名必须精确——`access.auth.rate-limit` 下出现未知键（包括 Nacos 远端残留）或取值越界时 access-service 启动失败。
 - 提示里的等待秒数：429 响应带 `Retry-After`。同源部署（前端容器 nginx 反代到 Gateway）下浏览器能读到，页面提示带等待秒数（「登录尝试过于频繁，请在 N 秒后重试」）；跨域部署时须在网关 CORS 配置里把该头暴露给浏览器，否则读不到，页面退回不带秒数的「登录尝试过于频繁，请稍后重试」，限流本身不受影响。
 - IP 维度按网关观测到的对端地址计数（见 §4）。客户端经同一层代理或出口 NAT 进入时共用一个 IP 配额：按出口规模调大 IP 维度的配额（验证码是 `access.auth.rate-limit.captcha.limit`，其余场景是 `<场景>.ip.limit`），账号维度的配额保持收紧。
 - 排查：超限输出 `AUTH_RATE_LIMITED`、限流器无法判定输出 `AUTH_RATE_LIMIT_UNAVAILABLE`（§7）。限流键 `access:auth-rate:*` 随窗口自动过期，不需要清理；要立即解除限流可按该前缀 `SCAN` 删除（Cluster 逐节点执行）。
+
+<a id="oauth2-protocol-endpoints"></a>
+### 标准 OAuth2/OIDC 协议端点（T-ACCESS-183）
+
+本版 access-service 新增按租户路径区分的标准 OAuth2/OIDC 协议端点（`/oauth2/{tenantCode}` 下的 `authorize`、`token`、`revoke`、`introspect`、`userinfo`、`jwks` 与 `.well-known/openid-configuration`），访问令牌与 ID 令牌由 RS256 签名。**本版只落协议核心**：经 Gateway 的 `/oauth2/**` 路由、浏览器会话桥接与资源方验签切换由 T-ACCESS-184 承接；既有 `/api/access/auth/oauth2/*` 端点、`JWT_SECRET_KEY` 与存量客户端不变。端点语义见 [API 契约 §6.1](../design/access-service-api-contract.md#contract-section-6-1)。
+
+- 升级影响：迁移脚本重写（新增授权记录表 `oauth2_authorization` 与同意记录表 `oauth2_authorization_consent`），存量库 checksum 不一致，按本节首条备份后重建，不提供原地迁移；两张表里只有本版之后产生的数据。不改会话内容，不需要清理 Redis，用户不需要重新登录。
+- 启动前置（缺失或取值不合法时 access-service 启动失败）：
+  - `ACCESS_OAUTH2_PUBLIC_BASE_URL`：浏览器与客户端访问网关的对外地址，如 `https://iam.example.com`，形态限定 `http(s)://主机[:端口]`，不带路径、查询串或片段。各租户的 Issuer 是它加 `/oauth2/{tenantCode}`，写进令牌的 `iss` 与发现文档。经 Gateway 转发后 access-service 看到的是内网地址，对外地址不能从请求推导，所以必须配置。
+  - `ACCESS_OAUTH2_SIGNING_KEYS`：RS256 私钥清单，`kid=<私钥>`，逗号分隔多把。私钥材料四种形态等价——PKCS#8 DER 的 Base64（单行）、PKCS#1 DER 的 Base64、PEM 文本、`file:<路径>`（指向 PEM 文件，可配合只读挂载）。密钥短于 2048 位、解析不出或清单项格式不对都启动失败；报错只指出第几项与原因，不回显私钥材料。
+  - `ACCESS_OAUTH2_SIGNING_ACTIVE_KID`：当前签发用的 `kid`，必须在清单内。清单里全部密钥的公钥都进入各租户的 JWKS，轮换期间新旧密钥签发的令牌都能验签。
+  - 可选 `ACCESS_OAUTH2_CONSENT_PAGE`：授权需要用户同意时协议面重定向到的页面，绝对地址或以 `/` 开头的路径；留空用框架内置同意页。
+- 生成密钥（第二条命令输出一行 Base64，拼进 `ACCESS_OAUTH2_SIGNING_KEYS`）：
+
+  ```bash
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out oauth2-signing.pem
+  openssl pkcs8 -topk8 -nocrypt -in oauth2-signing.pem -outform DER | base64 | tr -d '\n'; echo
+  ```
+
+- 密钥轮换（不停入口，三次重启）：私钥只在启动时读取，改配置后必须重启；多实例须全部实例同一份配置、同一批重启。① 把新密钥以新 `kid` 追加进清单，旧密钥保留，重启——JWKS 同时含新旧公钥；② 把 `ACCESS_OAUTH2_SIGNING_ACTIVE_KID` 改成新 `kid`，重启——此后签发的令牌用新密钥；③ 等旧密钥签发的令牌全部过期（最长为客户端 `accessTokenTtl` 上限 24 小时）后，从清单移除旧密钥，重启。提前移除旧密钥会让它签发、尚未过期的访问令牌与 ID 令牌全部验签失败；刷新令牌不是 JWT，不受影响。
+- 私钥只配在 access-service。私钥泄露时按上面的步骤直接撤下泄露的密钥（清单里换成新密钥并切换 kid），该密钥签发、尚未过期的令牌随即全部验签失败；全平台共用一组密钥，泄露影响全部租户。
+- 多实例：授权记录与同意记录在 PostgreSQL，撤销黑名单与限流状态在承载会话的同一 Redis，协议面没有本地状态。同一授权记录的兑换、刷新、撤销与同意提交按行串行执行，等锁上限 10 秒，超时按 HTTP 503 + `temporarily_unavailable` 拒绝并输出 `OAUTH2_ROW_LOCK_TIMEOUT`；持续出现说明数据库里有事务长时间占着这些行。
+- 授权记录表的清理：每次授权请求落一行（包括等待用户同意而没有完成的请求），清理任务每小时删除创建满一小时、且各凭据都未签发或已过期满一小时的行，启动 10 分钟后首次执行，不需要手工维护；删除行数大于 0 时输出 `OAUTH2_AUTHORIZATION_CLEANED`。备份范围包含这两张表。
+- 限流：`/oauth2/{tenantCode}/token` 使用上文认证入口限流的 `oauth2-token` 场景；超限返回 HTTP 429 加 `Retry-After`，限流器无法判定返回 HTTP 503。协议端点不经过统一响应体，响应体是 RFC 6749 错误 JSON。
 
 ## 7. 监控与告警
 
@@ -155,6 +181,7 @@ Nacos(8848)：服务注册/配置（三服务共同依赖）
 - 权限快照链路有 30 秒撤权安全边界（授权 L2 ≤10s + 回源截止 5s + Gateway L1 ≤15s）；缓存失效失败有 `cache.invalidate.failures` 指标兜底观察点。准入判定的本地／回源分布看 Gateway 的 `gateway.perm.local-decision{decision=ALLOW|FALLBACK|DENY|CONFIG_FAULT}`（T-ACCESS-176）：可下发条件已在网关本地求值，`FALLBACK` 占比对应引用主体或资源变量的条件分支与上下文子行；`CONFIG_FAULT` 增长表示路由歧义、未知协议版本或快照时效校验失败。
 - 租户门禁收敛窗口：门禁记录带过期时间（`access.tenant.gate.ttl`，默认 20 秒），主从异步复制丢失最近一次停用写入时旧状态最多存活一个过期时间。Gateway 回源超时 `gateway.permission.tenant-gate-resolve-timeout` 默认 500ms，超时或回源失败按 503/11113 拒绝；access-service 的 `Tenant gate repair unavailable` 与 Gateway 的 `Tenant gate resolve failed` WARN 日志是回源与修复失败的排查入口。
 - 认证入口限流：access-service 的 `AUTH_RATE_LIMITED`（限流拒绝，HTTP 429；字段 `scene, dimension, identity, retryAfterSeconds`）与 `AUTH_RATE_LIMIT_UNAVAILABLE`（限流器无法判定、请求按 503 拒绝；字段 `scene, cause`）WARN 日志，按来源每实例每分钟至多一条。前者持续出现说明有来源在冲击登录或验证码入口，后者出现说明 Redis 不可用、认证入口整体 503。字段口径见[API 契约 §16.2](../design/access-service-api-contract.md#contract-section-16-2)。
+- 标准 OAuth2/OIDC 协议端点（T-ACCESS-183）：access-service 的 `OAUTH2_FAILED`（授权码兑换或刷新被拒）、`OAUTH2_ACCESS_TOKEN_REJECTED`（userinfo 上访问令牌被拒的真实原因，对外统一回 `invalid_token`）、`OAUTH2_TENANT_GATE_UNAVAILABLE`（协议入口查租户或核对租户状态失败，请求按 503 拒绝）、`OAUTH2_STATE_UNAVAILABLE`（协议端点核对状态或读写存储失败，按 HTTP 503 + `temporarily_unavailable` 拒绝）与 `OAUTH2_ROW_LOCK_TIMEOUT`（等授权记录行锁超过 10 秒）WARN 日志；清理任务删除行数大于 0 时输出 `OAUTH2_AUTHORIZATION_CLEANED` INFO 日志。字段口径见 [API 契约 §16.2](../design/access-service-api-contract.md#contract-section-16-2)。
 
 ### 拒绝尝试取证（T-ACCESS-164）
 
@@ -255,11 +282,12 @@ COMMIT;
 
 **服务删除与历史凭证（T-ACCESS-111）**：新版删除服务登记会同事务永久软删除其全部旧凭证；服务停用/恢复仍保留凭证。升级不会扫描或自动清理旧版本删除留下的孤立凭证，也不会在同码新建登记时补清。若要重用旧 serviceCode，先在该租户的服务凭证管理页选择“全部服务”（已删除服务不在筛选候选中），按列表里的服务编码核对并删除全部遗留凭证（包含停用/过期项），确认列表无旧凭证后再登记服务、签发和分发新凭证；“停用”可重新启用，不能代替此处的“删除”。不能从页面处理时，部署方在维护窗口按 tenant_id、service_code 核准目标并执行受审计的软删除，禁止跨租户清理。未先清理则旧钥匙可能随同码登记复活，这是明确保留的人工升级前提。
 
-本仓不支持 JWT 多签名键并行验证，使用维护窗口协调切换，禁止部分实例长期混用新旧值。网关内部身份凭证的密钥支持多 `kid` 并存，按下表轮换，不需要停入口。轮换的前提是 Gateway 与全部下游都已运行在现行凭证协议上；从旧协议版本升级到本版不是轮换，按 §6「网关内部身份凭证协议切换」整批切换，多 `kid` 并存解决不了新旧版本混跑。
+`JWT_SECRET_KEY`（手写 OAuth2 端点的 HS256 密钥）不支持多签名键并行验证，使用维护窗口协调切换，禁止部分实例长期混用新旧值。网关内部身份凭证的密钥与标准协议端点的 RS256 签名密钥都支持多 `kid` 并存，不需要停入口：后者见 §6「标准 OAuth2/OIDC 协议端点」，前者按下表轮换。轮换的前提是 Gateway 与全部下游都已运行在现行凭证协议上；从旧协议版本升级到本版不是轮换，按 §6「网关内部身份凭证协议切换」整批切换，多 `kid` 并存解决不了新旧版本混跑。
 
 | 密钥 | 执行与影响 | 验收 |
 |---|---|---|
 | `JWT_SECRET_KEY` | 停入口与 access-service；注入新的至少 32 字符随机密钥到全部 access-service，清理平台专用 Redis 后重启。清理会使平台会话、授权码、刷新链同时失效；仅换 JWT 键不能撤销 Redis 中的旧刷新令牌 | 旧 JWT/刷新令牌拒绝，新登录授权成功 |
+| `ACCESS_OAUTH2_SIGNING_*`（标准协议端点的 RS256 签名密钥） | 不停入口，三次重启：新密钥以新 `kid` 追加进清单并重启 → 把当前 `kid` 切到新密钥并重启 → 旧密钥签发的令牌全部过期后把它移出清单并重启。私钥只在启动时读取，多实例须全部实例同一份配置、同一步同时重启；提前移除旧密钥的后果见 §6「标准 OAuth2/OIDC 协议端点」 | 新旧 `kid` 签发的令牌都能验签；移出旧密钥后旧密钥签发的访问令牌与 ID 令牌验签失败，刷新令牌不受影响 |
 | `ACCESSMESH_SIGNATURE_*`（网关内部身份凭证密钥对） | 轮换私钥：① 生成新密钥对与新 `kid`；② 把新公钥**追加**到全部下游的 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`（新旧条目并存），逐个重启下游；③ 把 Gateway 的 `ACCESSMESH_SIGNATURE_ACTIVE_KID` / `ACCESSMESH_SIGNATURE_PRIVATE_KEY` 切到新密钥并重启 Gateway；④ 确认流量正常后从下游清单删除旧条目并重启下游——旧私钥签发的凭证随即失效（凭证有效期默认 60 秒，轮换期间用户会话不受影响）。私钥泄露时同样四步立即连续执行、不等「确认流量正常」：旧 `kid` 从下游清单删除并重启下游之后，泄露的私钥签出的凭据才失效，此前仍被接受。要让它更早失效，可把②改成「旧公钥直接换成新公钥」并重启下游，再做③——代价是两步之间经 Gateway 的用户请求全部被拒 | 新密钥签发的请求成功；撤销旧 `kid` 后旧凭证被下游拒绝（信封 30003 / HTTP 403） |
 | `PERM_INTERNAL_SECRET` | 仅在内部消费者与 access-service 协调切换，步骤见 §2；不分发给业务服务 | Gateway 查询成功、旧内部密钥拒绝 |
 | 服务凭证 secret | 在所属租户签发新凭证，替换各消费方并验证，再停用旧凭证；泄露时先立即停旧再恢复服务 | 新凭证成功、旧凭证拒绝，跨租户和不在白名单端点拒绝 |

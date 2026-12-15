@@ -28,7 +28,7 @@ cp .env.example .env
 docker compose --profile app up -d --build frontend gateway access-service
 ```
 
-`.env` 必填项：`DB_PASSWORD`、`REDIS_PASSWORD`（仅基建也必填）、`ACCESS_PLATFORM_ADMIN_PASSWORD`（平台初始管理员密码）、`JWT_SECRET_KEY`（≥32 字符）、网关身份凭证密钥对 `ACCESSMESH_SIGNATURE_ACTIVE_KID` / `ACCESSMESH_SIGNATURE_PRIVATE_KEY`（仅 gateway）与 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`（gateway 的全部下游同一份，须含与私钥配对的条目）、`PERM_INTERNAL_SECRET`（仅 gateway 与 access-service 同值）——分发范围详见模板注释。
+`.env` 必填项：`DB_PASSWORD`、`REDIS_PASSWORD`（仅基建也必填）、`ACCESS_PLATFORM_ADMIN_PASSWORD`（平台初始管理员密码）、`JWT_SECRET_KEY`（≥32 字符）、标准 OAuth2/OIDC 协议端点的 `ACCESS_OAUTH2_PUBLIC_BASE_URL`（浏览器与客户端访问网关的地址，不带路径）与 RS256 签名密钥 `ACCESS_OAUTH2_SIGNING_ACTIVE_KID` / `ACCESS_OAUTH2_SIGNING_KEYS`（access-service；生成命令见模板注释）、网关身份凭证密钥对 `ACCESSMESH_SIGNATURE_ACTIVE_KID` / `ACCESSMESH_SIGNATURE_PRIVATE_KEY`（仅 gateway）与 `ACCESSMESH_SIGNATURE_PUBLIC_KEYS`（gateway 的全部下游同一份，须含与私钥配对的条目）、`PERM_INTERNAL_SECRET`（仅 gateway 与 access-service 同值）——分发范围详见模板注释。
 
 首次启动时 access-service 连接空库 `access_db`，由 Flyway 自动执行唯一权威迁移建成全部表结构（PostgreSQL 容器本身只提供空库，不挂载初始化脚本）；access-service 仅初始化平台账号 `admin`（密码=你填的值，已有账号时重启不重置），不会自动创建租户。
 
@@ -77,9 +77,11 @@ docker compose --profile app up -d --build example-service
 docker compose up -d
 
 # 2. 本机 Java 不自动读取 .env；先显式 export DB_PASSWORD 和 REDIS_PASSWORD（同 .env）
-# access-service 首启再注入密钥与平台初始管理员密码（幂等，重复启动 no-op）
+# access-service 首启再注入密钥与平台初始管理员密码（幂等，重复启动 no-op）；另需协议端点的对外地址与签名密钥（必填）
 ACCESS_PLATFORM_BOOTSTRAP_ENABLED=true ACCESS_PLATFORM_ADMIN_PASSWORD=<密码> \
   JWT_SECRET_KEY=<密钥> ACCESSMESH_SIGNATURE_PUBLIC_KEYS='<kid>=<公钥 Base64>' PERM_INTERNAL_SECRET=<内部密钥> \
+  ACCESS_OAUTH2_PUBLIC_BASE_URL=http://127.0.0.1:8080 \
+  ACCESS_OAUTH2_SIGNING_ACTIVE_KID=<kid> ACCESS_OAUTH2_SIGNING_KEYS='<kid>=<私钥 Base64，生成命令见 .env.example>' \
   mvn spring-boot:run -pl access-service
 
 # 3. Gateway（另开终端）
